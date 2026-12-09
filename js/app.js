@@ -1,0 +1,992 @@
+/* NIGHTSHIFT — offline study app. No build step. */
+(() => {
+  'use strict';
+  const D = window.NS_DATA;
+  const TRACK = Object.fromEntries(D.TRACKS.map((t) => [t.id, t]));
+
+  /* ---------- utils ---------- */
+  const $ = (s, r = document) => r.querySelector(s);
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const pad = (n) => String(n).padStart(2, '0');
+  const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const parseYmd = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+  const addDays = (s, n) => { const d = parseYmd(s); d.setDate(d.getDate() + n); return ymd(d); };
+  const diffDays = (a, b) => Math.round((parseYmd(b) - parseYmd(a)) / 864e5);
+  const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const fmtDate = (s, long) => { const d = parseYmd(s); return `${long ? ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][d.getDay()] : DOW[d.getDay()]} ${d.getDate()} ${MON[d.getMonth()]}`; };
+  const slugify = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
+  const hash = (s) => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
+  const rng = (seed) => () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const fmtMins = (m) => (m >= 60 ? `${Math.floor(m / 60)}h${m % 60 ? ' ' + (m % 60) + 'm' : ''}` : `${m}m`);
+  const qs = new URLSearchParams(location.search);
+  // The study day rolls over at 04:00, so 00:30 still counts as "tonight".
+  const today = () => qs.get('today') || ymd(new Date(Date.now() - 4 * 3600e3));
+
+  /* ---------- state ---------- */
+  const KEY = 'nightshift.v1';
+  const SYNC = 'nightshift.sync';
+  const COLLS = ['lessons', 'problems', 'tasks', 'cards', 'notes'];
+  const blank = () => ({ v: 1, lessons: {}, problems: {}, tasks: {}, cards: {}, notes: {}, interview: null, prefs: { t: 0, newPerDay: 30 } });
+  let S;
+  try { S = Object.assign(blank(), JSON.parse(localStorage.getItem(KEY) || '{}')); } catch { S = blank(); }
+  let syncCfg;
+  try { syncCfg = JSON.parse(localStorage.getItem(SYNC) || '{}'); } catch { syncCfg = {}; }
+
+  const saveLocal = () => localStorage.setItem(KEY, JSON.stringify(S));
+  function put(coll, key, val) {
+    if (val === null) S[coll][key] = { t: Date.now(), x: 1 };
+    else S[coll][key] = Object.assign({}, val, { t: Date.now() });
+    saveLocal();
+    queueSync();
+  }
+  const live = (coll, key) => { const r = S[coll][key]; return r && !r.x ? r : null; };
+
+  function merge(a, b) {
+    const out = blank();
+    for (const c of COLLS) {
+      const A = a[c] || {}; const B = b[c] || {};
+      for (const k of new Set([...Object.keys(A), ...Object.keys(B)])) {
+        const x = A[k]; const y = B[k];
+        out[c][k] = !x ? y : !y ? x : (y.t || 0) > (x.t || 0) ? y : x;
+      }
+    }
+    for (const k of ['interview', 'prefs']) {
+      const x = a[k]; const y = b[k];
+      out[k] = !x ? y : !y ? x : (y.t || 0) > (x.t || 0) ? y : x;
+    }
+    if (!out.prefs) out.prefs = blank().prefs;
+    return out;
+  }
+
+  /* ---------- gist sync ---------- */
+  const GIST_FILE = 'nightshift-progress.json';
+  let syncTimer = null;
+  let syncState = { status: 'idle', msg: '' };
+  const gh = (path, opts = {}) => fetch(`https://api.github.com${path}`, Object.assign({}, opts, {
+    headers: Object.assign({ Accept: 'application/vnd.github+json', Authorization: `Bearer ${syncCfg.token}` }, opts.headers || {}),
+  }));
+  function queueSync() {
+    if (!syncCfg.token) return;
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(() => syncNow(), 4000);
+  }
+  function setSync(status, msg) {
+    syncState = { status, msg };
+    document.querySelectorAll('[data-sync-status]').forEach((el) => { el.textContent = syncLabel(); el.dataset.state = status; });
+  }
+  function syncLabel() {
+    if (!syncCfg.token) return 'Not connected';
+    if (syncState.status === 'syncing') return 'Syncing…';
+    if (syncState.status === 'error') return syncState.msg || 'Sync failed';
+    if (syncCfg.last) { const m = Math.round((Date.now() - syncCfg.last) / 60000); return m < 1 ? 'Synced just now' : m < 60 ? `Synced ${m} min ago` : `Synced ${new Date(syncCfg.last).toLocaleString()}`; }
+    return 'Connected';
+  }
+  async function readGist(id) {
+    const r = await gh(`/gists/${id}`);
+    if (r.status === 404) return { missing: true };
+    if (!r.ok) throw new Error(r.status === 401 ? 'Token rejected (401). Check the token and its gist scope.' : `GitHub error ${r.status}`);
+    const j = await r.json();
+    const f = j.files[GIST_FILE];
+    if (!f) return { missing: true };
+    const content = f.truncated ? await (await fetch(f.raw_url)).text() : f.content;
+    return { data: JSON.parse(content) };
+  }
+  async function syncNow() {
+    if (!syncCfg.token || !navigator.onLine) return;
+    setSync('syncing');
+    try {
+      let remote = null;
+      if (syncCfg.gistId) {
+        const g = await readGist(syncCfg.gistId);
+        if (g.missing) syncCfg.gistId = null; else remote = g.data;
+      }
+      if (!syncCfg.gistId) {
+        const r = await gh('/gists?per_page=100');
+        if (!r.ok) throw new Error(r.status === 401 ? 'Token rejected (401). Check the token and its gist scope.' : `GitHub error ${r.status}`);
+        const found = (await r.json()).find((g) => g.files && g.files[GIST_FILE]);
+        if (found) { syncCfg.gistId = found.id; remote = (await readGist(found.id)).data || null; }
+      }
+      if (remote) S = merge(S, remote);
+      saveLocal();
+      const body = JSON.stringify({ description: 'NIGHTSHIFT study progress', files: { [GIST_FILE]: { content: JSON.stringify(S) } } });
+      const r = syncCfg.gistId
+        ? await gh(`/gists/${syncCfg.gistId}`, { method: 'PATCH', body })
+        : await gh('/gists', { method: 'POST', body: JSON.stringify(Object.assign(JSON.parse(body), { public: false })) });
+      if (!r.ok) throw new Error(`Could not save to GitHub (${r.status}).`);
+      syncCfg.gistId = (await r.json()).id;
+      syncCfg.last = Date.now();
+      localStorage.setItem(SYNC, JSON.stringify(syncCfg));
+      setSync('ok');
+      if (remote) rerender(true);
+    } catch (e) {
+      setSync('error', e.message || 'Sync failed. You are probably offline; it will retry.');
+    }
+  }
+
+  /* ---------- content ---------- */
+  const LESSONS = {}; // trackId -> [lesson]
+  const BY_ID = {};
+  function parseTrack(md, tid) {
+    const lines = md.replace(/\r\n/g, '\n').split('\n');
+    let inFence = false; let cur = null; const raw = [];
+    for (const line of lines) {
+      if (/^\s*```/.test(line)) inFence = !inFence;
+      if (!inFence && /^# /.test(line)) { cur = { title: line.slice(2).trim(), lines: [] }; raw.push(cur); } else if (cur) cur.lines.push(line);
+    }
+    return raw.map((l, idx) => {
+      let text = l.lines.join('\n');
+      let mins = 0;
+      const meta = text.match(/^\s*<!--([\s\S]*?)-->/);
+      if (meta) { const m = meta[1].match(/mins:\s*(\d+)/); if (m) mins = +m[1]; text = text.slice(meta[0].length); }
+      const ci = text.indexOf('\n### Check yourself');
+      const fi = text.indexOf('\n### Flashcards');
+      const cut = [ci, fi].filter((x) => x >= 0);
+      const body = cut.length ? text.slice(0, Math.min(...cut)) : text;
+      const items = (start) => {
+        if (start < 0) return [];
+        const out = [];
+        for (const ln of text.slice(start).split('\n').slice(2)) {
+          if (/^#{1,3} /.test(ln)) break;
+          const m = ln.match(/^\s*-\s+(.*)$/);
+          if (m) { const parts = m[1].split(' :: '); if (parts.length >= 2) out.push([parts[0].trim(), parts.slice(1).join(' :: ').trim()]); }
+        }
+        return out;
+      };
+      const words = body.split(/\s+/).length;
+      const para = body.split(/\n\s*\n/).map((p) => p.trim()).find((p) => p && !/^(#|```|\||>|-|\*|\d+\.|<)/.test(p)) || '';
+      const summary = para.replace(/[`*_[\]]/g, '').replace(/\(https?:[^)]+\)/g, '').replace(/\s+/g, ' ').slice(0, 160);
+      const short = l.title.replace(/^(?:[A-Za-z+]+\s)?\d+[.:]\s*/, '');
+      return { id: `${tid}/${slugify(l.title)}`, tid, idx, title: l.title, short, body, check: items(ci), cards: items(fi), mins: mins || Math.max(3, Math.round(words / 190)), summary };
+    });
+  }
+  async function loadContent() {
+    await Promise.all(D.TRACKS.map(async (t) => {
+      try {
+        const r = await fetch(`content/${t.id}.md`);
+        LESSONS[t.id] = r.ok ? parseTrack(await r.text(), t.id) : [];
+      } catch { LESSONS[t.id] = []; }
+      for (const l of LESSONS[t.id]) BY_ID[l.id] = l;
+    }));
+  }
+  function findLesson(ref) {
+    const list = LESSONS[ref.t] || [];
+    for (const q of ref.q) {
+      const hit = list.find((l) => l.title.toLowerCase().includes(q.toLowerCase()));
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  /* ---------- progress helpers ---------- */
+  const isLearned = (id) => !!live('lessons', id);
+  const isSolved = (slug) => !!live('problems', slug);
+  const taskDone = (key) => !!live('tasks', key);
+  function learnLesson(id, conf) {
+    const l = BY_ID[id]; if (!l) return;
+    put('lessons', id, { d: today(), c: conf });
+    l.cards.forEach((_, i) => {
+      const cid = `${id}#${i}`;
+      if (!S.cards[cid] || S.cards[cid].x) put('cards', cid, { n: 1, e: 2.5, i: 0, r: 0, l: 0, due: today() });
+    });
+  }
+  function unlearnLesson(id) { put('lessons', id, null); }
+  const P_INTERVALS = { 1: [1, 3, 7, 14], 2: [3, 7, 14, 30], 3: [7, 21, 45, 90] };
+  function solveProblem(slug, c) {
+    const prev = live('problems', slug);
+    const k = prev ? (prev.k || 1) + (prev.d === today() ? 0 : 1) : 1;
+    const iv = P_INTERVALS[c][Math.min(k - 1, 3)];
+    put('problems', slug, { d: prev ? prev.d : today(), last: today(), c, k, due: addDays(today(), iv) });
+  }
+
+  /* ---------- cards / SRS ---------- */
+  function cardFromId(cid) {
+    const [lid, i] = cid.split('#');
+    const l = BY_ID[lid]; if (!l || !l.cards[+i]) return null;
+    return { cid, lesson: l, front: l.cards[+i][0], back: l.cards[+i][1] };
+  }
+  function cardStats() {
+    const T = today(); let due = 0; let fresh = 0; let newToday = 0; let mature = 0; let total = 0;
+    for (const [cid, c] of Object.entries(S.cards)) {
+      if (c.x || !cardFromId(cid)) continue;
+      total++;
+      if (c.first === T) newToday++;
+      if (c.n) fresh++; else if (c.due <= T) due++;
+      if (!c.n && c.i >= 21) mature++;
+    }
+    const newAllowed = Math.max(0, (S.prefs.newPerDay || 30) - newToday);
+    return { due, fresh, newAllowed, dueTotal: due + Math.min(fresh, newAllowed), mature, total };
+  }
+  function buildSession(trackFilter) {
+    const T = today(); const due = []; const fresh = [];
+    for (const [cid, c] of Object.entries(S.cards)) {
+      if (c.x) continue;
+      const card = cardFromId(cid); if (!card) continue;
+      if (trackFilter && card.lesson.tid !== trackFilter) continue;
+      if (c.n) fresh.push(card); else if (c.due <= T) due.push(card);
+    }
+    const r = rng(hash(T));
+    const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+    // Interleave tracks (proven to beat blocked practice for discrimination between similar ideas).
+    return shuffle(due).concat(fresh.slice(0, cardStats().newAllowed));
+  }
+  function previewInterval(c, g) {
+    if (g === 1) return 'again today';
+    const i = c.r === 0 ? (g === 4 ? 3 : 1) : c.r === 1 ? (g === 2 ? 2 : g === 3 ? 3 : 6) : Math.round(c.i * (g === 2 ? 1.2 : g === 3 ? c.e : c.e * 1.3));
+    return i === 1 ? '1 day' : `${i} days`;
+  }
+  function gradeCard(cid, g) {
+    const c = Object.assign({}, S.cards[cid]); const T = today();
+    if (c.n) { c.n = 0; c.first = T; }
+    if (g === 1) { c.l = (c.l || 0) + 1; c.r = 0; c.i = 0; c.e = Math.max(1.3, c.e - 0.2); c.due = T; } else {
+      c.i = c.r === 0 ? (g === 4 ? 3 : 1) : c.r === 1 ? (g === 2 ? 2 : g === 3 ? 3 : 6) : Math.round(c.i * (g === 2 ? 1.2 : g === 3 ? c.e : c.e * 1.3));
+      c.e = Math.max(1.3, c.e + (g === 2 ? -0.15 : g === 4 ? 0.15 : 0));
+      c.r++; c.due = addDays(T, c.i);
+    }
+    c.seen = T;
+    put('cards', cid, c);
+  }
+
+  /* ---------- plan projection ---------- */
+  const phaseOf = (d) => D.PLAN.phases.find((p) => d >= p.from && d <= p.to) || null;
+  const isAway = (d) => d >= D.PLAN.away.from && d <= D.PLAN.away.to;
+  const queueLessons = (qid) => D.QUEUES[qid].tracks.flatMap((t) => LESSONS[t] || []);
+  let PROJ = null;
+  function project() {
+    const T = today();
+    const qs2 = {};
+    for (const qid of Object.keys(D.QUEUES)) {
+      const all = queueLessons(qid);
+      const byDate = {};
+      all.filter((l) => isLearned(l.id)).sort((a, b) => S.lessons[a.id].t - S.lessons[b.id].t).forEach((l) => { (byDate[S.lessons[l.id].d] = byDate[S.lessons[l.id].d] || []).push(l.id); });
+      qs2[qid] = { byDate, unread: all.filter((l) => !isLearned(l.id)).map((l) => l.id), ptr: 0 };
+    }
+    const pool = { byDate: {}, unread: D.MAINTENANCE_POOL.filter((s) => !isSolved(s)), ptr: 0 };
+    D.MAINTENANCE_POOL.filter(isSolved).forEach((s) => { const d = S.problems[s].d; (pool.byDate[d] = pool.byDate[d] || []).push(s); });
+
+    const days = {};
+    const last = T > D.PLAN.end ? T : D.PLAN.end;
+    for (let d = D.PLAN.start; d <= last; d = addDays(d, 1)) {
+      if (isAway(d)) { days[d] = { date: d, away: true, blocks: [] }; continue; }
+      const ph = phaseOf(d); const phase = ph ? ph.id : 3;
+      if (d > D.PLAN.end && d !== T) continue;
+      const dow = parseYmd(d).getDay();
+      let blocks = D.blocksFor(d, dow, phase).map((b) => Object.assign({ items: [] }, b));
+      const phone = D.PHONE.map((b) => Object.assign({ items: [], phone: true }, b));
+      const ms = D.MILESTONES[d];
+      if (ms && ms.kind === 'beh') {
+        blocks = blocks.map((b) => (b.id === 'cs' ? Object.assign(b, { kind: 'beh', label: 'Behavioral', q: 'beh', n: 2 }) : b));
+      }
+      // allocate queue lessons: phone first (morning), then blocks in time order
+      const ordered = [...phone, ...blocks];
+      const groups = {};
+      ordered.forEach((b) => { if (b.q) (groups[b.q] = groups[b.q] || []).push(b); });
+      for (const [qid, bs] of Object.entries(groups)) {
+        const Q = qs2[qid];
+        const done = d <= T ? (Q.byDate[d] || []) : [];
+        let di = 0;
+        bs.forEach((b, bi) => {
+          const take = bi === bs.length - 1 ? done.length - di : Math.min(b.n, done.length - di);
+          for (let k = 0; k < take; k++) b.items.push({ type: 'lesson', id: done[di++] });
+          if (d >= T) while (b.items.length < b.n && Q.ptr < Q.unread.length) b.items.push({ type: 'lesson', id: Q.unread[Q.ptr++] });
+        });
+      }
+      for (const b of blocks) {
+        if (b.pq) {
+          const done = d <= T ? (pool.byDate[d] || []) : [];
+          done.forEach((s) => b.items.push({ type: 'problem', slug: s }));
+          if (d >= T) while (b.items.length < b.pq && pool.ptr < pool.unread.length) b.items.push({ type: 'problem', slug: pool.unread[pool.ptr++] });
+        }
+        if (b.kind === 'dsa' && D.DSA[d]) {
+          const sy = D.DSA[d];
+          b.topic = sy.topic;
+          const lessons = sy.lessons.map(findLesson).filter(Boolean).map((l) => ({ type: 'lesson', id: l.id }));
+          const probs = sy.problems.map((s) => ({ type: 'problem', slug: s }));
+          const res = (sy.resolve || []).map((s) => ({ type: 'resolve', slug: s, key: `${d}|rs|${s}` }));
+          const all = [...lessons, ...probs, ...res];
+          if (dow === 6 && blocks.some((x) => x.id === 'dsa2')) {
+            const half = lessons.length + Math.ceil(probs.length / 2);
+            if (b.id === 'dsa') b.items.push(...all.slice(0, half)); else b.items.push(...all.slice(half));
+          } else if (b.id === 'dsa') b.items.push(...all);
+          if (sy.mock && b.id === 'dsa') b.mock = true;
+        }
+        if (['side', 'recap', 'review'].includes(b.kind) || (b.id === 'dsa2' && !b.items.length) || (b.id === 'mlb')) {
+          b.items.push({ type: 'task', key: `${d}|${b.id}`, label: b.label });
+        }
+        if (b.id === 'dsa2' && b.items.length && b.items[0].type !== 'task') b.items.push({ type: 'task', key: `${d}|dsa2`, label: 'Re-solve 2 problems from this week without looking' });
+      }
+      if (ms) {
+        const target = blocks.find((b) => (ms.kind === 'ml' ? b.kind === 'ml' : ms.kind === 'beh' ? b.kind === 'beh' : b.kind === 'dsa')) || blocks[0];
+        target.items.unshift({ type: 'task', key: `${d}|ms`, label: ms.label, milestone: true });
+      }
+      if (d === D.PLAN.ready) blocks[0].items.unshift({ type: 'task', key: `${d}|ready`, label: 'Readiness check: 3 random mediums in 2h, one system design in 45 min, explain 10 random flashcards. Note every gap.', milestone: true });
+      phone[0].items.push({ type: 'cards' });
+      days[d] = { date: d, phase, dow, blocks, phone };
+    }
+    PROJ = days;
+    return days;
+  }
+  function itemDone(it) {
+    if (it.type === 'lesson') return isLearned(it.id);
+    if (it.type === 'problem') return isSolved(it.slug);
+    if (it.type === 'resolve' || it.type === 'task') return taskDone(it.key);
+    if (it.type === 'cards') { const cs = cardStats(); return cs.total > 0 && cs.dueTotal === 0; }
+    return false;
+  }
+  const blockDone = (b) => b.items.length > 0 && b.items.every(itemDone);
+  function carryOver() {
+    const T = today(); const out = []; const seen = new Set();
+    for (const day of Object.values(PROJ)) {
+      if (day.date >= T || day.away) continue;
+      for (const b of day.blocks) for (const it of b.items) {
+        if (!(it.type === 'problem' || it.type === 'resolve' || (it.type === 'lesson' && b.kind === 'dsa') || it.milestone)) continue;
+        const k = it.id || it.slug || it.key;
+        if (seen.has(k) || itemDone(it)) continue;
+        seen.add(k); out.push(Object.assign({ from: day.date }, it));
+      }
+    }
+    return out;
+  }
+  function resolveDue() {
+    const T = today();
+    return Object.entries(S.problems).filter(([, p]) => !p.x && p.due && p.due <= T && p.last !== T).map(([slug]) => slug);
+  }
+
+  /* ---------- posters (authored SVG per track) ---------- */
+  function poster(tid, n, seedExtra = '', par = 'xMidYMin slice') {
+    const t = TRACK[tid] || TRACK['start-here'];
+    const r = rng(hash(tid + ':' + n + seedExtra));
+    const fg = t.fg; const W = 200; const H = 300; const parts = [];
+    const op = (a) => `fill-opacity="${a}"`;
+    const line = (x1, y1, x2, y2, w = 2, a = 0.55) => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${fg}" stroke-width="${w}" stroke-opacity="${a}"/>`;
+    const circ = (x, y, rr, a = 1, stroke) => (stroke ? `<circle cx="${x}" cy="${y}" r="${rr}" fill="none" stroke="${fg}" stroke-width="${stroke}" stroke-opacity="${a}"/>` : `<circle cx="${x}" cy="${y}" r="${rr}" fill="${fg}" ${op(a)}/>`);
+    const rect = (x, y, w, h, a = 1, stroke) => (stroke ? `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="none" stroke="${fg}" stroke-width="${stroke}" stroke-opacity="${a}"/>` : `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fg}" ${op(a)}/>`);
+    switch (t.motif) {
+      case 'moon': {
+        const cx = 70 + r() * 70; const cy = 60 + r() * 40; const rr = 34 + r() * 22; const off = 0.35 + r() * 0.35;
+        for (let i = 0; i < 26; i++) parts.push(circ(r() * W, r() * 160, r() * 1.6 + 0.4, 0.3 + r() * 0.6));
+        parts.push(`<circle cx="${cx}" cy="${cy}" r="${rr}" fill="${fg}" fill-opacity=".9"/><circle cx="${cx + rr * off}" cy="${cy - rr * 0.3}" r="${rr * 0.92}" fill="${t.bg}"/>`);
+        break;
+      }
+      case 'array': {
+        const cells = 7; const hi = 1 + Math.floor(r() * (cells - 1)); const lo = Math.floor(r() * hi);
+        for (let i = 0; i < cells; i++) parts.push(rect(14 + i * 25, 62, 22, 22, i >= lo && i <= hi ? 0.95 : 0.22));
+        parts.push(`<path d="M${25 + lo * 25} 92 l-7 12 h14z M${25 + hi * 25} 92 l-7 12 h14z" fill="${fg}"/>`);
+        for (let i = 0; i < cells; i++) { const h = 10 + r() * 36; parts.push(rect(14 + i * 25, 158 - h, 22, h, 0.18)); }
+        break;
+      }
+      case 'tree': {
+        const lv = [[100, 36]]; let prev = lv; const all = [[100, 36]];
+        for (let d = 1; d < 4; d++) {
+          const next = [];
+          prev.forEach(([x, y]) => { const sp = 76 / d; [x - sp / 1.6, x + sp / 1.6].forEach((nx) => { if (r() > 0.22 || d < 2) { parts.push(line(x, y, nx, y + 38, 2, 0.5)); next.push([nx, y + 38]); } }); });
+          all.push(...next); prev = next;
+        }
+        const path = new Set([0, 1 + Math.floor(r() * 2)]);
+        all.forEach(([x, y], i) => parts.push(circ(x, y, 8, path.has(i) || r() > 0.7 ? 0.95 : 0.32)));
+        break;
+      }
+      case 'boxes': {
+        const k = 2 + Math.floor(r() * 3);
+        parts.push(rect(70, 22, 60, 22, 0.9));
+        for (let i = 0; i < k; i++) { const x = 24 + i * (152 / k) + (152 / k - 30) / 2; parts.push(line(100, 44, x + 15, 74), rect(x, 74, 30, 22, 0.42), line(x + 15, 96, 100, 124, 1.5, 0.35)); }
+        parts.push(`<ellipse cx="100" cy="128" rx="30" ry="8" fill="${fg}" fill-opacity=".85"/><rect x="70" y="128" width="60" height="24" fill="${fg}" fill-opacity=".35"/>`);
+        break;
+      }
+      case 'fanout': {
+        const cx = 34 + r() * 30; const cy = 50 + r() * 60; const n = 9 + Math.floor(r() * 6);
+        for (let i = 0; i < n; i++) { const y = 18 + i * (140 / (n - 1)); parts.push(line(cx, cy, 184, y, 1.5, 0.25 + r() * 0.5), circ(184, y, 3.5, 0.8)); }
+        parts.push(circ(cx, cy, 15, 0.95));
+        break;
+      }
+      case 'pages': {
+        // CPU scheduling Gantt: process lanes over time, one slice highlighted
+        const lanes = 4; const hiLane = Math.floor(r() * lanes);
+        for (let l = 0; l < lanes; l++) {
+          const y = 66 + l * 25; parts.push(line(12, y + 10, 190, y + 10, 1, 0.18));
+          let x = 12 + r() * 20;
+          while (x < 180) { const w = 14 + r() * 34; if (r() > 0.45) parts.push(rect(x, y, Math.min(w, 190 - x), 20, l === hiLane ? 0.92 : 0.38)); x += w + 6; }
+        }
+        parts.push(line(12 + r() * 170, 50, 12 + r() * 170, 160, 1.5, 0.7));
+        break;
+      }
+      case 'btree': {
+        const key = (x, y, w, a) => { parts.push(rect(x, y, w, 18, a)); for (let i = 1; i < 3; i++) parts.push(line(x + (w / 3) * i, y, x + (w / 3) * i, y + 18, 1.5, 0.6)); };
+        key(64, 26, 72, 0.9);
+        const hot = Math.floor(r() * 3);
+        [10, 72, 134].forEach((x, i) => { parts.push(line(64 + 24 * i + 12, 44, x + 28, 82, 1.5, 0.5)); key(x, 82, 56, i === hot ? 0.85 : 0.35); });
+        for (let i = 0; i < 6; i++) parts.push(rect(10 + i * 31, 134, 26, 14, i === hot * 2 ? 0.9 : 0.2 + r() * 0.3));
+        break;
+      }
+      case 'arcs': {
+        for (let i = 1; i < 6; i++) parts.push(`<path d="M0 160 A ${i * 30} ${i * 30} 0 0 1 ${i * 30} ${160 - i * 30}" fill="none" stroke="${fg}" stroke-width="2" stroke-opacity="${0.15 + i * 0.12}"/>`);
+        for (let i = 0; i < 5; i++) { const a = r() * Math.PI / 2; const rr = 30 * (1 + Math.floor(r() * 5)); parts.push(rect(Math.sin(a) * rr - 4, 160 - Math.cos(a) * rr - 4, 8, 8, 0.95)); }
+        break;
+      }
+      case 'classes': {
+        const box = (x, y, a) => { parts.push(rect(x, y, 70, 54, a, 2), rect(x, y, 70, 14, a)); for (let i = 0; i < 3; i++) parts.push(rect(x + 8, y + 21 + i * 10, 24 + r() * 30, 4, 0.5)); };
+        box(64, 18, 0.9); box(16, 104, r() > 0.5 ? 0.85 : 0.45); box(114, 104, 0.45);
+        parts.push(line(51, 104, 90, 84), line(149, 104, 110, 84), `<path d="M100 72 l-7 12 h14z" fill="none" stroke="${fg}" stroke-width="2"/>`);
+        break;
+      }
+      case 'braces': {
+        parts.push(`<text x="${10 + r() * 30}" y="132" font-family="Bebas Neue" font-size="112" fill="${fg}" fill-opacity=".85">{ }</text>`);
+        for (let i = 0; i < 3; i++) parts.push(rect(64, 66 + i * 12, 24 + r() * 44, 4, 0.55));
+        break;
+      }
+      case 'snake': {
+        // a NumPy ndarray: bracketed matrix with a broadcast row highlighted
+        const rows = 4; const cols = 5; const hr = Math.floor(r() * rows);
+        parts.push(`<path d="M22 62 h-8 v${rows * 25 + 4} h8 M178 62 h8 v${rows * 25 + 4} h-8" fill="none" stroke="${fg}" stroke-width="3" stroke-opacity=".8"/>`);
+        for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) parts.push(rect(26 + j * 30, 66 + i * 25, 24, 19, i === hr ? 0.95 : 0.12 + r() * 0.4));
+        break;
+      }
+      case 'contour': {
+        const cx = 110 + r() * 30; const cy = 86;
+        for (let i = 1; i < 7; i++) parts.push(`<ellipse cx="${cx}" cy="${cy}" rx="${i * 14}" ry="${i * 8}" fill="none" stroke="${fg}" stroke-width="1.6" stroke-opacity="${0.15 + i * 0.08}" transform="rotate(-24 ${cx} ${cy})"/>`);
+        let x = 14 + r() * 20; let y = 20 + r() * 40; for (let i = 0; i < 7; i++) { const nx = x + (cx - x) * 0.45; const ny = y + (cy - y) * 0.45; parts.push(line(x, y, nx, ny, 2, 0.9), circ(nx, ny, 3, 1)); x = nx; y = ny; }
+        break;
+      }
+      case 'scatter': {
+        const m = 0.35 + r() * 0.35;
+        for (let i = 0; i < 30; i++) { const x = 10 + r() * 180; const y = 150 - x * m - (r() - 0.5) * 46; parts.push(circ(x, y, 3.2, 0.35 + r() * 0.5)); }
+        parts.push(line(0, 150, 200, 150 - 200 * m, 3, 0.95));
+        break;
+      }
+      case 'neurons': {
+        const L = [3, 4 + Math.floor(r() * 2), 3 + Math.floor(r() * 2), 2]; const pos = L.map((n, li) => Array.from({ length: n }, (_, i) => [24 + li * 50, 88 - (n - 1) * 15 + i * 30]));
+        for (let li = 0; li < pos.length - 1; li++) pos[li].forEach(([x, y]) => pos[li + 1].forEach(([x2, y2]) => parts.push(line(x, y, x2, y2, 1, 0.08 + r() * 0.45))));
+        pos.flat().forEach(([x, y]) => parts.push(circ(x, y, 7, 0.85)));
+        break;
+      }
+      case 'attention': {
+        const N = 8; const s = 17; const q = Math.floor(r() * N);
+        for (let i = 0; i < N; i++) for (let j = 0; j <= i; j++) parts.push(rect(30 + j * s, 18 + i * s, s - 2, s - 2, j === i ? 0.95 : i === q ? 0.5 + r() * 0.45 : 0.06 + r() * 0.4));
+        break;
+      }
+      case 'rays': {
+        const cx = 110 + r() * 60; const cy = 50 + r() * 30;
+        for (let i = 0; i < 18; i++) { const a = (i / 18) * Math.PI * 2; parts.push(line(cx, cy, cx + Math.cos(a) * 200, cy + Math.sin(a) * 200, 1.2, 0.1 + r() * 0.25)); }
+        parts.push(circ(cx, cy, 16, 0.95), `<ellipse cx="${cx}" cy="${cy}" rx="64" ry="20" fill="none" stroke="${fg}" stroke-width="2" stroke-opacity=".7" transform="rotate(-18 ${cx} ${cy})"/>`);
+        break;
+      }
+      case 'quotes': {
+        const x = 70 + r() * 50;
+        parts.push(`<text x="${x}" y="150" font-family="Bebas Neue" font-size="150" fill="${fg}" fill-opacity=".85">“</text>`);
+        for (let i = 0; i < 4; i++) parts.push(rect(18, 70 + i * 12, 30 + r() * 40, 5, 0.35));
+        break;
+      }
+      default: break;
+    }
+    return `<svg class="poster" viewBox="0 0 ${W} ${H}" preserveAspectRatio="${par}" aria-hidden="true"><rect width="${W}" height="${H}" fill="${t.bg}"/>${parts.join('')}</svg>`;
+  }
+
+  /* ---------- icons (authored, 24px grid, 1.75 stroke) ---------- */
+  const IC = {
+    today: '<path d="M4 5h16v14H4z"/><path d="M10 9.5v5l4.5-2.5z" fill="currentColor"/>',
+    learn: '<rect x="3.5" y="4.5" width="5" height="7" rx="1"/><rect x="10" y="4.5" width="5" height="7" rx="1"/><rect x="16.5" y="4.5" width="4" height="7" rx="1"/><path d="M3.5 15.5h17M3.5 19h11"/>',
+    review: '<rect x="6.5" y="3.5" width="12" height="15" rx="1.5"/><path d="M4 7v12.5A1.5 1.5 0 0 0 5.5 21H15"/><path d="M10 11h5"/>',
+    plan: '<rect x="3.5" y="5" width="17" height="15" rx="1.5"/><path d="M3.5 9.5h17M8 3v4M16 3v4M7.5 13h3M13.5 13h3M7.5 16.5h3"/>',
+    problems: '<path d="M8.5 7 4 12l4.5 5M15.5 7 20 12l-4.5 5M13.5 4.5l-3 15"/>',
+    resources: '<path d="M6 3.5h12v17l-6-4.5-6 4.5z"/>',
+    stats: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+    settings: '<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>',
+    more: '<circle cx="5" cy="12" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="19" cy="12" r="1.5" fill="currentColor"/>',
+    sync: '<path d="M20 12a8 8 0 0 1-14 5.3M4 12a8 8 0 0 1 14-5.3"/><path d="M18 3v4h-4M6 21v-4h4"/>',
+    play: '<path d="M7 4.5v15l12-7.5z" fill="currentColor"/>',
+    check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+    left: '<path d="M15 5l-7 7 7 7"/>',
+    right: '<path d="M9 5l7 7-7 7"/>',
+    ext: '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
+    phone: '<rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18.5h2"/>',
+    moon: '<path d="M19 14.5A8 8 0 0 1 9.5 5a8 8 0 1 0 9.5 9.5z"/>',
+  };
+  const icon = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[n]}</svg>`;
+
+  /* ---------- markdown ---------- */
+  const md = (s) => window.marked.parse(s, { gfm: true, breaks: false });
+  const mdi = (s) => window.marked.parseInline(s, { gfm: true });
+  function enhance(root) {
+    root.querySelectorAll('pre code').forEach((el) => { try { window.hljs.highlightElement(el); } catch { /* unknown language */ } });
+    root.querySelectorAll('table').forEach((tb) => { if (!tb.parentElement.classList.contains('table-wrap')) { const w = document.createElement('div'); w.className = 'table-wrap'; tb.replaceWith(w); w.appendChild(tb); } });
+    root.querySelectorAll('a[href^="http"]').forEach((a) => { a.target = '_blank'; a.rel = 'noopener'; });
+  }
+
+  /* ---------- shared fragments ---------- */
+  const DIFF = { E: 'Easy', M: 'Medium', H: 'Hard' };
+  const CONF = { 1: 'Shaky', 2: 'Okay', 3: 'Solid' };
+  const kindTrack = { dsa: 'dsa-patterns', sd: 'sd-fundamentals', cs: 'os', ml: 'ml-foundations', side: 'start-here', recap: 'start-here', review: 'start-here', beh: 'behavioral', mock: 'dsa-foundations' };
+
+  function lessonTile(id, opts = {}) {
+    const l = BY_ID[id]; if (!l) return '';
+    const t = TRACK[l.tid]; const done = isLearned(id);
+    return `<a class="tile lesson-tile ${done ? 'is-done' : ''}" href="#/lesson/${l.tid}/${l.idx}" data-key="${esc(id)}" style="background:${t.bg}">
+      ${poster(l.tid, l.idx, '', 'xMinYMin meet')}
+      <span class="tile-num">${pad(l.idx + 1)}</span>
+      <span class="tile-body">
+        <span class="tile-title">${esc(l.short)}</span>
+        <span class="tile-meta"><span class="chip">${esc(t.title)}</span><span><span class="num">${l.mins}</span> min</span>${done ? `<span class="chip ok">${icon('check')}Learned</span>` : ''}${opts.from ? `<span class="chip">from ${fmtDate(opts.from)}</span>` : ''}</span>
+        <span class="tile-more">${esc(l.summary)}</span>
+      </span>
+    </a>`;
+  }
+  // Problem tiles are posters too; rating controls reveal on focus/hover (desktop) or tap (phone).
+  function problemTile(slug, opts = {}) {
+    const p = D.P[slug] || [slug, 'M']; const st = live('problems', slug);
+    const isRes = opts.resolveKey; const done = isRes ? taskDone(opts.resolveKey) : !!st;
+    const hasNote = live('notes', 'p:' + slug);
+    return `<div class="tile prob-tile ${done ? 'is-done' : ''}" data-key="${esc(slug)}" tabindex="0"     data-act="open-tile" style="background:${TRACK['dsa-patterns'].bg}">
+          ${poster('dsa-patterns', hash(slug) % 97, slug, 'xMinYMin meet')}
+      <span class="tile-num diff-mark d-${p[1]}">${p[1]}</span>
+      <span class="tile-body">
+        <span class="tile-title">${isRes ? 'Re-solve · ' : ''}${esc(p[0])}</span>
+        <span class="tile-meta"><span class="diff d-${p[1]}">${DIFF[p[1]]}</span>${st ? `<span class="chip">${CONF[st.c]}${st.k > 1 ? ` · ×<span class="num">${st.k}</span>` : ''}</span>` : ''}${opts.from ? `<span class="chip">from ${fmtDate(opts.from)}</span>` : ''}${hasNote ? '<span class="chip">in error log</span>' : ''}</span>
+        <span class="prob-actions">
+          <a class="link" href="https://leetcode.com/problems/${slug}/" target="_blank" rel="noopener">Open on LeetCode ${icon('ext', 'sm')}</a>
+          ${isRes
+            ? `<button class="btn sm ${done ? 'on' : ''}" data-act="task" data-key="${esc(opts.resolveKey)}">${done ? icon('check') + 'Re-solved' : 'Mark re-solved'}</button>`
+            : `<span class="seg">${[1, 2, 3].map((c) => `<button class="${st && st.c === c ? 'on' : ''}" data-act="solve" data-slug="${slug}" data-c="${c}" aria-label="Solved, felt ${CONF[c]}">${CONF[c]}</button>`).join('')}</span>
+               ${st ? `<button class="link" data-act="unsolve" data-slug="${slug}">Undo solved</button>` : ''}`}
+          <button class="link" data-act="pnote" data-slug="${slug}">${hasNote ? 'Edit error log' : 'Add to error log'}</button>
+        </span>
+      </span>
+    </div>`;
+  }
+  function taskTile(it, kind) {
+    const done = taskDone(it.key);
+    return `<div class="tile task-tile ${done ? 'is-done' : ''} ${it.milestone ? 'milestone' : ''}" data-key="${esc(it.key)}">
+      ${poster(kindTrack[kind] || 'start-here', hash(it.key) % 40, it.key)}
+      <span class="tile-body">
+        <span class="tile-title">${mdi(esc(it.label))}</span>
+        <button class="btn sm ${done ? 'on' : ''}" data-act="task" data-key="${esc(it.key)}">${done ? icon('check') + 'Done' : 'Mark done'}</button>
+      </span>
+    </div>`;
+  }
+  function blockTile(b, next) {
+    const doneN = b.items.filter(itemDone).length; const done = blockDone(b);
+    const label = b.topic ? `${b.label.split(' —')[0]} · ${b.topic}` : b.label.split(' —')[0];
+    return `<button class="tile block-tile ${done ? 'is-done' : ''} ${next ? 'is-next' : ''}" data-act="goto" data-target="${esc(b.id)}" style="background:${(TRACK[kindTrack[b.kind]] || TRACK['start-here']).bg}">
+      <span class="tile-art">${poster(kindTrack[b.kind] || 'start-here', hash(b.id) % 50, b.id)}</span>
+      <span class="tile-num num">${b.time}</span>
+      <span class="tile-body">
+        <span class="tile-title">${esc(label)}</span>
+        <span class="tile-meta"><span><span class="num">${fmtMins(b.mins)}</span></span>${b.items.length ? `<span><span class="num">${doneN}/${b.items.length}</span> done</span>` : ''}${next ? '<span class="chip">Up next</span>' : ''}</span>
+      </span>
+    </button>`;
+  }
+  function cardsTile() {
+    const cs = cardStats();
+    return `<a class="tile task-tile cards-tile ${cs.total && cs.dueTotal === 0 ? 'is-done' : ''}" href="#/review">
+      ${poster('start-here', 3, 'cards')}
+      <span class="tile-body">
+        <span class="tile-title"><span class="big">${cs.dueTotal}</span> cards due</span>
+        <span class="tile-meta">${cs.total ? `<span>≈ <span class="num">${Math.max(1, Math.round(cs.dueTotal * 0.2))}</span> min · <span class="num">${cs.total}</span> in your deck</span>` : 'Cards join your deck as you learn lessons'}</span>
+      </span>
+    </a>`;
+  }
+  function itemTile(it, b) {
+    if (it.type === 'lesson') return lessonTile(it.id, it);
+    if (it.type === 'problem') return problemTile(it.slug, it);
+    if (it.type === 'resolve') return problemTile(it.slug, Object.assign({ resolveKey: it.key }, it));
+    if (it.type === 'task') return taskTile(it, b ? b.kind : 'recap');
+    if (it.type === 'cards') return cardsTile();
+    return '';
+  }
+  function row(key, heading, sub, tiles, extraCls = '', id = '') {
+    return `<section class="row ${extraCls}" data-row="${esc(key)}"${id ? ` id="${esc(id)}"` : ''}>
+      <header class="row-head"><h2>${heading}</h2>${sub ? `<span class="row-sub">${sub}</span>` : ''}
+        <span class="row-nav"><button class="icon-btn" data-act="scroll" data-dir="-1" aria-label="Scroll left">${icon('left')}</button><button class="icon-btn" data-act="scroll" data-dir="1" aria-label="Scroll right">${icon('right')}</button></span>
+      </header>
+      <div class="row-track">${tiles || '<p class="empty">Nothing here.</p>'}</div>
+    </section>`;
+  }
+  function blockRow(b, date) {
+    const doneN = b.items.filter(itemDone).length;
+    const prog = b.items.length ? `<span class="num">${doneN}/${b.items.length}</span>` : '';
+    const head = `<span class="num time">${b.time || ''}</span> ${esc(b.topic ? `${b.label.split(' —')[0]} · ${b.topic}` : b.label)}`;
+    const sub = `${b.mins ? fmtMins(b.mins) : ''}${b.mock ? ' · timed, interview conditions' : ''} ${prog}${blockDone(b) ? ` <span class="chip ok">${icon('check')}Done</span>` : ''}`;
+    const tiles = b.items.map((it) => itemTile(it, b)).join('') || (b.q ? '<p class="empty">Queue finished — pick anything from Learn.</p>' : '');
+    return row(`${date}-${b.id}`, head, sub, tiles, blockDone(b) ? 'is-done' : '', `blk-${b.id}`);
+  }
+
+  /* ---------- views ---------- */
+  const V = {};
+
+  V.today = (dateArg) => {
+    const T = today(); const d = dateArg || T; const isToday = d === T;
+    project();
+    const day = PROJ[d];
+    const cs = cardStats();
+    const iv = S.interview && !S.interview.x && S.interview.date >= T ? S.interview : null;
+    let html = '';
+    const dayNo = diffDays(D.PLAN.start, d) + 1;
+    const totalDays = diffDays(D.PLAN.start, D.PLAN.end) + 1;
+    const readyIn = diffDays(T, D.PLAN.ready);
+    const carry = isToday ? carryOver() : [];
+    const due = isToday ? resolveDue() : [];
+
+    if (isToday && iv) {
+      const left = diffDays(T, iv.date);
+      html += `<section class="billboard interview">
+        <h1>${left === 0 ? 'Interview today' : `Interview in ${left} day${left > 1 ? 's' : ''}`}</h1>
+        <p class="bill-sub">${esc(iv.company || 'Company')} · ${esc(iv.role || 'Role')} · ${fmtDate(iv.date, true)}. The regular plan is paused below; everything here is for this interview.</p>
+        <div class="bill-actions"><a class="btn primary lg" href="#/review">${icon('play')}Review ${cs.dueTotal} cards</a><a class="btn lg" href="#/settings">Edit interview</a></div>
+      </section>`;
+      const groups = D.INTERVIEW_CHECKLIST.filter((g) => left <= g.from && left >= g.to);
+      const tiles = groups.flatMap((g) => g.items).map((label) => taskTile({ key: `iv|${iv.date}|${hash(label)}`, label }, 'mock')).join('');
+      html += row('iv', 'Interview sprint', `T-${left}`, tiles);
+      if (due.length) html += row('resolve', 'Re-solve today', 'Spaced re-solving of problems you rated shaky', due.map((s) => problemTile(s)).join(''));
+    }
+
+    if (!day && d > D.PLAN.end) {
+      html += `<section class="billboard"><h1>Plan complete. Keep going.</h1><p class="bill-sub">Lessons, cards and problems keep flowing from the queues.</p></section>`;
+    } else if (!day) {
+      html += `<section class="billboard"><h1>Plan starts ${fmtDate(D.PLAN.start, true)}</h1><p class="bill-sub">Read the Start Here track while you wait.</p><div class="bill-actions"><a class="btn primary lg" href="#/learn/start-here">${icon('play')}Start Here</a></div></section>`;
+    } else if (day.away) {
+      html += `<section class="billboard away"><h1>Away · back ${fmtDate(addDays(D.PLAN.away.to, 1), true)}</h1><p class="bill-sub">${esc(D.PLAN.away.label)}</p><div class="bill-actions"><a class="btn lg" href="#/review">Review ${cs.dueTotal} cards</a></div></section>`;
+    } else {
+      const ph = phaseOf(d);
+      const dsaB = day.blocks.find((b) => b.topic);
+      const mlB = day.blocks.find((b) => b.kind === 'ml' && b.items.length && b.items[0].type === 'lesson');
+      const headline = dsaB ? dsaB.topic : mlB ? BY_ID[mlB.items[0].id].short : 'Deep work';
+      const totalMins = day.blocks.reduce((a, b) => a + (b.mins || 0), 0);
+      const allItems = day.blocks.flatMap((b) => b.items);
+      const next = allItems.find((it) => !itemDone(it) && it.type === 'lesson');
+      const doneBlocks = day.blocks.filter(blockDone).length;
+      const artTrack = dsaB ? 'dsa-patterns' : mlB ? BY_ID[mlB.items[0].id].tid : 'start-here';
+      if (!(isToday && iv)) {
+        html += `<section class="billboard has-art">
+          <div class="bill-art">${[...new Set([artTrack, ...day.blocks.map((b) => kindTrack[b.kind] || 'start-here')])].slice(0, 4).map((tk, i) => poster(tk, dayNo * 7 + i, `bill${i}`)).join('')}</div>
+          <h1><span class="bill-day">Day&nbsp;<span class="num">${pad(dayNo)}</span></span> —&nbsp;${esc(headline)}</h1>
+          <p class="bill-sub">${fmtDate(d, true)} · ${ph ? `Phase ${ph.id}: ${esc(ph.title)}` : 'Beyond the plan'} · ${fmtMins(totalMins)} planned${next ? `<br>Next up: ${esc(BY_ID[next.id].short)} · <span class="num">${BY_ID[next.id].mins}</span> min` : ''}</p>
+          <div class="bill-meta">
+            <span><span class="num">${doneBlocks}/${day.blocks.length}</span> blocks done</span>
+            <span><span class="num">${cs.dueTotal}</span> cards due</span>
+            ${carry.length ? `<span><span class="num">${carry.length}</span> carried over</span>` : ''}
+            ${readyIn > 0 ? `<span>Interview-ready in <span class="num">${readyIn}</span> days</span>` : ''}
+            <span class="muted">Day <span class="num">${dayNo}</span> of <span class="num">${totalDays}</span></span>
+          </div>
+          <div class="bill-actions">
+            ${next ? `<a class="btn primary lg" href="#/lesson/${BY_ID[next.id].tid}/${BY_ID[next.id].idx}">${icon('play')}Start next lesson</a>` : `<a class="btn primary lg" href="#/review">${icon('play')}Review cards</a>`}
+            ${isToday ? '' : `<a class="btn lg" href="#/today">Back to today</a>`}
+          </div>
+        </section>`;
+      }
+      const planRows = [];
+      const nextBlock = day.blocks.find((b) => !blockDone(b));
+      planRows.push(row(`${d}-tonight`, isToday ? 'Tonight' : 'The plan', `<span class="num">${fmtMins(totalMins)}</span> · tap a block to jump to it`, day.blocks.map((b) => blockTile(b, b === nextBlock)).join(''), 'tonight'));
+      if (isToday && due.length && !iv) planRows.push(row('resolve', 'Re-solve today', 'Problems coming back on schedule', due.map((s) => problemTile(s)).join('')));
+      planRows.splice(1, 0, row(`${d}-phone`, `${icon('phone', 'inline')} On your phone`, 'Commute, lunch, queues', day.phone.flatMap((b) => b.items.map((it) => itemTile(it, b))).join('')));
+      day.blocks.forEach((b) => planRows.push(blockRow(b, d)));
+      if (isToday && carry.length) planRows.push(row('carry', 'Carried over', 'Nothing is lost. Finish these whenever there is room.', carry.map((it) => itemTile(it)).join(''), 'carry'));
+      if (isToday && iv) html += `<details class="paused"><summary>Regular plan (paused for the interview)</summary>${planRows.join('')}</details>`;
+      else html += planRows.join('');
+    }
+    return html;
+  };
+  V.day = (d) => V.today(d);
+
+  V.learn = () => {
+    const T = today();
+    let html = `<section class="page-head"><h1>Learn</h1><p class="bill-sub">Every track, every lesson. Hover or focus a title to preview it; finished lessons stay on the wall.</p></section>`;
+    const cont = Object.keys(D.QUEUES).map((q) => queueLessons(q).find((l) => !isLearned(l.id))).filter(Boolean);
+    html += `<div class="wall">`;
+    html += row('continue', 'Continue', 'Next lesson in each queue', cont.map((l) => lessonTile(l.id)).join(''));
+    let group = '';
+    for (const t of D.TRACKS) {
+      const ls = LESSONS[t.id] || [];
+      const done = ls.filter((l) => isLearned(l.id)).length;
+      if (t.group !== group) { group = t.group; }
+      html += row(t.id, `<a href="#/learn/${t.id}">${esc(t.title)}</a>`, `<span class="num">${done}/${ls.length}</span> · ${esc(t.group)}`, ls.length ? ls.map((l) => lessonTile(l.id)).join('') : '<p class="empty">This track is still being written. Check back after the next update.</p>');
+    }
+    html += `</div>`;
+    void T;
+    return html;
+  };
+
+  V.track = (tid) => {
+    const t = TRACK[tid]; if (!t) return V.learn();
+    const ls = LESSONS[tid] || [];
+    const done = ls.filter((l) => isLearned(l.id)).length;
+    const total = ls.reduce((a, l) => a + l.mins, 0);
+    return `<section class="page-head"><a class="back" href="#/learn">${icon('left')}Learn</a><h1>${esc(t.title)}</h1>
+      <p class="bill-sub"><span class="num">${done}/${ls.length}</span> learned · about ${fmtMins(total)} of reading · ${ls.reduce((a, l) => a + l.cards.length, 0)} flashcards</p>
+      <div class="bill-actions">${ls.find((l) => !isLearned(l.id)) ? `<a class="btn primary lg" href="#/lesson/${tid}/${ls.find((l) => !isLearned(l.id)).idx}">${icon('play')}Continue</a>` : ''}<a class="btn lg" href="#/review/${tid}">Review this track's cards</a></div></section>
+      <ol class="lesson-list">${ls.map((l) => `<li class="${isLearned(l.id) ? 'is-done' : ''}"><a href="#/lesson/${tid}/${l.idx}"><span class="num">${pad(l.idx + 1)}</span><span class="ll-title">${esc(l.short)}</span><span class="muted"><span class="num">${l.mins}</span> min</span>${isLearned(l.id) ? `<span class="chip ok">${icon('check')}${CONF[S.lessons[l.id].c] || 'Learned'}</span>` : ''}</a></li>`).join('')}</ol>`;
+  };
+
+  V.lesson = (tid, idx) => {
+    const ls = LESSONS[tid] || []; const l = ls[+idx];
+    if (!l) return `<section class="page-head"><h1>Lesson not found</h1><a class="btn" href="#/learn">Back to Learn</a></section>`;
+    const st = live('lessons', l.id); const t = TRACK[tid];
+    const note = live('notes', l.id);
+    const prev = ls[+idx - 1]; const next = ls[+idx + 1];
+    return `<article class="reader" style="--track:${t.fg}">
+      <header class="reader-head">
+        <a class="back" href="#/learn/${tid}">${icon('left')}${esc(t.title)}</a>
+        <h1>${esc(l.short)}</h1>
+        <p class="bill-sub">Lesson <span class="num">${l.idx + 1}</span> of <span class="num">${ls.length}</span> · <span class="num">${l.mins}</span> min · ${l.cards.length} flashcards${st ? ` · <span class="ok-t">Learned ${fmtDate(st.d)}</span>` : ''}</p>
+      </header>
+      <div class="prose">${md(l.body)}</div>
+      ${l.check.length ? `<section class="recall"><h2>Check yourself</h2><p class="hint">Answer each one out loud or on paper first. Retrieval is where the learning happens; re-reading is not.</p>
+        <ol>${l.check.map(([q, a], i) => `<li><div class="q">${mdi(q)}</div><button class="btn sm" data-act="reveal" data-i="${i}">Reveal answer</button><div class="a" hidden>${mdi(a)}</div></li>`).join('')}</ol></section>` : ''}
+      <section class="recall"><h2>Explain it back</h2><p class="hint">Feynman technique: explain this lesson in plain words as if to a friend. Where you get stuck is what you don't know yet.</p>
+        <textarea class="explain" data-act="note" data-key="${esc(l.id)}" rows="5" placeholder="In my own words…">${esc(note ? note.x : '')}</textarea></section>
+      <section class="learn-bar">
+        <p>${st ? 'Change how well you know it:' : `Mark it learned. ${l.cards.length} cards will join your spaced-repetition deck.`}</p>
+        <div class="seg lg">${[1, 2, 3].map((c) => `<button class="${st && st.c === c ? 'on' : ''}" data-act="learn" data-id="${esc(l.id)}" data-c="${c}">${CONF[c]}</button>`).join('')}</div>
+        ${st ? `<button class="link" data-act="unlearn" data-id="${esc(l.id)}">Mark as not learned</button>` : ''}
+      </section>
+      <nav class="pager">${prev ? `<a class="btn" href="#/lesson/${tid}/${prev.idx}">${icon('left')}${esc(prev.short)}</a>` : '<span></span>'}${next ? `<a class="btn primary" href="#/lesson/${tid}/${next.idx}">${esc(next.short)}${icon('right')}</a>` : ''}</nav>
+    </article>`;
+  };
+
+  let SESSION = null;
+  V.review = (tid) => {
+    const key = tid || '';
+    if (!SESSION || SESSION.key !== key) SESSION = { key, list: buildSession(tid), i: 0, shown: false, done: 0 };
+    const cs = cardStats();
+    const cur = SESSION.list[SESSION.i];
+    const head = `<section class="page-head"><h1>Review${tid ? ` · ${esc(TRACK[tid].title)}` : ''}</h1>
+      <p class="bill-sub"><span class="num">${cs.due}</span> due · <span class="num">${Math.min(cs.fresh, cs.newAllowed)}</span> new today (of ${cs.fresh} waiting) · <span class="num">${cs.mature}</span> mature · <span class="num">${cs.total}</span> total</p></section>`;
+    if (!cur) {
+      const res = resolveDue();
+      return `${head}<section class="done-state"><h2>${SESSION.done ? `Session done: ${SESSION.done} cards.` : cs.total ? 'Nothing due. Come back tomorrow.' : 'Your deck is empty.'}</h2>
+        <p>${cs.total ? 'Spacing is the point: cards return just before you would forget them.' : 'Cards are added when you mark a lesson learned. Start with a lesson.'}</p>
+        <div class="bill-actions">${cs.total ? '' : `<a class="btn primary lg" href="#/learn/start-here">${icon('play')}Start Here</a>`}${SESSION.done ? `<button class="btn lg" data-act="newsession">Check again</button>` : ''}</div></section>
+        ${res.length ? row('resolve', 'Re-solve today', 'Problems on their spaced schedule', res.map((s) => problemTile(s)).join('')) : ''}`;
+    }
+    const c = S.cards[cur.cid]; const t = TRACK[cur.lesson.tid];
+    return `${head}<section class="flash" style="--track:${t.fg}">
+      <div class="flash-meta"><span class="chip">${esc(t.title)}</span><a href="#/lesson/${cur.lesson.tid}/${cur.lesson.idx}" class="muted">${esc(cur.lesson.title)}</a><span class="num muted">${SESSION.i + 1}/${SESSION.list.length}</span></div>
+      <div class="flash-front">${mdi(cur.front)}</div>
+      ${SESSION.shown ? `<div class="flash-back">${mdi(cur.back)}</div>
+        <div class="grades">${[[1, 'Again'], [2, 'Hard'], [3, 'Good'], [4, 'Easy']].map(([g, n]) => `<button class="grade g${g}" data-act="grade" data-g="${g}"><b>${n}</b><span class="num">${previewInterval(c, g)}</span></button>`).join('')}</div>
+        <p class="hint center">Keys: 1–4</p>`
+        : `<button class="btn primary lg reveal-btn" data-act="show">Show answer</button><p class="hint center">Answer in your head first. Space to reveal.</p>`}
+    </section>`;
+  };
+
+  V.plan = () => {
+    project();
+    const T = today();
+    let html = `<section class="page-head"><h1>Timetable</h1>
+      <p class="bill-sub">${fmtDate(D.PLAN.start, true)} → ${fmtDate(D.PLAN.end, true)}. Interview-ready target: ${fmtDate(D.PLAN.ready, true)}. Lessons re-project forward automatically when you fall behind.</p></section>
+      <section class="templates">
+        <div><h2>Weeknight (phases 1–2)</h2><table><tbody>
+          <tr><td class="num">Morning</td><td>Flashcards on the phone, 10–15 min</td></tr>
+          <tr><td class="num">Commute</td><td>CS lessons on the phone</td></tr>
+          <tr><td class="num">21:00</td><td>DSA — 2h</td></tr>
+          <tr><td class="num">23:15</td><td>System design (Mon/Wed/Fri) · CS with notes (Tue/Thu) — 1h</td></tr>
+          <tr><td class="num">00:15</td><td>ML / GenAI — 45m (Wed: side project)</td></tr>
+          <tr><td class="num">01:00</td><td>Recap from memory — 15m, lights out by 02:00</td></tr></tbody></table></div>
+        <div><h2>Weekend (phases 1–2)</h2><table><tbody>
+          <tr><td class="num">11:00</td><td>DSA — 2h</td></tr>
+          <tr><td class="num">14:00</td><td>System design case study — 2h</td></tr>
+          <tr><td class="num">16:15</td><td>Side project — 1h 30m</td></tr>
+          <tr><td class="num">18:00</td><td>CS fundamentals / LLD — 1h</td></tr>
+          <tr><td class="num">21:00</td><td>ML / GenAI with Colab — 2h</td></tr>
+          <tr><td class="num">23:15</td><td>Sat: finish DSA set · Sun: weekly review — 1h 30m</td></tr></tbody></table></div>
+        <div><h2>Phase 3 (from 18 Jan)</h2><table><tbody>
+          <tr><td class="num">21:00</td><td>DSA maintenance — 2 mixed problems, 1h</td></tr>
+          <tr><td class="num">22:00</td><td>ML / GenAI deep block — 2h</td></tr>
+          <tr><td class="num">00:15</td><td>Case study (Mon/Thu) · CS (Tue/Fri) · side project (Wed)</td></tr>
+          <tr><td class="num">Weekend</td><td>DSA 1.5h · ML 4h · side project 1.5h · design 1.5h · build/review</td></tr></tbody></table></div>
+      </section>`;
+    for (const ph of D.PLAN.phases) {
+      html += `<section class="phase"><h2>Phase ${ph.id} · ${esc(ph.title)}</h2><p class="row-sub">${fmtDate(ph.from)} → ${fmtDate(ph.to)} · ${esc(ph.note)}</p><ol class="days">`;
+      for (let d = ph.from; d <= ph.to; d = addDays(d, 1)) {
+        const day = PROJ[d]; if (!day) continue;
+        const dsa = day.blocks.find((b) => b.topic);
+        const done = day.blocks.filter(blockDone).length;
+        const ms = D.MILESTONES[d];
+        const lessonsN = day.blocks.concat(day.phone).flatMap((b) => b.items).filter((i) => i.type === 'lesson').length;
+        html += `<li class="${d === T ? 'is-today' : ''} ${d < T ? 'is-past' : ''} ${done === day.blocks.length ? 'is-done' : ''}"><a href="#/day/${d}">
+          <span class="num dd">${fmtDate(d)}</span>
+          <span class="dt">${esc(dsa ? dsa.topic : day.blocks.find((b) => b.pq) ? 'DSA maintenance + deep AI' : day.blocks[0].label)}${ms ? `<span class="ms">${esc(ms.label.split(':')[0])}</span>` : ''}${d === D.PLAN.ready ? '<span class="ms gold">Interview-ready</span>' : ''}</span>
+          <span class="muted"><span class="num">${lessonsN}</span> lesson${lessonsN === 1 ? '' : 's'}</span>
+          <span class="num ${done === day.blocks.length ? 'ok-t' : 'muted'}">${done}/${day.blocks.length}</span></a></li>`;
+        if (ph.id === 1 && d === ph.to) {
+          html += `<li class="away-row"><span class="num dd">23–30 Dec</span><span class="dt">Away. No plan, no guilt.</span></li>`;
+        }
+      }
+      html += `</ol></section>`;
+    }
+    return html;
+  };
+
+  V.problems = () => {
+    project();
+    const groups = [];
+    const seen = new Set();
+    for (const [d, sy] of Object.entries(D.DSA)) {
+      const ps = sy.problems.filter((s) => !seen.has(s)); ps.forEach((s) => seen.add(s));
+      if (ps.length) groups.push([sy.topic, fmtDate(d), ps]);
+    }
+    groups.push(['Maintenance pool (phase 3)', 'mixed', D.MAINTENANCE_POOL.filter((s) => !seen.has(s))]);
+    const all = [...seen, ...D.MAINTENANCE_POOL];
+    const solved = all.filter(isSolved);
+    const byD = (k) => solved.filter((s) => (D.P[s] || [])[1] === k).length;
+    const totD = (k) => all.filter((s) => (D.P[s] || [])[1] === k).length;
+    const log = Object.entries(S.notes).filter(([k, v]) => k.startsWith('p:') && !v.x && v.x !== '');
+    let html = `<section class="page-head"><h1>Problems</h1>
+      <p class="bill-sub"><span class="num">${solved.length}/${all.length}</span> solved · Easy <span class="num">${byD('E')}/${totD('E')}</span> · Medium <span class="num">${byD('M')}/${totD('M')}</span> · Hard <span class="num">${byD('H')}/${totD('H')}</span></p>
+      <p class="hint">Struggle 20–30 minutes before looking at a solution. If you looked, rate it Shaky: it comes back in 1, 3, then 7 days to re-solve from scratch.</p></section>`;
+    if (log.length) html += `<section class="errlog"><h2>Error log</h2><ul>${log.map(([k, v]) => { const s = k.slice(2); return `<li><a href="https://leetcode.com/problems/${s}/" target="_blank" rel="noopener">${esc((D.P[s] || [s])[0])}</a><span>${esc(v.x)}</span><button class="link" data-act="pnote" data-slug="${s}">Edit</button></li>`; }).join('')}</ul></section>`;
+    for (const [topic, when, ps] of groups) html += row(`pg-${slugify(topic)}`, esc(topic), `<span class="num">${ps.filter(isSolved).length}/${ps.length}</span> · ${when}`, ps.map((s) => problemTile(s)).join(''));
+    return html;
+  };
+
+  V.resources = () => {
+    let html = `<section class="page-head"><h1>Resources</h1><p class="bill-sub">Curated, not exhaustive. One primary source per topic beats ten bookmarks. The lessons in this app are your spine; these go deeper.</p></section>`;
+    for (const g of D.RESOURCES) {
+      html += row(`res-${slugify(g.cat)}`, esc(g.cat), `${g.items.length} picks`, g.items.map(([name, by, type, url, why]) => `<a class="tile res-tile" href="${esc(url)}" target="_blank" rel="noopener">
+        <span class="tile-title">${esc(name)}</span><span class="res-by">${esc(by)} · <span class="res-type">${esc(type)}</span></span><span class="res-why">${esc(why)}</span><span class="res-link">${icon('ext', 'sm')} ${esc(new URL(url).hostname.replace('www.', ''))}</span></a>`).join(''));
+    }
+    return html;
+  };
+
+  V.stats = () => {
+    project();
+    const T = today(); const cs = cardStats();
+    const active = new Set();
+    for (const c of ['lessons', 'problems']) for (const r of Object.values(S[c])) if (!r.x && r.d) active.add(r.d);
+    for (const [k, r] of Object.entries(S.tasks)) if (!r.x) active.add(k.split('|')[0]);
+    for (const r of Object.values(S.cards)) if (!r.x && r.seen) active.add(r.seen);
+    let streak = 0; for (let d = T; active.has(d) || isAway(d); d = addDays(d, -1)) { if (!isAway(d)) streak++; if (d < D.PLAN.start) break; }
+    const strip = [];
+    for (let d = D.PLAN.start; d <= D.PLAN.end; d = addDays(d, 1)) strip.push(`<span class="sq ${isAway(d) ? 'away' : active.has(d) ? 'on' : ''} ${d === T ? 'now' : ''} ${d === D.PLAN.ready ? 'ready' : ''}" title="${fmtDate(d)}"></span>`);
+    return `<section class="page-head"><h1>Progress</h1>
+      <p class="bill-sub"><span class="num">${streak}</span>-day streak (away days don't break it) · <span class="num">${Object.values(S.lessons).filter((r) => !r.x).length}</span> lessons learned · <span class="num">${cs.mature}</span> mature cards</p></section>
+      <section class="strip-wrap"><h2>Every day of the plan</h2><div class="strip">${strip.join('')}</div><p class="hint">Filled: you studied. Hatched: away. Gold ring: today. Outlined: interview-ready target.</p></section>
+      <section class="bars"><h2>Tracks</h2>${D.TRACKS.map((t) => { const ls = LESSONS[t.id] || []; const n = ls.filter((l) => isLearned(l.id)).length; const pct = ls.length ? Math.round((n / ls.length) * 100) : 0; return `<a class="bar" href="#/learn/${t.id}" style="--c:${t.fg}"><span>${esc(t.title)}</span><span class="track"><span style="width:${pct}%"></span></span><span class="num">${n}/${ls.length}</span></a>`; }).join('')}</section>`;
+  };
+
+  V.settings = () => {
+    const iv = S.interview && !S.interview.x ? S.interview : {};
+    return `<section class="page-head"><h1>Settings</h1></section>
+      <section class="form-card"><h2>Interview mode</h2><p class="hint">When an interview is scheduled, Today switches to a countdown checklist for it and the regular plan pauses. Clear the date to return to the plan.</p>
+        <div class="fields"><label>Company<input id="iv-company" value="${esc(iv.company || '')}" placeholder="e.g. Google"></label><label>Role<input id="iv-role" value="${esc(iv.role || '')}" placeholder="SDE-1"></label><label>Date<input id="iv-date" type="date" value="${esc(iv.date || '')}"></label></div>
+        <div class="bill-actions"><button class="btn primary" data-act="iv-save">Save interview</button>${iv.date ? '<button class="btn" data-act="iv-clear">Clear</button>' : ''}</div></section>
+      <section class="form-card"><h2>Sync across devices</h2>
+        <p class="hint">Progress lives on this device. To share it between laptop and phone, create a GitHub token with only the <b>gist</b> scope (github.com → Settings → Developer settings → Personal access tokens → Tokens (classic) → Generate, tick "gist"). Paste it here on both devices. The token stays on this device; progress is stored in a private gist.</p>
+        <div class="fields"><label>GitHub token<input id="sync-token" type="password" autocomplete="off" value="${esc(syncCfg.token || '')}" placeholder="ghp_…"></label></div>
+        <p class="num" data-sync-status data-state="${syncState.status}">${esc(syncLabel())}</p>
+        <div class="bill-actions"><button class="btn primary" data-act="sync-save">${icon('sync')}Save & sync now</button>${syncCfg.token ? '<button class="btn" data-act="sync-off">Disconnect</button>' : ''}</div></section>
+      <section class="form-card"><h2>Flashcards</h2><div class="fields"><label>New cards per day<input id="new-per-day" type="number" min="5" max="200" value="${S.prefs.newPerDay || 30}"></label></div><div class="bill-actions"><button class="btn" data-act="prefs-save">Save</button></div></section>
+      <section class="form-card"><h2>Backup</h2><p class="hint">Export a JSON backup any time. Import merges it with what is here (newest change wins).</p>
+        <div class="bill-actions"><button class="btn" data-act="export">Export JSON</button><label class="btn">Import JSON<input type="file" id="import-file" accept="application/json" hidden></label><button class="btn danger" data-act="reset">Erase all progress on this device</button></div></section>
+      <section class="form-card"><h2>Install on your phone</h2><p class="hint">Open this site on the phone. Android Chrome: menu → Install app. iPhone Safari: Share → Add to Home Screen. It then opens full screen and works offline.</p></section>`;
+  };
+
+  V.more = () => `<section class="page-head"><h1>More</h1></section><nav class="more-list">${[['problems', 'Problems & error log'], ['resources', 'Resources'], ['stats', 'Progress'], ['settings', 'Settings & sync']].map(([r, n]) => `<a href="#/${r}">${icon(r)}<span>${n}</span>${icon('right')}</a>`).join('')}</nav>`;
+
+  /* ---------- router ---------- */
+  const view = $('#view');
+  let current = '';
+  function render(keepScroll) {
+    const h = location.hash.replace(/^#\/?/, '') || 'today';
+    const [name, ...args] = h.split('/');
+    const fn = { today: () => V.today(), day: () => V.day(args[0]), learn: () => (args[0] ? V.track(args[0]) : V.learn()), lesson: () => V.lesson(args[0], args[1]), review: () => V.review(args[0]), plan: V.plan, problems: V.problems, resources: V.resources, stats: V.stats, settings: V.settings, more: V.more }[name] || (() => V.today());
+    const scrolls = {};
+    if (keepScroll) view.querySelectorAll('.row').forEach((r) => { scrolls[r.dataset.row] = r.querySelector('.row-track').scrollLeft; });
+    const y = window.scrollY;
+    view.innerHTML = fn();
+    enhance(view);
+    markOverflow();
+    if (keepScroll) {
+      view.querySelectorAll('.row').forEach((r) => { if (scrolls[r.dataset.row]) r.querySelector('.row-track').scrollLeft = scrolls[r.dataset.row]; });
+      window.scrollTo(0, y);
+    } else if (current !== h) window.scrollTo(0, 0);
+    current = h;
+    const top = name === 'day' ? 'plan' : name === 'lesson' ? 'learn' : name;
+    document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('on', a.dataset.nav === top || (a.dataset.nav === 'more' && ['problems', 'resources', 'stats', 'settings', 'more'].includes(top))));
+    renderStatus();
+    document.title = `NIGHTSHIFT · ${top[0].toUpperCase() + top.slice(1)}`;
+  }
+  const rerender = (keep = true) => render(keep);
+  function markOverflow() {
+    view.querySelectorAll('.row').forEach((r) => { const tr = r.querySelector('.row-track'); r.classList.toggle('no-overflow', tr.scrollWidth <= tr.clientWidth + 4); });
+  }
+  window.addEventListener('resize', () => markOverflow());
+  function renderStatus() {
+    const el = $('#status'); if (!el) return;
+    const T = today();
+    const cs = cardStats();
+    const learned = Object.values(S.lessons).filter((r) => !r.x).length;
+    const shaky = Object.values(S.lessons).filter((r) => !r.x && r.c === 1).length + Object.values(S.problems).filter((r) => !r.x && r.c === 1).length;
+    const solved = Object.values(S.problems).filter((r) => !r.x).length;
+    el.innerHTML = `<li><a href="#/review">${icon('review', 'sm')}<span>Cards due</span><b class="num">${cs.dueTotal}</b></a></li>
+      <li><a href="#/problems">${icon('problems', 'sm')}<span>Solved</span><b class="num">${solved}</b></a></li>
+      <li><a href="#/stats">${icon('check', 'sm')}<span>Learned</span><b class="num">${learned}</b></a></li>
+      <li><a href="#/problems">${icon('moon', 'sm')}<span>Shaky</span><b class="num">${shaky}</b></a></li>`;
+    document.querySelectorAll('[data-sync-status]').forEach((s) => { s.textContent = syncLabel(); s.dataset.state = syncState.status; });
+    void T;
+  }
+
+  /* ---------- events ---------- */
+  document.addEventListener('click', (e) => {
+    const el = e.target.closest('[data-act]'); if (!el) return;
+    const a = el.dataset.act;
+    if (a === 'scroll') { const tr = el.closest('.row').querySelector('.row-track'); tr.scrollBy({ left: tr.clientWidth * 0.8 * +el.dataset.dir, behavior: 'smooth' }); return; }
+    if (a === 'goto') { const tgt = document.getElementById('blk-' + el.dataset.target); if (tgt) tgt.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
+    if (a === 'open-tile') { document.querySelectorAll('.prob-tile.open').forEach((x) => { if (x !== el) x.classList.remove('open'); }); el.classList.toggle('open'); return; }
+    if (a === 'task') { e.preventDefault(); const k = el.dataset.key; put('tasks', k, taskDone(k) ? null : { v: 1 }); rerender(); return; }
+    if (a === 'solve') { e.preventDefault(); solveProblem(el.dataset.slug, +el.dataset.c); rerender(); return; }
+    if (a === 'unsolve') { put('problems', el.dataset.slug, null); rerender(); return; }
+    if (a === 'pnote') { const k = 'p:' + el.dataset.slug; const cur = live('notes', k); const x = prompt(`Error log — ${(D.P[el.dataset.slug] || [el.dataset.slug])[0]}\nWhat tripped you up? What is the key insight?`, cur ? cur.x : ''); if (x !== null) { put('notes', k, x.trim() ? { x: x.trim() } : null); rerender(); } return; }
+    if (a === 'reveal') { const li = el.closest('li'); li.querySelector('.a').hidden = false; el.remove(); return; }
+    if (a === 'learn') { learnLesson(el.dataset.id, +el.dataset.c); rerender(); return; }
+    if (a === 'unlearn') { unlearnLesson(el.dataset.id); rerender(); return; }
+    if (a === 'show') { SESSION.shown = true; rerender(false); return; }
+    if (a === 'grade') { doGrade(+el.dataset.g); return; }
+    if (a === 'newsession') { SESSION = null; rerender(false); return; }
+    if (a === 'iv-save') {
+      const date = $('#iv-date').value;
+      if (!date) { alert('Pick the interview date first.'); return; }
+      S.interview = { company: $('#iv-company').value.trim(), role: $('#iv-role').value.trim(), date, t: Date.now() }; saveLocal(); queueSync(); location.hash = '#/today'; return;
+    }
+    if (a === 'iv-clear') { S.interview = { x: 1, t: Date.now() }; saveLocal(); queueSync(); rerender(); return; }
+    if (a === 'sync-save') { syncCfg.token = $('#sync-token').value.trim(); localStorage.setItem(SYNC, JSON.stringify(syncCfg)); syncNow(); rerender(); return; }
+    if (a === 'sync-off') { syncCfg = {}; localStorage.setItem(SYNC, '{}'); setSync('idle'); rerender(); return; }
+    if (a === 'prefs-save') { S.prefs = Object.assign({}, S.prefs, { newPerDay: Math.max(5, +$('#new-per-day').value || 30), t: Date.now() }); saveLocal(); queueSync(); SESSION = null; rerender(); return; }
+    if (a === 'export') { const b = new Blob([JSON.stringify(S, null, 1)], { type: 'application/json' }); const u = URL.createObjectURL(b); const x = document.createElement('a'); x.href = u; x.download = `nightshift-backup-${today()}.json`; x.click(); URL.revokeObjectURL(u); return; }
+    if (a === 'reset') { if (confirm('Erase all progress stored on this device? Your gist copy (if any) is not touched.')) { S = blank(); saveLocal(); SESSION = null; rerender(); } }
+  });
+  document.addEventListener('change', async (e) => {
+    if (e.target.id === 'import-file' && e.target.files[0]) {
+      try { S = merge(S, JSON.parse(await e.target.files[0].text())); saveLocal(); queueSync(); rerender(); alert('Imported and merged.'); } catch { alert('That file is not a NIGHTSHIFT backup.'); }
+    }
+  });
+  let noteTimer;
+  document.addEventListener('input', (e) => {
+    if (e.target.dataset.act === 'note') {
+      const k = e.target.dataset.key; const x = e.target.value;
+      clearTimeout(noteTimer); noteTimer = setTimeout(() => put('notes', k, x.trim() ? { x } : null), 500);
+    }
+  });
+  function doGrade(g) {
+    const cur = SESSION.list[SESSION.i]; if (!cur) return;
+    gradeCard(cur.cid, g);
+    if (g === 1) SESSION.list.push(cur);
+    SESSION.i++; SESSION.done++; SESSION.shown = false;
+    rerender(false);
+  }
+  document.addEventListener('keydown', (e) => {
+    if (!location.hash.startsWith('#/review') || !SESSION || /INPUT|TEXTAREA/.test(e.target.tagName)) return;
+    if (e.code === 'Space' && !SESSION.shown && SESSION.list[SESSION.i]) { e.preventDefault(); SESSION.shown = true; rerender(false); }
+    else if (SESSION.shown && /^[1-4]$/.test(e.key)) doGrade(+e.key);
+  });
+  window.addEventListener('hashchange', () => render(false));
+  window.addEventListener('online', () => syncNow());
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncNow(); });
+
+  /* ---------- boot ---------- */
+  (async () => {
+    await loadContent();
+    render(false);
+    $('#app').classList.remove('loading');
+    syncNow();
+    if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  })();
+})();

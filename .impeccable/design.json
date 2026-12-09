@@ -1,0 +1,615 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-09T11:07:00+05:30",
+  "title": "Design System: NIGHTSHIFT",
+  "seededFrom": {
+    "world": "pop-culture-shelf-streaming-title-card-wall",
+    "seed": "fe7924592e7cfe8e",
+    "adoptedAs": "challenger"
+  },
+  "extensions": {
+    "colorMeta": {
+      "bg": {
+        "role": "neutral",
+        "displayName": "Night Ground",
+        "canonical": "#0b0e13",
+        "tonalRamp": [
+          "oklch(15% 0.005 261)",
+          "oklch(25% 0.008 261)",
+          "oklch(35% 0.010 261)",
+          "oklch(48% 0.011 261)",
+          "oklch(60% 0.012 261)",
+          "oklch(72% 0.011 261)",
+          "oklch(84% 0.008 261)",
+          "oklch(95% 0.005 261)"
+        ]
+      },
+      "s1": {
+        "role": "neutral",
+        "displayName": "Booth Surface",
+        "canonical": "#151922",
+        "tonalRamp": [
+          "oklch(15% 0.008 266)",
+          "oklch(25% 0.013 266)",
+          "oklch(35% 0.016 266)",
+          "oklch(48% 0.019 266)",
+          "oklch(60% 0.019 266)",
+          "oklch(72% 0.017 266)",
+          "oklch(84% 0.013 266)",
+          "oklch(95% 0.008 266)"
+        ]
+      },
+      "s2": {
+        "role": "neutral",
+        "displayName": "Raised Surface",
+        "canonical": "#1f2430",
+        "tonalRamp": [
+          "oklch(15% 0.011 267)",
+          "oklch(25% 0.016 267)",
+          "oklch(35% 0.020 267)",
+          "oklch(48% 0.023 267)",
+          "oklch(60% 0.024 267)",
+          "oklch(72% 0.021 267)",
+          "oklch(84% 0.017 267)",
+          "oklch(95% 0.011 267)"
+        ]
+      },
+      "s3": {
+        "role": "neutral",
+        "displayName": "High Surface",
+        "canonical": "#2a3040",
+        "tonalRamp": [
+          "oklch(15% 0.013 269)",
+          "oklch(25% 0.021 269)",
+          "oklch(35% 0.026 269)",
+          "oklch(48% 0.030 269)",
+          "oklch(60% 0.030 269)",
+          "oklch(72% 0.027 269)",
+          "oklch(84% 0.021 269)",
+          "oklch(95% 0.013 269)"
+        ]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "Hairline",
+        "canonical": "#262c38",
+        "tonalRamp": [
+          "oklch(15% 0.011 264)",
+          "oklch(25% 0.016 264)",
+          "oklch(35% 0.020 264)",
+          "oklch(48% 0.023 264)",
+          "oklch(60% 0.023 264)",
+          "oklch(72% 0.021 264)",
+          "oklch(84% 0.017 264)",
+          "oklch(95% 0.011 264)"
+        ]
+      },
+      "tx": {
+        "role": "neutral",
+        "displayName": "Screen White",
+        "canonical": "#e6e6e8",
+        "tonalRamp": [
+          "oklch(15% 0.001 286)",
+          "oklch(25% 0.002 286)",
+          "oklch(35% 0.002 286)",
+          "oklch(48% 0.003 286)",
+          "oklch(60% 0.003 286)",
+          "oklch(72% 0.002 286)",
+          "oklch(84% 0.002 286)",
+          "oklch(95% 0.001 286)"
+        ]
+      },
+      "tx2": {
+        "role": "neutral",
+        "displayName": "Dim Ink",
+        "canonical": "#a4a9b3",
+        "tonalRamp": [
+          "oklch(15% 0.007 264)",
+          "oklch(25% 0.011 264)",
+          "oklch(35% 0.013 264)",
+          "oklch(48% 0.015 264)",
+          "oklch(60% 0.015 264)",
+          "oklch(72% 0.014 264)",
+          "oklch(84% 0.011 264)",
+          "oklch(95% 0.007 264)"
+        ]
+      },
+      "tx3": {
+        "role": "neutral",
+        "displayName": "Faint Ink",
+        "canonical": "#8a909c",
+        "tonalRamp": [
+          "oklch(15% 0.009 264)",
+          "oklch(25% 0.013 264)",
+          "oklch(35% 0.017 264)",
+          "oklch(48% 0.019 264)",
+          "oklch(60% 0.019 264)",
+          "oklch(72% 0.017 264)",
+          "oklch(84% 0.014 264)",
+          "oklch(95% 0.009 264)"
+        ]
+      },
+      "acc": {
+        "role": "primary",
+        "displayName": "Marquee Gold",
+        "canonical": "#ffc857",
+        "tonalRamp": [
+          "oklch(15% 0.064 83)",
+          "oklch(25% 0.098 83)",
+          "oklch(35% 0.123 83)",
+          "oklch(48% 0.140 83)",
+          "oklch(60% 0.141 83)",
+          "oklch(72% 0.128 83)",
+          "oklch(84% 0.101 83)",
+          "oklch(95% 0.064 83)"
+        ]
+      },
+      "ok": {
+        "role": "status",
+        "displayName": "Solved Green",
+        "canonical": "#6fd08c",
+        "tonalRamp": [
+          "oklch(15% 0.060 152)",
+          "oklch(25% 0.093 152)",
+          "oklch(35% 0.116 152)",
+          "oklch(48% 0.132 152)",
+          "oklch(60% 0.133 152)",
+          "oklch(72% 0.121 152)",
+          "oklch(84% 0.095 152)",
+          "oklch(95% 0.060 152)"
+        ]
+      },
+      "mid": {
+        "role": "status",
+        "displayName": "Medium Amber",
+        "canonical": "#f2a65a",
+        "tonalRamp": [
+          "oklch(15% 0.058 64)",
+          "oklch(25% 0.089 64)",
+          "oklch(35% 0.111 64)",
+          "oklch(48% 0.127 64)",
+          "oklch(60% 0.128 64)",
+          "oklch(72% 0.116 64)",
+          "oklch(84% 0.091 64)",
+          "oklch(95% 0.058 64)"
+        ]
+      },
+      "bad": {
+        "role": "status",
+        "displayName": "Hard Coral",
+        "canonical": "#ff6b6b",
+        "tonalRamp": [
+          "oklch(15% 0.081 23)",
+          "oklch(25% 0.125 23)",
+          "oklch(35% 0.156 23)",
+          "oklch(48% 0.178 23)",
+          "oklch(60% 0.180 23)",
+          "oklch(72% 0.163 23)",
+          "oklch(84% 0.129 23)",
+          "oklch(95% 0.081 23)"
+        ]
+      },
+      "easy-blue": {
+        "role": "status",
+        "displayName": "Easy Blue",
+        "canonical": "#7fb2ff",
+        "tonalRamp": [
+          "oklch(15% 0.045 258)",
+          "oklch(25% 0.070 258)",
+          "oklch(35% 0.088 258)",
+          "oklch(48% 0.100 258)",
+          "oklch(60% 0.101 258)",
+          "oklch(72% 0.092 258)",
+          "oklch(84% 0.072 258)",
+          "oklch(95% 0.045 258)"
+        ]
+      },
+      "prose-ink": {
+        "role": "neutral",
+        "displayName": "Reading Ink",
+        "canonical": "#d9dadd",
+        "tonalRamp": [
+          "oklch(15% 0.002 271)",
+          "oklch(25% 0.003 271)",
+          "oklch(35% 0.004 271)",
+          "oklch(48% 0.004 271)",
+          "oklch(60% 0.004 271)",
+          "oklch(72% 0.004 271)",
+          "oklch(84% 0.003 271)",
+          "oklch(95% 0.002 271)"
+        ]
+      },
+      "code-well": {
+        "role": "neutral",
+        "displayName": "Code Well",
+        "canonical": "#10141b",
+        "tonalRamp": [
+          "oklch(15% 0.007 262)",
+          "oklch(25% 0.011 262)",
+          "oklch(35% 0.013 262)",
+          "oklch(48% 0.015 262)",
+          "oklch(60% 0.015 262)",
+          "oklch(72% 0.014 262)",
+          "oklch(84% 0.011 262)",
+          "oklch(95% 0.007 262)"
+        ]
+      },
+      "btn-edge": {
+        "role": "neutral",
+        "displayName": "Button Edge",
+        "canonical": "#3a4150",
+        "tonalRamp": [
+          "oklch(15% 0.012 265)",
+          "oklch(25% 0.019 265)",
+          "oklch(35% 0.024 265)",
+          "oklch(48% 0.027 265)",
+          "oklch(60% 0.027 265)",
+          "oklch(72% 0.025 265)",
+          "oklch(84% 0.019 265)",
+          "oklch(95% 0.012 265)"
+        ]
+      }
+    },
+    "trackPalettes": {
+      "source": "js/data.js TRACKS[].bg / .fg / .motif",
+      "tracks": [
+        {
+          "id": "start-here",
+          "bg": "#191428",
+          "fg": "#b6a6ff",
+          "motif": "moon"
+        },
+        {
+          "id": "dsa-foundations",
+          "bg": "#0f3b3a",
+          "fg": "#6fd6c3",
+          "motif": "array"
+        },
+        {
+          "id": "dsa-patterns",
+          "bg": "#0c2f2a",
+          "fg": "#9be89a",
+          "motif": "tree"
+        },
+        {
+          "id": "sd-fundamentals",
+          "bg": "#2e1838",
+          "fg": "#c78be6",
+          "motif": "boxes"
+        },
+        {
+          "id": "sd-case-studies",
+          "bg": "#3a1830",
+          "fg": "#f08ac0",
+          "motif": "fanout"
+        },
+        {
+          "id": "os",
+          "bg": "#3a1418",
+          "fg": "#e0785c",
+          "motif": "pages"
+        },
+        {
+          "id": "dbms",
+          "bg": "#1b1e4a",
+          "fg": "#8c9bff",
+          "motif": "btree"
+        },
+        {
+          "id": "networks",
+          "bg": "#0e2f44",
+          "fg": "#59b7e8",
+          "motif": "arcs"
+        },
+        {
+          "id": "oop-lld",
+          "bg": "#17321f",
+          "fg": "#7bd389",
+          "motif": "classes"
+        },
+        {
+          "id": "cpp",
+          "bg": "#1d2633",
+          "fg": "#9fb6d1",
+          "motif": "braces"
+        },
+        {
+          "id": "python-for-ml",
+          "bg": "#2e3214",
+          "fg": "#d3d36a",
+          "motif": "snake"
+        },
+        {
+          "id": "math-for-ml",
+          "bg": "#3b220f",
+          "fg": "#f0a35e",
+          "motif": "contour"
+        },
+        {
+          "id": "ml-foundations",
+          "bg": "#12333a",
+          "fg": "#5fd0e0",
+          "motif": "scatter"
+        },
+        {
+          "id": "deep-learning",
+          "bg": "#301a12",
+          "fg": "#ff8f5a",
+          "motif": "neurons"
+        },
+        {
+          "id": "genai-llms",
+          "bg": "#2a0f2e",
+          "fg": "#ff6fb1",
+          "motif": "attention"
+        },
+        {
+          "id": "ai-frontier",
+          "bg": "#0d1b33",
+          "fg": "#7fb2ff",
+          "motif": "rays"
+        },
+        {
+          "id": "behavioral",
+          "bg": "#33220f",
+          "fg": "#e8c07d",
+          "motif": "quotes"
+        }
+      ],
+      "posterRecipe": "200x300 viewBox; track bg rect plus seeded motif in fg (0.06-0.95 opacity) kept in the upper zone (roughly y 18-160) below the number corner; no shade baked in. Lesson and problem tiles render posters with preserveAspectRatio 'xMinYMin meet' on a tile ground of the same track bg (seamless when widened); block, task, card and billboard posters use 'xMidYMin slice'. Legibility comes from the tile's CSS scrim (.tile::before)."
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Billboard headline, one line 'Day NN ? Topic' with the day span in tx2; lesson titles."
+      },
+      "display-page": {
+        "displayName": "Page Display",
+        "purpose": "Page heads on Learn, Plan, Review, Problems, Settings."
+      },
+      "headline": {
+        "displayName": "Shelf Headline",
+        "purpose": "Row headings above each poster shelf; panel headings at 26px."
+      },
+      "title": {
+        "displayName": "Poster Title",
+        "purpose": "Tile titles over poster art; grows to 26px (problem) / 28px (lesson) on expand; block 20px, task 23px, resource 25px."
+      },
+      "tile-number": {
+        "displayName": "Episode Number",
+        "purpose": "Big number or difficulty letter at the top-left of a poster."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "App text and controls."
+      },
+      "prose": {
+        "displayName": "Prose",
+        "purpose": "Lesson reading at 72ch."
+      },
+      "prose-heading": {
+        "displayName": "Prose Heading",
+        "purpose": "In-lesson h2; h3 18px and h4 16px follow."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Uppercase buttons, nav, row subtitles, field labels (11-13px, 0.1-0.16em); brand subtitle 11px at 0.42em in tx2."
+      },
+      "figure": {
+        "displayName": "Figure",
+        "purpose": "Every count, time, day number and fraction; tabular."
+      }
+    },
+    "shadows": [
+      {
+        "name": "tile-focus-glow",
+        "value": "0 18px 40px -14px rgba(255, 200, 87, .28), 0 10px 24px -10px rgba(0, 0, 0, .8)",
+        "purpose": "Hovered/focused lesson or problem tile only."
+      },
+      {
+        "name": "tile-scrim",
+        "value": "linear-gradient(to bottom, rgba(11, 14, 19, .72) 0, rgba(11, 14, 19, 0) 22%, rgba(11, 14, 19, 0) 46%, rgba(11, 14, 19, .93) 100%)",
+        "purpose": "Single .tile::before scrim between poster and text on every poster tile; resource tiles omit it."
+      },
+      {
+        "name": "poster-numeral",
+        "value": "text-shadow: 0 2px 12px rgba(0, 0, 0, .5)",
+        "purpose": "Big tile number over poster art."
+      },
+      {
+        "name": "focus-ring",
+        "value": "outline: 2px solid #ffc857; outline-offset: 2px",
+        "purpose": "Global :focus-visible."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease",
+        "value": "cubic-bezier(.16, 1, .3, 1)",
+        "purpose": "Tile widen, row lift and dim, reveal of synopsis/actions."
+      },
+      {
+        "name": "tile-expand",
+        "value": "flex-basis .5s var(--ease)",
+        "purpose": "Lesson/problem tile widens 168 -> 380px on hover/focus; problem tile .open (tap) widens to 300px."
+      },
+      {
+        "name": "row-lift",
+        "value": "transform .45s var(--ease); translateY(-3px)",
+        "purpose": "The row containing the focused tile rises."
+      },
+      {
+        "name": "wall-dim",
+        "value": "opacity .35s var(--ease); 0.38",
+        "purpose": "All other rows dim while a tile is focused."
+      },
+      {
+        "name": "poster-recede",
+        "value": "opacity .35s var(--ease); .4 lesson / .3 problem",
+        "purpose": "The expanded or open tile's poster dims behind the revealed text."
+      },
+      {
+        "name": "reveal",
+        "value": "opacity .3s .1s, max-height .5s var(--ease)",
+        "purpose": "Synopsis (lesson) and rating controls (problem) inside an expanded tile."
+      },
+      {
+        "name": "state",
+        "value": ".2s color/border-color/background",
+        "purpose": "Buttons, nav, grades."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "all transitions/animations .01ms",
+        "purpose": "prefers-reduced-motion: reduce."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "phone",
+        "value": "max-width: 900px",
+        "purpose": "Rail -> bottom tab bar; tiles 142x213; block tile 230x150; open problem tile 250x300; billboard art 80% at .45."
+      },
+      {
+        "name": "fine-pointer",
+        "value": "(hover: hover) and (pointer: fine)",
+        "purpose": "Enables the focus-expand / row-lift / dim signature."
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Gold-outlined action; one per view, leads with a filled play icon when it starts something.",
+      "html": "<a class=\"ds-btn ds-btn-primary\" href=\"#\"><svg class=\"ds-ic\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M7 4.5v15l12-7.5z\" fill=\"currentColor\"/></svg>Start next lesson</a>",
+      "css": ".ds-btn { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 48px; padding: 0 22px; border: 1px solid var(--btn-edge, #3a4150); border-radius: 6px; background: transparent; text-decoration: none; font: 600 13px/1 var(--sans, Inter, system-ui, sans-serif); letter-spacing: .14em; text-transform: uppercase; color: var(--tx, #e6e6e8); cursor: pointer; transition: border-color .2s, color .2s, background .2s; } .ds-btn-primary { border-color: var(--acc, #ffc857); color: var(--acc, #ffc857); } .ds-btn-primary:hover { background: rgba(255, 200, 87, .1); } .ds-btn:focus-visible { outline: 2px solid var(--acc, #ffc857); outline-offset: 2px; } .ds-ic { width: 16px; height: 16px; flex: none; }"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Neutral outlined action beside the primary.",
+      "html": "<button class=\"ds-btn2\">Back to today</button>",
+      "css": ".ds-btn2 { display: inline-flex; align-items: center; min-height: 40px; padding: 0 16px; border: 1px solid #3a4150; border-radius: 6px; background: transparent; font: 600 12px/1 var(--sans, Inter, system-ui, sans-serif); letter-spacing: .14em; text-transform: uppercase; color: var(--tx, #e6e6e8); cursor: pointer; transition: border-color .2s; } .ds-btn2:hover { border-color: var(--tx2, #a4a9b3); } .ds-btn2:focus-visible { outline: 2px solid var(--acc, #ffc857); outline-offset: 2px; }"
+    },
+    {
+      "name": "Chip",
+      "kind": "chip",
+      "refersTo": "chip",
+      "description": "Small meta tag on tiles; green or amber text for state.",
+      "html": "<span class=\"ds-chip\">DSA Patterns</span> <span class=\"ds-chip ds-chip-ok\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" width=\"12\" height=\"12\"><path d=\"M5 12.5l4.5 4.5L19 7.5\"/></svg>Learned</span>",
+      "css": ".ds-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 4px; background: rgba(31, 36, 48, .9); color: var(--tx2, #a4a9b3); font: 600 11px/1.5 var(--sans, Inter, system-ui, sans-serif); letter-spacing: .04em; white-space: nowrap; } .ds-chip-ok { color: var(--ok, #6fd08c); }"
+    },
+    {
+      "name": "Segmented Control",
+      "kind": "custom",
+      "refersTo": "segmented-on",
+      "description": "Confidence rating; the selected option fills gold.",
+      "html": "<span class=\"ds-seg\"><button>Shaky</button><button class=\"on\">Okay</button><button>Solid</button></span>",
+      "css": ".ds-seg { display: inline-flex; border: 1px solid var(--s3, #2a3040); border-radius: 6px; overflow: hidden; } .ds-seg button { border: 0; background: transparent; padding: 7px 11px; font: 600 12px/1.2 var(--sans, Inter, system-ui, sans-serif); color: var(--tx2, #a4a9b3); cursor: pointer; } .ds-seg button + button { border-left: 1px solid var(--s3, #2a3040); } .ds-seg button:hover { color: var(--tx, #e6e6e8); background: var(--s2, #1f2430); } .ds-seg button.on { color: #0b0e13; background: var(--acc, #ffc857); } .ds-seg button:focus-visible { outline: 2px solid var(--acc, #ffc857); outline-offset: -2px; }"
+    },
+    {
+      "name": "Rail Navigation",
+      "kind": "nav",
+      "refersTo": "nav-item-active",
+      "description": "Desktop rail items; active item gold with outline and faint wash.",
+      "html": "<nav class=\"ds-nav\"><a href=\"#\" class=\"on\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" width=\"20\" height=\"20\"><path d=\"M4 5h16v14H4z\"/><path d=\"M10 9.5v5l4.5-2.5z\" fill=\"currentColor\"/></svg>Today</a><a href=\"#\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" width=\"20\" height=\"20\"><rect x=\"3.5\" y=\"4.5\" width=\"5\" height=\"7\" rx=\"1\"/><rect x=\"10\" y=\"4.5\" width=\"5\" height=\"7\" rx=\"1\"/><rect x=\"16.5\" y=\"4.5\" width=\"4\" height=\"7\" rx=\"1\"/><path d=\"M3.5 15.5h17M3.5 19h11\"/></svg>Learn</a></nav>",
+      "css": ".ds-nav { display: grid; gap: 4px; width: 200px; padding: 8px; background: var(--bg, #0b0e13); } .ds-nav a { display: flex; align-items: center; gap: 14px; padding: 11px 12px; border: 1px solid transparent; border-radius: 6px; text-decoration: none; font: 600 13px/1 var(--sans, Inter, system-ui, sans-serif); letter-spacing: .14em; text-transform: uppercase; color: var(--tx2, #a4a9b3); transition: color .2s, border-color .2s, background .2s; } .ds-nav a:hover { color: var(--tx, #e6e6e8); background: var(--s1, #151922); } .ds-nav a.on { color: var(--acc, #ffc857); border-color: var(--acc, #ffc857); background: rgba(255, 200, 87, .06); } .ds-nav a:focus-visible { outline: 2px solid var(--acc, #ffc857); outline-offset: 2px; }"
+    },
+    {
+      "name": "Text Field",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Settings field with uppercase label; gold border on focus.",
+      "html": "<label class=\"ds-field\">Company<input value=\"Acme\"></label>",
+      "css": ".ds-field { display: grid; gap: 6px; font: 600 12px/1.2 var(--sans, Inter, system-ui, sans-serif); letter-spacing: .1em; text-transform: uppercase; color: var(--tx2, #a4a9b3); } .ds-field input { height: 44px; padding: 0 12px; border-radius: 6px; border: 1px solid var(--s3, #2a3040); background: var(--bg, #0b0e13); color: var(--tx, #e6e6e8); font: 15px var(--sans, Inter, system-ui, sans-serif); text-transform: none; letter-spacing: 0; } .ds-field input:focus { border-color: var(--acc, #ffc857); outline: none; }"
+    },
+    {
+      "name": "Poster Tile",
+      "kind": "card",
+      "refersTo": "poster-tile",
+      "description": "Signature unit of the wall: track-ground tile, authored SVG poster anchored top-left, one CSS scrim, episode number, caps title; widens, glows gold and recedes its poster on focus.",
+      "html": "<a class=\"ds-tile\" href=\"#\" style=\"background:#0c2f2a\"><svg class=\"ds-poster\" viewBox=\"0 0 200 300\" preserveAspectRatio=\"xMinYMin meet\" aria-hidden=\"true\"><rect width=\"200\" height=\"300\" fill=\"#0c2f2a\"/><line x1=\"100\" y1=\"36\" x2=\"52\" y2=\"74\" stroke=\"#9be89a\" stroke-width=\"2\" stroke-opacity=\".5\"/><line x1=\"100\" y1=\"36\" x2=\"148\" y2=\"74\" stroke=\"#9be89a\" stroke-width=\"2\" stroke-opacity=\".5\"/><line x1=\"52\" y1=\"74\" x2=\"28\" y2=\"112\" stroke=\"#9be89a\" stroke-width=\"2\" stroke-opacity=\".5\"/><line x1=\"52\" y1=\"74\" x2=\"76\" y2=\"112\" stroke=\"#9be89a\" stroke-width=\"2\" stroke-opacity=\".5\"/><line x1=\"148\" y1=\"74\" x2=\"172\" y2=\"112\" stroke=\"#9be89a\" stroke-width=\"2\" stroke-opacity=\".5\"/><circle cx=\"100\" cy=\"36\" r=\"8\" fill=\"#9be89a\" fill-opacity=\".95\"/><circle cx=\"52\" cy=\"74\" r=\"8\" fill=\"#9be89a\" fill-opacity=\".95\"/><circle cx=\"148\" cy=\"74\" r=\"8\" fill=\"#9be89a\" fill-opacity=\".32\"/><circle cx=\"28\" cy=\"112\" r=\"8\" fill=\"#9be89a\" fill-opacity=\".32\"/><circle cx=\"76\" cy=\"112\" r=\"8\" fill=\"#9be89a\" fill-opacity=\".32\"/><circle cx=\"172\" cy=\"112\" r=\"8\" fill=\"#9be89a\" fill-opacity=\".32\"/></svg><span class=\"ds-tile-num\">03</span><span class=\"ds-tile-body\"><span class=\"ds-tile-title\">Sliding Window</span><span class=\"ds-tile-meta\"><span class=\"ds-mono\">12</span> min</span><span class=\"ds-tile-more\">Grow the window until it breaks the rule, then shrink from the left.</span></span></a>",
+      "css": ".ds-tile { position: relative; display: block; width: 168px; height: 252px; border-radius: 8px; overflow: hidden; background: var(--s1, #151922); border: 1px solid var(--line, #262c38); text-decoration: none; color: var(--tx, #e6e6e8); transition: width .5s cubic-bezier(.16, 1, .3, 1), border-color .25s, box-shadow .4s cubic-bezier(.16, 1, .3, 1); } .ds-poster { position: absolute; inset: 0; width: 100%; height: 100%; display: block; z-index: 0; transition: opacity .35s cubic-bezier(.16, 1, .3, 1); } .ds-tile::before { content: ''; position: absolute; inset: 0; z-index: 1; pointer-events: none; background: linear-gradient(to bottom, rgba(11, 14, 19, .72) 0, rgba(11, 14, 19, 0) 22%, rgba(11, 14, 19, 0) 46%, rgba(11, 14, 19, .93) 100%); } .ds-tile-num { position: absolute; z-index: 2; top: 8px; left: 12px; font: 400 44px/1 'Bebas Neue', Oswald, sans-serif; color: rgba(255, 255, 255, .88); text-shadow: 0 2px 12px rgba(0, 0, 0, .5); } .ds-tile-body { position: absolute; z-index: 2; inset: auto 0 0 0; padding: 12px; display: flex; flex-direction: column; gap: 7px; } .ds-tile-title { font: 400 21px/1.02 'Bebas Neue', Oswald, sans-serif; letter-spacing: .03em; color: #fff; transition: font-size .3s; } .ds-tile-meta { font: 11px/1.4 var(--sans, Inter, system-ui, sans-serif); color: var(--tx2, #a4a9b3); } .ds-mono { font-family: 'JetBrains Mono', ui-monospace, monospace; font-variant-numeric: tabular-nums; font-size: .92em; } .ds-tile-more { font: 13px/1.45 var(--sans, Inter, system-ui, sans-serif); color: var(--tx2, #a4a9b3); max-height: 0; opacity: 0; overflow: hidden; transition: opacity .3s .1s, max-height .5s cubic-bezier(.16, 1, .3, 1); } .ds-tile:hover, .ds-tile:focus-visible { width: 380px; border-color: var(--acc, #ffc857); box-shadow: 0 18px 40px -14px rgba(255, 200, 87, .28), 0 10px 24px -10px rgba(0, 0, 0, .8); outline: none; } .ds-tile:hover .ds-poster, .ds-tile:focus-visible .ds-poster { opacity: .4; } .ds-tile:hover .ds-tile-title, .ds-tile:focus-visible .ds-tile-title { font-size: 28px; } .ds-tile:hover .ds-tile-more, .ds-tile:focus-visible .ds-tile-more { max-height: 90px; opacity: 1; }"
+    },
+    {
+      "name": "Block Tile",
+      "kind": "card",
+      "refersTo": "block-tile",
+      "description": "Tonight row: landscape block tile on its track ground, text left, poster art panel on the right 46%; gold-edged when up next.",
+      "html": "<button class=\"ds-block is-next\" style=\"background:#2e1838\"><span class=\"ds-bart\"><svg class=\"ds-bposter\" viewBox=\"0 0 200 300\" preserveAspectRatio=\"xMidYMin slice\" aria-hidden=\"true\"><rect width=\"200\" height=\"300\" fill=\"#2e1838\"/><rect x=\"70\" y=\"22\" width=\"60\" height=\"22\" fill=\"#c78be6\" fill-opacity=\".9\"/><rect x=\"35\" y=\"74\" width=\"30\" height=\"22\" fill=\"#c78be6\" fill-opacity=\".42\"/><rect x=\"85\" y=\"74\" width=\"30\" height=\"22\" fill=\"#c78be6\" fill-opacity=\".42\"/><rect x=\"135\" y=\"74\" width=\"30\" height=\"22\" fill=\"#c78be6\" fill-opacity=\".42\"/><ellipse cx=\"100\" cy=\"128\" rx=\"30\" ry=\"8\" fill=\"#c78be6\" fill-opacity=\".85\"/></svg></span><span class=\"ds-btime\">22:30</span><span class=\"ds-bbody\"><span class=\"ds-btitle\">System design ? Caching</span><span class=\"ds-bmeta\"><span class=\"ds-mono\">1h 30m</span> <span class=\"ds-mono\">0/3</span> done <span class=\"ds-chip\">Up next</span></span></span></button>",
+      "css": ".ds-block { position: relative; width: 270px; height: 170px; padding: 0; border-radius: 8px; overflow: hidden; background: var(--s1, #151922); border: 1px solid var(--line, #262c38); text-align: left; color: var(--tx, #e6e6e8); cursor: pointer; transition: border-color .25s; } .ds-block::before { content: ''; position: absolute; inset: 0; z-index: 1; pointer-events: none; background: linear-gradient(to bottom, rgba(11, 14, 19, .72) 0, rgba(11, 14, 19, 0) 22%, rgba(11, 14, 19, 0) 46%, rgba(11, 14, 19, .93) 100%); } .ds-block.is-next { border-color: rgba(255, 200, 87, .55); } .ds-block:hover { border-color: var(--acc, #ffc857); } .ds-block:focus-visible { outline: 2px solid var(--acc, #ffc857); outline-offset: 2px; } .ds-bart { position: absolute; inset: 0 0 0 auto; width: 46%; -webkit-mask-image: linear-gradient(to right, transparent, #000 40%); mask-image: linear-gradient(to right, transparent, #000 40%); } .ds-bposter { position: absolute; inset: 0; width: 100%; height: 100%; } .ds-btime { position: absolute; z-index: 2; top: 12px; left: 12px; font: 400 15px/1 'JetBrains Mono', ui-monospace, monospace; font-variant-numeric: tabular-nums; color: var(--tx, #e6e6e8); } .ds-bbody { position: absolute; z-index: 2; inset: auto 44% 0 0; padding: 12px; display: flex; flex-direction: column; gap: 7px; } .ds-btitle { font: 400 20px/1.02 'Bebas Neue', Oswald, sans-serif; letter-spacing: .03em; color: #fff; } .ds-bmeta { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; font: 11px/1.4 var(--sans, Inter, system-ui, sans-serif); color: var(--tx2, #a4a9b3); } .ds-mono { font-family: 'JetBrains Mono', ui-monospace, monospace; font-variant-numeric: tabular-nums; } .ds-chip { padding: 2px 7px; border-radius: 4px; background: rgba(31, 36, 48, .9); font-weight: 600; white-space: nowrap; }"
+    },
+    {
+      "name": "Recall Grades",
+      "kind": "custom",
+      "refersTo": "grade-easy",
+      "description": "Four outlined grade buttons; the grade word carries its hue (Again coral, Hard amber, Good green, Easy blue).",
+      "html": "<div class=\"ds-grades\"><button class=\"ds-grade g1\"><b>Again</b><span class=\"ds-mono\">1m</span></button><button class=\"ds-grade g2\"><b>Hard</b><span class=\"ds-mono\">1d</span></button><button class=\"ds-grade g3\"><b>Good</b><span class=\"ds-mono\">3d</span></button><button class=\"ds-grade g4\"><b>Easy</b><span class=\"ds-mono\">7d</span></button></div>",
+      "css": ".ds-grades { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; width: 520px; } .ds-grade { display: grid; gap: 2px; padding: 12px 6px; border: 1px solid var(--s3, #2a3040); border-radius: 8px; background: transparent; color: var(--tx, #e6e6e8); cursor: pointer; transition: border-color .2s, background .2s; } .ds-grade b { font: 600 13px/1.2 var(--sans, Inter, system-ui, sans-serif); letter-spacing: .1em; text-transform: uppercase; } .ds-grade .ds-mono { font: 11px 'JetBrains Mono', ui-monospace, monospace; color: var(--tx3, #8a909c); } .ds-grade:hover { background: var(--s2, #1f2430); } .ds-grade:focus-visible { outline: 2px solid var(--acc, #ffc857); outline-offset: 2px; } .g1 b { color: var(--bad, #ff6b6b); } .g2 b { color: var(--mid, #f2a65a); } .g3 b { color: var(--ok, #6fd08c); } .g4 b { color: #7fb2ff; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Late Show Catalogue",
+    "overview": "The study plan is a streaming service you open at 21:00. Every track is a horizontal shelf of poster tiles; tonight is the featured title in a billboard whose right side is a feathered collage of tonight's posters, with the Tonight row of block tiles directly beneath it. The room is dark, the posters carry all the colour, and a single marquee gold marks what you are touching, what to press next and where you are. Nothing looks like a tracker: progress is told through finished titles, carried-over shelves and a tick on the poster, not rings or dashboards.\n\nDensity is catalogue-dense on the wall (rows of 168 × 252 posters, 12px apart, scrolling sideways) and generous in the reader, where Inter at 16.5px on a 72ch measure takes over. Condensed caps (Bebas Neue) are the voice of every title; Inter carries everything you read or operate; JetBrains Mono carries every figure so counts and times line up.\n\nEach poster is authored, not sourced: an SVG duotone drawn on the track's own ground with a subject motif (B-tree keys, a CPU Gantt, packet arcs, an attention heatmap, a NumPy bracket), seeded per lesson so a shelf reads as a series with variation. Motifs sit in the poster's upper zone, below the number corner, leaving the lower half to the title. The tile behind each poster takes the same track ground, so a widened tile reads as one continuous poster. Depth comes from the poster art, one shared scrim and the hover lift, never from shadowed cards at rest.",
+    "keyCharacteristics": [
+      "Near-black blue ground with three stepped surfaces; posters are the only saturated colour.",
+      "One gold accent (#ffc857 via `acc`) for focus and hover edges, the primary action, the active nav item and \"you are here\" markers; never on headlines, tags or grades.",
+      "Condensed caps for titles, Inter for reading and controls, tabular mono for every number.",
+      "Horizontal poster shelves with snap scrolling; billboard + rows on every catalogue view.",
+      "Signature interaction: the focused tile widens to reveal its synopsis and actions, its row lifts, the rest of the wall dims."
+    ],
+    "rules": [
+      {
+        "name": "The Rationed Gold Rule",
+        "body": "Gold means \"you are touching this, press this, or you are here.\" It appears on focus and hover edges (with the tile glow), the primary action, the active nav item, the selected segment and position markers; it never colours a headline, tag, grade, brand line or link text, never fills a surface larger than a segmented button, and a screen at rest shows it on at most the primary action, the active nav item and one position marker.",
+        "section": "colors"
+      },
+      {
+        "name": "The Posters Carry Colour Rule",
+        "body": "Chrome stays in the blue-black neutrals. Saturated colour belongs to track duotones inside posters, the poster tile's own ground (which takes the poster's track `bg` so the art sits seamless), the thin per-track progress bars on Progress, and the status hues on small marks; never tint a card, row or page background with a track colour.",
+        "section": "colors"
+      },
+      {
+        "name": "The Titles Are Caps Rule",
+        "body": "Anything that names a thing on the wall (billboard, shelf, poster, panel) is set in the condensed display face; anything you read for longer than a line is Inter.",
+        "section": "typography"
+      },
+      {
+        "name": "The Figures Line Up Rule",
+        "body": "Numbers are wrapped in the mono figure style wherever they appear, including inside display headlines (where the day number inherits the display face but keeps its own span).",
+        "section": "typography"
+      },
+      {
+        "name": "The Spotlight Rule",
+        "body": "Only one thing is lifted at a time: the tile you are on and its row. Everything else dims rather than competing.",
+        "section": "elevation"
+      },
+      {
+        "name": "The One Scrim Rule",
+        "body": "Legibility over poster art comes from the tile's single top-and-bottom scrim, never from shade baked into the poster SVG or a second overlay.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do build every new catalogue surface as a billboard plus horizontal poster shelves, with 168 × 252 tiles, a 12px gap and gutter-aligned snap scrolling.",
+      "Do draw new poster art as an authored SVG duotone from the track's `bg`/`fg` pair with a subject motif in the upper zone below the number corner, seeded per item; leave legibility to the tile's CSS scrim.",
+      "Do set a poster tile's ground to its track `bg` and anchor lesson and problem posters top-left (`xMinYMin meet`) so an expanded tile stays seamless.",
+      "Do keep gold to focus and hover edges with the tile glow, the primary action, the active nav item, the selected segment and \"you are here\" markers.",
+      "Do set every count, time and day number in the tabular mono figure style.",
+      "Do express depth only on attention: the tile focus glow, the 3px row lift and the 38% dim, all on the `cubic-bezier(.16, 1, .3, 1)` ease and disabled under reduced motion.",
+      "Do keep reading surfaces in Inter at 16.5px / 1.72 on a 72ch measure, with Inter bold for in-lesson headings."
+    ],
+    "donts": [
+      "Don't turn the plan into a white-card tracker with progress rings; progress is told by finished posters, done ticks, mono fractions and thin bars.",
+      "Don't fill large surfaces with gold or use it on headlines, tags, grade words, the brand line or link text.",
+      "Don't tint chrome (cards, rows, page) with track colours or add gradients outside posters, the tile scrim, the billboard masks and the away-day stripe.",
+      "Don't bake shade rects into poster SVGs; one CSS scrim per tile does that job.",
+      "Don't put shadows on tiles or cards at rest.",
+      "Don't use stock photography, emoji or icon-font glyphs; icons are authored SVG on the 24px / 1.75-stroke grid.",
+      "Don't add small uppercase kicker lines above headlines; headlines stand alone, and the day number belongs inside the billboard headline."
+    ]
+  }
+}
