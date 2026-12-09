@@ -4588,31 +4588,66 @@ Analysts can review 200 alerts per day out of 2 million events. Then the thresho
 - Anomaly threshold :: Set by alert budget or false-alarm rate, not a fixed constant.
 
 # Feature engineering: encoding, missing values, outliers
-<!-- mins: 13 | tags: feature-engineering, encoding, imputation, outliers -->
+<!-- mins: 18 | tags: feature-engineering, encoding, imputation, outliers -->
 
-## Why this exists
+> [!TLDR]
+> Models only see numbers, so every raw column (cities, dates, skewed amounts, blanks, typos) must become a sensible numeric feature. The core moves: scale and log-transform numbers, one-hot or target-encode categories, impute missing values (and record *that* they were missing), and treat outliers as errors or as signal depending on the cause. On tabular data, good features usually beat a fancier model, and every fitted step must live inside a Pipeline so it never sees validation or test data.
+
+## The problem
 
 Models only see numbers. Real data has categories ("Pune", "Delhi"), missing entries, dates, free text, skewed amounts and outliers. How you turn raw columns into numeric features often matters more than which algorithm you choose, especially for classical ML on tabular data. "Better features beat fancier models" is a well-worn truth.
 
-## Numeric features
+What breaks without care:
 
-- **Scaling**: standardise for linear models, neural nets, kNN, SVMs (see the regularisation lesson).
-- **Log transform** for right-skewed positive values (income, prices, counts): `log1p(x) = log(1 + x)` compresses the long tail so a few huge values do not dominate. A model predicting `log(price)` also turns multiplicative effects into additive ones.
+- A linear model reading `city = 0, 1, 2` believes Mumbai is "twice" Delhi.
+- A single ₹1 crore income drags a mean-based scaler so far that everyone else looks identical.
+- A NaN crashes most estimators; filling it naively can hide the fact that "missing" was the most predictive thing in the row.
+- Computing any of this on the full dataset quietly leaks test information into training.
+
+## The intuition
+
+> [!ANALOGY]
+> Feature engineering is translating a patient's paper file for a doctor who only reads numbers. You do not hand over "lives in Pune"; you hand over facts the doctor can compare ("distance to nearest hospital: 4 km"). A good translator also notes what is *absent* ("no blood test on file"), because the absence is itself a clue.
+
+```diagram
+{"type":"flow","title":"One raw table, a different recipe per column","gap":[180,84],"nodes":[
+ {"id":"raw","label":"Raw DataFrame","sub":"mixed types","kind":"store","col":0,"row":1},
+ {"id":"num","label":"Numeric","sub":"impute → log → scale","col":1,"row":0},
+ {"id":"cat","label":"Nominal","sub":"impute → one-hot","col":1,"row":1,"hl":true},
+ {"id":"ord","label":"Ordinal / dates","sub":"ordered ints, sin/cos","col":1,"row":2},
+ {"id":"X","label":"Numeric matrix X","kind":"tensor","col":2,"row":1}],
+ "edges":[{"from":"raw","to":"num"},{"from":"raw","to":"cat"},{"from":"raw","to":"ord"},
+ {"from":"num","to":"X"},{"from":"cat","to":"X"},{"from":"ord","to":"X"}],
+ "groups":[{"label":"ColumnTransformer (fitted on train only)","nodes":["num","cat","ord"]}],
+ "caption":"Each column type gets its own recipe; all recipes are fitted on training rows only, then concatenated."}
+```
+
+> [!KEY]
+> Ask of every column: what *kind* of thing is it (quantity, unordered label, ordered label, time, text), and what does the model family need (scaled inputs, no fake order, no NaN)? The answer picks the transform.
+
+## How it works
+
+### Numeric features
+
+- **Scaling**: standardise for linear models, neural nets, kNN, SVMs (see the regularisation lesson). Trees do not care.
+- **Log transform** for right-skewed positive values (income, prices, counts): \( x' = \log(1 + x) \) (`np.log1p`) compresses the long tail so a few huge values do not dominate. A model predicting \( \log(\text{price}) \) also turns multiplicative effects into additive ones.
 - **Binning**: turn age into ranges (`18-25`, `26-35`, ...) when the effect is step-like or to make linear models non-linear. Loses information; trees do not need it.
 - **Interactions and ratios**: `price_per_sqm = price / area`, `debt_to_income`. Domain knowledge shines here; a linear model cannot invent a ratio itself.
-- **Polynomial features**: `x^2`, `x1 * x2` let linear models fit curves and interactions.
+- **Polynomial features**: \( x^2 \), \( x_1 x_2 \) let linear models fit curves and interactions.
 
-## Categorical features
+> [!PITFALL] Trees cannot easily build ratios either
+> A tree approximates \( x_1 / x_2 \) with a staircase of many axis-aligned splits. Handing it the ratio directly is often worth more than another hundred trees.
+
+### Categorical features
 
 **Nominal** categories have no order (city, colour). **Ordinal** ones do (small < medium < large; education level).
 
 **One-hot encoding**: one binary column per category.
 
-```text
-city       city_Delhi  city_Mumbai  city_Pune
-Pune   ->      0           0            1
-Delhi  ->      1           0            0
-Mumbai ->      0           1            0
+```diagram
+{"type":"matrix","title":"One-hot encoding of city","rows":["Pune","Delhi","Mumbai","Pune"],"cols":["city_Delhi","city_Mumbai","city_Pune"],
+ "values":[[0,0,1],[1,0,0],[0,1,0],[0,0,1]],"hl":[[1,0]],
+ "caption":"Each row has exactly one 1; no category is 'bigger' or 'closer' than another."}
 ```
 
 Why not just map Pune=0, Delhi=1, Mumbai=2? That imposes a fake order and fake distances (Mumbai is "twice" Delhi) on a linear model. For nominal data, one-hot is the safe default for linear and distance-based models.
@@ -4626,11 +4661,19 @@ Why not just map Pune=0, Delhi=1, Mumbai=2? That imposes a fake order and fake d
 - **Hashing**: hash categories into a fixed number of columns (collisions accepted).
 - **Embeddings**: learn a dense vector per category.
 
-## Embeddings preview
+Smoothed target encoding for category \( c \):
+
+$$
+\operatorname{TE}(c) = \frac{n_c\,\bar{y}_c + m\,\bar{y}}{n_c + m}
+$$
+
+Here \( n_c \) is the number of training rows with category \( c \), \( \bar{y}_c \) their mean target, \( \bar{y} \) the global mean target, and \( m \) a smoothing strength (a "prior sample size"). Rare categories are pulled towards \( \bar{y} \); frequent ones keep their own mean.
+
+### Embeddings preview
 
 An embedding is a learned lookup table: each category ID maps to a dense vector of, say, 16 numbers, trained along with the model so that categories that behave similarly end up with similar vectors. In PyTorch: `nn.Embedding(num_categories, 16)`. Words in an LLM are embedded exactly this way. One-hot times a weight matrix is mathematically the same as an embedding lookup, just far less efficient.
 
-## Missing values
+### Missing values
 
 First ask *why* the value is missing: random glitch, or meaningful (no credit history because the person is new)? Missingness itself can be predictive.
 
@@ -4646,15 +4689,16 @@ First ask *why* the value is missing: random glitch, or meaningful (no credit hi
 
 Always fit imputers on training data only.
 
-## Outliers
+> [!KEY]
+> Impute **and** add an indicator. The imputed value keeps the row usable; the indicator lets the model learn "missing means something" if it does.
+
+### Outliers
 
 Detect:
 
-- **IQR rule**: compute quartiles Q1, Q3 and `IQR = Q3 - Q1`; flag values below `Q1 - 1.5*IQR` or above `Q3 + 1.5*IQR`.
-- **z-score**: flag `|x - mean| / std > 3` (but outliers inflate the std itself).
+- **IQR rule**: compute quartiles \( Q_1, Q_3 \) and \( \text{IQR} = Q_3 - Q_1 \); flag values below \( Q_1 - 1.5\,\text{IQR} \) or above \( Q_3 + 1.5\,\text{IQR} \).
+- **z-score**: flag \( |x - \bar{x}| / s > 3 \) (but outliers inflate the standard deviation \( s \) itself; see the robust MAD version in "Anomaly detection").
 - Plots: box plots, histograms, scatter plots.
-
-Worked: values `10, 11, 12, 12, 12, 13, 13, 14, 15, 102`. Q1 = 12, Q3 = 13.75, IQR = 1.75. Upper fence `13.75 + 2.625 = 16.4`. 102 is an outlier.
 
 Handle:
 
@@ -4662,16 +4706,88 @@ Handle:
 - If it is **real but extreme**, consider clipping (winsorising) at a percentile, a log transform, robust losses (Huber, MAE), or tree models (robust to feature outliers).
 - Never drop outliers blindly: in fraud detection, the outliers are the point.
 
-## Dates, text and other types
+### Dates, text and other types
 
-- **Dates**: extract year, month, day of week, hour, is_weekend, days since an event. Cyclical features (hour, month) can be encoded as `sin` and `cos` so that 23:00 is close to 00:00.
+- **Dates**: extract year, month, day of week, hour, is_weekend, days since an event. Cyclical features (hour, month) can be encoded as \( \sin \) and \( \cos \) so that 23:00 is close to 00:00.
 - **Text**: bag-of-words counts or TF-IDF for classical models; embeddings from pretrained models for modern ones.
 - **Geography**: distances to key points, region clusters.
 - **Aggregates**: per-user counts and averages ("number of purchases in last 30 days"), computed strictly from past data to avoid time leakage.
 
-## Doing it right in scikit-learn
+Cyclical encoding of hour \( h \in \{0, \dots, 23\} \):
+
+$$
+h_{\sin} = \sin\!\left(\frac{2\pi h}{24}\right), \qquad h_{\cos} = \cos\!\left(\frac{2\pi h}{24}\right)
+$$
+
+Each hour becomes a point on the unit circle, so the Euclidean distance between neighbouring hours is the same everywhere, including across midnight.
+
+```diagram
+{"type":"plot","title":"Hours on a circle: 23:00 sits next to 00:00","x":[-1.4,1.4],"y":[-1.4,1.4],"xlabel":"sin(2πh/24)","ylabel":"cos(2πh/24)",
+ "series":[{"label":"hours 0..23","kind":"scatter","points":[[0,1],[0.259,0.966],[0.5,0.866],[0.707,0.707],[0.866,0.5],[0.966,0.259],[1,0],[0.966,-0.259],[0.866,-0.5],[0.707,-0.707],[0.5,-0.866],[0.259,-0.966],[0,-1],[-0.259,-0.966],[-0.5,-0.866],[-0.707,-0.707],[-0.866,-0.5],[-0.966,-0.259],[-1,0],[-0.966,0.259],[-0.866,0.5],[-0.707,0.707],[-0.5,0.866],[-0.259,0.966]]}],
+ "marks":[{"at":[0,1],"label":"0h"},{"at":[-0.259,0.966],"label":"23h"},{"at":[0,-1],"label":"12h"},{"at":[1,0],"label":"6h"}],
+ "caption":"Raw hour puts 23 and 0 at distance 23; on the circle they are 0.26 apart, while 0 and 12 are 2 apart."}
+```
+
+### Doing it right in scikit-learn
 
 `ColumnTransformer` applies different preprocessing to different columns, and goes inside a `Pipeline` so that everything is fitted on training data only and applied identically at prediction time.
+
+## Worked example
+
+**Outliers with the IQR rule.** Values `10, 11, 12, 12, 12, 13, 13, 14, 15, 102`. \( Q_1 = 12 \), \( Q_3 = 13.75 \), IQR = 1.75. Upper fence \( 13.75 + 2.625 = 16.4 \). 102 is an outlier.
+
+```diagram
+{"type":"array","title":"IQR fences on ten values","rows":[{"label":"sorted x","cells":[10,11,12,12,12,13,13,14,15,102]}],
+ "steps":[
+  {"rows":[{"label":"sorted x","cells":[10,11,12,12,12,13,13,14,15,102],"hl":[2]}],"note":"Q1 = 12 (25th percentile, linear interpolation)."},
+  {"rows":[{"label":"sorted x","cells":[10,11,12,12,12,13,13,14,15,102],"hl":[2,6,7]}],"note":"Q3 = 13 + 0.75 × (14 − 13) = 13.75, so IQR = 1.75."},
+  {"rows":[{"label":"sorted x","cells":[10,11,12,12,12,13,13,14,15,102],"ok":[0,1,2,3,4,5,6,7,8]}],"note":"Fences: 12 − 2.625 = 9.4 and 13.75 + 2.625 = 16.4. Nine values sit inside."},
+  {"rows":[{"label":"sorted x","cells":[10,11,12,12,12,13,13,14,15,102],"ok":[0,1,2,3,4,5,6,7,8],"bad":[9]}],"note":"102 > 16.4: flagged. Now ask whether it is a typo (fix) or a real extreme (keep, clip or log)."}]}
+```
+
+> [!EXAMPLE] Smoothed target encoding by hand
+> Churn data, global churn rate \( \bar{y} = 0.30 \), smoothing \( m = 10 \).
+> - Pune: 3 rows, 2 churned (\( \bar{y}_c = 0.67 \)). \( \operatorname{TE} = (2 + 10 \times 0.3)/(3 + 10) = 5/13 = 0.385 \).
+> - Nashik: 1 row, churned (\( \bar{y}_c = 1.0 \)). \( \operatorname{TE} = (1 + 3)/11 = 0.364 \), not 1.0.
+> - Delhi: 400 rows, 100 churned. \( \operatorname{TE} = (100 + 3)/410 = 0.251 \), almost its raw 0.25.
+>
+> One lucky row no longer looks like a certain churner; big categories keep their evidence.
+
+## In code
+
+> [!TRY] A full ColumnTransformer on messy data
+> ```python
+> import numpy as np, pandas as pd
+> from sklearn.compose import ColumnTransformer
+> from sklearn.pipeline import make_pipeline
+> from sklearn.preprocessing import OneHotEncoder, OrdinalEncoder, StandardScaler, FunctionTransformer
+> from sklearn.impute import SimpleImputer
+>
+> df = pd.DataFrame({
+>     "city":   ["Pune", "Delhi", np.nan, "Mumbai", "Pune"],
+>     "size":   ["small", "large", "medium", "small", "large"],
+>     "income": [30000, 120000, 45000, np.nan, 1_000_000],
+>     "age":    [25, 40, np.nan, 31, 52],
+> })
+>
+> pre = ColumnTransformer([
+>     ("city", make_pipeline(SimpleImputer(strategy="constant", fill_value="missing"),
+>                            OneHotEncoder(handle_unknown="ignore")), ["city"]),
+>     ("size", OrdinalEncoder(categories=[["small", "medium", "large"]]), ["size"]),
+>     ("income", make_pipeline(SimpleImputer(strategy="median", add_indicator=True),
+>                              FunctionTransformer(np.log1p, feature_names_out="one-to-one"), StandardScaler()), ["income"]),
+>     ("age", make_pipeline(SimpleImputer(strategy="median"), StandardScaler()), ["age"]),
+> ], sparse_threshold=0)
+>
+> out = pre.fit_transform(df)
+> print(pre.get_feature_names_out())
+> print(np.round(out, 2))
+>
+> x = np.array([10, 11, 12, 12, 12, 13, 13, 14, 15, 102])
+> q1, q3 = np.percentile(x, [25, 75]); iqr = q3 - q1
+> print("fences:", q1 - 1.5 * iqr, q3 + 1.5 * iqr, "outliers:", x[(x < q1 - 1.5 * iqr) | (x > q3 + 1.5 * iqr)])
+> ```
+> Then add `from sklearn.preprocessing import TargetEncoder` (scikit-learn ≥ 1.3) to a pipeline and notice it cross-fits internally during `fit_transform`.
 
 ## Pitfalls
 
@@ -4680,39 +4796,36 @@ Handle:
 - Features computed with future information (time leakage).
 - Different preprocessing code in training and serving (training/serving skew).
 
-## Try it
+> [!PITFALL] In-fold target encoding looks brilliant and is useless
+> If a category appears once, its in-sample target mean *is* that row's label. The model learns "copy the encoding" and scores near-perfectly on train, then collapses on new data. Always cross-fit: encode each training fold with statistics from the other folds.
 
-```python
-import numpy as np, pandas as pd
-from sklearn.compose import ColumnTransformer
-from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import OneHotEncoder, OrdinalEncoder, StandardScaler, FunctionTransformer
-from sklearn.impute import SimpleImputer
+> [!INTERVIEW] "How would you handle a categorical feature with 50,000 levels?"
+> Start with the model: trees with native categorical support or target encoding (cross-fitted, smoothed); linear models with hashing or rare-level grouping; neural nets with embeddings. Name the leakage risk of target encoding and how you prevent it, and mention an "unknown" bucket for unseen levels.
 
-df = pd.DataFrame({
-    "city":   ["Pune", "Delhi", np.nan, "Mumbai", "Pune"],
-    "size":   ["small", "large", "medium", "small", "large"],
-    "income": [30000, 120000, 45000, np.nan, 1_000_000],
-    "age":    [25, 40, np.nan, 31, 52],
-})
+> [!MATH] Why mean imputation distorts the data
+> Replace a fraction \( p \) of values (missing completely at random) by the observed mean \( \mu \). The filled column's variance becomes roughly \( (1 - p)\,\sigma^2 \): a spike at \( \mu \) adds no spread. Its covariance with any other feature also shrinks by about \( (1 - p) \), so correlations are **attenuated** towards zero.
+>
+> Consequences: linear coefficients on that feature are biased, and confidence intervals are too narrow. Prediction often survives (especially with an indicator), but inference does not; that is why statisticians use multiple imputation.
 
-pre = ColumnTransformer([
-    ("city", make_pipeline(SimpleImputer(strategy="constant", fill_value="missing"),
-                           OneHotEncoder(handle_unknown="ignore")), ["city"]),
-    ("size", OrdinalEncoder(categories=[["small", "medium", "large"]]), ["size"]),
-    ("income", make_pipeline(SimpleImputer(strategy="median", add_indicator=True),
-                             FunctionTransformer(np.log1p, feature_names_out="one-to-one"), StandardScaler()), ["income"]),
-    ("age", make_pipeline(SimpleImputer(strategy="median"), StandardScaler()), ["age"]),
-], sparse_threshold=0)
+> [!DEEP] What experts know about encodings and missing data
+> **Missingness mechanisms (Rubin, 1976).** *MCAR*: missingness is independent of everything (a sensor randomly drops packets). *MAR*: it depends only on observed columns (older users skip the income field). *MNAR*: it depends on the missing value itself (high earners refuse to report income). Dropping rows is unbiased only under MCAR; imputation from other columns handles MAR; MNAR needs domain modelling, and the missing-indicator is your best practical tool because "refused to answer" is real signal.
+>
+> **Multiple imputation (MICE).** `IterativeImputer` regresses each feature on the others in rounds. Running it several times with sampled noise (`sample_posterior=True`) and pooling results (Rubin's rules) gives honest uncertainty for inference. For pure prediction, a single imputation plus indicators is usually enough, and gradient-boosted trees that route NaN to a learned side often beat any imputation.
+>
+> **Target encoding done right.** scikit-learn's `TargetEncoder` (1.3+) cross-fits during `fit_transform` and uses an empirical-Bayes shrinkage similar to the formula above. CatBoost (Prokhorenkova et al., 2018) uses *ordered target statistics*: rows are put in a random order and each row is encoded using only rows before it, which removes the target shift that plain cross-fitting still has.
+>
+> **The hashing trick (Weinberger et al., 2009).** Map category \( c \) to column \( h(c) \bmod D \), optionally with a random sign \( \pm 1 \) from a second hash so collisions cancel in expectation. With \( K \) active categories and \( D \) buckets, the expected fraction of categories that collide is about \( 1 - e^{-K/D} \). No vocabulary to store, unseen categories handled for free, but features are no longer interpretable.
+>
+> **The dummy-variable trap.** With an intercept and *all* one-hot columns, the columns sum to the intercept column: perfect collinearity, so unregularised OLS has no unique solution. Use `drop="first"` for unregularised linear models; with L2 regularisation (or trees) keeping all columns is fine and treats categories symmetrically.
+>
+> **Trees and categories.** One-hot features force a tree to peel off one category per split, which is slow and biased toward high-cardinality features. LightGBM and `HistGradientBoosting(categorical_features=...)` instead sort categories by their mean gradient and search contiguous splits, using Fisher's (1958) result that for squared loss the optimal binary partition of categories is contiguous in that order.
+>
+> **Beyond log.** Box-Cox (positive data) and Yeo-Johnson (any sign) fit a power \( \lambda \) to make a feature more Gaussian (`PowerTransformer`); `QuantileTransformer` maps any distribution to uniform or normal ranks, which also neutralises outliers. Splines (`SplineTransformer`) give linear models smooth, local non-linearity that behaves better at the edges than high-degree polynomials.
 
-out = pre.fit_transform(df)
-print(pre.get_feature_names_out())
-print(np.round(out, 2))
-
-x = np.array([10, 11, 12, 12, 12, 13, 13, 14, 15, 102])
-q1, q3 = np.percentile(x, [25, 75]); iqr = q3 - q1
-print("fences:", q1 - 1.5 * iqr, q3 + 1.5 * iqr, "outliers:", x[(x < q1 - 1.5 * iqr) | (x > q3 + 1.5 * iqr)])
-```
+> [!REMEMBER]
+> - Pick the transform from the column type and the model family: one-hot for nominal + linear, scaling for distance/gradient models, little for trees.
+> - Impute *and* add a missing indicator; fit every imputer, scaler and encoder on training folds only (inside a Pipeline).
+> - Outliers: fix errors, tame real extremes (log, clip, robust loss), and never delete the anomalies you are trying to predict.
 
 ### Interview angle
 
@@ -4720,15 +4833,15 @@ Expect "how do you handle categorical variables with many levels?", "how do you 
 
 ### Check yourself
 - Why not encode nominal cities as 0, 1, 2 for a linear model? :: It imposes a fake order and fake distances between categories.
-- What is target encoding's main risk and how do you mitigate it? :: Target leakage; compute it out-of-fold on training data with smoothing.
+- What is target encoding's main risk and how do you mitigate it? :: Target leakage; compute it out-of-fold on training data with smoothing towards the global mean.
 - When is a missing-indicator column useful? :: When the fact that a value is missing carries information about the target.
-- State the IQR outlier rule. :: Flag values below `Q1 - 1.5 IQR` or above `Q3 + 1.5 IQR`.
-- How do you encode hour of day so 23 and 0 are close? :: As `sin(2π h/24)` and `cos(2π h/24)`.
+- State the IQR outlier rule. :: Flag values below \( Q_1 - 1.5\,\text{IQR} \) or above \( Q_3 + 1.5\,\text{IQR} \).
+- How do you encode hour of day so 23 and 0 are close? :: As \( \sin(2\pi h/24) \) and \( \cos(2\pi h/24) \).
 
 ### Flashcards
 - One-hot encoding :: One binary column per category; safe default for nominal data with linear models.
 - Ordinal encoding :: Integers that respect a natural order (small < medium < large).
-- Target encoding :: Replace a category with its mean target; must be out-of-fold to avoid leakage.
+- Target encoding :: Replace a category with its (smoothed) mean target; must be out-of-fold to avoid leakage.
 - Embedding :: Learned dense vector per category ID; `nn.Embedding`; equivalent to one-hot times a matrix.
 - Log transform :: `log1p(x)` compresses right-skewed positive features.
 - Median imputation :: Fill numeric NaNs with the training median; robust to outliers.
@@ -4736,17 +4849,41 @@ Expect "how do you handle categorical variables with many levels?", "how do you 
 - ColumnTransformer :: Applies different preprocessing to different columns inside a Pipeline.
 
 # Hyperparameter tuning: grid, random, Bayesian
-<!-- mins: 10 | tags: hyperparameters, grid-search, random-search, optuna -->
+<!-- mins: 15 | tags: hyperparameters, grid-search, random-search, optuna -->
 
-## Why this exists
+> [!TLDR]
+> Hyperparameters are the knobs the training algorithm does not learn (depth, learning rate, regularisation strength). Tuning searches for good values by scoring trained models on validation folds: **grid search** is exhaustive but explodes combinatorially, **random search** wins at equal budget because few knobs matter, and **Bayesian optimisation** (e.g. Optuna's TPE) learns from past trials to pick the next. Sample scale parameters log-uniformly, kill bad trials early, and remember that the best validation score is optimistically biased: confirm on an untouched test set.
+
+## The problem
 
 Every model has knobs that are not learned: tree depth, learning rate, regularisation strength, number of neighbours. The right values can change performance dramatically, and they depend on the data. Tuning is the systematic search for good values, done without fooling yourself about the final score.
 
-## Parameters vs hyperparameters (again)
+### Parameters vs hyperparameters (again)
 
 Parameters are fitted by the training algorithm. Hyperparameters configure the algorithm and are chosen by evaluating trained models on validation data (or by cross-validation). The final test set is never used for tuning.
 
-## Grid search
+> [!KEY]
+> Tuning is itself a learning algorithm whose "training data" is the validation score. Like any learner, it can overfit that data, so its output must be judged on data it never saw.
+
+## The intuition
+
+> [!ANALOGY]
+> Tuning is like finding the best spot to pitch a tent on a foggy hillside with a limited number of steps. Grid search walks a rigid lattice; random search scatters your steps; Bayesian optimisation remembers where the ground felt high and walks toward promising, unexplored patches; successive halving sends scouts everywhere but only lets the ones on good ground keep walking.
+
+Why random beats grid: usually only a few hyperparameters matter. A 3×3 grid tests only 3 distinct values of the important one; 9 random trials test 9 distinct values of it (Bergstra and Bengio, 2012).
+
+```diagram
+{"type":"plot","title":"9 trials: grid vs random","x":[0,1],"y":[0,1],"xlabel":"important hyperparameter","ylabel":"unimportant hyperparameter",
+ "series":[{"label":"grid","kind":"scatter","points":[[0.2,0.2],[0.5,0.2],[0.8,0.2],[0.2,0.5],[0.5,0.5],[0.8,0.5],[0.2,0.8],[0.5,0.8],[0.8,0.8]]}],
+ "steps":[
+  {"series":[{"label":"grid","kind":"scatter","points":[[0.2,0.2],[0.5,0.2],[0.8,0.2],[0.2,0.5],[0.5,0.5],[0.8,0.5],[0.2,0.8],[0.5,0.8],[0.8,0.8]]}],"marks":[{"x":0.2},{"x":0.5},{"x":0.8}],"note":"Grid: 9 trials but only 3 distinct values of the hyperparameter that matters."},
+  {"series":[{"label":"random","kind":"scatter","points":[[0.07,0.62],[0.18,0.11],[0.31,0.83],[0.42,0.35],[0.55,0.71],[0.63,0.08],[0.74,0.49],[0.86,0.92],[0.94,0.27]]}],"marks":[{"x":0.07},{"x":0.18},{"x":0.31},{"x":0.42},{"x":0.55},{"x":0.63},{"x":0.74},{"x":0.86},{"x":0.94}],"note":"Random: the same 9 trials probe 9 distinct values of the important axis."}],
+ "caption":"Projected onto the axis that matters, random search covers far more ground for the same budget."}
+```
+
+## How it works
+
+### Grid search
 
 Try every combination from a list of values per hyperparameter.
 
@@ -4756,43 +4893,79 @@ gamma: [0.001, 0.01, 0.1, 1]
 -> 4 x 4 = 16 combinations; with 5-fold CV = 80 model fits
 ```
 
-Simple and exhaustive, but the cost multiplies with each added hyperparameter: 5 hyperparameters with 5 values each is 3125 combinations. Grid search also wastes effort when some hyperparameters barely matter.
+Simple and exhaustive, but the cost multiplies with each added hyperparameter: 5 hyperparameters with 5 values each is \( 5^5 = 3125 \) combinations. Grid search also wastes effort when some hyperparameters barely matter.
 
-## Random search
+### Random search
 
-Sample combinations at random from distributions, for a fixed budget of trials.
+Sample combinations at random from distributions, for a fixed budget of trials. A useful guarantee: if the "good" region is the top 5% of the search space, the chance that \( n \) random trials miss it entirely is \( 0.95^n \), so 60 trials hit it with probability \( 1 - 0.95^{60} \approx 0.95 \), regardless of how many hyperparameters there are.
 
-Why it beats grid search with the same budget: usually only a few hyperparameters matter. A 3x3 grid tests only 3 distinct values of the important one; 9 random trials test 9 distinct values of it.
+**Sample on the right scale**: learning rates and regularisation strengths span orders of magnitude, so sample them **log-uniformly**:
 
-```text
-grid (9 trials)                random (9 trials)
-important ->                   important ->
- x  x  x                        x     x  x
- x  x  x                         x  x     x
- x  x  x                        x    x  x
-only 3 distinct values tried   9 distinct values tried
-```
+$$
+\log_{10} \eta \sim \operatorname{Uniform}(-5, -1) \quad\Longleftrightarrow\quad \eta \in [10^{-5}, 10^{-1}] \text{ with each decade equally likely}
+$$
 
-**Sample on the right scale**: learning rates and regularisation strengths span orders of magnitude, so sample them **log-uniformly** (e.g. between 1e-5 and 1e-1), not uniformly (which would put 90% of samples between 0.01 and 0.1).
+Here \( \eta \) is the learning rate. Sampling \( \eta \) uniformly instead would put 90% of samples between 0.01 and 0.1 and almost never try \( 10^{-4} \).
 
-## Bayesian optimisation
+> [!PITFALL] Linear ranges for scale parameters
+> `uniform(0.0001, 1)` for `C` or `alpha` wastes nearly every trial on the top decade. Use `scipy.stats.loguniform` or Optuna's `log=True`. Integers like tree depth or `n_estimators` are fine on a linear (or log-int) scale.
+
+### Bayesian optimisation
 
 Each trial is expensive, so use previous results to choose the next trial smartly. A **surrogate model** (a Gaussian process, or tree-structured Parzen estimators in Optuna/Hyperopt) predicts the score for untried settings along with its uncertainty. An **acquisition function** picks the next point to balance exploitation (near the current best) and exploration (where uncertainty is high).
 
+```diagram
+{"type":"plot","title":"Surrogate after 4 trials: mean and uncertainty","x":[-4,0],"y":[0.6,1],"xlabel":"log10(C)","ylabel":"validation accuracy",
+ "series":[
+  {"label":"trials so far","kind":"scatter","points":[[-3.5,0.715],[-2.6,0.85],[-1.2,0.89],[-0.3,0.805]]},
+  {"label":"surrogate mean","fn":"0.757 - 0.174*x - 0.0531*x**2"},
+  {"label":"mean + 2·std (optimistic)","fn":"0.757 - 0.174*x - 0.0531*x**2 + 0.1*min(1, abs(x+3.5), abs(x+2.6), abs(x+1.2), abs(x+0.3))","style":"dashed"}],
+ "marks":[{"x":-1.9,"label":"next trial"}],
+ "caption":"The next trial goes where the optimistic bound is highest: near the best point but in a gap no trial has measured yet."}
+```
+
+A standard acquisition is **expected improvement**. With surrogate mean \( \mu(x) \), standard deviation \( \sigma(x) \), best score so far \( f^* \), and \( Z = (\mu(x) - f^*)/\sigma(x) \):
+
+$$
+\operatorname{EI}(x) = \big(\mu(x) - f^*\big)\,\Phi(Z) + \sigma(x)\,\phi(Z)
+$$
+
+\( \Phi \) and \( \phi \) are the standard normal CDF and density. The first term rewards a high predicted score (exploitation); the second rewards uncertainty (exploration).
+
 Worth it when each trial takes minutes to hours and the budget is tens to hundreds of trials. Popular tool: **Optuna**.
 
-## Early stopping of bad trials
+### Early stopping of bad trials
 
 **Successive halving** and **Hyperband**: start many configurations with a small budget (few epochs or a data subset), keep the best half, double their budget, repeat. Bad configurations are killed early. scikit-learn has `HalvingGridSearchCV`; Optuna has pruners.
 
-## Avoiding self-deception
+```diagram
+{"type":"array","title":"Successive halving: 8 configs, budget doubles each round","rows":[{"label":"score","cells":[0.71,0.80,0.64,0.83,0.77,0.69,0.81,0.75],"marks":{"0":"A","1":"B","2":"C","3":"D","4":"E","5":"F","6":"G","7":"H"}}],
+ "steps":[
+  {"rows":[{"label":"1 epoch","cells":[0.71,0.80,0.64,0.83,0.77,0.69,0.81,0.75],"marks":{"0":"A","1":"B","2":"C","3":"D","4":"E","5":"F","6":"G","7":"H"}}],"note":"Round 1: all 8 configs train for 1 epoch (8 epoch-units of compute)."},
+  {"rows":[{"label":"2 epochs","cells":[0.71,0.84,0.64,0.86,0.79,0.69,0.82,0.75],"marks":{"0":"A","1":"B","2":"C","3":"D","4":"E","5":"F","6":"G","7":"H"},"dim":[0,2,5,7]}],"note":"Keep the top 4 (B, D, E, G); give each 2 epochs (8 units again)."},
+  {"rows":[{"label":"4 epochs","cells":[0.71,0.87,0.64,0.88,0.79,0.69,0.83,0.75],"marks":{"0":"A","1":"B","2":"C","3":"D","4":"E","5":"F","6":"G","7":"H"},"dim":[0,2,4,5,6,7]}],"note":"Keep the top 2 (B, D); 4 epochs each (8 units)."},
+  {"rows":[{"label":"8 epochs","cells":[0.71,0.87,0.64,0.90,0.79,0.69,0.83,0.75],"marks":{"0":"A","1":"B","2":"C","3":"D","4":"E","5":"F","6":"G","7":"H"},"dim":[0,1,2,4,5,6,7],"ok":[3]}],"note":"D wins with 8 epochs. Total 32 units vs 64 for training all 8 fully."}]}
+```
+
+### Avoiding self-deception
 
 - Tuning on a validation set makes that validation score optimistic (you picked the maximum of many noisy estimates). Report performance on an untouched **test set**.
 - With small data, **nested cross-validation** gives an honest estimate: an inner CV loop tunes, an outer CV loop evaluates the whole tuning procedure.
 - Put preprocessing inside the pipeline being tuned, so each CV fold refits it.
 - Keep the search space sensible; a tiny improvement from a huge search is often noise.
 
-## Practical order of attack
+```diagram
+{"type":"flow","title":"Nested cross-validation","gap":[170,90],"nodes":[
+ {"id":"d","label":"Training data","kind":"store","col":0,"row":0.5},
+ {"id":"o","label":"Outer fold k","sub":"train part | test part","col":1,"row":0},
+ {"id":"i","label":"Inner CV on train part","sub":"search picks hyperparams","col":1,"row":1,"hl":true},
+ {"id":"s","label":"Score on outer test part","col":2,"row":0},
+ {"id":"r","label":"Mean ± std over k","sub":"honest estimate","col":2,"row":1}],
+ "edges":[{"from":"d","to":"o","label":"split k ways"},{"from":"o","to":"i"},{"from":"i","to":"s","label":"refit best"},{"from":"s","to":"r"}],
+ "caption":"The outer test part never influences hyperparameter choice, so the outer scores evaluate the whole tuning procedure."}
+```
+
+### Practical order of attack
 
 1. Start with library defaults and a solid validation setup.
 2. Tune the most impactful hyperparameters first: learning rate (boosting, neural nets), regularisation strength, model capacity (depth, leaves, layers).
@@ -4800,37 +4973,82 @@ Worth it when each trial takes minutes to hours and the budget is tens to hundre
 4. Narrow the range around good regions; re-run if needed.
 5. Retrain the final configuration on train + validation data, evaluate once on test.
 
-## Try it
+## Worked example
 
-```python
-import numpy as np
-from scipy.stats import loguniform
-from sklearn.datasets import load_breast_cancer
-from sklearn.model_selection import GridSearchCV, RandomizedSearchCV, train_test_split
-from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import StandardScaler
-from sklearn.svm import SVC
+> [!EXAMPLE] How optimistic is "best of 100"?
+> Suppose 100 configurations all have the same true accuracy, 0.85, and each 5-fold CV estimate has standard error 0.01. The expected maximum of 100 independent standard normal draws is about 2.5, so the winning configuration will report roughly \( 0.85 + 2.5 \times 0.01 = 0.875 \).
+>
+> Nothing improved; you selected noise. This is why the test set, touched once, is the number you report.
 
-X, y = load_breast_cancer(return_X_y=True)
-X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.2, random_state=0, stratify=y)
-pipe = Pipeline([("scale", StandardScaler()), ("svc", SVC())])  # step names prefix the params
+Cost arithmetic: the grid above is 16 combinations × 5 folds = 80 fits. Random search with `n_iter=16` costs the same 80 fits but tries 16 distinct values of `C` and of `gamma` instead of 4 each.
 
-grid = GridSearchCV(pipe, {"svc__C": [0.1, 1, 10, 100], "svc__gamma": [0.001, 0.01, 0.1, 1]},
-                    cv=5, n_jobs=-1).fit(X_tr, y_tr)
-print("grid best:", grid.best_params_, round(grid.best_score_, 4))
+## In code
 
-rand = RandomizedSearchCV(pipe, {"svc__C": loguniform(1e-2, 1e3), "svc__gamma": loguniform(1e-4, 1e0)},
-                          n_iter=16, cv=5, random_state=0, n_jobs=-1).fit(X_tr, y_tr)
-print("random best:", {k: round(v, 4) for k, v in rand.best_params_.items()}, round(rand.best_score_, 4))
+> [!TRY] Grid vs random search on the same budget
+> ```python
+> import numpy as np
+> from scipy.stats import loguniform
+> from sklearn.datasets import load_breast_cancer
+> from sklearn.model_selection import GridSearchCV, RandomizedSearchCV, train_test_split
+> from sklearn.pipeline import Pipeline
+> from sklearn.preprocessing import StandardScaler
+> from sklearn.svm import SVC
+>
+> X, y = load_breast_cancer(return_X_y=True)
+> X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.2, random_state=0, stratify=y)
+> pipe = Pipeline([("scale", StandardScaler()), ("svc", SVC())])  # step names prefix the params
+>
+> grid = GridSearchCV(pipe, {"svc__C": [0.1, 1, 10, 100], "svc__gamma": [0.001, 0.01, 0.1, 1]},
+>                     cv=5, n_jobs=-1).fit(X_tr, y_tr)
+> print("grid best:", grid.best_params_, round(grid.best_score_, 4))
+>
+> rand = RandomizedSearchCV(pipe, {"svc__C": loguniform(1e-2, 1e3), "svc__gamma": loguniform(1e-4, 1e0)},
+>                           n_iter=16, cv=5, random_state=0, n_jobs=-1).fit(X_tr, y_tr)
+> print("random best:", {k: round(v, 4) for k, v in rand.best_params_.items()}, round(rand.best_score_, 4))
+>
+> print("test accuracy of the tuned model:", round(rand.score(X_te, y_te), 4))  # evaluated once
+>
+> # Optuna sketch (pip install optuna):
+> # def objective(trial):
+> #     C = trial.suggest_float("C", 1e-2, 1e3, log=True)
+> #     return cross_val_score(make_pipeline(StandardScaler(), SVC(C=C)), X_tr, y_tr, cv=5).mean()
+> # optuna.create_study(direction="maximize").optimize(objective, n_trials=50)
+> ```
+> Then wrap the `RandomizedSearchCV` in `cross_val_score(rand, X, y, cv=5)` to get a nested-CV estimate and compare it with `rand.best_score_`.
 
-print("test accuracy of the tuned model:", round(rand.score(X_te, y_te), 4))  # evaluated once
+## Pitfalls
 
-# Optuna sketch (pip install optuna):
-# def objective(trial):
-#     C = trial.suggest_float("C", 1e-2, 1e3, log=True)
-#     return cross_val_score(make_pipeline(StandardScaler(), SVC(C=C)), X_tr, y_tr, cv=5).mean()
-# optuna.create_study(direction="maximize").optimize(objective, n_trials=50)
-```
+> [!PITFALL] Tuning on the test set "just once more"
+> Every time a test score influences a decision, the test set becomes a validation set. Keep a final holdout you look at once; if you must iterate, carve out a new holdout.
+
+> [!PITFALL] Search space edges
+> If the best value sits at the edge of your range (e.g. `C = 1000` when the range ends at 1000), the optimum is probably outside it. Widen the range and search again.
+
+> [!INTERVIEW] "Grid or random search?"
+> Random (or Bayesian) almost always, citing Bergstra and Bengio (2012): with low effective dimensionality, random search samples many more distinct values of the hyperparameters that matter. Mention log-uniform sampling, early stopping (Hyperband), keeping preprocessing in the pipeline, and nested CV or a held-out test set for an honest final number.
+
+> [!MATH] The successive-halving budget
+> Start with \( n \) configs at budget \( r \) each and keep a fraction \( 1/\eta \) each round while multiplying the budget by \( \eta \). Round \( k \) costs \( \frac{n}{\eta^k} \cdot r\eta^k = nr \): every round costs the same. With \( \log_\eta n \) rounds, the total is \( nr(\log_\eta n + 1) \).
+>
+> Training all \( n \) configs to the final budget \( R = r\,\eta^{\log_\eta n} = rn \) would cost \( n \cdot rn = n^2 r \). For \( n = 8, \eta = 2 \): \( 32r \) vs \( 64r \), and the gap grows as \( n / \log n \).
+
+> [!DEEP] What experts know about tuning
+> **Low effective dimensionality.** Bergstra and Bengio (JMLR 2012) showed that, across neural-net tasks, only one or two of many hyperparameters mattered per dataset, and *which* ones varied by dataset. That is the formal reason random search beats grid: it never wastes trials repeating a value on an important axis.
+>
+> **Surrogates.** Gaussian-process BO (Snoek, Larochelle and Adams, 2012, "Practical Bayesian Optimization") is sample-efficient in low dimensions with continuous parameters but scales cubically in the number of trials. TPE (Bergstra et al., 2011), the default in Optuna and Hyperopt, flips the problem: it splits past trials into "good" (top \( \gamma \), e.g. 15%) and "bad", fits densities \( \ell(x) \) and \( g(x) \) to each, and proposes the \( x \) maximising \( \ell(x)/g(x) \), which is proportional to expected improvement. TPE handles conditional spaces (e.g. "kernel = rbf, then gamma") naturally. SMAC uses random forests as the surrogate for the same reason.
+>
+> **Multi-fidelity.** Hyperband (Li et al., 2017) runs several successive-halving brackets with different trade-offs between "many configs, tiny budgets" and "few configs, big budgets", hedging against learning curves that cross. ASHA (Li et al., 2020) makes it asynchronous for clusters. BOHB (Falkner et al., 2018) replaces Hyperband's random sampling with a TPE-like model. The risk with all of them: early rankings can mislead for slow starters (e.g. small learning rates).
+>
+> **Population-based training** (Jaderberg et al., DeepMind, 2017) trains a population in parallel, periodically copying weights from strong members to weak ones and perturbing their hyperparameters, so it discovers *schedules* (e.g. a learning rate that changes over time), not just constants.
+>
+> **Overfitting the validation set** (Cawley and Talbot, JMLR 2010) is real and grows with the number of configurations and the variance of the CV estimate. Remedies: fewer, more meaningful knobs; repeated CV for the finalists; re-running the top few configs with new seeds (seed variance in boosting and deep nets can exceed the gap between configs); and nested CV, which estimates the *procedure*, not a single model.
+>
+> **Practical defaults that save most of the search.** Gradient boosting: tune learning rate with early stopping (so `n_estimators` is chosen for you), then `num_leaves`/depth, `min_child_samples`, subsampling, L2. Random forests: `max_features` and `min_samples_leaf` matter; more trees never hurt accuracy. Neural nets: learning rate first, by far; then batch size and weight decay.
+
+> [!REMEMBER]
+> - Prefer random search or Bayesian optimisation over grids, and sample scale parameters log-uniformly.
+> - Tune inside a Pipeline with CV; stop bad trials early (successive halving / Hyperband / pruners).
+> - The best validation score is biased upward; report a once-touched test score or a nested-CV estimate.
 
 ### Check yourself
 - Why does random search often beat grid search with the same budget? :: Few hyperparameters matter; random search tries many more distinct values of each.
@@ -4847,6 +5065,7 @@ print("test accuracy of the tuned model:", round(rand.score(X_te, y_te), 4))  # 
 - Successive halving / Hyperband :: Give many configs small budgets, keep the best, increase their budget.
 - Pipeline parameter naming :: `stepname__param`, e.g. `svc__C`.
 - Nested CV :: Inner CV tunes hyperparameters; outer CV estimates generalisation of the whole procedure.
+- Expected improvement :: Acquisition \( (\mu - f^*)\Phi(Z) + \sigma\phi(Z) \): rewards high predicted score and high uncertainty.
 
 # End-to-end project: Titanic with a scikit-learn Pipeline
 <!-- mins: 15 | tags: project, pipeline, sklearn, workflow -->

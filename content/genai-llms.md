@@ -4696,32 +4696,72 @@ More chunks raise recall but add noise and cost, and long contexts suffer "lost 
 - Lewis et al. 2020 :: Original RAG paper: retriever plus generator trained jointly.
 
 # RAG 2: advanced retrieval and evaluation
-<!-- mins: 17 | tags: rag, hybrid-search, bm25, reranking, hyde, graphrag, ragas -->
+<!-- mins: 24 | tags: rag, hybrid-search, bm25, reranking, hyde, graphrag, ragas -->
+
+> [!TLDR]
+> Production RAG is a **two-stage retriever**: a cheap, high-recall first stage (**BM25 + dense vectors, fused with RRF**) pulls ~50–100 candidates, then a **cross-encoder reranker** picks the best 3–8. Query rewriting fixes what users type. And you only know any of it works by **measuring retrieval (recall@k, MRR, nDCG) separately from generation (faithfulness, relevance)**.
 
 ## The problem
 
 Naive RAG often fails silently: the right chunk is not in the top-k, or it is there but the model ignores it. Most RAG quality problems are retrieval problems. This lesson covers the standard upgrades and how to measure whether they help.
 
+> [!ANALOGY]
+> Hiring at scale. A recruiter skims 10,000 CVs with keyword filters and a gut-feel scan (stage 1: fast, forgiving, high recall). Only 50 reach a hiring manager who reads each one carefully against the job (stage 2: slow, precise). Nobody reads 10,000 CVs carefully, and nobody hires from keyword matches alone.
+
+```diagram
+{"type":"flow","title":"Two-stage retrieval","gap":[175,86],"nodes":[
+ {"id":"q","label":"Question","kind":"actor","col":0,"row":0},
+ {"id":"rw","label":"Rewrite","sub":"standalone, multi-query","col":1,"row":0},
+ {"id":"bm","label":"BM25","sub":"exact terms, IDs","kind":"store","col":0,"row":1},
+ {"id":"dn","label":"Dense ANN","sub":"paraphrase","kind":"store","col":2,"row":1},
+ {"id":"fu","label":"RRF fuse","sub":"~50–100 candidates","col":1,"row":2},
+ {"id":"rr","label":"Cross-encoder rerank","sub":"keep top 3–8","col":1,"row":3,"hl":true},
+ {"id":"llm","label":"LLM + citations","col":2,"row":3}],
+ "edges":[{"from":"q","to":"rw"},{"from":"rw","to":"bm"},{"from":"rw","to":"dn"},{"from":"bm","to":"fu","label":"ranks"},{"from":"dn","to":"fu","label":"ranks"},{"from":"fu","to":"rr"},{"from":"rr","to":"llm"}],
+ "groups":[{"label":"Stage 1: cheap, high recall","nodes":["bm","dn","fu"]}],
+ "caption":"Stage 1 must not miss the right chunk; stage 2 must put it first. Each stage is measured separately."}
+```
+
 ## Hybrid search: BM25 plus dense
 
 BM25 is the classic keyword ranking function. Intuition: score a document higher when it contains the query terms often (with diminishing returns), when those terms are rare across the corpus (IDF), and normalise for document length.
 
+> [!MATH] BM25, term by term
+> $$
+> \text{BM25}(q,d)=\sum_{w \in q} \text{IDF}(w)\cdot\frac{f(w,d)\,(k_1+1)}{f(w,d)+k_1\left(1-b+b\,\frac{|d|}{\text{avgdl}}\right)},\qquad \text{IDF}(w)=\ln\!\left(1+\frac{N-n_w+0.5}{n_w+0.5}\right)
+> $$
+> \( f(w,d) \) is how often query word \( w \) occurs in document \( d \); \( |d| \) is the document length and avgdl the average length; \( N \) is the number of documents and \( n_w \) how many contain \( w \). As \( f \to \infty \) the fraction tends to \( k_1+1 \): the tenth mention of "quota" adds little (**saturation**, \( k_1 \approx 1.2\text{–}2 \)). \( b \approx 0.75 \) penalises long documents that match by sheer size. IDF makes "E1234" (in 1 doc) worth far more than "the" (in all).
+
 Dense embeddings capture paraphrase and meaning; BM25 captures exact terms such as error codes, product names and IDs. They fail on different queries, so combining them is a reliable win.
 
-Reciprocal Rank Fusion (RRF) merges ranked lists without comparing incompatible scores:
+> [!KEY]
+> Dense and sparse retrievers make **different mistakes**. Fusion wins not because either is good, but because their errors are weakly correlated.
 
-```text
-RRF(d) = sum over lists of 1 / (k + rank(d)),   k = 60 by convention
-```
+Reciprocal Rank Fusion (RRF, Cormack, Clarke and Büttcher, 2009) merges ranked lists without comparing incompatible scores:
+
+$$
+\text{RRF}(d)=\sum_{\ell \in \text{lists}} \frac{1}{k+\text{rank}_\ell(d)},\qquad k=60 \text{ by convention}
+$$
+
+Here \( \text{rank}_\ell(d) \) is the 1-based position of document \( d \) in list \( \ell \) (a document missing from a list contributes 0). Only ranks are used, so a BM25 score of 14.2 and a cosine of 0.83 never need to be put on one scale.
 
 Worked example. BM25 ranks A, B, C. Dense ranks B, D, A.
 
-- A: `1/61 + 1/63 = 0.01639 + 0.01587 = 0.03226`
-- B: `1/62 + 1/61 = 0.01613 + 0.01639 = 0.03252`
-- C: `1/63 = 0.01587`
-- D: `1/62 = 0.01613`
+- A: \( \tfrac{1}{61} + \tfrac{1}{63} = 0.01639 + 0.01587 = 0.03226 \)
+- B: \( \tfrac{1}{62} + \tfrac{1}{61} = 0.01613 + 0.01639 = 0.03252 \)
+- C: \( \tfrac{1}{63} = 0.01587 \)
+- D: \( \tfrac{1}{62} = 0.01613 \)
 
 Final order: B, A, D, C. B wins by being high in both lists.
+
+```diagram
+{"type":"bars","title":"RRF scores (k = 60)","items":[
+ {"label":"B (2nd + 1st)","value":0.03252,"hl":true,"note":"0.03252"},
+ {"label":"A (1st + 3rd)","value":0.03226,"note":"0.03226"},
+ {"label":"D (dense 2nd)","value":0.01613,"note":"0.01613"},
+ {"label":"C (BM25 3rd)","value":0.01587,"note":"0.01587"}],
+ "caption":"Appearing in both lists roughly doubles a score; being first in one list barely beats being second."}
+```
 
 ```python
 def rrf(rank_lists, k=60):
@@ -4739,6 +4779,15 @@ print(rrf([["A", "B", "C"], ["B", "D", "A"]]))  # ['B', 'A', 'D', 'C']
 A bi-encoder (embedding model) encodes query and document separately, so document vectors can be precomputed: fast but shallow. A cross-encoder feeds query and document together through one transformer and outputs a relevance score. Every query token attends to every document token: much more accurate, but must run per (query, doc) pair at query time.
 
 Standard pattern: retrieve 50-100 candidates cheaply (hybrid), rerank with a cross-encoder, keep the top 3-8. Often the single biggest quality gain in a RAG system.
+
+```diagram
+{"type":"compare","title":"Bi-encoder vs cross-encoder","cols":[
+ {"title":"Bi-encoder (retrieve)","points":["Embed query and doc separately","Doc vectors precomputed and indexed","Score = one dot product","Millions of docs in milliseconds"],"verdict":"Fast, shallow"},
+ {"title":"Cross-encoder (rerank)","points":["[CLS] query [SEP] doc → one transformer","Every query token attends to every doc token","Nothing precomputable","~100 pairs per query is the budget"],"verdict":"Slow, precise","hl":true}]}
+```
+
+> [!KEY]
+> A bi-encoder must squeeze a whole document into one vector **before it knows the question**. A cross-encoder reads the question and the document together, so it can notice that "not" or "contractors" changes everything.
 
 ```python
 from sentence_transformers import CrossEncoder
@@ -4760,6 +4809,9 @@ Hosted rerankers (Cohere, Voyage, Jina) and LLM-based reranking are alternatives
 - HyDE (Hypothetical Document Embeddings, Gao et al., 2022): ask the LLM to write a hypothetical answer, embed that, and search with it. An answer-shaped text lands closer to real answer passages than a short question does. Risk: if the hypothetical answer is wrong in a specific way, it biases retrieval.
 - Routing: decide which index or tool (docs, SQL, web) a question needs.
 
+> [!PITFALL] HyDE on niche facts
+> HyDE helps when questions are short and documents are long, but on proprietary facts the model's guess is confidently wrong ("our refund window is 30 days" when it is 14) and pulls retrieval toward the wrong passages. Use it as one of several queries fused with RRF, not as the only one.
+
 ## GraphRAG (brief)
 
 Microsoft's GraphRAG (2024) uses an LLM to extract entities and relationships into a knowledge graph, clusters it into communities, and pre-writes summaries per community. "Global" questions ("what are the main themes across these 1,000 reports?") are answered from community summaries, which top-k chunk retrieval cannot do. Indexing is expensive (many LLM calls). Use it when relationships and corpus-wide synthesis matter; it is not a default upgrade.
@@ -4774,6 +4826,13 @@ Retrieval metrics (need labelled relevant chunks per question):
 - MRR: average of 1 / rank of the first relevant result.
 - nDCG: rewards relevant results near the top, with graded relevance.
 
+> [!MATH] Retrieval metrics precisely
+> For a query set \( Q \), with \( \text{rank}_q \) the position of the first relevant result and \( \text{rel}_i \) the graded relevance of the result at position \( i \):
+> $$
+> \text{MRR}=\frac{1}{|Q|}\sum_{q\in Q}\frac{1}{\text{rank}_q},\qquad \text{DCG@}k=\sum_{i=1}^{k}\frac{2^{\text{rel}_i}-1}{\log_2(i+1)},\qquad \text{nDCG@}k=\frac{\text{DCG@}k}{\text{IDCG@}k}
+> $$
+> IDCG is the DCG of the ideal ordering, so nDCG lies in \( [0,1] \). The \( \log_2(i+1) \) discount means position 1 counts fully, position 3 counts half. Note: "recall@k" in RAG usually means **hit rate** (any relevant chunk in top-k); classical IR recall@k is the fraction of all relevant chunks found. Say which one you report.
+
 Generation metrics (RAGAS-style, often scored by an LLM judge):
 
 - Faithfulness (groundedness): are the answer's claims supported by the retrieved context? Catches hallucination.
@@ -4784,6 +4843,16 @@ Generation metrics (RAGAS-style, often scored by an LLM judge):
 RAGAS is an open-source library implementing these. Other options: TruLens, DeepEval, Arize Phoenix. LLM-judge metrics are noisy; spot-check them against human labels.
 
 Building the eval set: 50-200 real or realistic questions with reference answers and source documents. LLM-generated synthetic questions help bootstrap but skew toward easy, extractive questions.
+
+```diagram
+{"type":"mindmap","width":520,"center":"RAG evaluation","branches":[
+ {"label":"Retrieval","items":["Recall@k / hit rate","MRR","nDCG"],"hl":true},
+ {"label":"Context","items":["Context precision","Context recall"]},
+ {"label":"Generation","items":["Faithfulness","Answer relevance","Correctness vs reference"]},
+ {"label":"Online","items":["Thumbs up/down","Citation clicks","Escalations"]},
+ {"label":"Tooling","items":["RAGAS","TruLens","DeepEval","Phoenix"]}],
+ "caption":"Measure the retrieval branch first: if the right chunk never arrives, no prompt can save the answer."}
+```
 
 ## Failure modes and fixes
 
@@ -4799,13 +4868,88 @@ Building the eval set: 50-200 real or realistic questions with reference answers
 
 ## Pitfalls
 
-- Adding complexity (GraphRAG, agents) before measuring retrieval recall.
-- Evaluating only end-to-end answers, so you cannot localise failures.
-- Assuming long-context models make retrieval unnecessary. Cost, latency and accuracy on large corpora still favour retrieval; for a few hundred pages, stuffing the context can be a valid choice.
+> [!PITFALL] Complexity before measurement
+> Adding complexity (GraphRAG, agents) before measuring retrieval recall.
 
-## Interview angle
+> [!PITFALL] End-to-end-only evals
+> Evaluating only end-to-end answers, so you cannot localise failures.
 
-"Your RAG system gives wrong answers; how do you debug?" Separate retrieval from generation, measure recall@k on a labelled set, inspect failures, then apply targeted fixes from the table. "Bi-encoder vs cross-encoder?" Speed vs accuracy; use both in a two-stage pipeline. "What is faithfulness?" Claims supported by context.
+> [!PITFALL] "Long context killed RAG"
+> Assuming long-context models make retrieval unnecessary. Cost, latency and accuracy on large corpora still favour retrieval; for a few hundred pages, stuffing the context can be a valid choice.
+
+> [!DEEP] Beyond two-stage: what retrieval specialists know
+> **Late interaction (ColBERT, Khattab and Zaharia, 2020).** Keep one vector per token instead of one per document and score with MaxSim: \( s(q,d)=\sum_i \max_j \mathbf{q}_i^\top \mathbf{d}_j \). Each query token finds its best-matching document token, so you get much of a cross-encoder's precision with precomputable document vectors. The cost is storage (hundreds of vectors per chunk); ColBERTv2 compresses residuals to ~2 bits per dimension and PLAID makes search fast.
+>
+> **Learned sparse retrieval (SPLADE, Formal et al., 2021).** A masked-language-model head predicts weights over the whole vocabulary for each document, including expansion terms that never appear ("car" → "vehicle"). The result lives in an ordinary inverted index, so you get BM25's infrastructure with some of dense retrieval's semantics.
+>
+> **Why RRF and not score averaging?** BM25 scores are unbounded and query-dependent; cosines cluster in a narrow band. A convex combination \( \alpha\,\hat s_{\text{dense}}+(1-\alpha)\,\hat s_{\text{bm25}} \) after min-max normalisation can beat RRF, but needs \( \alpha \) tuned per corpus. RRF's \( k=60 \) flattens the gap between ranks 1 and 5, which makes it robust when neither retriever is trustworthy at the very top.
+>
+> **Rerankers in practice.** Open cross-encoders (BGE-reranker, mxbai-rerank, ms-marco MiniLM) run ~100 pairs in tens of milliseconds on a GPU. LLM listwise reranking (RankGPT, Sun et al., 2023) permutes a window of candidates with an LLM: often the most accurate, also the slowest. Budget: 100 pairs × ~300 tokens is 30k tokens through the reranker per query.
+>
+> **Context placement.** "Lost in the Middle" (Liu et al., 2023) showed accuracy is U-shaped in the position of the relevant passage: best at the start or end of the context. After reranking, put the best chunk first.
+>
+> **Adaptive and agentic RAG.** Self-RAG (Asai et al., 2023) trains the model to emit reflection tokens deciding whether to retrieve and whether a passage supports its claim. CRAG (Yan et al., 2024) scores retrieved documents and falls back to web search when they look wrong. Agentic RAG simply exposes search as a tool and lets the model query repeatedly, which handles multi-hop questions at the cost of latency.
+>
+> **Fine-tuning the retriever.** Off-the-shelf embedders often underperform on jargon-heavy corpora. Generate synthetic queries per chunk with an LLM (InPars, GPL), mine hard negatives with BM25, and fine-tune with a contrastive loss: double-digit recall gains are common on niche domains.
+>
+> **Trusting judge metrics.** RAGAS (Es et al., 2023) uses an LLM to split answers into claims and verify each against the context. ARES (Saad-Falcon et al., 2023) trains small judges and uses prediction-powered inference to turn ~150 human labels into confidence intervals on judge-scored metrics.
+
+## Try it
+
+> [!TRY] BM25, RRF and retrieval metrics from scratch
+> ```python
+> import math, re
+> from collections import Counter
+> docs = {
+>  "d1": "Error E1234 means the disk quota is exceeded. Free space or raise the quota.",
+>  "d2": "Reset your password from the account settings page.",
+>  "d3": "Quota limits apply per team; admins can change limits in the console.",
+>  "d4": "If you run out of storage, delete old files or ask an admin for more room.",
+> }
+> tok = lambda s: re.findall(r"\w+", s.lower())
+> D = {k: tok(v) for k, v in docs.items()}
+> avgdl = sum(map(len, D.values())) / len(D)
+> df = Counter(w for ws in D.values() for w in set(ws))          # document frequency per word
+> def bm25(q, k1=1.5, b=0.75):
+>     N, out = len(D), {}
+>     for d, ws in D.items():
+>         tf, s = Counter(ws), 0.0
+>         for w in tok(q):
+>             if w not in tf: continue
+>             idf = math.log(1 + (N - df[w] + 0.5) / (df[w] + 0.5))   # rare terms count more
+>             s += idf * tf[w] * (k1 + 1) / (tf[w] + k1 * (1 - b + b * len(ws) / avgdl))
+>         out[d] = s
+>     return sorted(out, key=out.get, reverse=True), out
+> def rrf(lists, k=60):
+>     sc = {}
+>     for L in lists:
+>         for r, d in enumerate(L, 1): sc[d] = sc.get(d, 0) + 1 / (k + r)
+>     return sorted(sc, key=sc.get, reverse=True)
+> q = "E1234 disk full"
+> bm, s = bm25(q)
+> print("BM25:", bm, {d: round(v, 2) for d, v in s.items()})
+> dense = ["d4", "d3", "d1", "d2"]       # pretend embedding ranking: gets the paraphrase, misses the code
+> fused = rrf([bm, dense])
+> print("RRF :", fused)
+> relevant = {"d1", "d4"}
+> def recall_at(r, k): return len(set(r[:k]) & relevant) / len(relevant)
+> def mrr(r): return next((1 / i for i, d in enumerate(r, 1) if d in relevant), 0)
+> def ndcg(r, k):
+>     dcg = sum(1 / math.log2(i + 1) for i, d in enumerate(r[:k], 1) if d in relevant)
+>     idcg = sum(1 / math.log2(i + 1) for i in range(1, min(k, len(relevant)) + 1))
+>     return dcg / idcg
+> for name, r in [("bm25", bm), ("dense", dense), ("rrf", fused)]:
+>     print(f"{name:5s} recall@2={recall_at(r,2):.2f} MRR={mrr(r):.2f} nDCG@2={ndcg(r,2):.2f}")
+> ```
+> Expected: BM25 puts d1 first (score 2.28) and gives zero to the paraphrase d4; dense finds d4 but ranks d1 third. Each alone gets recall@2 = 0.50; RRF ranks d1, d4, d3, d2 and reaches recall@2 = 1.00. Then add a reranker and watch MRR on harder queries.
+
+> [!INTERVIEW]
+> "Your RAG system gives wrong answers; how do you debug?" Separate retrieval from generation, measure recall@k on a labelled set, inspect failures, then apply targeted fixes from the table. "Bi-encoder vs cross-encoder?" Speed vs accuracy; use both in a two-stage pipeline. "What is faithfulness?" Claims supported by context. Strong candidates add: why RRF uses ranks not scores, and where ColBERT sits between the two encoders.
+
+> [!REMEMBER]
+> - Two stages: hybrid (BM25 + dense, RRF with \( k=60 \)) for recall, cross-encoder rerank for precision.
+> - Debug retrieval before generation: recall@k, MRR, nDCG on a labelled set; then faithfulness and relevance.
+> - Query rewriting is mandatory in chat RAG; HyDE and GraphRAG are situational, not defaults.
 
 ### Check yourself
 - Why does hybrid search beat dense-only retrieval? :: BM25 catches exact terms (IDs, names, codes) that embeddings miss, while dense catches paraphrases.
@@ -4815,7 +4959,7 @@ Building the eval set: 50-200 real or realistic questions with reference answers
 - Define faithfulness and context recall :: Faithfulness: answer claims are supported by retrieved context. Context recall: retrieved context contains the information needed for the reference answer.
 
 ### Flashcards
-- RRF formula :: `sum over rankings of 1 / (k + rank)`, with k = 60 by convention.
+- RRF formula :: \( \sum_{\ell} \frac{1}{k + \text{rank}_\ell(d)} \), with \( k = 60 \) by convention.
 - BM25 intuition :: Term frequency with saturation, times inverse document frequency, normalised by document length.
 - Two-stage retrieval :: Cheap high-recall retrieval of 50-100 candidates, then a cross-encoder reranks to top few.
 - Query rewriting in chat RAG :: Turning follow-up questions into standalone queries using conversation history.
@@ -4823,9 +4967,13 @@ Building the eval set: 50-200 real or realistic questions with reference answers
 - Recall@k :: Fraction of queries with at least one relevant chunk in the top-k results.
 - MRR :: Mean reciprocal rank: average of 1 / rank of the first relevant result.
 - First step in debugging bad RAG answers :: Check whether the right chunk was retrieved, separating retrieval from generation failures.
+- ColBERT late interaction :: One vector per token; score \( \sum_i \max_j q_i \cdot d_j \) (MaxSim); near cross-encoder quality with precomputed docs.
 
 # Function calling, tool use and structured outputs
-<!-- mins: 14 | tags: function-calling, tool-use, constrained-decoding, json-schema -->
+<!-- mins: 20 | tags: function-calling, tool-use, constrained-decoding, json-schema -->
+
+> [!TLDR]
+> Function calling is still just next-token prediction: tool **schemas are serialised into the prompt**, the model is **fine-tuned to emit a delimited JSON call**, the server parses it, and **your code executes it** and appends the result. Structured outputs are guaranteed by **constrained decoding**: masking every token the schema grammar forbids, which guarantees format, never truth.
 
 ## The problem
 
@@ -4835,6 +4983,9 @@ An LLM can only emit text. It cannot check today's weather, query your database 
 
 The model only produces text that says "call `get_weather` with `{"city": "Pune"}`". Your application parses it, runs the real function, and sends the result back. You stay in control of what actually happens.
 
+> [!ANALOGY]
+> The model is a waiter who writes an order ticket; it never touches the stove. Your code is the kitchen: it reads the ticket, decides whether the order is allowed, cooks, and hands the plate back so the waiter can describe it to the customer. A badly written ticket gets bounced back, not cooked.
+
 ## The loop
 
 ```text
@@ -4843,6 +4994,17 @@ The model only produces text that says "call `get_weather` with `{"city": "Pune"
 3. App validates args, executes the function(s)
 4. App appends a "tool" message with the result (linked by call id)
 5. Repeat from 2 until the model gives a final answer
+```
+
+```diagram
+{"type":"sequence","title":"One tool-calling round trip","actors":["App","LLM","Weather API"],"reveal":true,"messages":[
+ {"from":"App","to":"LLM","label":"messages + tools[get_weather]","why":"Tool schemas ride along in every request; they cost input tokens each time."},
+ {"from":"LLM","to":"App","label":"tool_call get_weather({city:'Pune'})","hl":true,"why":"The model only emits a structured request. Nothing has executed yet."},
+ {"from":"App","to":"App","label":"validate args, check permissions","why":"Arguments are untrusted model output: validate types, allow-list, apply the user's privileges."},
+ {"from":"App","to":"Weather API","label":"GET /weather?city=Pune","why":"Your code, not the model, performs the side effect."},
+ {"from":"Weather API","to":"App","label":"{temp_c: 31, sunny}"},
+ {"from":"App","to":"LLM","label":"role=tool, tool_call_id, result","why":"The result is appended to the conversation, linked to the call id."},
+ {"from":"LLM","to":"App","label":"final answer: no umbrella needed","why":"With no more tool calls, the loop ends."}]}
 ```
 
 ## Under the hood
@@ -4859,11 +5021,40 @@ The serving layer detects these tokens, parses the JSON, and presents it to you 
 
 Tool descriptions consume input tokens on every call. Fifty verbose tools can cost thousands of tokens per request and confuse tool selection.
 
+```diagram
+{"type":"stack","title":"What the model actually sees (one token stream)","layers":[
+ {"label":"<system> rules + tool schemas (JSON)","sub":"cacheable prefix","tag":"first"},
+ {"label":"<user> Should I carry an umbrella in Pune?"},
+ {"label":"<assistant> <tool_call>{\"name\":\"get_weather\",...}</tool_call>","sub":"model output","hl":true},
+ {"label":"<tool> {\"temp_c\":31,\"condition\":\"sunny\"}","sub":"your result"},
+ {"label":"<assistant> No umbrella needed today.","sub":"model output","tag":"last"}],
+ "side":[{"label":"Prompt","from":0,"to":1},{"label":"Loop","from":2,"to":4}],
+ "caption":"Tools, calls and results are all just tokens in the chat template; special tokens let the server parse the call out."}
+```
+
+> [!KEY]
+> Function calling = **chat template** (schemas in) + **fine-tuning** (learn when and how to emit calls) + **parsing** (server extracts the JSON). No new architecture is involved.
+
 ## Constrained decoding
 
 How can an API guarantee valid JSON matching a schema? At each generation step, the decoder knows which tokens are legal continuations under the schema's grammar. It sets the logits of all illegal tokens to minus infinity before sampling.
 
 Worked example. Schema expects `{"sentiment": "positive" | "negative"}`. After generating `{"sentiment": "`, the only legal next tokens start "positive" or "negative". Even if the model's top choice was "neutral", it is masked out.
+
+> [!MATH] Constrained sampling is renormalised masking
+> Let \( z_v \) be the logit for vocabulary token \( v \) and \( A(s) \) the set of tokens legal from grammar state \( s \). The decoder samples from
+> $$
+> p'(v \mid s) = \frac{\exp(z_v)\,\mathbb{1}[v \in A(s)]}{\sum_{u \in A(s)} \exp(z_u)}
+> $$
+> i.e. set \( z_v = -\infty \) for illegal tokens, then softmax. Legal tokens keep their **relative** odds. Above, if "positive" has logit 1.2, "negative" 0.3 and "neutral" 2.0, the mask removes "neutral" and "positive" gets \( e^{1.2}/(e^{1.2}+e^{0.3}) \approx 0.71 \).
+
+```diagram
+{"type":"array","title":"Grammar mask, token by token","rows":[{"label":"vocab","cells":["{\"sentiment\": \"","positive","negative","neutral","\"}","Sure!"],"indices":false}],
+ "steps":[
+  {"rows":[{"label":"vocab","cells":["{\"sentiment\": \"","positive","negative","neutral","\"}","Sure!"],"indices":false,"ok":[0],"dim":[1,2,3,4,5],"marks":{"5":"wanted"}}],"note":"State 0: the model's favourite is 'Sure!', but only the opening of the object is legal."},
+  {"rows":[{"label":"vocab","cells":["{\"sentiment\": \"","positive","negative","neutral","\"}","Sure!"],"indices":false,"ok":[1,2],"bad":[3],"dim":[0,4,5],"marks":{"3":"wanted"}}],"note":"State 1: 'neutral' is the top logit but not in the enum, so it is masked; sample between positive (0.71) and negative (0.29)."},
+  {"rows":[{"label":"vocab","cells":["{\"sentiment\": \"","positive","negative","neutral","\"}","Sure!"],"indices":false,"ok":[4],"dim":[0,1,2,3,5]}],"note":"State 2: only the closing quote and brace are legal. The output is valid JSON by construction."}]}
+```
 
 Implementation: compile the JSON Schema (or a regex or a context-free grammar) into a finite-state machine or pushdown automaton, precompute which vocabulary tokens are allowed from each state. Libraries: Outlines, XGrammar, llama.cpp GBNF grammars, and providers' strict structured-output modes.
 

@@ -3151,22 +3151,60 @@ In Colab with a GPU runtime, time 100 steps of the MNIST MLP on CPU and GPU (cal
 - Training FLOPs per token (dense Transformer) :: About 6 × number of parameters (2 forward, 4 backward).
 
 # Debugging neural network training
-<!-- mins: 13 | tags: deep-learning, debugging, training, monitoring -->
+<!-- mins: 16 | tags: deep-learning, debugging, training, monitoring -->
+
+> [!TLDR]
+> Neural nets fail silently: buggy code still produces a loss curve that goes down a bit. Debug with a fixed ladder: check the loss at step 0 (about \( \ln C \)), overfit one tiny batch, verify data, labels and gradient flow, sweep the learning rate, then read the train/val curves. Each rung rules out one class of bug, so you stop guessing.
 
 ## The problem
 
 Neural network bugs rarely crash. A wrong shape broadcasts silently, a missing `zero_grad()` still produces a loss curve, a bad learning rate gives a model that is merely mediocre. Karpathy's essay "A Recipe for Training Neural Networks" puts it well: neural net training fails silently. You need a systematic process, not guesswork.
 
+> [!ANALOGY]
+> A doctor does not start with an MRI. Temperature and pulse first (cheap, rule out the obvious), then targeted tests. Loss-at-init and overfit-one-batch are the thermometer: seconds to run, and they split "my code is wrong" from "my model or data is wrong".
+
+```diagram
+{"type":"flow","title":"Debugging decision flow","gap":[200,84],"nodes":[
+ {"id":"a","label":"Loss at step 0 ≈ ln C?","col":0,"row":0},
+ {"id":"a2","label":"Fix init / input scale","sub":"logits too big, wrong output layer","kind":"note","col":1,"row":0},
+ {"id":"b","label":"Overfits 16 examples?","col":0,"row":1,"hl":true},
+ {"id":"b2","label":"Code bug","sub":"labels, loss, loop wiring, grads","kind":"note","col":1,"row":1},
+ {"id":"c","label":"Train loss falls on full data?","col":0,"row":2},
+ {"id":"c2","label":"LR sweep, normalisation, capacity","kind":"note","col":1,"row":2},
+ {"id":"d","label":"Val follows train?","col":0,"row":3},
+ {"id":"d2","label":"Overfitting or leakage","sub":"regularise, augment, check splits","kind":"note","col":1,"row":3},
+ {"id":"e","label":"Now tune and scale","sub":"bigger model, longer, schedule","col":0,"row":4}],
+ "edges":[{"from":"a","to":"b","label":"yes"},{"from":"a","to":"a2","label":"no","style":"dashed"},
+ {"from":"b","to":"c","label":"yes"},{"from":"b","to":"b2","label":"no","style":"dashed"},
+ {"from":"c","to":"d","label":"yes"},{"from":"c","to":"c2","label":"no","style":"dashed"},
+ {"from":"d","to":"e","label":"yes"},{"from":"d","to":"d2","label":"no","style":"dashed"}],
+ "caption":"Go top to bottom and never skip a rung: the overfit-one-batch test is the single most informative check."}
+```
+
+> [!KEY]
+> Debugging is bisection. Each check is cheap and splits the space of possible causes roughly in half. Do them in order, cheapest first, and change one thing at a time.
+
 ## Step 0: check the loss at initialisation
 
 Before training, compute the loss on one batch. You know what it should be.
 
-For classification with `C` classes, a fresh network outputs roughly uniform probabilities `1/C`, so cross-entropy should be about `-ln(1/C) = ln(C)`:
+For classification with \( C \) classes, a fresh network outputs roughly uniform probabilities \( 1/C \), so cross-entropy should be about
 
-- 10 classes: `ln(10) ≈ 2.303`
-- 1000 classes: `ln(1000) ≈ 6.91`
+$$
+L_0 = -\ln\frac{1}{C} = \ln C
+$$
+
+- 10 classes: \( \ln 10 \approx 2.303 \)
+- 1000 classes: \( \ln 1000 \approx 6.91 \)
 
 If you see 25.0 at step 0, the logits are too large (bad init, missing normalisation of inputs, wrong output scaling). Fix that first.
+
+> [!MATH] How big are the logits if the loss at init is too high?
+> Suppose the initial logits \( z_j \) are roughly independent \( \mathcal{N}(0, \sigma^2) \). Cross-entropy is \( L = \log\sum_j e^{z_j} - z_y \). For small \( \sigma \) and many classes, \( \log\sum_j e^{z_j} \approx \ln C + \log \mathbb{E}[e^{z}] = \ln C + \sigma^2/2 \), so
+> $$
+> \mathbb{E}[L_0] \approx \ln C + \tfrac{1}{2}\sigma^2 .
+> $$
+> For large \( \sigma \) the max logit dominates and \( L_0 \) grows linearly, about \( \sigma \) times the expected maximum of \( C \) standard normals (≈ 1.54 for \( C = 10 \)). So a loss of 25 on 10 classes means logits with a standard deviation around 15: confidently wrong before seeing any data. Scale the last layer's weights down (or zero them) and the loss drops to \( \ln C \).
 
 ## Step 1: overfit a single batch
 
@@ -3186,6 +3224,9 @@ for step in range(300):
 ```
 
 If it cannot overfit 16 examples, the bug is in the code (model, loss, labels, optimizer wiring), not in the data or hyperparameters. This one test catches most bugs. (Turn off dropout and augmentation for it.)
+
+> [!KEY] Overfit one batch is a unit test for the whole pipeline
+> Any network with more parameters than training examples can memorise 16 examples. If yours cannot, something between the data and the optimizer step is broken. Once it passes, every later problem is about generalisation or hyperparameters, never plumbing.
 
 ## Loss not decreasing: checklist
 
@@ -3219,6 +3260,13 @@ Common causes:
 
 `torch.autograd.set_detect_anomaly(True)` makes backward raise an error at the operation that first produced a NaN, with a traceback. It is slow; use only while debugging.
 
+> [!MATH] Why `log(softmax(x))` overflows and `log_softmax` does not
+> \( \log \operatorname{softmax}(z)_i = z_i - \log\sum_j e^{z_j} \). With \( z = (1000, 0) \), \( e^{1000} \) overflows to inf and you get NaN. The log-sum-exp trick subtracts the maximum \( m = \max_j z_j \) first:
+> $$
+> \log\sum_j e^{z_j} = m + \log\sum_j e^{z_j - m}
+> $$
+> Every exponent is now \( \le 0 \), so nothing overflows, and the largest term is exactly \( e^0 = 1 \), so the sum never underflows to 0 either. Fused losses (`F.cross_entropy`, `BCEWithLogitsLoss`) do this internally; hand-written `torch.log(torch.softmax(z, -1))` does not get the same protection when probabilities round to 0.
+
 ## Learning-rate range test (LR finder)
 
 Train for ~100 steps while increasing the learning rate exponentially from `1e-7` to `10`. Plot loss against learning rate (log scale). The loss is flat at first, falls, then blows up. Pick a learning rate roughly 10x below where the loss is lowest, inside the steep downward part.
@@ -3249,23 +3297,25 @@ def lr_find(model, dl, loss_fn, lo=1e-7, hi=10.0, steps=100):
     return lrs, losses
 ```
 
+```diagram
+{"type":"plot","title":"What an LR range test looks like","x":[-7,0.3],"y":[0,4],"xlabel":"log10(learning rate)","ylabel":"loss","series":[
+ {"label":"loss","fn":"2.3 - 1.6*sigmoid(2*(x+3.5)) + exp(2.2*(x+0.5))"}],
+ "marks":[{"x":-1.8,"label":"min"},{"x":-2.8,"label":"pick ≈ 10× lower"}],
+ "caption":"Flat (lr too small to matter), steep descent, then divergence. Choose from the steep part, about 10× below the minimum."}
+```
+
 ## Reading training curves
 
-```text
-loss                                  loss
- |\                                    |\
- | \__ val                             | \  /\/\/\  noisy, spiky
- |  \ '--.__/''  <- val rises          |  \/      \/\
- |   \______ train                     |
- +----------------> steps              +----------------> steps
-   overfitting                           lr too high / batch too small
-
-loss                                  loss
- |------------- train and val high     |\
- |-------------                        | \_______  train and val plateau
- |                                     |          \___ drop after lr decay
- +----------------> steps              +----------------> steps
-   underfitting / bug                    normal with step schedule
+```diagram
+{"type":"plot","title":"Four curve shapes to recognise","x":[0,100],"y":[0,2.6],"xlabel":"steps","ylabel":"loss",
+ "series":[{"label":"train","fn":"0.2 + 2*exp(-x/15)"},{"label":"val","fn":"0.6 + 1.6*exp(-x/12) + 0.006*x","style":"dashed"}],
+ "note":"Overfitting: train keeps falling, val turns up. Stop or regularise near the val minimum.",
+ "steps":[
+  {"series":[{"label":"train","fn":"0.2 + 2*exp(-x/15)"},{"label":"val","fn":"0.6 + 1.6*exp(-x/12) + 0.006*x","style":"dashed"}],"marks":[{"x":37,"label":"best val"}],"note":"Overfitting: train keeps falling, val turns up. Stop or regularise near the val minimum."},
+  {"series":[{"label":"train","fn":"1.1 + 0.9*exp(-x/25) + 0.35*sin(1.3*x)*cos(0.7*x)"}],"marks":[],"note":"LR too high or batch too small: noisy, spiky, stuck at a high level. Lower the lr, add warmup or clipping."},
+  {"series":[{"label":"train","fn":"1.9 + 0.4*exp(-x/10)"},{"label":"val","fn":"2.0 + 0.4*exp(-x/10)","style":"dashed"}],"marks":[],"note":"Underfitting or a bug: both high and flat. Run the overfit-one-batch test, then add capacity or raise the lr."},
+  {"series":[{"label":"train","fn":"x < 60 ? 0.9 + 1.3*exp(-x/12) : 0.45 + 0.45*exp(-(x-60)/4)"},{"label":"val","fn":"x < 60 ? 1.0 + 1.2*exp(-x/12) : 0.6 + 0.4*exp(-(x-60)/4)","style":"dashed"}],"marks":[{"x":60,"label":"lr ÷ 10"}],"note":"Healthy with a step schedule: plateau, then a sharp drop when the learning rate decays."}],
+ "caption":"Press Next to see each pattern. Always plot train and val on the same axes."}
 ```
 
 - Train down, val up: overfitting. Regularise, augment, early-stop.
@@ -3309,14 +3359,55 @@ Full determinism on GPU also needs `torch.use_deterministic_algorithms(True)` an
 
 ## Try it
 
-Introduce bugs on purpose into the MNIST script and observe the symptoms: remove `zero_grad()`, set lr to 10, multiply inputs by 255, shuffle the labels with `y = y[torch.randperm(len(y))]`. The last one is educational: training loss still falls slowly (memorisation) while validation stays at 10%.
+> [!TRY] Plant bugs and learn their fingerprints
+> Introduce bugs on purpose into the MNIST script and observe the symptoms: remove `zero_grad()`, set lr to 10, multiply inputs by 255, shuffle the labels with `y = y[torch.randperm(len(y))]`. The last one is educational: training loss still falls slowly (memorisation) while validation stays at 10%.
+>
+> Then check the loss-at-init formula yourself:
+> ```python
+> import torch, torch.nn.functional as F
+> torch.manual_seed(0)
+> y = torch.randint(0, 10, (4096,))                    # (N,) random labels
+> for s in [0.01, 1.0, 15.0]:
+>     z = s * torch.randn(4096, 10)                    # (N, C) logits with std s
+>     print(s, F.cross_entropy(z, y).item())           # ~2.30, ~2.75, ~23
+> ```
+
+## Pitfalls
+
+> [!PITFALL] Silent bugs that still produce a falling loss
+> - `view` or `reshape` used where `permute` was needed: data from different examples gets mixed, yet the loss still falls a little.
+> - Labels and inputs shuffled independently (two separate shuffles or a sorted label file).
+> - Augmentation or dropout left on during validation, or val images normalised differently from train.
+> - Optimizer created for an old model object, then the model is re-created: the new weights never move.
+> - Logging `loss` (a tensor that holds the graph) in a list instead of `loss.item()`: memory grows every step until OOM.
+
+> [!DEEP] What experienced practitioners check that beginners do not
+> **Initialise the output layer well (Karpathy's recipe).** For regression, set the final bias to the target mean; for imbalanced classification with class priors \( p_k \), set the final bias to \( \log p_k \) so the loss at init equals the entropy of the label distribution instead of \( \ln C \). This removes the "hockey stick" at the start of the loss curve, where the network spends its first steps only learning the bias.
+>
+> **Use backprop to test batch independence.** Set `x.requires_grad_(True)`, compute `loss = model(x)[i].sum()` for one example \( i \), call `backward()` and check that `x.grad` is non-zero **only** for row \( i \). Any other non-zero row means something mixes examples: a wrong `view`, a reduction over the batch dimension, or BatchNorm in train mode (expected there, so test in `eval()`).
+>
+> **Update-to-weight ratio.** Log \( \lVert \Delta W \rVert / \lVert W \rVert \) per layer each step. Around \( 10^{-3} \) is a healthy rule of thumb for Adam-style training; \( 10^{-1} \) means the lr is far too high for that layer, \( 10^{-5} \) means it barely learns.
+>
+> **Gradient checking.** For a custom autograd function, compare against finite differences in float64: `torch.autograd.gradcheck(fn, inputs)` with `inputs` in `torch.double`. float32 finite differences are too noisy to trust.
+>
+> **Loss spikes in large runs.** LLM training logs often show sudden spikes. Known causes: attention logits growing until softmax saturates, Adam's second-moment estimate lagging behind a rare large gradient, and bad data batches. Mitigations used in published recipes: lower \( \beta_2 \) (0.95 instead of 0.999), gradient clipping at 1.0, QK-norm, an auxiliary "z-loss" that keeps \( \log\sum e^{z} \) near 0 (PaLM, 2022), and, as a last resort, rewinding to a checkpoint a few hundred steps earlier and skipping the offending batches (also PaLM).
+>
+> **Dead units and saturation.** Histogram activations per layer at init and after some training (TensorBoard `add_histogram`). Many exact zeros after ReLU means dead units; tanh/sigmoid outputs piled at ±1 or 0/1 means saturation and vanishing gradients.
 
 ### Interview angle
 
 "Your loss is not decreasing; what do you do?" Answer with the process: check initial loss, overfit one batch, inspect data and labels, check gradients, sweep the learning rate, then look at curves. "Your loss went NaN" is the other classic: lr, log/div by zero, fp16 overflow, bad data, exploding gradients.
 
+> [!INTERVIEW]
+> Narrate the ladder with numbers: "With 100 classes I expect \( \ln 100 \approx 4.6 \) at step 0. I would overfit 32 examples to near-zero loss, then print per-layer gradient norms to find any `None` or zero, then run an LR range test." A procedure with expected values sounds like experience; a list of random tweaks does not.
+
+> [!REMEMBER]
+> - Loss at init should be about \( \ln C \); overfit one small batch before anything else.
+> - NaN: lr, log/div of zero (use fused losses), fp16 overflow, bad data, exploding gradients; locate with anomaly detection.
+> - Read train and val curves together: gap = overfitting, both high = underfitting or bug, spiky = lr too high.
+
 ### Check yourself
-- What should the initial cross-entropy be for 10 balanced classes? :: About ln(10) ≈ 2.303.
+- What should the initial cross-entropy be for 10 balanced classes? :: About \( \ln 10 \approx 2.303 \).
 - Why overfit a single batch first? :: If the model cannot drive loss to ~0 on a handful of examples, there is a bug in the code, independent of data or hyperparameters.
 - A parameter has `p.grad is None` after backward. What does it mean? :: It is not connected to the loss in the graph (unused, detached, or frozen).
 - Name four causes of NaN loss. :: Too-high learning rate, log(0)/division by zero, fp16 overflow, NaNs in the input data (also exploding gradients).
@@ -3331,13 +3422,18 @@ Introduce bugs on purpose into the MNIST script and observe the symptoms: remove
 - Gradient-norm logging :: Print `p.grad.norm()` per parameter to find disconnected, vanishing or exploding parts.
 - Underfitting curve :: Both train and val loss high and flat.
 - Seeding :: Set Python, NumPy and torch (CPU and CUDA) seeds for reproducible runs.
+- Final-layer bias init for imbalanced classes :: Set bias to log class priors so the initial loss equals the label entropy, avoiding the early "hockey stick".
+- Batch-independence test :: Backprop from one example's output and check that only that example's input gets a non-zero gradient.
 
 # Convolutional neural networks
-<!-- mins: 15 | tags: deep-learning, cnn, convolution, resnet -->
+<!-- mins: 20 | tags: deep-learning, cnn, convolution, resnet -->
+
+> [!TLDR]
+> A convolution slides one small learned filter over the whole image, reusing the same weights at every position. That bakes in two facts about images (locality and "a pattern means the same thing anywhere"), cutting parameters by orders of magnitude. Stack convs, downsample, grow the receptive field, add residual connections so depth trains, and you have the CNN family from LeNet to ResNet.
 
 ## The problem
 
-Feed a 224x224x3 image to a Linear layer with 1000 hidden units: that is about 150 million weights in one layer. It also ignores structure: a cat in the top-left corner and the same cat in the bottom-right look completely different to it, so it must learn "cat" separately for every position.
+Feed a 224x224x3 image to a Linear layer with 1000 hidden units: that is \( 224 \cdot 224 \cdot 3 \cdot 1000 \approx 1.5 \times 10^8 \) (about 150 million) weights in one layer. It also ignores structure: a cat in the top-left corner and the same cat in the bottom-right look completely different to it, so it must learn "cat" separately for every position.
 
 Images have two properties to exploit:
 
@@ -3346,16 +3442,25 @@ Images have two properties to exploit:
 
 A convolution builds both in: a small filter of weights slides across the image, using the **same weights at every position**.
 
+> [!ANALOGY]
+> A convolution is a stencil you slide over a page. The stencil has one shape cut into it (say, a vertical edge); wherever the page underneath matches the cut-out, light shines through strongly. One stencil, every position, one "match map" out. A conv layer is a stack of 64 different stencils.
+
 ## Convolution by hand
 
 Input 4x4, kernel 3x3 (a vertical-edge detector), stride 1, no padding.
 
-```text
-input X                kernel K
-1  2  0  1             1  0 -1
-0  1  3  1             1  0 -1
-2  1  0  0             1  0 -1
-1  0  1  2
+```diagram
+{"type":"matrix","title":"Sliding a 3×3 kernel over a 4×4 input","items":[
+ {"label":"input X","values":[[1,2,0,1],[0,1,3,1],[2,1,0,0],[1,0,1,2]],"hl":[[0,0],[0,1],[0,2],[1,0],[1,1],[1,2],[2,0],[2,1],[2,2]]},
+ {"label":"kernel K","values":[[1,0,-1],[1,0,-1],[1,0,-1]]},
+ {"label":"output Y","values":[[0,null],[null,null]],"hl":[[0,0]]}],"ops":["⋆","="],
+ "note":"Top-left patch: (1 + 0 − 0) + (0 + 0 − 3) + (2 + 0 − 0) = 0.",
+ "steps":[
+  {"items":[{"label":"input X","values":[[1,2,0,1],[0,1,3,1],[2,1,0,0],[1,0,1,2]],"hl":[[0,0],[0,1],[0,2],[1,0],[1,1],[1,2],[2,0],[2,1],[2,2]]},{"label":"kernel K","values":[[1,0,-1],[1,0,-1],[1,0,-1]]},{"label":"output Y","values":[[0,null],[null,null]],"hl":[[0,0]]}],"note":"Top-left patch: (1 + 0 − 0) + (0 + 0 − 3) + (2 + 0 − 0) = 0."},
+  {"items":[{"label":"input X","values":[[1,2,0,1],[0,1,3,1],[2,1,0,0],[1,0,1,2]],"hl":[[0,1],[0,2],[0,3],[1,1],[1,2],[1,3],[2,1],[2,2],[2,3]]},{"label":"kernel K","values":[[1,0,-1],[1,0,-1],[1,0,-1]]},{"label":"output Y","values":[[0,2],[null,null]],"hl":[[0,1]]}],"note":"Slide right one column: (2 − 1) + (1 − 1) + (1 − 0) = 2."},
+  {"items":[{"label":"input X","values":[[1,2,0,1],[0,1,3,1],[2,1,0,0],[1,0,1,2]],"hl":[[1,0],[1,1],[1,2],[2,0],[2,1],[2,2],[3,0],[3,1],[3,2]]},{"label":"kernel K","values":[[1,0,-1],[1,0,-1],[1,0,-1]]},{"label":"output Y","values":[[0,2],[-1,null]],"hl":[[1,0]]}],"note":"Down one row: (0 − 3) + (2 − 0) + (1 − 1) = −1."},
+  {"items":[{"label":"input X","values":[[1,2,0,1],[0,1,3,1],[2,1,0,0],[1,0,1,2]],"hl":[[1,1],[1,2],[1,3],[2,1],[2,2],[2,3],[3,1],[3,2],[3,3]]},{"label":"kernel K","values":[[1,0,-1],[1,0,-1],[1,0,-1]]},{"label":"output Y","values":[[0,2],[-1,-1]],"hl":[[1,1]]}],"note":"Last position: (1 − 1) + (1 − 0) + (0 − 2) = −1. Same 9 weights used at all 4 positions."}],
+ "caption":"Each output cell is the dot product of the kernel with the patch under it."}
 ```
 
 Place the kernel on the top-left 3x3 patch, multiply elementwise, sum:

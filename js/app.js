@@ -631,7 +631,31 @@
     fig.querySelectorAll('.dg-note').forEach((p) => { p.hidden = +p.dataset.f !== i; });
     const r = fig.querySelector('[data-act="dg-range"]'); if (r) r.value = i;
     const c = fig.querySelector('.dg-count b'); if (c) c.textContent = i + 1;
+    if (lightFig === fig) syncLightbox();
   }
+  // Phone: full-size diagram viewer (scroll + pinch-zoom); stepper controls stay in sync with the inline figure.
+  let lightFig = null; let lightbox = null;
+  function syncLightbox() {
+    const fig = lightFig; if (!fig || !lightbox) return;
+    lightbox.querySelector('.dg-lightbox-body').innerHTML = fig.querySelector('.dg-svg').outerHTML;
+    const notes = fig.querySelector('.dg-notes'); const steps = fig.querySelector('.dg-steps');
+    const foot = lightbox.querySelector('.dg-lightbox-foot');
+    foot.innerHTML = `${notes ? notes.outerHTML : ''}${steps ? `<div class="dg-steps"><button type="button" class="dg-btn" data-act="dg-lstep" data-d="-1">Prev</button><span class="dg-count"><b>${+fig.dataset.i + 1}</b> / ${fig.dataset.n}</span><button type="button" class="dg-btn" data-act="dg-lstep" data-d="1">Next</button></div>` : ''}`;
+    foot.hidden = !foot.innerHTML;
+  }
+  function openDiagram(fig) {
+    if (!lightbox) {
+      lightbox = document.createElement('div'); lightbox.className = 'dg-lightbox'; lightbox.hidden = true;
+      lightbox.innerHTML = '<div class="dg-lightbox-bar"><b></b><button type="button" class="btn sm" data-act="dg-close">Close</button></div><div class="dg-lightbox-body"></div><div class="dg-lightbox-foot"></div>';
+      lightbox.addEventListener('click', (e) => { const b = e.target.closest('[data-act="dg-lstep"]'); if (b) stepDiagram(lightFig, +lightFig.dataset.i + +b.dataset.d); });
+      document.body.appendChild(lightbox);
+    }
+    lightFig = fig;
+    const t = fig.querySelector('.dg-title'); lightbox.querySelector('b').textContent = t ? t.textContent : 'Diagram';
+    lightbox.style.setProperty('--track', getComputedStyle(fig).getPropertyValue('--track'));
+    syncLightbox(); lightbox.hidden = false; document.body.style.overflow = 'hidden';
+  }
+  function closeDiagram() { if (lightbox) lightbox.hidden = true; lightFig = null; document.body.style.overflow = ''; }
 
   /* ---------- shared fragments ---------- */
   const DIFF = { E: 'Easy', M: 'Medium', H: 'Hard' };
@@ -1087,6 +1111,7 @@
     const top = name === 'day' ? 'plan' : name === 'lesson' ? 'learn' : (name === 'learn' && args[0] === 'playbook') ? 'playbook' : name;
     document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('on', a.dataset.nav === top || (a.dataset.nav === 'more' && ['problems', 'resources', 'stats', 'settings', 'more', 'calendar', 'highlights', 'playbook'].includes(top))));
     hideHlBar();
+    closeDiagram();
     renderStatus();
     document.title = `NIGHTSHIFT · ${top[0].toUpperCase() + top.slice(1)}`;
   }
@@ -1208,6 +1233,8 @@
     const a = el.dataset.act;
     if (a === 'scroll') { const tr = el.closest('.row').querySelector('.row-track'); tr.scrollBy({ left: tr.clientWidth * 0.8 * +el.dataset.dir, behavior: 'smooth' }); return; }
     if (a === 'dg-step') { const fig = el.closest('figure.dg'); stepDiagram(fig, +fig.dataset.i + +el.dataset.d); return; }
+    if (a === 'dg-zoom') { openDiagram(el.closest('figure.dg')); return; }
+    if (a === 'dg-close') { closeDiagram(); return; }
     if (a === 'hl-add') { newHighlight(false); return; }
     if (a === 'hl-add-note') { newHighlight(true); return; }
     if (a === 'hl-open') {

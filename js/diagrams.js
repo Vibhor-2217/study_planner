@@ -560,7 +560,7 @@
     const n = frames.length;
     const notes = n > 1 || frames[0].note ? `<div class="dg-notes">${frames.map((f, i) => `<p class="dg-note" data-f="${i}"${i ? ' hidden' : ''}>${esc(f.note || '')}</p>`).join('')}</div>` : '';
     const controls = n > 1 ? `<div class="dg-steps"><button type="button" class="dg-btn" data-act="dg-step" data-d="-1" aria-label="Previous step">Prev</button><input type="range" min="0" max="${n - 1}" value="0" data-act="dg-range" aria-label="Step"><span class="dg-count"><b>1</b> / ${n}</span><button type="button" class="dg-btn" data-act="dg-step" data-d="1" aria-label="Next step">Next</button></div>` : '';
-    return `<figure class="dg dg-${type}" data-n="${n}" data-i="0">${head}<div class="dg-scroll">${svg}</div>${notes}${controls}${cap}</figure>`;
+    return `<figure class="dg dg-${type}" data-n="${n}" data-i="0">${head}<div class="dg-scroll">${svg}<button type="button" class="dg-zoom" data-act="dg-zoom" aria-label="Expand diagram">Expand</button></div>${notes}${controls}${cap}</figure>`;
   }
 
   return { render, types: Object.keys(SVG_TYPES).concat('compare') };

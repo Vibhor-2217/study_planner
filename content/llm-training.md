@@ -2393,3 +2393,155 @@ So a data ablation that moves ARC-Challenge from 40.0 to 42.0 is not evidence of
 - avg@k vs maj@k :: Mean accuracy over k samples vs accuracy of the majority-vote answer; reasoning reports use both.
 - Length-controlled AlpacaEval :: Corrects LLM-judge preference for longer answers.
 
+
+# The post-training pipeline: from base model to assistant
+<!-- mins: 16 | tags: post-training, SFT, RLHF, DPO, RLVR, KL regularisation, InstructGPT, Llama 3, Tülu 3, DeepSeek-R1 -->
+
+> [!TLDR]
+> A pretrained base model continues documents; it does not answer, refuse, stop politely or reason on demand. Post-training turns it into an assistant in stages: supervised fine-tuning (SFT) on demonstrations, preference optimisation (reward model + PPO, or DPO) and, since 2024, reinforcement learning against verifiable rewards (RLVR) for math, code and reasoning. Every stage optimises "do better" while a KL term keeps the model close to where it started.
+
+## The problem
+
+Ask a base model "What is the capital of France?" and it may answer, or it may continue with "What is the capital of Germany?" because quiz lists on the web look like that. It has the knowledge but not the **behaviour**: no turn-taking, no notion of "the user wants an answer", no stopping rule, no safety policy, no habit of checking its work.
+
+Pretraining cannot fix this by itself. The web contains few clean examples of an assistant behaving exactly as you want, and next-token prediction rewards imitating the average document, not the best answer.
+
+## The intuition
+
+Pretraining is medical school: years of reading that build broad knowledge. Post-training is residency: a short, supervised period that turns knowledge into reliable professional behaviour. Residency is far shorter than school, but without it you would not let the graduate near a patient.
+
+```diagram
+{"type":"flow","title":"A modern post-training pipeline","gap":[170,92],"nodes":[
+ {"id":"base","label":"Base model","sub":"after mid-training","kind":"store","col":0,"row":0},
+ {"id":"sft","label":"SFT","sub":"demonstrations","col":1,"row":0},
+ {"id":"pref","label":"Preference opt.","sub":"DPO or RM + PPO","col":2,"row":0},
+ {"id":"rl","label":"RL with verifiers","sub":"math, code, IF","col":2,"row":1,"hl":true},
+ {"id":"merge","label":"Merge / distill","sub":"average, compress","col":1,"row":1},
+ {"id":"rel","label":"Release","sub":"evals, safety","kind":"actor","col":0,"row":1}],
+ "edges":[{"from":"base","to":"sft"},{"from":"sft","to":"pref"},{"from":"pref","to":"rl"},{"from":"rl","to":"merge"},{"from":"merge","to":"rel"},
+ {"from":"rel","to":"sft","style":"dashed","label":"next round"}],
+ "caption":"Stages are run in rounds: each round's best model generates the data for the next."}
+```
+
+> [!KEY]
+> SFT teaches the **format and the first draft** of behaviour by imitation. Preference and RL stages teach the model to **prefer better outputs among its own samples**. Imitation sets the starting point; optimisation against a signal pushes past the demonstrations.
+
+## How it works
+
+### Stage 1: supervised fine-tuning
+
+Train on (prompt, ideal response) pairs with the ordinary next-token loss, counted only on response tokens:
+
+$$
+\mathcal{L}_{\text{SFT}}(\theta) = -\sum_{t \in \text{response}} \log \pi_\theta(y_t \mid x, y_{<t})
+$$
+
+\( \pi_\theta \) is the model (a "policy" in RL language), \( x \) the prompt, \( y_t \) the t-th response token and \( y_{<t} \) the tokens before it. Prompt tokens are masked out of the sum. Typical scale: tens of thousands to a few million examples, a few epochs, learning rate well below pretraining's.
+
+### Stage 2 and 3: optimise against a signal
+
+Every later stage is a variant of one objective: maximise a reward while staying close to a reference model \( \pi_{\text{ref}} \) (usually the SFT model):
+
+$$
+\max_{\pi_\theta}\; \mathbb{E}_{x \sim \mathcal{D},\, y \sim \pi_\theta(\cdot \mid x)}\big[r(x,y)\big] \;-\; \beta\, \mathbb{D}_{\text{KL}}\big(\pi_\theta(\cdot \mid x) \,\|\, \pi_{\text{ref}}(\cdot \mid x)\big)
+$$
+
+\( \mathcal{D} \) is the prompt distribution, \( r(x,y) \) the reward for response \( y \), \( \mathbb{D}_{\text{KL}} \) the Kullback-Leibler divergence (how far the new distribution has moved from the reference) and \( \beta > 0 \) the strength of the leash. What changes between methods is where \( r \) comes from and how the optimisation is done:
+
+| Method | Reward signal | Optimiser |
+|---|---|---|
+| RLHF (InstructGPT, 2022) | learned reward model from human comparisons | PPO, online sampling |
+| DPO (Rafailov et al., 2023) | preference pairs, reward is implicit | classification-like loss, offline |
+| RLVR (Tülu 3, 2024) | programmatic check: answer matches, tests pass | PPO or GRPO, online |
+| Reasoning RL (DeepSeek-R1, 2025) | rule-based correctness + format rules | GRPO, very long rollouts |
+
+### Rounds, not a single pass
+
+Real pipelines iterate. Llama 3 ("The Llama 3 Herd of Models", Meta, 2024) ran **six rounds**; in each, a new reward model was trained, the best current model sampled several responses per prompt, the reward model kept the best (rejection sampling) to form SFT data, then DPO ran on fresh preference pairs, with model weights averaged across runs at each stage. Each round's data comes from the previous round's model, so the data distribution tracks the model.
+
+```diagram
+{"type":"compare","title":"Four published recipes","cols":[
+ {"title":"InstructGPT (2022)","points":["SFT on labeller demos","Reward model from rankings","PPO + KL penalty"],"verdict":"The RLHF template"},
+ {"title":"Llama 3 (2024)","points":["6 rounds","Rejection-sampled SFT","DPO, no PPO","Weight averaging"],"verdict":"Iterative offline"},
+ {"title":"Tülu 3 (2024)","points":["SFT on open + synthetic mix","DPO on on-policy pairs","RLVR on verifiable tasks"],"verdict":"Fully open recipe"},
+ {"title":"DeepSeek-R1 (2025)","points":["Cold-start long-CoT SFT","GRPO reasoning RL","~800K rejection-sampled SFT","Final RL, all tasks"],"verdict":"RL-first reasoning","hl":true}]}
+```
+
+> [!ANALOGY]
+> SFT is copying a master's worked solutions. Preference optimisation is the master marking two of your drafts "this one is better". RLVR is an answer key: you try many times and keep what checks out.
+
+## Worked example: how small is post-training?
+
+DeepSeek-V3's technical report (DeepSeek-AI, December 2024) breaks down its H800 GPU-hours: 2,664K for pretraining, 119K for context extension and **5K for post-training**, 2,788K in total.
+
+- Post-training share: \( 5 / 2788 \approx 0.18\% \) of the compute.
+- Tokens: an illustrative SFT set of 1.5 million examples at ~1,000 tokens each is 1.5B tokens; V3 pretrained on 14.8T tokens, so that is \( 1.5\times 10^9 / 1.48 \times 10^{13} \approx 0.01\% \) of the tokens seen.
+
+So post-training is cheap in FLOPs but expensive in **people and iterations**: data curation, reward modelling, evaluation and many restarts. Reasoning-focused RL changes the arithmetic, because generating long rollouts is costly; the RL lesson works through that.
+
+## In code
+
+> [!TRY] The KL-regularised optimum on a toy "model"
+> Five response styles stand in for all possible answers. The closed-form solution of the objective above is \( \pi^*(y) \propto \pi_{\text{ref}}(y)\, e^{r(y)/\beta} \) (derived in the Deep section). Watch reward rise and KL grow as the leash \( \beta \) loosens.
+> ```python
+> import numpy as np
+>
+> styles = ["continues the doc", "rambling answer", "correct, terse", "correct, helpful", "confident & wrong"]
+> base   = np.array([0.50, 0.20, 0.10, 0.05, 0.15])     # base model: mostly continues documents
+> demo   = np.array([0.00, 0.10, 0.30, 0.60, 0.00])     # what SFT demonstrations look like
+> reward = np.array([-1.0, 0.0, 0.6, 1.0, -0.5])        # a reward model's opinion of each style
+>
+> def kl(p, q):
+>     m = p > 0
+>     return float(np.sum(p[m] * np.log(p[m] / q[m])))
+>
+> # SFT = minimise cross-entropy to the demos; partial training ends between base and demos
+> sft = 0.2 * base + 0.8 * demo
+> print("SFT model:", np.round(sft, 3), " E[r] =", round(float(sft @ reward), 3))
+>
+> for beta in [10.0, 1.0, 0.3, 0.1, 0.03]:
+>     w = sft * np.exp(reward / beta)                    # pi* ∝ pi_ref * exp(r / beta)
+>     pstar = w / w.sum()
+>     print(f"beta={beta:5.2f}  E[r]={pstar @ reward:6.3f}  KL(pi*||sft)={kl(pstar, sft):5.3f}  "
+>           f"top style = {styles[int(pstar.argmax())]}")
+> ```
+> Large \( \beta \) keeps the SFT model almost unchanged; small \( \beta \) collapses onto the single highest-reward style. In real models a collapsed policy exploits the reward model's mistakes, which is why \( \beta \) is never near zero.
+
+> [!PITFALL]
+> Thinking post-training only adds behaviour. It also removes some: InstructGPT reported an "alignment tax" (regressions on some public NLP benchmarks) and mitigated it by mixing pretraining gradients into PPO. Modern teams watch a broad eval suite after every stage, because a gain on chat can cost math, multilinguality or calibration.
+
+> [!DEEP] Why the KL-regularised objective has a closed-form optimum, and what it implies
+> For a single prompt, write the objective as \( J(\pi) = \sum_y \pi(y) r(y) - \beta \sum_y \pi(y)\log\frac{\pi(y)}{\pi_{\text{ref}}(y)} \). Define \( Z = \sum_y \pi_{\text{ref}}(y) e^{r(y)/\beta} \) and \( \pi^*(y) = \pi_{\text{ref}}(y)e^{r(y)/\beta}/Z \). Then
+>
+> $$
+> J(\pi) = -\beta \sum_y \pi(y) \log\frac{\pi(y)}{\pi^*(y)} + \beta \log Z = -\beta\, \mathbb{D}_{\text{KL}}(\pi \,\|\, \pi^*) + \beta \log Z .
+> $$
+>
+> \( \beta \log Z \) does not depend on \( \pi \), and KL is zero only when \( \pi = \pi^* \), so \( \pi^* \) is the unique maximiser. Three consequences experts lean on:
+>
+> 1. **The optimum reweights, it does not invent.** A response with \( \pi_{\text{ref}}(y) = 0 \) stays at zero. RL sharpens what the SFT model can already sample; this is the formal version of "post-training elicits". Debates in 2025 (for example "Does Reinforcement Learning Really Incentivize Reasoning Capacity in LLMs Beyond the Base Model?", Yue et al., 2025) are about how far this holds in practice, when sampling is finite and RL runs are long.
+> 2. **DPO falls out of it.** Solving for \( r \) gives \( r(y) = \beta \log\frac{\pi^*(y)}{\pi_{\text{ref}}(y)} + \beta\log Z \); substituting into a preference model gives DPO (preference lesson).
+> 3. **Online vs offline.** PPO and GRPO sample from the current policy (on-policy), so they see and correct their own mistakes. DPO trains on a fixed set of pairs (offline); Llama 3 and Tülu 3 recover some on-policy benefit by generating each round's pairs with the latest model.
+>
+> **Where the boundary is moving.** Mid-training already injects instruction and reasoning data before post-training starts, so "base" models of 2025 often follow instructions. Reasoning models spend far more compute on RL than chat models of 2023 did; DeepSeek-V3's 0.18% is a 2024 chat-model figure, not a law. "SFT Memorizes, RL Generalizes" (Chu et al., 2025) is one study arguing that RL transfers better out of distribution while SFT stabilises output format; most recipes use both for that reason.
+
+> [!REMEMBER]
+> - Base model = knowledge; post-training = behaviour, format and elicitation, in stages: SFT → preference optimisation → RL with verifiable rewards, iterated in rounds.
+> - All later stages optimise \( \mathbb{E}[r] - \beta\,\mathbb{D}_{\text{KL}}(\pi\|\pi_{\text{ref}}) \), whose optimum is \( \pi_{\text{ref}} e^{r/\beta}/Z \): a reweighting of what the model can already do.
+> - Post-training is a tiny share of FLOPs for chat models (DeepSeek-V3: ~0.2%) but most of the iteration effort.
+
+### Check yourself
+- Why does a base model sometimes answer a question with another question? :: It imitates documents; quiz lists on the web continue with more questions, and nothing taught it the assistant turn-taking behaviour.
+- What does the \( \beta\,\mathbb{D}_{\text{KL}} \) term in the post-training objective do? :: Penalises drifting from the reference (SFT) model, preserving fluency and limiting exploitation of reward-model errors.
+- What is the optimal policy of the KL-regularised objective? :: \( \pi^*(y) \propto \pi_{\text{ref}}(y)\exp(r(y)/\beta) \): the reference reweighted by exponentiated reward.
+- How did Llama 3 structure post-training? :: Six rounds of reward modelling, rejection-sampled SFT and DPO (no PPO), with weight averaging and each round's data from the latest model.
+- Name the three stages of Tülu 3. :: SFT, DPO, then RLVR (RL with verifiable rewards).
+
+### Flashcards
+- Post-training stages (2024-25 standard) :: SFT → preference optimisation (DPO or RM + PPO) → RL with verifiable rewards, iterated.
+- KL-regularised RL objective :: \( \max_\pi \mathbb{E}[r] - \beta\,\mathbb{D}_{\text{KL}}(\pi\|\pi_{\text{ref}}) \).
+- Optimal policy of the KL objective :: \( \pi_{\text{ref}}(y)e^{r(y)/\beta}/Z \); cannot put mass where \( \pi_{\text{ref}} = 0 \).
+- Rejection sampling (post-training sense) :: Sample K responses per prompt, keep the best by reward model or verifier, train on them with SFT.
+- Alignment tax :: Benchmark regressions caused by alignment training (InstructGPT, 2022).
+- DeepSeek-V3 post-training compute :: 5K of 2,788K H800 GPU-hours, about 0.18%.
+- RLVR :: RL where the reward is a programmatic check (answer match, unit tests, constraint check); named in Tülu 3 (2024).

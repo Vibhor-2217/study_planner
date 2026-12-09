@@ -374,7 +374,20 @@ button { font: inherit; color: inherit; }
 .dg-title { font: 400 20px/1.1 var(--display); letter-spacing: .03em; color: var(--tx); margin: 0 0 10px; }
 .dg-cap { font-size: 13.5px; color: var(--tx2); margin-top: 10px; max-width: 72ch; }
 .dg-scroll { overflow-x: auto; padding: 4px 0 6px; border: 1px solid var(--line); border-radius: 10px; background: #0f131a; }
-.dg-svg { display: block; width: 100%; max-width: var(--w); min-width: min(var(--w), 520px); height: auto; margin: 0 auto; font-family: var(--sans); }
+.dg-svg { display: block; width: 100%; max-width: var(--w); height: auto; margin: 0 auto; font-family: var(--sans); }
+.dg-zoom { position: absolute; top: 8px; right: 8px; display: none; align-items: center; gap: 6px; min-height: 30px; padding: 0 10px; border: 1px solid var(--s3); border-radius: 999px; background: rgba(11, 14, 19, .85); color: var(--tx2); font: 600 11px/1 var(--sans); letter-spacing: .08em; text-transform: uppercase; cursor: pointer; }
+.dg { position: relative; }
+.dg-scroll { position: relative; }
+@media (max-width: 900px) { .dg-zoom { display: inline-flex; } }
+.dg-lightbox { position: fixed; inset: 0; z-index: 80; background: var(--bg); display: flex; flex-direction: column; }
+.dg-lightbox-body svg { background: #0f131a; border: 1px solid var(--line); border-radius: 10px; }
+.dg-lightbox[hidden] { display: none; }
+.dg-lightbox-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: calc(10px + env(safe-area-inset-top)) 16px 10px; border-bottom: 1px solid var(--line); }
+.dg-lightbox-bar b { font: 400 20px/1.1 var(--display); letter-spacing: .03em; }
+.dg-lightbox-body { flex: 1; overflow: auto; touch-action: pan-x pan-y pinch-zoom; padding: 16px; display: flex; align-items: flex-start; }
+.dg-lightbox-body .dg-svg { width: var(--w); max-width: none; flex: none; margin: auto; }
+.dg-lightbox-foot { padding: 10px 16px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
+.dg-lightbox-foot .dg-note { font-size: 14px; }
 .dg-svg .mono { font-family: var(--mono); }
 .dg-node rect, .dg-node circle, .dg-node path:not(.dg-line) { fill: var(--s1); stroke: #3d4554; stroke-width: 1.4; }
 .dg-node .dg-line { fill: none; stroke: #3d4554; stroke-width: 1.2; }

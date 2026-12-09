@@ -1394,3 +1394,218 @@ Memory of a 70B-parameter model's weights: fp32 280 GB, bf16 140 GB, fp8 70 GB, 
 - Loss scaling :: Multiply loss by S before backward so fp16 gradients do not underflow; unscale before the update; adjust S on overflow.
 - Swamping :: \( w + \delta \) rounds back to \( w \) when \( |\delta| \) is below half the format's spacing at \( w \).
 - Batch invariance :: Kernels whose reduction order does not depend on batch size, making LLM inference deterministic.
+
+# FlashAttention 1, 2, 3 (and 4): attention without the N×N matrix
+<!-- mins: 22 | tags: flashattention, attention, online softmax, tiling, kernels -->
+
+> [!TLDR]
+> Standard attention writes an \( N \times N \) score matrix to HBM, reads it back for softmax, writes the probabilities, and reads them again: quadratic memory traffic for an operation whose inputs are linear in \( N \). FlashAttention (Dao et al., 2022) tiles Q, K and V through on-chip SRAM and uses an **online softmax** so the \( N \times N \) matrix never exists in HBM. Same math, exact result, \( O(N) \) memory, and attention turns from memory-bound to compute-bound. Versions 2, 3 and 4 are the same algorithm re-fitted to Ampere, Hopper and Blackwell.
+
+## The problem
+
+Attention for one head is \( O = \operatorname{softmax}(QK^\top/\sqrt{d})\,V \) with \( Q, K, V \in \mathbb{R}^{N \times d} \). A naive implementation runs three kernels: a matmul that writes \( S = QK^\top \) (size \( N^2 \)), a softmax that reads \( S \) and writes \( P \) (size \( N^2 \)), and a matmul that reads \( P \).
+
+For \( N = 8192 \) and \( d = 128 \) in fp16, \( S \) alone is 128 MiB per head. The inputs and output together are only 8 MiB. The softmax in the middle does a handful of FLOPs per byte, so the whole thing is memory-bound, and the \( N^2 \) buffers cap the context length you can fit.
+
+## The intuition
+
+Softmax looks like it needs the whole row at once: you divide by the sum of all exponentials, and for stability you subtract the row max first. The trick is that both the max and the sum can be maintained **incrementally**, and anything you computed under an old max can be corrected later by multiplying by \( e^{m_{\text{old}} - m_{\text{new}}} \).
+
+> [!ANALOGY]
+> You are averaging exam scores that arrive in envelopes, but each envelope's scores are written "relative to the best score seen so far". When a better score turns up, you do not re-read the old envelopes: you rescale your running total once by the difference. FlashAttention does exactly this with exponentials.
+
+So a thread block can hold one block of queries in SRAM, stream blocks of K and V past it, and keep three small running quantities per query row: the max \( m \), the denominator \( l \), and an unnormalised output \( \tilde{O} \).
+
+```diagram
+{"type":"matrix","title":"Causal attention, 4×4 tiles: one thread block owns query tile Q2","rows":["Q0","Q1","Q2","Q3"],"cols":["K0","K1","K2","K3"],
+ "values":[["·",null,null,null],["·","·",null,null],["·","·","·",null],["·","·","·","·"]],"hl":[[2,0]],
+ "steps":[
+  {"values":[["·",null,null,null],["·","·",null,null],["SRAM","·","·",null],["·","·","·","·"]],"hl":[[2,0]],"note":"Load Q2 once into SRAM. Load K0, V0; compute the 128×128 score tile, update m, l and Õ for every row of Q2."},
+  {"values":[["·",null,null,null],["·","·",null,null],["done","SRAM","·",null],["·","·","·","·"]],"hl":[[2,1]],"note":"K1, V1 replace K0, V0 in SRAM. If a row's max grows, its old l and Õ are rescaled by exp(m_old - m_new)."},
+  {"values":[["·",null,null,null],["·","·",null,null],["done","done","SRAM",null],["·","·","·","·"]],"hl":[[2,2]],"note":"Diagonal tile: apply the causal mask inside the tile. Tiles above the diagonal (blank) are skipped entirely: causal attention does about half the work."},
+  {"values":[["·",null,null,null],["·","·",null,null],["done","done","done",null],["·","·","·","·"]],"hl":[],"note":"Divide Õ by l once and write O2 (N/4 × d) to HBM, plus the logsumexp m + log l for the backward pass. No N×N tensor was ever written."}]
+}
+```
+
+## How it works
+
+### Online softmax, derived
+
+> [!MATH] Merging two partial softmaxes
+> Split one row of scores into blocks. After processing blocks \( 1..j-1 \) we hold \( m \) (max so far), \( l = \sum_k e^{s_k - m} \) and \( \tilde{o} = \sum_k e^{s_k - m} v_k \), where the sums run over all keys seen so far. A new block brings scores \( s^{(j)} \) and values \( V_j \):
+>
+> $$
+> m' = \max\!\big(m,\ \max_k s^{(j)}_k\big), \qquad
+> l' = e^{m - m'}\, l + \sum_k e^{s^{(j)}_k - m'}, \qquad
+> \tilde{o}' = e^{m - m'}\, \tilde{o} + \sum_k e^{s^{(j)}_k - m'}\, v^{(j)}_k
+> $$
+>
+> Multiplying the old sums by \( e^{m - m'} \) turns every old term \( e^{s_k - m} \) into \( e^{s_k - m'} \), so the invariant "sums are relative to the current max" holds after every block. At the end, \( o = \tilde{o} / l \) is exactly \( \sum_k \operatorname{softmax}(s)_k\, v_k \). Nothing is approximated.
+
+Here \( s_k \) is the scaled score \( q \cdot k_k / \sqrt{d} \) of one query against key \( k \), \( v_k \) the matching value row, \( m \) the running max (subtracting it keeps every exponent \( \le 0 \), so nothing overflows), \( l \) the running softmax denominator and \( \tilde{o} \) the running output before normalisation. This is the "online normaliser" idea of Milakov and Gimelshein (2018), carried one step further to the output.
+
+```diagram
+{"type":"array","title":"Online softmax for one query row, two blocks of two keys","rows":[{"label":"scores s","cells":[2,1,5,3]},{"label":"values v","cells":[10,20,30,40]}],
+ "window":{"row":0,"from":0,"to":1,"label":"block 1"},
+ "note":"Block 1: m = 2, l = e^0 + e^-1 = 1.368, Õ = 10 + 20·0.368 = 17.36.",
+ "steps":[
+  {"window":{"row":0,"from":0,"to":1,"label":"block 1"},"note":"Block 1: m = 2, l = e^0 + e^-1 = 1.368, Õ = 10 + 20·0.368 = 17.36."},
+  {"window":{"row":0,"from":2,"to":3,"label":"block 2"},"note":"Block 2 has max 5, so m' = 5 and the old sums are rescaled by e^(2-5) = 0.0498: l = 0.068 + 1 + e^-2 = 1.203."},
+  {"window":{"row":0,"from":2,"to":3,"label":"block 2"},"note":"Õ = 17.36·0.0498 + 30·1 + 40·0.135 = 36.28."},
+  {"rows":[{"label":"scores s","cells":[2,1,5,3],"ok":[2]},{"label":"values v","cells":[10,20,30,40]}],"window":null,"note":"Output = 36.28 / 1.203 = 30.145, identical to the full softmax-weighted average. Block 1 was never revisited."}]}
+```
+
+### The algorithm (FlashAttention-2 loop order)
+
+For each query tile \( Q_i \) (one thread block, in parallel across tiles, heads and batch):
+
+1. Load \( Q_i \) (\( B_r \times d \)) into SRAM; set \( m = -\infty \), \( l = 0 \), \( \tilde{O} = 0 \).
+2. For each key/value tile \( j \): load \( K_j, V_j \) (\( B_c \times d \)); compute \( S = Q_i K_j^\top / \sqrt{d} \) on tensor cores; update \( m, l, \tilde{O} \) with the formulas above using \( \tilde{O} \mathrel{+}= P V_j \) as a second matmul.
+3. Write \( O_i = \tilde{O} / l \) and the **logsumexp** \( L_i = m + \log l \) to HBM.
+
+The backward pass needs \( P \), which was never stored. It **recomputes** each tile as \( P = \exp(S - L) \) from \( Q, K \) and the saved \( L \). That is extra FLOPs, but FLOPs are cheap and HBM bytes are not, so it is still faster than reading a stored \( P \).
+
+### Why it is faster: IO complexity
+
+Count HBM traffic with SRAM size \( M \) (bytes of on-chip memory per SM):
+
+$$
+\text{standard: } \Theta(Nd + N^2) \qquad \text{FlashAttention: } \Theta\!\left(\frac{N^2 d^2}{M}\right)
+$$
+
+For typical \( d \) of 64–128 and \( M \) of ~100–228 KB, \( d^2/M \) is much less than 1, so FlashAttention moves many times fewer bytes (Dao et al., *FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness*, NeurIPS 2022; the paper also proves no exact algorithm can do asymptotically better for all \( M \)). Memory use drops from \( O(N^2) \) to \( O(N) \).
+
+### Version history: same math, new hardware
+
+| Version | Year | Hardware focus | What changed |
+|---|---|---|---|
+| FA1 | 2022 | A100 | Tiling + online softmax + recompute in backward. Outer loop over K/V tiles. |
+| FA2 | 2023 | A100 | Outer loop over **Q** tiles (no cross-block writes), parallel over sequence, fewer non-matmul FLOPs (normalise once at the end), better warp split. About 2× FA1. |
+| FA3 | 2024 | H100 | Asynchronous TMA loads + `wgmma`, **warp specialisation** (producer warps load, consumer warpgroups compute), **ping-pong** so one warpgroup's softmax hides under another's matmul, fp8 path. Up to ~740 TFLOP/s fp16 (~75% of peak). |
+| FA4 | 2026 | B200 | Exponential becomes the bottleneck: part of `exp2` emulated with a cubic polynomial on FMA units, **conditional rescaling** (skip the rescale unless the max grows enough), tensor-memory pipelines. Up to ~1,613 TFLOP/s bf16 (~71%). |
+
+```diagram
+{"type":"timeline","title":"FA3 ping-pong: two warpgroups share the tensor cores","width":420,"lanes":["Warpgroup 1","Warpgroup 2"],"unit":"","max":8,"tick":1,"spans":[
+ {"lane":"Warpgroup 1","start":0,"end":2,"label":"GEMMs","kind":"work"},
+ {"lane":"Warpgroup 1","start":2,"end":3,"label":"softmax","kind":"comm"},
+ {"lane":"Warpgroup 1","start":3,"end":4,"label":"wait","kind":"idle"},
+ {"lane":"Warpgroup 1","start":4,"end":6,"label":"GEMMs","kind":"work","hl":true},
+ {"lane":"Warpgroup 1","start":6,"end":7,"label":"softmax","kind":"comm"},
+ {"lane":"Warpgroup 2","start":0,"end":1,"label":"softmax","kind":"comm"},
+ {"lane":"Warpgroup 2","start":1,"end":2,"label":"wait","kind":"idle"},
+ {"lane":"Warpgroup 2","start":2,"end":4,"label":"GEMMs","kind":"work"},
+ {"lane":"Warpgroup 2","start":4,"end":5,"label":"softmax","kind":"comm"},
+ {"lane":"Warpgroup 2","start":6,"end":8,"label":"GEMMs","kind":"work"}],
+ "caption":"Matmul spans never overlap each other and never leave a gap: the tensor cores stay busy while the other warpgroup does its exponentials."}
+```
+
+## Worked example
+
+**Bytes, one head, \( N = 8192 \), \( d = 128 \), fp16, H100 (989 TFLOP/s, 3.35 TB/s):**
+
+- FLOPs: two matmuls of \( 2N^2 d \) each, \( 4N^2d = 34.4 \) GFLOP: 35 µs at peak.
+- Naive traffic: write \( S \), read \( S \), write \( P \), read \( P \): \( 4 \times 128 \) MiB = 512 MiB: about 160 µs. Memory-bound by ~4.6×, before counting masking and dropout kernels.
+- FlashAttention traffic from HBM: \( Q, K, V, O \) once (8 MiB) plus K/V re-reads per query tile, much of which the 50 MB L2 absorbs. The kernel becomes compute-bound, and the real limit is how well softmax is hidden under the matmuls.
+
+**Measured on an RTX 3050 Ti laptop GPU** (PyTorch 2.5.1, fp16, causal, \( B=1, H=8, N=4096, d=64 \)), code below:
+
+| Implementation | Time | Peak memory |
+|---|---|---|
+| Naive (3 kernels, explicit mask) | 21.8 ms | 812 MiB |
+| PyTorch `MATH` backend | 49.2 ms | 1,788 MiB |
+| `EFFICIENT_ATTENTION` backend (tiled, online softmax) | **1.50 ms** | **32 MiB** |
+
+The Windows wheel ships without the FlashAttention backend, but the memory-efficient backend (from xFormers, after Rabe and Staats, *Self-attention Does Not Need O(n²) Memory*, 2021) uses the same tiling and online-softmax idea: 14.5× faster and 25× less memory.
+
+## In code
+
+> [!TRY] FlashAttention in 25 lines of NumPy (tested: max error 7e-16)
+> ```python
+> import numpy as np
+>
+> def attention_naive(Q, K, V):
+>     S = Q @ K.T / np.sqrt(Q.shape[1])            # (N, N): the matrix FlashAttention never stores
+>     P = np.exp(S - S.max(axis=1, keepdims=True))
+>     return (P / P.sum(axis=1, keepdims=True)) @ V
+>
+> def attention_flash(Q, K, V, Br=16, Bc=16):
+>     N, d = Q.shape
+>     O = np.zeros_like(Q)
+>     for i in range(0, N, Br):                    # one query tile = one thread block on a GPU
+>         q = Q[i:i+Br] / np.sqrt(d)               # (Br, d) stays in SRAM
+>         m = np.full(len(q), -np.inf)             # running row max
+>         l = np.zeros(len(q))                     # running denominator
+>         acc = np.zeros((len(q), d))              # running unnormalised output
+>         for j in range(0, N, Bc):                # stream K/V tiles
+>             s = q @ K[j:j+Bc].T                  # (Br, Bc) scores for this tile only
+>             m_new = np.maximum(m, s.max(axis=1))
+>             p = np.exp(s - m_new[:, None])
+>             scale = np.exp(m - m_new)            # fix up everything accumulated under the old max
+>             l = l * scale + p.sum(axis=1)
+>             acc = acc * scale[:, None] + p @ V[j:j+Bc]
+>             m = m_new
+>         O[i:i+Br] = acc / l[:, None]             # normalise once (the FA2 trick)
+>     return O
+>
+> rng = np.random.default_rng(0)
+> Q, K, V = (rng.standard_normal((128, 32)) for _ in range(3))
+> print("max |diff| =", np.abs(attention_naive(Q, K, V) - attention_flash(Q, K, V)).max())
+> ```
+> Then add a causal mask: skip tiles with `j > i + Br - 1` and mask inside the diagonal tile.
+
+> [!CODE] Choosing the kernel in PyTorch (tested on a 3050 Ti)
+> ```python
+> import torch, torch.nn.functional as F
+> from torch.nn.attention import sdpa_kernel, SDPBackend
+> q, k, v = (torch.randn(1, 8, 4096, 64, device="cuda", dtype=torch.float16) for _ in range(3))  # (B, H, N, d)
+>
+> with sdpa_kernel(SDPBackend.EFFICIENT_ATTENTION):      # or FLASH_ATTENTION / CUDNN_ATTENTION on Linux
+>     out = F.scaled_dot_product_attention(q, k, v, is_causal=True)   # (B, H, N, d), no (N, N) tensor
+>
+> s = (q @ k.transpose(-2, -1)) / 64 ** 0.5             # (B, H, N, N): 256 MiB in fp16 at N = 4096
+> mask = torch.triu(torch.ones(4096, 4096, dtype=torch.bool, device="cuda"), 1)
+> ref = torch.softmax(s.masked_fill(mask, float("-inf")), dim=-1) @ v
+> print((out - ref).abs().max())                         # ~2e-3: fp16 rounding, not an approximation
+> ```
+> `is_causal=True` lets the kernel skip whole tiles; passing an explicit boolean mask instead often forces a slower backend.
+
+## Pitfalls
+
+> [!PITFALL] "FlashAttention is an approximation"
+> It is exact up to floating-point reordering. Sparse and linear attention are approximations; FlashAttention computes the same softmax with a different summation order.
+
+> [!PITFALL] Expecting a speedup at decode time from the same kernel
+> During decode there is one query per sequence, so a query tile is mostly empty and parallelism over Q tiles vanishes. Decode needs **split-KV** kernels (Flash-Decoding, 2023): split the keys across thread blocks, then merge partial \( (m, l, \tilde{o}) \) triples with the same rescaling rule.
+
+> [!PITFALL] Custom masks and biases silently fall back
+> ALiBi, arbitrary masks, or unusual head dimensions can push PyTorch to the math backend with \( O(N^2) \) memory. Check which backend runs (profile it), or use FlexAttention, which compiles score modifications into a fused Triton kernel.
+
+> [!DEEP] What experts know about attention kernels
+> - **The merge rule is associative.** Any two partial results \( (m_a, l_a, \tilde{o}_a) \) and \( (m_b, l_b, \tilde{o}_b) \) combine as \( m = \max(m_a, m_b) \), \( l = e^{m_a - m} l_a + e^{m_b - m} l_b \), and likewise for \( \tilde{o} \). That single fact powers Flash-Decoding (split over keys within a GPU), ring attention (split over keys across GPUs), and cascade/shared-prefix attention in serving systems.
+> - **Arithmetic intensity is set by the query tile.** Each K/V byte loaded into SRAM is used against \( B_r \) query rows, so intensity from the SRAM's point of view is about \( B_r \) FLOPs per byte. With \( B_r = 128 \) that is below the H100 ridge of ~295 from HBM alone; the kernel stays compute-bound because thread blocks of the same head run concurrently and share K/V tiles through L2. Bigger \( B_r \) needs more registers for \( \tilde{O} \): this is the central tuning tension.
+> - **The exponential is the hidden bottleneck.** The FA3 paper notes that for \( d = 128 \) the forward pass has 512× more matmul FLOPs than exponentials, but the SFU exponential throughput on H100 is ~256× lower than tensor-core throughput, so exponentials could take half as long as the matmuls if not overlapped. Blackwell doubled tensor throughput without doubling the SFUs, which is why FA4 computes some exponentials with polynomials on the FMA units and skips rescaling when the max barely moves (a rescale is only needed for numerical safety, so a stale max within a threshold is fine as long as the final normalisation uses the same max).
+> - **FP8 attention needs outlier control.** FA3's fp8 path uses block quantisation and "incoherent processing": multiply Q and K by the same random orthogonal (Hadamard) matrix, which leaves \( QK^\top \) unchanged but spreads outliers across channels. The paper reports 2.6× lower error than per-tensor fp8.
+> - **Backward is harder than forward.** It needs \( dQ, dK, dV \) and parallelises over K/V tiles, with \( dQ \) accumulated across tiles via atomics or a separate pass. It also needs \( D_i = \text{rowsum}(dO_i \circ O_i) \) precomputed. Backward FLOPs are ~2.5× forward (five matmuls instead of two, counting recompute).
+> - **GQA/MQA** share K/V across query heads; good kernels pack the query heads of a group into one tile so each K/V tile is loaded once per group, multiplying the intensity.
+> - **Variable-length batches** are handled by packing sequences end to end with cumulative offsets (`cu_seqlens`) instead of padding; this is what every serving system feeds the kernel.
+
+> [!REMEMBER]
+> - Online softmax: keep (max, denominator, unnormalised output) and rescale by \( e^{m_{old} - m_{new}} \); merging is exact and associative.
+> - FlashAttention never writes the \( N \times N \) matrix: \( O(N) \) memory, far fewer HBM bytes, recompute \( P \) in the backward from the saved logsumexp.
+> - FA2 = better parallelism, FA3 = Hopper asynchrony and ping-pong, FA4 = Blackwell's exponential bottleneck; decode needs split-KV.
+
+### Check yourself
+- Why does naive attention become memory-bound? :: It writes and re-reads N×N score and probability matrices whose elementwise softmax does only a few FLOPs per byte, while inputs and outputs are only O(Nd).
+- What three running quantities does each query row keep, and how is the past corrected when the max grows? :: Max m, denominator l and unnormalised output Õ; multiply l and Õ by exp(m_old − m_new).
+- How does the backward pass get P without storing it? :: It recomputes each tile as exp(S − L) from Q, K and the saved per-row logsumexp L = m + log l.
+- Why does decode need Flash-Decoding rather than the training kernel? :: With one query per sequence there is no parallelism over query tiles, so the keys are split across thread blocks and partial (m, l, Õ) results are merged.
+- What problem does FA3's ping-pong scheduling solve? :: It overlaps one warpgroup's softmax (slow exponentials) with another warpgroup's matmuls so the tensor cores never wait.
+
+### Flashcards
+- Online softmax update :: \( m' = \max(m, \max s) \), \( l' = e^{m-m'} l + \sum e^{s-m'} \), \( \tilde{o}' = e^{m-m'} \tilde{o} + \sum e^{s-m'} v \); output \( \tilde{o}/l \).
+- FlashAttention HBM accesses vs standard :: \( \Theta(N^2 d^2 / M) \) vs \( \Theta(Nd + N^2) \), with M = SRAM size.
+- What FA saves for the backward pass :: The output O and the per-row logsumexp L; P is recomputed tile by tile.
+- FA2's main changes :: Outer loop over query tiles, parallel over sequence length, normalise once at the end, fewer non-matmul FLOPs.
+- FA3 headline (H100) :: Warp specialisation, TMA + wgmma asynchrony, ping-pong; up to ~740 TFLOP/s fp16 (~75%) and ~1.2 PFLOP/s fp8.
+- FA4 headline (B200) :: Polynomial exp emulation, conditional rescaling; up to ~1,613 TFLOP/s bf16 (~71%).
+- Flash-Decoding :: Split the KV sequence across thread blocks for a single query, then merge partial softmax states.
