@@ -3,7 +3,11 @@
 A personal, offline-first study app for interview prep (DSA, system design, CS fundamentals, behavioral) and learning ML / GenAI from zero. It runs on your laptop and installs on your phone like an app.
 
 - **Today**: tonight's plan as rows of lessons, problems and tasks, plus "On your phone" lessons for spare minutes.
-- **Learn**: 17 tracks, about 350 lessons written for you, each ending with recall questions and flashcards.
+- **Learn**: 28 tracks, from CS fundamentals to expert ML/GenAI (RL, probabilistic ML, learning theory, vision, generative models, training LLMs, GPUs & LLM systems, interpretability). Every lesson has a 30-second summary, diagrams and step-through animations, rendered math, colour-coded callouts, recall questions and flashcards.
+- **Deep mode**: expert "Go deeper" sections are folded away until you turn Deep mode on (lesson header or Settings).
+- **Highlights**: select any text in a lesson to highlight it, add a note, or turn it into a flashcard. The Highlights page collects them by track.
+- **Calendar**: month view of the whole plan; each day shows its topic and how many blocks you finished.
+- **Playbook**: researched guide to how people land jobs at top tech and AI companies, and what to fix in your own approach.
 - **Review**: spaced-repetition flashcards (SM-2), interleaved across tracks.
 - **Timetable**: every day from 9 Dec 2026 to 10 Feb 2027; 23–30 Dec marked away; interview-ready target 17 Jan.
 - **Problems**: about 190 curated LeetCode problems by pattern, with confidence ratings, spaced re-solving, and an error log.
@@ -21,6 +25,16 @@ python -m http.server 8765
 
 Then open <http://localhost:8765>. (Opening `index.html` directly from disk won't work, because browsers block `fetch` of the lesson files on `file://`.)
 
+## Android app (APK)
+
+You have Android Studio, so you can build a real installable app that works fully offline:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\build-android.ps1
+```
+
+The APK lands in `dist/NIGHTSHIFT.apk`. Copy it to the phone (USB, Google Drive, or email), open it, and allow "install unknown apps" once. Re-run the script after content updates and install the new APK over the old one; your progress stays on the phone (and in the gist if sync is on). The script needs a JDK 21 (it uses one at `%LOCALAPPDATA%\nightshift-jdk21` or Android Studio's if it is 21).
+
 ## Put it online so your phone can use it (free, once)
 
 Pick one:
@@ -36,7 +50,7 @@ git remote add origin https://github.com/<you>/nightshift.git
 git push -u origin main
 ```
 
-Then on GitHub: **Settings → Pages → Deploy from a branch → main / root**. Your app lives at `https://<you>.github.io/nightshift/`.
+Then on GitHub: **Settings → Pages → Deploy from a branch → main / root**. Your app lives at `https://vibhor-2217.github.io/study_planner/` (Pages on a private repo needs a paid plan).
 
 Before deploying publicly, delete the `.impeccable/` folder (design working files) if you like; the app doesn't use it.
 
@@ -74,4 +88,5 @@ Retrieval practice (Check yourself, flashcards), spacing (SM-2 scheduling, space
 
 - Timetable, problems, resources: `js/data.js`.
 - Lessons: `content/*.md` (format in `content/FORMAT.md`). Validate with `node tools/validate.js`.
-- After changing files on a deployed site, bump `VERSION` in `sw.js` so phones fetch the update.
+- Diagrams, callouts and math syntax: see `content/FORMAT.md`. `node tools/validate.js --strict` also renders every diagram and formula.
+- After changing any file, run `node tools/build-sw.js` so the offline cache picks up the change (it versions itself by content hash).

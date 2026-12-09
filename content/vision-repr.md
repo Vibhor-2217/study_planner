@@ -1705,3 +1705,1884 @@ print(triplet(a, p, n))
 - Batch-hard mining :: P identities × K images per batch; per anchor use the farthest positive and nearest negative.
 - ArcFace :: Softmax with logits s·cos θ and additive angular margin on the target class; s = 64, m = 0.5.
 - Alignment and uniformity :: Positives close together, embeddings spread over the hypersphere; the two goals of contrastive learning.
+
+# Self-supervised learning: SimCLR, MoCo, BYOL, DINO, MAE, BEiT
+<!-- mins: 22 | tags: self-supervised, simclr, moco, byol, dino, mae, beit, contrastive -->
+
+> [!TLDR]
+> Self-supervised learning (SSL) invents a training signal from unlabelled images. Three families dominate: **contrastive** methods (SimCLR, MoCo) pull two augmented views of one image together and push other images away; **self-distillation** methods (BYOL, DINO) make a student match a slowly-moving teacher with no negatives at all; **masked image modelling** (BEiT, MAE) hides most patches and predicts them. The central danger is **collapse** (every image mapped to the same vector), and each method is best understood by how it avoids it.
+
+## The problem
+
+ImageNet has 1.28 million labelled images; the web has billions of unlabelled ones. A label is also a thin signal: one of 1000 classes is about \( \log_2 1000 \approx 10 \) bits per image, while the image itself contains vastly more structure.
+
+Early "pretext tasks" tried to harvest that structure: predict the relative position of two patches (Doersch et al., 2015), solve a jigsaw (Noroozi and Favaro, 2016), colourise a grey image (Zhang et al., 2016), predict which rotation was applied (Gidaris et al., 2018). They helped, but features specialised to the puzzle. The breakthrough came from a more general idea: **the representation should not change when the nuisance changes**.
+
+## The intuition
+
+```diagram
+{"type":"flow","title":"The two-view recipe (SimCLR shown)","nodes":[
+ {"id":"x","label":"Image x","kind":"tensor","col":0,"row":1},
+ {"id":"v1","label":"View 1","sub":"crop + colour jitter","col":1,"row":0},
+ {"id":"v2","label":"View 2","sub":"different crop + jitter","col":1,"row":2},
+ {"id":"f","label":"Encoder f + projector g","sub":"shared weights","col":2,"row":1,"hl":true},
+ {"id":"l","label":"Loss","sub":"agree with partner, differ from others","col":2,"row":2.2}],
+ "edges":[{"from":"x","to":"v1","label":"t ~ T"},{"from":"x","to":"v2","label":"t' ~ T"},{"from":"v1","to":"f"},{"from":"v2","to":"f"},{"from":"f","to":"l","label":"z1, z2"}],
+ "caption":"Augmentations define what the model must ignore; the loss defines how agreement is rewarded and collapse is prevented."}
+```
+
+> [!ANALOGY]
+> Show someone two very different photos of the same friend (cropped, in different lighting) and ask "same person?". To answer reliably they must learn faces, not lighting. If you only ever said "yes", they could cheat by answering "yes" to everything; that cheat is collapse, and the negatives (other people) or a clever training trick is what stops it.
+
+```diagram
+{"type":"compare","title":"Three families of SSL","cols":[
+ {"title":"Contrastive","points":["SimCLR (2020), MoCo (2019)","Positive = two views of one image","Negatives = other images","Collapse prevented by negatives"],"verdict":"Needs many negatives"},
+ {"title":"Self-distillation","points":["BYOL (2020), DINO (2021)","Student predicts an EMA teacher","No negatives at all","Collapse prevented by asymmetry"],"verdict":"Best frozen features","hl":true},
+ {"title":"Masked modelling","points":["BEiT (2021), MAE (2021)","Hide patches, predict them","One view, no augmentation zoo","Collapse impossible: target is the data"],"verdict":"Best after fine-tuning"}]}
+```
+
+## How it works
+
+**SimCLR** (Chen, Kornblith, Norouzi, Hinton, "A Simple Framework for Contrastive Learning of Visual Representations", 2020). A batch of \( N \) images gives \( 2N \) views. For view \( i \) with partner \( j \), the NT-Xent (normalised temperature-scaled cross-entropy) loss is:
+
+$$
+\ell_{i} = -\log \frac{\exp(\operatorname{sim}(z_i, z_j)/\tau)}{\sum_{k \ne i} \exp(\operatorname{sim}(z_i, z_k)/\tau)}
+$$
+
+\( z = g(f(x)) \) is the projected embedding, \( \operatorname{sim} \) is cosine similarity, \( \tau \) is a temperature, and the sum runs over all \( 2N - 1 \) other views (1 positive, \( 2N-2 \) negatives). It is a softmax classifier whose "correct class" is the partner view. Findings: the crop + colour-jitter combination matters most; a non-linear projection head \( g \) helps, and you discard it after training (features before \( g \) transfer better); big batches (4096) help because they bring more negatives.
+
+**MoCo** (He et al., "Momentum Contrast for Unsupervised Visual Representation Learning", 2019). Big batches are expensive, so MoCo keeps a **queue** of 65,536 negative keys from recent batches. The keys come from a **momentum encoder** whose weights trail the query encoder:
+
+$$
+\theta_k \leftarrow m\,\theta_k + (1 - m)\,\theta_q, \qquad m = 0.999
+$$
+
+\( \theta_q \) are the trained (query) weights and \( \theta_k \) the key-encoder weights. The slow update keeps old keys in the queue consistent with new ones. MoCo v2 added SimCLR's projector and augmentations; MoCo v3 (2021) moved to ViTs.
+
+**BYOL** (Grill et al., "Bootstrap Your Own Latent", 2020) dropped negatives. An online network (encoder, projector, **predictor** \( q \)) predicts the target network's projection of the other view; the target is an EMA of the online weights and receives no gradient:
+
+$$
+\mathcal{L} = \big\lVert \bar{q}(z_1) - \operatorname{sg}(\bar{z}'_2) \big\rVert_2^2 = 2 - 2\cos\big(q(z_1),\, z'_2\big)
+$$
+
+The bar denotes L2 normalisation and \( \operatorname{sg} \) is stop-gradient. The loss is symmetrised by swapping views. Why it does not collapse surprised everyone (see Deep).
+
+**DINO** (Caron et al., "Emerging Properties in Self-Supervised Vision Transformers", 2021) is self-distillation with a classification-style output. Student and EMA teacher each output a \( K \)-dimensional softmax (\( K = 65{,}536 \)); the student is trained by cross-entropy to match the teacher:
+
+$$
+\mathcal{L} = -\sum_{k} P_t(x_1)_k \log P_s(x_2)_k, \qquad P_t = \operatorname{softmax}\big((g_t(x) - c)/\tau_t\big)
+$$
+
+\( c \) is a running mean of teacher outputs (**centering**: stops one dimension from dominating) and \( \tau_t \approx 0.04 \) is a low teacher temperature (**sharpening**: stops the uniform distribution). The two collapse modes cancel each other. DINO also uses **multi-crop**: 2 global 224-pixel views for the teacher, several 96-pixel local views for the student, which teaches local-to-global correspondence. Its ViT attention maps segment objects without ever seeing a mask.
+
+**Masked image modelling.** **BEiT** (Bao et al., 2021) tokenises the image into discrete visual tokens with a pretrained dVAE, masks about 40% of patches in blocks, and predicts the token ids (BERT for images). **MAE** (He et al., "Masked Autoencoders Are Scalable Vision Learners", 2021) predicts raw pixels instead:
+
+$$
+\mathcal{L} = \frac{1}{|M|} \sum_{p \in M} \big\lVert \hat{x}_p - x_p \big\rVert_2^2
+$$
+
+\( M \) is the set of masked patches and \( x_p \) the (per-patch normalised) pixels of patch \( p \). MAE masks 75% at random, runs the **encoder on visible patches only**, and a small decoder fills in mask tokens. The encoder thus processes a quarter of the tokens, making pre-training about 3× faster or more.
+
+```diagram
+{"type":"array","title":"MAE on 8 patches (mask ratio 75%)","rows":[{"label":"patches","cells":["p0","p1","p2","p3","p4","p5","p6","p7"]}],
+ "steps":[
+  {"note":"Split the image into patches (196 for a 224-pixel ViT-B/16; 8 here)."},
+  {"rows":[{"label":"patches","cells":["p0","p1","p2","p3","p4","p5","p6","p7"],"dim":[0,1,3,4,6,7],"hl":[2,5]}],"note":"Shuffle with random noise and keep 25%: only p2 and p5 survive."},
+  {"rows":[{"label":"encoder in","cells":["p2","p5"],"hl":[0,1],"indices":false}],"note":"The large encoder sees just the 2 visible patches: 4x fewer tokens, quadratically cheaper attention."},
+  {"rows":[{"label":"decoder in","cells":["M","M","e2","M","M","e5","M","M"],"hl":[2,5]}],"note":"Unshuffle and insert a shared learned mask token M at every hidden position, add position embeddings."},
+  {"rows":[{"label":"loss","cells":["L","L","-","L","L","-","L","L"],"bad":[0,1,3,4,6,7]}],"note":"Reconstruction loss only on the 6 masked patches; then discard the decoder and keep the encoder."}]}
+```
+
+## Worked example
+
+One anchor in SimCLR with cosine similarity 0.9 to its partner and 0.2, -0.3 to two negatives.
+
+With \( \tau = 0.5 \): logits are 1.8, 0.4, -0.6. Softmax gives 0.748, 0.184, 0.068, so the loss is \( -\ln 0.748 = 0.291 \).
+
+With \( \tau = 0.1 \): logits are 9, 2, -3. Softmax gives 0.9991, 0.0009, ~0, loss 0.0009. Lower temperature makes the loss focus on whichever negatives are closest: a built-in hard-negative mining knob.
+
+**Collapse in numbers.** If every view maps to the same vector, all \( 2N-1 \) candidates tie, so each loss term equals \( \log(2N-1) \). With \( N = 8 \) that is \( \log 15 = 2.708 \), the same as random features. Negatives make collapse expensive; this is exactly what BYOL and DINO must replace with something else.
+
+> [!TRY]
+> NT-Xent, collapse, DINO centering, the EMA teacher and MAE masking, all in NumPy.
+>
+> ```python
+> import numpy as np
+> rng = np.random.default_rng(0)
+>
+> def nt_xent(z, tau=0.5):
+>     z = z / np.linalg.norm(z, axis=1, keepdims=True)      # cosine similarity on the unit sphere
+>     sim = z @ z.T / tau                                    # (2N, 2N)
+>     np.fill_diagonal(sim, -np.inf)                         # a view is never its own negative
+>     n2 = len(z); N = n2 // 2
+>     pos = np.concatenate([np.arange(N, n2), np.arange(N)]) # row i's partner view
+>     m = sim.max(1, keepdims=True)
+>     lse = (m + np.log(np.exp(sim - m).sum(1, keepdims=True))).ravel()
+>     return (lse - sim[np.arange(n2), pos]).mean()
+>
+> N, D = 8, 16
+> base = rng.normal(size=(N, D))
+> aligned = np.concatenate([base + 0.1 * rng.normal(size=(N, D)), base + 0.1 * rng.normal(size=(N, D))])
+> random_ = rng.normal(size=(2 * N, D))
+> collapsed = 1 + 1e-4 * rng.normal(size=(2 * N, D))       # every image -> the same vector
+> print("aligned  :", round(nt_xent(aligned), 3))
+> print("random   :", round(nt_xent(random_), 3))
+> print("collapsed:", round(nt_xent(collapsed), 3), "vs log(2N-1) =", round(np.log(2 * N - 1), 3))
+>
+> for tau in (0.5, 0.1):                                    # the worked example
+>     logits = np.array([0.9, 0.2, -0.3]) / tau
+>     p = np.exp(logits) / np.exp(logits).sum()
+>     print(f"tau={tau}: probs={p.round(4)} loss={-np.log(p[0]):.4f}")
+>
+> def softmax(x, T):
+>     e = np.exp((x - x.max(1, keepdims=True)) / T); return e / e.sum(1, keepdims=True)
+> t_logits = rng.normal(size=(6, 5)) + np.array([3.0, 0, 0, 0, 0])   # dimension 0 dominates
+> center = t_logits.mean(0)
+> print("argmax without centering:", softmax(t_logits, 0.04).argmax(1))
+> print("argmax with centering   :", softmax(t_logits - center, 0.04).argmax(1))
+>
+> teacher, student, m = 0.0, 1.0, 0.996                     # EMA: teacher trails the student
+> for _ in range(1000): teacher = m * teacher + (1 - m) * student
+> print("teacher after 1000 EMA steps:", round(teacher, 3))
+>
+> keep = np.sort(rng.permutation(196)[:49])                  # MAE: keep 25% of 196 patches
+> print("visible:", len(keep), "of 196; first ids:", keep[:6])
+> ```
+
+## In code
+
+```python
+import torch, torch.nn as nn, torch.nn.functional as F
+
+def nt_xent(z1, z2, tau=0.2):                     # z1, z2: (N, D) projections of two views
+    z = F.normalize(torch.cat([z1, z2]), dim=1)   # (2N, D)
+    sim = z @ z.T / tau                            # (2N, 2N)
+    sim.fill_diagonal_(float("-inf"))
+    N = z1.shape[0]
+    targets = torch.cat([torch.arange(N, 2 * N), torch.arange(N)]).to(z.device)
+    return F.cross_entropy(sim, targets)           # softmax over the 2N-1 other views
+
+@torch.no_grad()
+def ema_update(teacher, student, m=0.996):         # BYOL / DINO / MoCo key encoder
+    for pt, ps in zip(teacher.parameters(), student.parameters()):
+        pt.mul_(m).add_(ps.detach(), alpha=1 - m)
+
+def mae_random_masking(x, mask_ratio=0.75):        # x: (B, L, D) patch embeddings
+    B, L, D = x.shape
+    n_keep = int(L * (1 - mask_ratio))
+    noise = torch.rand(B, L, device=x.device)
+    ids_shuffle = noise.argsort(dim=1)             # random permutation per image
+    ids_restore = ids_shuffle.argsort(dim=1)       # inverse permutation to unshuffle later
+    ids_keep = ids_shuffle[:, :n_keep]
+    x_vis = x.gather(1, ids_keep[..., None].expand(-1, -1, D))   # (B, n_keep, D)
+    mask = torch.ones(B, L, device=x.device)
+    mask[:, :n_keep] = 0
+    mask = mask.gather(1, ids_restore)             # 1 = masked, in original patch order
+    return x_vis, mask, ids_restore
+
+z1, z2 = torch.randn(8, 128), torch.randn(8, 128)
+print(nt_xent(z1, z2))
+x_vis, mask, _ = mae_random_masking(torch.randn(2, 196, 768))
+print(x_vis.shape, mask.sum(1))                    # torch.Size([2, 49, 768]) tensor([147., 147.])
+```
+
+> [!KEY]
+> Every SSL method is "pick an invariance, then prevent collapse". Contrastive methods prevent it with negatives; BYOL and DINO with asymmetry (predictor or centering + sharpening) and an EMA teacher; MAE by predicting the data itself, which cannot collapse.
+
+> [!PITFALL]
+> Augmentations are not a detail; they are the definition of the task. SimCLR without colour jitter learns to match crops by colour histogram, a shortcut. Conversely, an augmentation that destroys what you need (heavy colour jitter for a flower-species task) teaches invariance to the very thing you care about.
+
+> [!PITFALL]
+> MAE features look weak under a linear probe (ViT-L: 75.8% on ImageNet) yet fine-tune superbly (85.9%), while DINO features are excellent frozen (ViT-B/8: 80.1% linear). "Which SSL method is best?" has no answer without "evaluated how?" (next-but-one lesson).
+
+> [!DEEP] Why non-contrastive methods do not collapse, and where SSL went next
+> **BYOL's mystery.** With no negatives, the constant solution minimises the loss, yet training does not find it. SimSiam (Chen and He, "Exploring Simple Siamese Representation Learning", 2021) removed the EMA and showed that the **stop-gradient plus predictor** asymmetry is what matters: without stop-gradient, it collapses immediately. One analysis (Tian, Chen, Ganguli, 2021) shows the predictor's eigenspace aligns with the feature correlation matrix, so the dynamics, not the loss, avoid the trivial fixed point. An early hypothesis that BatchNorm leaks negatives through batch statistics was refuted by "BYOL works even without batch statistics" (Richemond et al., 2020) using GroupNorm plus weight standardisation.
+>
+> **Redundancy reduction.** Barlow Twins (Zbontar et al., 2021) pushes the cross-correlation matrix of the two views' embeddings toward identity; VICReg (Bardes, Ponce, LeCun, 2022) adds explicit variance and covariance terms. Collapse is prevented by a regulariser on the embedding statistics instead of negatives or asymmetry.
+>
+> **InfoNCE as mutual information.** With \( N \) candidates, \( I(v_1; v_2) \ge \log N - \mathcal{L}_{\text{InfoNCE}} \) (van den Oord et al., "Representation Learning with Contrastive Predictive Coding", 2018). The bound is capped at \( \log N \), one reason more negatives help; but Tschannen et al. (2020) showed that tighter MI bounds do not give better features, so the inductive biases of the encoder and augmentations matter more than the MI story.
+>
+> **Predict in latent space.** I-JEPA (Assran et al., 2023) masks large blocks and predicts the *teacher's features* of the hidden region instead of pixels: semantic targets without hand-made augmentations. V-JEPA (2024) and V-JEPA 2 (2025) apply the same idea to video.
+>
+> **Foundation scale.** DINOv2 (Oquab et al., 2023) combined DINO's image-level loss with iBOT's masked patch-level loss, a KoLeo regulariser to spread features, and a curated 142M-image dataset (LVD-142M) built by retrieval-based deduplication and balancing. Its frozen features rival supervised and CLIP features on classification and beat them on dense tasks (depth, segmentation). DINOv3 (2025) scales to 7B parameters and 1.7B images and adds Gram anchoring to stop dense patch features degrading during long training. Lesson from the scaling era: data curation matters as much as the loss.
+
+> [!REMEMBER]
+> - Two views of one image should agree; collapse is the trivial way to agree, and each method has its own guard against it.
+> - SimCLR/MoCo: InfoNCE with negatives (big batch or queue + momentum encoder). BYOL/DINO: EMA teacher, no negatives. MAE: mask 75%, encode visible only, reconstruct pixels.
+> - Frozen-feature quality (DINO) and fine-tuning quality (MAE) are different properties.
+
+### Interview angle
+
+"How does BYOL avoid collapse without negatives?" Strong answer: the loss alone would allow collapse; the asymmetric architecture (predictor on one branch, stop-gradient and EMA on the other) changes the training dynamics so the constant solution is not reached in practice. Cite SimSiam's ablation that removing stop-gradient collapses instantly.
+
+### Check yourself
+- What is representation collapse and why is it the central risk in SSL? :: Mapping every input to the same vector trivially makes all views agree; the loss must be designed so that this cheat is not optimal or not reachable.
+- In SimCLR's NT-Xent, what plays the role of the class label? :: The index of the other view of the same image among the 2N−1 candidate views.
+- Why does MoCo use a momentum encoder for its queue? :: Keys from many past batches must come from a slowly changing encoder to stay consistent with each other; a fast-changing encoder would make old keys stale.
+- What two operations stop DINO from collapsing? :: Centering the teacher outputs (prevents one dimension dominating) and sharpening with a low teacher temperature (prevents uniform outputs).
+- Why is MAE's encoder cheap to pre-train? :: It runs only on the 25% visible patches; mask tokens are added only in the small decoder.
+
+### Flashcards
+- NT-Xent (SimCLR 2020) :: −log softmax over 2N−1 views of cos(z_i, z_j)/τ with the partner view as the target.
+- MoCo (2019) :: Contrastive learning with a 65,536-key queue of negatives encoded by a momentum (EMA, m = 0.999) encoder.
+- BYOL (2020) :: Online net + predictor regresses an EMA target's projection of another view; no negatives; stop-gradient asymmetry prevents collapse.
+- DINO (2021) :: Student matches EMA teacher's softmax via cross-entropy; teacher centered and sharpened (τ_t ≈ 0.04); multi-crop.
+- MAE (2021) :: Mask 75% of patches, encoder on visible only, light decoder reconstructs normalised pixels; loss on masked patches.
+- BEiT (2021) :: BERT-style masked image modelling predicting discrete dVAE visual-token ids for ~40% block-masked patches.
+- SimSiam finding (2021) :: Stop-gradient (with a predictor) is the essential ingredient that prevents collapse in non-contrastive Siamese SSL.
+- DINOv2 (2023) :: DINO + iBOT patch loss + KoLeo on curated LVD-142M; strong frozen features for global and dense tasks.
+
+# CLIP in depth, and SigLIP
+<!-- mins: 20 | tags: clip, siglip, infonce, contrastive, zero-shot, vision-language -->
+
+> [!TLDR]
+> CLIP (OpenAI, 2021) trains an image encoder and a text encoder so that matching image–caption pairs have high cosine similarity and mismatched pairs low, using a symmetric softmax cross-entropy over a batch similarity matrix (InfoNCE). The result is an open-vocabulary classifier: write the class names as sentences and pick the closest. SigLIP (Google, 2023) replaces the batch-wide softmax with an independent sigmoid per pair, which is simpler to scale and better at small batches; SigLIP encoders are now the default vision towers of many VLMs.
+
+## The problem
+
+A supervised ImageNet model knows exactly 1000 concepts. Adding "electric scooter" means collecting labels and retraining. Meanwhile, the internet holds hundreds of millions of images with free, natural-language descriptions covering an unbounded vocabulary.
+
+Predicting the caption word by word is one way to use them, but CLIP's authors measured it to be slow: a Transformer captioner learned ImageNet zero-shot about 3× slower than predicting a bag of words, and switching to a contrastive objective made learning a further ~4× more efficient. The trick is to ask an easier question: not "write the caption" but "which caption in this batch belongs to this image?".
+
+## The intuition
+
+```diagram
+{"type":"flow","title":"CLIP: two towers, one shared space","nodes":[
+ {"id":"i","label":"Images","sub":"batch of B","kind":"tensor","col":0,"row":0},
+ {"id":"t","label":"Captions","sub":"same B, aligned","kind":"tensor","col":0,"row":1},
+ {"id":"ie","label":"Image encoder","sub":"ViT or ResNet + linear","col":1,"row":0},
+ {"id":"te","label":"Text encoder","sub":"Transformer + linear","col":1,"row":1},
+ {"id":"s","label":"B×B cosine matrix","sub":"× learned scale t","col":2,"row":0.5,"hl":true}],
+ "edges":[{"from":"i","to":"ie"},{"from":"t","to":"te"},{"from":"ie","to":"s","label":"I (B×d)"},{"from":"te","to":"s","label":"T (B×d)"}],
+ "caption":"The diagonal holds the B true pairs; every off-diagonal cell is a free negative."}
+```
+
+> [!ANALOGY]
+> A memory card game with B photos and B captions face up. You score by matching each photo to its caption and each caption to its photo. With 32,768 cards on the table you cannot win by noticing "it's an animal"; you have to notice "a corgi wearing a red scarf on a beach". Bigger tables force finer distinctions.
+
+## How it works
+
+Let \( I_i \) and \( T_j \) be the L2-normalised image and text embeddings. The logit matrix is
+
+$$
+L_{ij} = t \cdot I_i^\top T_j, \qquad t = e^{t'}
+$$
+
+\( I_i^\top T_j \) is a cosine similarity in \( [-1, 1] \), and \( t \) is a learned scale (inverse temperature), parameterised as \( e^{t'} \) so it stays positive. CLIP initialises \( t = 1/0.07 \approx 14.3 \) and clips it at 100.
+
+**Deriving InfoNCE.** Treat row \( i \) as a classification problem: "which of the \( B \) captions is image \( i \)'s?". A softmax over the row and cross-entropy against the correct index \( i \) gives the image-to-text loss; doing the same down each column gives text-to-image:
+
+$$
+\mathcal{L} = \frac{1}{2B}\sum_{i=1}^{B}\Big[-\log \frac{e^{L_{ii}}}{\sum_{j} e^{L_{ij}}} \;-\; \log \frac{e^{L_{ii}}}{\sum_{j} e^{L_{ji}}}\Big]
+$$
+
+That is the whole loss: one line of code with `cross_entropy(L, arange(B))` and its transpose.
+
+**What the gradient does.** For row \( i \) with softmax probabilities \( p_{ij} \), the derivative of the row loss with respect to each logit is
+
+$$
+\frac{\partial \ell_i}{\partial L_{ij}} = p_{ij} - \mathbb{1}[j = i]
+$$
+
+The positive logit is pushed up with strength \( 1 - p_{ii} \); each negative is pushed down with strength \( p_{ij} \), its current probability. Negatives that already look wrong get almost no push, confusable ones get most of it: automatic hard-negative mining, sharpened by a larger \( t \).
+
+```diagram
+{"type":"matrix","title":"Similarity heatmap (3 pairs)","rows":["img: dog","img: cat","img: car"],"cols":["a dog","a cat","a car"],"scale":"heat","digits":2,
+ "values":[[0.30,0.10,0.05],[0.12,0.28,0.15],[0.02,0.08,0.25]],"hl":[[0,0],[1,1],[2,2]],
+ "steps":[
+  {"note":"Cosine similarities. The diagonal holds the true pairs; values are small because CLIP's embeddings live in narrow cones."},
+  {"values":[[0.82,0.11,0.07],[0.14,0.68,0.18],[0.08,0.14,0.78]],"note":"Image→text: softmax of each row of 10·S. Loss = mean of −log(diagonal) = 0.278."},
+  {"values":[[0.82,0.13,0.09],[0.13,0.77,0.24],[0.05,0.10,0.67]],"hl":[[1,2]],"note":"Text→image: softmax of each column. 'a car' leaks 0.24 to the cat image, so that cell gets the biggest push down."}],
+ "caption":"Same matrix, two softmaxes: rows ask 'which caption?', columns ask 'which image?'."}
+```
+
+**Zero-shot classification.** Embed one sentence per class, such as "a photo of a {class}.", and predict the class whose text embedding is closest to the image. Averaging the text embeddings of many templates ("a blurry photo of a {}", "a drawing of a {}", 80 in the paper) is **prompt ensembling**; prompt engineering plus ensembling added almost 5 points on average across CLIP's 36 evaluation datasets.
+
+**Scale.** CLIP trained on 400M pairs (the WIT dataset) with batch 32,768. Its ViT-L/14 at 336 px reached 76.2% zero-shot ImageNet top-1, matching a supervised ResNet-50 without using a single ImageNet label, and was far more robust on shifted test sets (sketches, renditions).
+
+**SigLIP** (Zhai, Mustafa, Kolesnikov, Beyer, "Sigmoid Loss for Language Image Pre-Training", 2023) treats every cell as an independent binary question "is this a match?":
+
+$$
+\mathcal{L} = -\frac{1}{B}\sum_{i=1}^{B}\sum_{j=1}^{B} \log \sigma\big(z_{ij}\,(t\, I_i^\top T_j + b)\big), \qquad z_{ij} = \begin{cases} +1 & i = j \\ -1 & i \ne j \end{cases}
+$$
+
+\( \sigma \) is the logistic sigmoid, \( b \) a learned bias, and \( z_{ij} \) the label of the pair. There are \( B \) positives and \( B^2 - B \) negatives, so SigLIP initialises \( b = -10 \) (and \( t = 10 \)): at the start the model predicts "no match" for everything, matching the prior and avoiding huge early gradients from the negatives.
+
+```diagram
+{"type":"compare","title":"CLIP vs SigLIP loss","cols":[
+ {"title":"CLIP (softmax)","points":["Each row and column normalised over the batch","Needs all B×B logits on every device (all-gather)","Quality keeps improving with batch size to ~100k","Probabilities compete: a cell's meaning depends on its row"],"verdict":"Relative ranking"},
+ {"title":"SigLIP (sigmoid)","points":["Each cell is an independent binary label","Can be computed in chunks, device by device","Better below 16k batch; saturates near 32k","Bias b = −10 handles the 1 : B−1 imbalance"],"verdict":"Absolute match score","hl":true}]}
+```
+
+## Worked example
+
+Take the 3×3 similarity matrix above and \( t = 10 \).
+
+Row "img: dog" has logits 3.0, 1.0, 0.5. Exponentials: 20.09, 2.72, 1.65, sum 24.46, so \( p_{\text{dog}} = 0.821 \) and that row's loss is \( -\ln 0.821 = 0.197 \). Averaging all three rows gives 0.278; the columns give 0.291; the CLIP loss is their mean, 0.285.
+
+Temperature matters enormously. At \( t = 1 \) the diagonal probabilities are only about 0.37–0.39 (near uniform, loss 0.98); at \( t = 100 \) they are essentially 1. Too low a scale cannot express confidence; too high a scale makes gradients vanish for all but the hardest negatives. That is why CLIP learns \( t \).
+
+**SigLIP at initialisation** (\( t = 10, b = -10 \)): the true pair "dog/a dog" has logit \( 10(0.30) - 10 = -7 \), probability \( \sigma(-7) = 0.0009 \), loss 7.0. The negative "dog/a cat" has logit \( 1 - 10 = -9 \); its label is \( -1 \), so its loss is \( -\log \sigma(9) = 0.0001 \). Early learning is driven by the positives, exactly as intended.
+
+> [!TRY]
+> CLIP and SigLIP losses, a numerical check of the gradient \( p - \text{onehot} \), and zero-shot prediction.
+>
+> ```python
+> import numpy as np
+> rng = np.random.default_rng(1)
+>
+> def l2n(x): return x / np.linalg.norm(x, axis=1, keepdims=True)
+> def log_softmax(x, axis):
+>     m = x.max(axis, keepdims=True); return x - m - np.log(np.exp(x - m).sum(axis, keepdims=True))
+>
+> B, D = 4, 32
+> shared = rng.normal(size=(B, D))                        # "concepts" both towers should agree on
+> img = l2n(shared + 1.5 * rng.normal(size=(B, D)))       # (B, D) image embeddings
+> txt = l2n(shared + 1.5 * rng.normal(size=(B, D)))       # (B, D) text embeddings
+> S = img @ txt.T                                         # (B, B) cosine similarities
+> print(np.round(S, 2))
+>
+> def clip_loss(S, t=1 / 0.07):
+>     L = t * S
+>     return (-np.diag(log_softmax(L, 1)).mean() - np.diag(log_softmax(L, 0)).mean()) / 2
+>
+> def siglip_loss(S, t=10.0, b=-10.0):
+>     z = 2 * np.eye(len(S)) - 1                          # +1 for matching pairs, -1 otherwise
+>     return np.logaddexp(0, -z * (t * S + b)).sum() / len(S)   # -log sigmoid(z * logit), stable
+>
+> print("CLIP loss  :", round(clip_loss(S), 4))
+> print("SigLIP loss:", round(siglip_loss(S), 4))
+>
+> L = 3 * S; eps = 1e-6                                   # check d(row CE)/d(logits) = softmax - onehot
+> def row_ce(L): return -np.diag(log_softmax(L, 1)).sum()
+> analytic = np.exp(log_softmax(L, 1)) - np.eye(B)
+> numeric = np.zeros_like(L)
+> for i in range(B):
+>     for j in range(B):
+>         Lp = L.copy(); Lp[i, j] += eps
+>         numeric[i, j] = (row_ce(Lp) - row_ce(L)) / eps
+> print(f"max |analytic - numeric| = {np.abs(analytic - numeric).max():.1e}")
+>
+> classes = ["dog", "cat", "car", "tree"]                 # zero-shot: nearest class text embedding
+> query = l2n(shared[2:3] + 0.5 * rng.normal(size=(1, D)))
+> print("zero-shot prediction:", classes[int((query @ txt.T).argmax())])
+> ```
+
+## In code
+
+```python
+import torch, torch.nn as nn, torch.nn.functional as F
+
+class ContrastiveHead(nn.Module):
+    def __init__(self, kind="clip"):
+        super().__init__()
+        self.kind = kind
+        t0 = 1 / 0.07 if kind == "clip" else 10.0
+        self.log_t = nn.Parameter(torch.tensor(t0).log())       # learn log t so that t stays positive
+        self.b = nn.Parameter(torch.tensor(-10.0)) if kind == "siglip" else None
+
+    def forward(self, img_emb, txt_emb):                         # (B, D), (B, D)
+        img, txt = F.normalize(img_emb, dim=-1), F.normalize(txt_emb, dim=-1)
+        t = self.log_t.exp().clamp(max=100)                      # CLIP caps the scale at 100
+        logits = t * img @ txt.T                                 # (B, B)
+        B = logits.shape[0]
+        if self.kind == "clip":
+            target = torch.arange(B, device=logits.device)
+            return (F.cross_entropy(logits, target) + F.cross_entropy(logits.T, target)) / 2
+        labels = 2 * torch.eye(B, device=logits.device) - 1     # +1 match, -1 non-match
+        return -F.logsigmoid(labels * (logits + self.b)).sum() / B
+
+img, txt = torch.randn(16, 512), torch.randn(16, 512)
+print(ContrastiveHead("clip")(img, txt), ContrastiveHead("siglip")(img, txt))
+
+# Zero-shot with a pretrained model (pip install open_clip_torch):
+# model, _, preprocess = open_clip.create_model_and_transforms("ViT-B-32", pretrained="laion2b_s34b_b79k")
+# tok = open_clip.get_tokenizer("ViT-B-32")
+# txt = F.normalize(model.encode_text(tok([f"a photo of a {c}." for c in classes])), dim=-1)
+# probs = (100 * F.normalize(model.encode_image(x), dim=-1) @ txt.T).softmax(-1)
+```
+
+> [!KEY]
+> CLIP's loss is just cross-entropy where the "classes" are the other items in the batch. Everything else (zero-shot classification, retrieval, the gradient as soft hard-negative mining) follows from that one sentence.
+
+> [!PITFALL]
+> CLIP embeddings behave partly like a bag of words. They are weak at counting, spatial relations ("mug left of the laptop"), attribute binding and negation: see Winoground (Thrush et al., 2022) and "When and why vision-language models behave like bags-of-words" (Yuksekgonul et al., 2023). The contrastive task rarely needs word order, because batch negatives seldom differ only in order.
+
+> [!PITFALL]
+> In-batch "negatives" can be true matches: two captions "a photo of a dog" in one batch, or near-duplicate web images. The softmax loss then pushes apart things that should be close. Deduplication, larger and more diverse batches, or soft targets mitigate it.
+
+> [!DEEP] What experts know about contrastive image-text training
+> **Mutual information view.** InfoNCE with \( B \) candidates gives \( I(\text{image}; \text{text}) \ge \log B - \mathcal{L} \). Chance-level loss is \( \log B \) (10.4 for \( B = 32{,}768 \)), a useful sanity check at step 0.
+>
+> **Distributed implementation.** Each device holds a local batch but needs every other device's embeddings as negatives. Standard practice: all-gather the embeddings (not the images), compute the local rows of the global logit matrix, and let gradients flow only through local embeddings. Memory scales with \( B_{\text{local}} \times B_{\text{global}} \). SigLIP avoids the global normalisation: devices pass text-embedding chunks around a ring and accumulate independent sigmoid terms, so the full matrix never has to exist at once.
+>
+> **The modality gap.** Liang et al. ("Mind the Gap", NeurIPS 2022) showed image and text embeddings occupy two separate narrow cones on the sphere, which is why raw cosines are around 0.2–0.35 even for perfect matches. It arises from initialisation and is preserved by the temperature-scaled loss; it does not stop ranking from working but matters when mixing modalities in one index.
+>
+> **Data is the real lever.** OpenCLIP's scaling laws (Cherti et al., 2023) on LAION-2B, DataComp (Gadre et al., 2023, which fixed the model and let people compete on data filtering), and MetaCLIP (Xu et al., 2023, which reproduced CLIP's curation by balancing pairs over 500k metadata entries) all showed that curation beats raw scale at fixed compute.
+>
+> **SigLIP 2** (Tschannen et al., February 2025) keeps the sigmoid loss and adds a captioning decoder with localisation (LocCa), self-distillation and masked prediction for better dense features, multilingual data with de-biasing, and a NaFlex variant that handles native aspect ratios and variable resolution. It is a common choice for the vision tower of open VLMs.
+>
+> **Using CLIP inside VLMs.** LLaVA-style models take the patch tokens (not the pooled embedding) from the penultimate layer of a CLIP or SigLIP ViT, project them into the LLM's embedding space, and fine-tune. The contrastive pre-training gives those patches language-aligned semantics; the LLM supplies composition and reasoning that CLIP itself lacks.
+
+> [!REMEMBER]
+> - Logits \( = t \cdot \cos(I_i, T_j) \); CLIP = symmetric cross-entropy with targets on the diagonal; learned \( t \) initialised at 1/0.07, capped at 100.
+> - Gradient \( p_{ij} - \mathbb{1}[i=j] \): confusable negatives get the strongest push.
+> - SigLIP = independent sigmoid per pair, \( t = 10, b = -10 \) at init; better at small batch, easier to shard.
+
+### Interview angle
+
+Be ready to write the CLIP loss in four lines, explain why it is symmetric, derive the gradient, and contrast with SigLIP. Then mention limitations (bags of words, modality gap) and the data-curation results; that combination signals depth.
+
+### Check yourself
+- Why does CLIP's batch size matter so much? :: Every other item in the batch is a negative; more negatives make the classification harder, force finer features and raise the log B ceiling of the InfoNCE bound.
+- How do you do zero-shot classification with CLIP? :: Embed a prompt like "a photo of a {class}." for each class (ideally averaged over templates), then pick the class with highest cosine similarity to the image embedding.
+- Derive the gradient of row-wise InfoNCE w.r.t. logit L_ij. :: Softmax cross-entropy gives p_ij − 1[j = i]: the positive is pushed up by 1 − p_ii, each negative down by its own probability.
+- Why does SigLIP initialise its bias to −10? :: There are B−1 negatives per positive; starting with every pair predicted "no match" matches that prior and prevents a flood of large negative-pair gradients early on.
+- Name two systematic weaknesses of CLIP embeddings. :: Poor compositionality (word order, spatial relations, attribute binding, negation) and poor counting; also sensitivity to typographic attacks.
+
+### Flashcards
+- CLIP (Radford et al. 2021) :: Dual encoders trained on 400M image–text pairs with symmetric InfoNCE; zero-shot 76.2% ImageNet (ViT-L/14@336).
+- CLIP logit scale :: t = exp(t′), learned, initialised to 1/0.07 ≈ 14.3, clipped at 100.
+- InfoNCE gradient :: ∂ℓ/∂L_ij = p_ij − 1[i = j]; negatives are weighted by their current probability (soft hard-negative mining).
+- Prompt ensembling :: Average text embeddings over many templates per class; ~5 points average zero-shot gain in CLIP.
+- SigLIP loss (2023) :: −(1/B) Σ_ij log σ(z_ij (t·cos + b)), z = +1 on diagonal, −1 elsewhere; init t = 10, b = −10.
+- SigLIP batch finding :: Beats softmax below 16k batch; both saturate around 32k.
+- Modality gap (2022) :: Image and text embeddings sit in separate cones, so matched cosines are low (~0.3) but rankings still work.
+- SigLIP 2 (2025) :: Sigmoid loss + captioning/localisation decoder, self-distillation, masked prediction, multilingual, NaFlex resolution.
+
+# Evaluating representations: kNN, linear probe, fine-tuning
+<!-- mins: 15 | tags: evaluation, linear-probe, knn, fine-tuning, transfer, robustness -->
+
+> [!TLDR]
+> A pre-trained encoder is judged by how cheaply it solves tasks it was not trained for. Three standard protocols trade cost for adaptability: **kNN** on frozen features (no training), a **linear probe** (train one linear layer on frozen features), and **full fine-tuning** (train everything, usually with layer-wise learning-rate decay). They can rank models differently, so a serious comparison reports several, plus dense-task, few-shot and robustness results.
+
+## The problem
+
+Self-supervised losses are not comparable across methods: a SimCLR loss of 5.2 and a DINO loss of 3.1 say nothing about which encoder is better. Even supervised accuracy on the training task says little about transfer. We need downstream tests that measure the representation itself, not the pre-training objective.
+
+## The intuition
+
+```diagram
+{"type":"compare","title":"Three protocols, from cheapest to most adaptive","cols":[
+ {"title":"kNN","points":["Backbone frozen, nothing trained","Label = weighted vote of nearest training features","Minutes; no hyperparameters except k, T","Tests local neighbourhood structure"],"verdict":"Is the space already organised?"},
+ {"title":"Linear probe","points":["Backbone frozen","Train one linear layer","Tests linear separability","Cheap: features can be cached"],"verdict":"Is the information easy to read?","hl":true},
+ {"title":"Fine-tuning","points":["All weights trained","Layer-wise LR decay, ~50–100 epochs","Tests how good an initialisation it is","Expensive; can hide weak features"],"verdict":"Can the features adapt?"}]}
+```
+
+> [!ANALOGY]
+> Testing a translator. kNN: can they find the closest dictionary entry right now? Linear probe: give them a one-page cheat sheet, can they answer? Fine-tuning: send them on a full course; how good do they get? A translator who struggles with the cheat sheet may still be the best learner on the course.
+
+## How it works
+
+**kNN classifier** (popularised for SSL by Wu et al., "Unsupervised Feature Learning via Non-Parametric Instance Discrimination", 2018; DINO's protocol). L2-normalise all features, find the \( k = 20 \) nearest training features of a test image by cosine similarity \( s_i \), and vote with weights:
+
+$$
+\text{score}(c) = \sum_{i \in \mathcal{N}_k} \exp(s_i / T)\; \mathbb{1}[y_i = c]
+$$
+
+\( \mathcal{N}_k \) is the set of neighbours, \( y_i \) their labels, \( T = 0.07 \) a temperature that makes the closest neighbours dominate.
+
+**Linear probe.** Freeze the backbone \( f \), extract features once, and fit a multinomial logistic regression:
+
+$$
+\min_{W, b}\; \frac{1}{n}\sum_{i=1}^{n} \operatorname{CE}\big(W f(x_i) + b,\; y_i\big) + \lambda \lVert W \rVert^2
+$$
+
+\( W, b \) are the only trained parameters and \( \lambda \) is weight decay. Details that move results by several points: which features (CLS token, average-pooled patches, or the concatenation of the last 4 layers' CLS tokens as DINO did for ViT-S), a BatchNorm without affine parameters before the linear layer (MAE), light augmentation, and a learning-rate sweep.
+
+**Fine-tuning.** Train everything, starting from the pre-trained weights. For ViTs the standard trick is **layer-wise learning-rate decay** (LLRD, used by BEiT and MAE): number the layers from 0 (the first block) to \( L \) (the head); layer \( l \) gets
+
+$$
+\eta_l = \eta \cdot \gamma^{\,L - l}, \qquad \gamma \approx 0.65\text{–}0.75
+$$
+
+so early layers (general edges and textures) change little and late layers (task-specific) change most. Fine-tuning also uses the full training recipe (mixup, cutmix, label smoothing, drop path).
+
+**Beyond ImageNet top-1:**
+
+- **Few-shot**: 1–25 labels per class; nearest class mean (prototype) or logistic regression on frozen features.
+- **Transfer suites**: VTAB (Zhai et al., 2019; 19 tasks: natural, specialised, structured) or a dozen fine-grained datasets (Cars, Flowers, Pets).
+- **Dense probes**: a linear layer on patch features for segmentation (ADE20K mIoU) or depth (NYUv2 RMSE). Tests whether patch tokens, not just the global vector, are good.
+- **Robustness**: ImageNet-V2 (new test set, same protocol), -R (renditions), -Sketch, -A (natural adversarial), ObjectNet (unusual poses and backgrounds).
+- **Retrieval**: Recall@K for image–text or instance retrieval.
+
+```diagram
+{"type":"bars","title":"Same paper, different verdicts (ImageNet top-1, %)","unit":"%","items":[
+ {"label":"MAE ViT-L, linear probe","value":75.8,"note":"weak frozen"},
+ {"label":"MAE ViT-L, fine-tuned","value":85.9,"note":"strong init","hl":true},
+ {"label":"DINO ViT-B/8, kNN","value":77.4},
+ {"label":"DINO ViT-B/8, linear probe","value":80.1}],
+ "caption":"MAE loses to DINO on frozen features yet fine-tunes to a much higher number: the protocol chooses the winner."}
+```
+
+## Worked example
+
+A test image's three nearest neighbours have cosine similarities 0.90 (cat), 0.80 (dog) and 0.75 (dog).
+
+A plain majority vote says **dog** (2 votes to 1). With DINO's weighting at \( T = 0.07 \): \( e^{0.90/0.07} \approx 383{,}500 \), \( e^{0.80/0.07} \approx 91{,}900 \), \( e^{0.75/0.07} \approx 45{,}000 \). Cat scores 383,500; dog scores 136,900. The weighted vote says **cat**: one very close neighbour outweighs two moderately close ones.
+
+**LLRD with \( \gamma = 0.75 \), 12 blocks, base rate \( 10^{-3} \):** the last block trains at \( 7.5 \times 10^{-4} \), the first at \( 10^{-3} \cdot 0.75^{12} \approx 3.2 \times 10^{-5} \), about 24× smaller.
+
+> [!TRY]
+> Run the three protocols on synthetic "frozen features" (NumPy). Then shrink the noise to 1.5 and watch the gaps close.
+>
+> ```python
+> import numpy as np
+> rng = np.random.default_rng(2)
+>
+> C, D = 5, 32
+> means = rng.normal(size=(C, D))                        # class centres in a frozen feature space
+> def make(n, noise=3.0):
+>     y = rng.integers(0, C, n); return means[y] + noise * rng.normal(size=(n, D)), y
+> Xtr, ytr = make(400); Xte, yte = make(200)
+> def l2n(x): return x / np.linalg.norm(x, axis=1, keepdims=True)
+>
+> # 1) Linear probe: logistic regression on frozen features
+> mu, sd = Xtr.mean(0), Xtr.std(0) + 1e-8               # standardise using train statistics only
+> A, At = (Xtr - mu) / sd, (Xte - mu) / sd
+> W, b, Y = np.zeros((D, C)), np.zeros(C), np.eye(C)[ytr]
+> for _ in range(300):
+>     Z = A @ W + b
+>     P = np.exp(Z - Z.max(1, keepdims=True)); P /= P.sum(1, keepdims=True)
+>     G = (P - Y) / len(A)                               # d(cross-entropy)/d(logits)
+>     W -= 0.5 * (A.T @ G + 1e-3 * W); b -= 0.5 * G.sum(0)
+> print("linear probe acc:", (np.argmax(At @ W + b, 1) == yte).mean())
+>
+> # 2) Weighted kNN (DINO protocol: cosine, k = 20, weight exp(s / T), T = 0.07)
+> def knn_predict(Xtr, ytr, Xte, k=20, T=0.07):
+>     S = l2n(Xte) @ l2n(Xtr).T                          # (n_test, n_train)
+>     idx = np.argsort(-S, 1)[:, :k]
+>     w = np.exp(np.take_along_axis(S, idx, 1) / T)
+>     votes = np.zeros((len(Xte), C))
+>     for c in range(C):
+>         votes[:, c] = (w * (ytr[idx] == c)).sum(1)
+>     return votes.argmax(1)
+> print("kNN acc         :", (knn_predict(Xtr, ytr, Xte) == yte).mean())
+>
+> # 3) Few-shot: 5 labelled images per class, nearest class prototype
+> few = np.concatenate([np.where(ytr == c)[0][:5] for c in range(C)])
+> protos = np.stack([l2n(Xtr[few][ytr[few] == c]).mean(0) for c in range(C)])
+> print("5-shot acc      :", ((l2n(Xte) @ l2n(protos).T).argmax(1) == yte).mean())
+> ```
+
+## In code
+
+```python
+import torch, torch.nn as nn, torch.nn.functional as F
+
+backbone = nn.Sequential(nn.Linear(32, 64), nn.ReLU(), nn.Linear(64, 64))   # stand-in for a ViT
+for p in backbone.parameters():
+    p.requires_grad = False                    # frozen: features cannot adapt
+backbone.eval()                                # freezes BatchNorm statistics and dropout too
+head = nn.Sequential(nn.BatchNorm1d(64, affine=False), nn.Linear(64, 10))   # BN-then-linear, as in MAE
+opt = torch.optim.SGD(head.parameters(), lr=0.1, momentum=0.9)
+
+x, y = torch.randn(128, 32), torch.randint(0, 10, (128,))
+for step in range(50):
+    with torch.no_grad():
+        feats = backbone(x)                    # (B, 64); in practice compute once and cache
+    loss = F.cross_entropy(head(feats), y)
+    opt.zero_grad(); loss.backward(); opt.step()
+
+def llrd_param_groups(blocks, head, base_lr=1e-3, decay=0.75):
+    n = len(blocks)                            # blocks ordered input -> output
+    groups = [{"params": list(head.parameters()), "lr": base_lr}]
+    for i, blk in enumerate(blocks):
+        groups.append({"params": list(blk.parameters()), "lr": base_lr * decay ** (n - i)})
+    return groups
+
+blocks = [nn.Linear(8, 8) for _ in range(12)]  # e.g. [patch_embed, *vit.blocks] in a real ViT
+opt = torch.optim.AdamW(llrd_param_groups(blocks, nn.Linear(8, 2)), weight_decay=0.05)
+```
+
+> [!KEY]
+> kNN and linear probes measure what the representation already *is*; fine-tuning measures what it can *become*. Contrastive and distillation methods (DINO, CLIP) shine on the first; masked modelling (MAE) shines on the second.
+
+> [!PITFALL]
+> Never tune the probe's hyperparameters on the test set. Many SSL papers swept learning rates on ImageNet "val", which is the reported test split; hold out part of the training set instead. Also check for **leakage**: web-scale pre-training data can contain the benchmark's test images (DINOv2 and CLIP both ran deduplication against evaluation sets).
+
+> [!PITFALL]
+> Comparisons are only fair at equal resolution, epochs, model size and augmentation. A 448-pixel fine-tune versus a 224-pixel one, or 1600 versus 300 pre-training epochs, can explain the whole "improvement".
+
+> [!DEEP] Evaluation nuances that separate experts
+> **ImageNet is saturating.** Beyer et al. ("Are we done with ImageNet?", 2020) relabelled the validation set (ReaL labels) and found many "errors" of top models are label noise or multi-object images. Gains above ~88% top-1 are increasingly noise.
+>
+> **Accuracy on the line and effective robustness.** Across hundreds of models, out-of-distribution accuracy is a nearly linear function of in-distribution accuracy (Miller et al., "Accuracy on the Line", 2021). What counts is **effective robustness**: being above that line (Taori et al., 2020). CLIP's zero-shot models were a notable exception that sat well above it; fine-tuning them on ImageNet moved them back toward the line. WiSE-FT (Wortsman et al., 2022) recovers robustness by averaging zero-shot and fine-tuned weights.
+>
+> **Attentive probing.** Masked-modelling features are spread across patch tokens, so a linear layer on one pooled vector under-reports them. A single cross-attention layer with a learned query over frozen patch tokens ("attentive probe") is now common for MIM-style encoders (used by V-JEPA and AIM evaluations).
+>
+> **Comparing representations directly.** Centered Kernel Alignment (CKA; Kornblith et al., "Similarity of Neural Network Representations Revisited", 2019) measures similarity of two networks' activations on the same inputs, invariant to rotation and isotropic scaling. It revealed, for example, that ViTs have more uniform representations across layers than ResNets.
+>
+> **Reporting checklist.** Pre-training data and epochs, resolution, which tokens are probed, probe type and hyperparameter search space, number of seeds, and at least one dense and one out-of-distribution benchmark.
+
+> [!REMEMBER]
+> - kNN (no training) → linear probe (one layer) → fine-tune (all layers, LLRD): increasing cost, increasing adaptability.
+> - Protocols can flip rankings (MAE vs DINO); always say which one you mean.
+> - Tune on held-out training data, deduplicate against test sets, compare at equal budgets.
+
+### Check yourself
+- Why can't you compare SSL methods by their pre-training loss? :: Each method optimises a different objective with different scales; only downstream task performance measures the representation.
+- What does a linear probe test that fine-tuning does not? :: Whether task information is already linearly decodable from frozen features, independent of how well the network can adapt.
+- How does DINO's weighted kNN vote work? :: Cosine similarity to the 20 nearest training features, each voting for its label with weight exp(s/0.07).
+- What is layer-wise learning-rate decay? :: Layer l gets lr·γ^(L−l) with γ ≈ 0.65–0.75, so early, general layers change less than late, task-specific ones.
+- Name two ways a published linear-probe number can be inflated. :: Tuning hyperparameters on the test split, and test images leaking into the pre-training data (also unequal resolution or epochs).
+
+### Flashcards
+- kNN evaluation (DINO) :: k = 20 nearest neighbours by cosine on normalised frozen features, votes weighted exp(s/T), T = 0.07.
+- Linear probe :: Logistic regression on frozen features; measures linear separability; MAE adds a non-affine BatchNorm before it.
+- Fine-tuning protocol :: Train all weights from pre-trained init with full augmentation recipe and layer-wise LR decay.
+- LLRD :: η_l = η·γ^(L−l), γ ≈ 0.65–0.75; protects general early layers during fine-tuning.
+- MAE vs DINO verdict :: MAE ViT-L linear 75.8% but fine-tuned 85.9%; DINO ViT-B/8 linear 80.1%, kNN 77.4%.
+- Effective robustness :: OOD accuracy above the linear trend predicted from in-distribution accuracy (Taori 2020; Miller 2021).
+- Attentive probe :: One learned-query cross-attention layer over frozen patch tokens; fairer for masked-modelling encoders.
+
+# Graph neural networks: message passing, GCN, GraphSAGE, GAT
+<!-- mins: 20 | tags: gnn, graphs, gcn, graphsage, gat, message-passing, over-smoothing -->
+
+> [!TLDR]
+> A graph neural network (GNN) learns a vector for every node by repeatedly letting each node collect **messages** from its neighbours and update itself. After \( k \) layers a node "sees" its \( k \)-hop neighbourhood. GCN averages neighbours with a symmetric degree normalisation, GraphSAGE samples neighbours and concatenates self with neighbour summary (so it generalises to unseen nodes), and GAT learns attention weights over neighbours. Stack too many layers and all nodes become alike: **over-smoothing**.
+
+## The problem
+
+Molecules, social networks, citation graphs, road maps, recommendation logs and chip netlists are graphs. They have no grid: a node can have 1 neighbour or 10,000, and the nodes have no natural order. An MLP on a flattened adjacency matrix breaks if you renumber the nodes; a CNN needs a fixed-size, ordered neighbourhood.
+
+So a graph model must be **permutation equivariant** (renumber the nodes and the outputs renumber the same way) and must handle variable-size neighbourhoods with shared weights. The answer is to aggregate neighbours with an order-independent function such as sum, mean, max or attention.
+
+## The intuition
+
+```diagram
+{"type":"graph","title":"What node 0 sees after k layers","nodes":[
+ {"id":"0","x":0,"y":0},{"id":"1","x":0,"y":2},{"id":"2","x":1.3,"y":1},
+ {"id":"3","x":2.7,"y":1},{"id":"4","x":4,"y":0},{"id":"5","x":4,"y":2}],
+ "edges":[{"from":"0","to":"1"},{"from":"1","to":"2"},{"from":"0","to":"2"},{"from":"2","to":"3"},{"from":"3","to":"4"},{"from":"4","to":"5"},{"from":"3","to":"5"}],
+ "steps":[
+  {"hl":["0"],"notes":{"0":"h⁰"},"note":"Layer 0: node 0 knows only its own input features."},
+  {"done":["0"],"hl":["1","2"],"hlEdges":[["0","1"],["0","2"]],"notes":{"0":"h¹"},"note":"Layer 1: messages from direct neighbours 1 and 2 arrive."},
+  {"done":["0","1","2"],"hl":["3"],"hlEdges":[["0","2"],["2","3"]],"notes":{"0":"h²"},"note":"Layer 2: node 2 had already absorbed node 3, so 3's information reaches 0 through 2."},
+  {"done":["0","1","2","3"],"hl":["4","5"],"hlEdges":[["2","3"],["3","4"],["3","5"]],"notes":{"0":"h³"},"note":"Layer 3: the whole graph is in node 0's receptive field; it all squeezes through the single bridge 2–3."}]}
+```
+
+> [!ANALOGY]
+> Rounds of gossip in a village. In each round everyone tells their neighbours a summary of what they know. After one round you know your friends' news; after three, news from friends of friends of friends. After thirty rounds everyone knows the same village average and nobody's opinion is distinctive any more: that is over-smoothing.
+
+## How it works
+
+**Message passing** (Gilmer et al., "Neural Message Passing for Quantum Chemistry", 2017) is the general template. For node \( i \) at layer \( k \):
+
+$$
+m_i = \bigoplus_{j \in \mathcal{N}(i)} \psi\big(h_i^{k}, h_j^{k}, e_{ij}\big), \qquad h_i^{k+1} = \phi\big(h_i^{k}, m_i\big)
+$$
+
+\( h_i^k \) is node \( i \)'s vector, \( \mathcal{N}(i) \) its neighbours, \( e_{ij} \) optional edge features, \( \psi \) a message function, \( \bigoplus \) a permutation-invariant aggregator (sum, mean, max, attention) and \( \phi \) an update function. All weights are shared across nodes.
+
+**GCN** (Kipf and Welling, "Semi-Supervised Classification with Graph Convolutional Networks", 2017):
+
+$$
+H^{k+1} = \sigma\big(\hat{D}^{-1/2}\hat{A}\hat{D}^{-1/2} H^{k} W^{k}\big), \qquad \hat{A} = A + I
+$$
+
+\( A \) is the adjacency matrix, adding \( I \) gives self-loops so a node keeps its own features, \( \hat{D} \) is the diagonal degree matrix of \( \hat{A} \), \( W^k \) a weight matrix and \( \sigma \) a nonlinearity. Per node: neighbour \( j \)'s contribution to \( i \) is scaled by \( 1/\sqrt{d_i d_j} \), so hubs do not drown everyone out.
+
+**GraphSAGE** (Hamilton, Ying, Leskovec, "Inductive Representation Learning on Large Graphs", 2017):
+
+$$
+h_i^{k+1} = \sigma\Big(W^{k}\,\big[\,h_i^{k} \,\Vert\, \operatorname{AGG}\{h_j^{k} : j \in S(i)\}\,\big]\Big)
+$$
+
+\( S(i) \) is a fixed-size random sample of neighbours (for example 25 at hop 1, 10 at hop 2), \( \Vert \) is concatenation (self and neighbourhood kept separate), and AGG is mean, max-pool or LSTM. Sampling bounds the cost per node, and because nothing depends on a fixed node set, the model is **inductive**: it embeds nodes added after training. PinSage (Ying et al., 2018) ran this on Pinterest's 3-billion-node graph.
+
+**GAT** (Veličković et al., "Graph Attention Networks", 2018) learns how much to listen to each neighbour:
+
+$$
+\alpha_{ij} = \operatorname{softmax}_{j \in \mathcal{N}(i)}\Big(\operatorname{LeakyReLU}\big(a^\top [W h_i \,\Vert\, W h_j]\big)\Big), \qquad h_i' = \sigma\Big(\sum_{j} \alpha_{ij} W h_j\Big)
+$$
+
+\( a \) is a learned vector, and the softmax runs over \( i \)'s neighbourhood only. GAT uses several heads like a Transformer. In fact, a Transformer is a GAT on a fully connected graph with dot-product scores.
+
+**Tasks.** Node classification (label each node), link prediction (score pairs, e.g. \( \sigma(h_u^\top h_v) \)), and graph classification (a **readout** such as sum or mean over all nodes, then an MLP; e.g. molecule toxicity).
+
+**Over-smoothing.** Each GCN layer is a low-pass filter: it replaces a node by a weighted average of its neighbourhood. Repeating it drives all node vectors toward the same direction (on a connected graph, toward the top eigenvector of \( \hat{D}^{-1/2}\hat{A}\hat{D}^{-1/2} \)), so they become indistinguishable (Li, Han, Wu, 2018). That is why most GNNs use 2–4 layers.
+
+## Worked example
+
+Path graph A–B–C with scalar features \( x = (1, 2, 6) \). With self-loops the degrees are \( \hat{d} = (2, 3, 2) \). One GCN propagation (\( W = 1 \), no nonlinearity):
+
+- A: \( \tfrac{1}{2}\cdot 1 + \tfrac{1}{\sqrt{6}}\cdot 2 = 0.5 + 0.816 = 1.316 \)
+- B: \( \tfrac{1}{\sqrt{6}}\cdot 1 + \tfrac{1}{3}\cdot 2 + \tfrac{1}{\sqrt{6}}\cdot 6 = 0.408 + 0.667 + 2.449 = 3.524 \)
+- C: \( \tfrac{1}{\sqrt{6}}\cdot 2 + \tfrac{1}{2}\cdot 6 = 0.816 + 3 = 3.816 \)
+
+A GraphSAGE mean over neighbours, concatenated with self, would give B the pair \( [2,\; (1+6)/2] = [2, 3.5] \): self and neighbourhood stay separate, which helps on graphs where neighbours tend to differ from you (**heterophily**).
+
+> [!TRY]
+> GCN, GraphSAGE and GAT layers, plus a measurement of over-smoothing, in NumPy.
+>
+> ```python
+> import numpy as np
+> rng = np.random.default_rng(3)
+>
+> edges = [(0, 1), (1, 2), (0, 2), (2, 3), (3, 4), (4, 5), (3, 5)]   # two triangles joined by bridge 2-3
+> n = 6
+> A = np.zeros((n, n))
+> for u, v in edges:
+>     A[u, v] = A[v, u] = 1
+> A_hat = A + np.eye(n)                                   # self-loops: a node keeps its own features
+> d = A_hat.sum(1)
+> A_norm = A_hat / np.sqrt(np.outer(d, d))                # D^-1/2 (A + I) D^-1/2
+>
+> def gcn_layer(H, W):
+>     return np.maximum(0, A_norm @ H @ W)                # (n, d_out)
+>
+> def sage_mean_layer(H, W_self, W_neigh):
+>     neigh = (A @ H) / A.sum(1, keepdims=True)           # mean of neighbours, self kept separate
+>     out = np.maximum(0, H @ W_self + neigh @ W_neigh)
+>     return out / (np.linalg.norm(out, axis=1, keepdims=True) + 1e-8)
+>
+> def gat_attention(H, W, a, i, slope=0.2):
+>     Wh = H @ W                                          # (n, d')
+>     nbrs = np.where(A_hat[i] > 0)[0]                    # neighbours including i itself
+>     e = np.array([np.concatenate([Wh[i], Wh[j]]) @ a for j in nbrs])
+>     e = np.where(e > 0, e, slope * e)                   # LeakyReLU
+>     alpha = np.exp(e - e.max()); alpha /= alpha.sum()   # softmax over the neighbourhood only
+>     return dict(zip(nbrs.tolist(), alpha.round(3).tolist()))
+>
+> X = rng.normal(size=(n, 4))                             # (n, 4) input node features
+> W1, W2 = 0.5 * rng.normal(size=(4, 8)), 0.5 * rng.normal(size=(8, 2))
+> print("GCN logits shape:", gcn_layer(gcn_layer(X, W1), W2).shape)
+> print("SAGE output shape:", sage_mean_layer(X, W1, W1).shape)
+> print("GAT weights of node 2:", gat_attention(X, W1, rng.normal(size=16), 2))
+>
+> Lap = np.eye(n) - A_norm                                # normalised Laplacian
+> for k in [0, 1, 2, 4, 8, 16, 32]:
+>     Hk = np.linalg.matrix_power(A_norm, k) @ X          # k rounds of propagation, no weights
+>     energy = np.trace(Hk.T @ Lap @ Hk) / np.trace(Hk.T @ Hk)
+>     print(f"k={k:2d}  normalised Dirichlet energy = {energy:.4f}")   # -> 0: nodes indistinguishable
+> ```
+
+## In code
+
+```python
+import torch, torch.nn as nn, torch.nn.functional as F
+
+def normalized_adjacency(edge_index, n):          # edge_index: (2, E), both directions listed
+    A = torch.zeros(n, n)
+    A[edge_index[0], edge_index[1]] = 1.0
+    A = A + torch.eye(n)                          # self-loops
+    d_inv_sqrt = A.sum(1).rsqrt()
+    return d_inv_sqrt[:, None] * A * d_inv_sqrt[None, :]   # (n, n); use sparse tensors for big graphs
+
+class GCN(nn.Module):
+    def __init__(self, d_in, d_hid, n_cls, p=0.5):
+        super().__init__()
+        self.l1, self.l2, self.p = nn.Linear(d_in, d_hid), nn.Linear(d_hid, n_cls), p
+    def forward(self, X, A_norm):                 # X: (N, d_in)
+        H = F.relu(A_norm @ self.l1(X))           # (N, d_hid): transform, then average neighbours
+        H = F.dropout(H, self.p, self.training)
+        return A_norm @ self.l2(H)                # (N, n_cls) logits for every node
+
+edges = torch.tensor([[0, 1], [1, 2], [0, 2], [2, 3], [3, 4], [4, 5], [3, 5]]).T
+edge_index = torch.cat([edges, edges.flip(0)], dim=1)
+A_norm = normalized_adjacency(edge_index, 6)
+X, y = torch.eye(6), torch.tensor([0, 0, 0, 1, 1, 1])        # one-hot ids as features
+train_mask = torch.tensor([True, False, False, False, False, True])   # only 2 labelled nodes
+model = GCN(6, 16, 2)
+opt = torch.optim.Adam(model.parameters(), lr=0.01, weight_decay=5e-4)
+for epoch in range(200):
+    model.train()
+    loss = F.cross_entropy(model(X, A_norm)[train_mask], y[train_mask])  # semi-supervised
+    opt.zero_grad(); loss.backward(); opt.step()
+model.eval()
+print(model(X, A_norm).argmax(1).tolist())        # expected: [0, 0, 0, 1, 1, 1]
+# Production: torch_geometric.nn.GCNConv / SAGEConv / GATConv with sparse message passing.
+```
+
+> [!KEY]
+> A GNN layer = gather neighbour messages with a permutation-invariant aggregator, then update. GCN, GraphSAGE and GAT differ only in how they weight and combine the neighbours: fixed degree weights, sampled mean concatenated with self, or learned attention.
+
+> [!PITFALL]
+> Link prediction leaks easily. If the edges you test on are still present in the graph used for message passing, the model just reads them off. Remove validation and test edges from the message-passing graph, and sample negatives fairly.
+
+> [!PITFALL]
+> "Deeper is better" does not transfer from CNNs. Beyond a few layers, accuracy usually falls (over-smoothing), and full-batch neighbourhoods explode: with average degree 50, a 3-layer GNN touches up to \( 50^3 = 125{,}000 \) nodes per target. Use neighbour sampling (GraphSAGE), cluster batching (Cluster-GCN) or precomputed propagation (SGC).
+
+> [!DEEP] Expressivity, spectra and where GNNs win in practice
+> **Spectral view.** GCN began as a spectral method: filter a graph signal in the eigenbasis of the Laplacian. ChebNet (Defferrard et al., 2016) approximated filters with Chebyshev polynomials; GCN is the first-order, renormalised special case. Its propagation matrix has eigenvalues in \( (-1, 1] \), and repeated application keeps only the component along the top eigenvector: a low-pass filter. SGC (Wu et al., 2019) showed you can drop the nonlinearities, precompute \( \hat{A}^k X \), and fit logistic regression with little loss on citation benchmarks.
+>
+> **Expressive power.** Xu et al. ("How Powerful are Graph Neural Networks?", 2019) proved message-passing GNNs are at most as powerful as the 1-Weisfeiler–Lehman graph isomorphism test, and reach that bound only with injective aggregation: **sum**, not mean or max. Mean cannot tell a node with neighbours {a, b} from one with {a, a, b, b}; max cannot even count. GIN uses \( h' = \operatorname{MLP}\big((1+\epsilon) h_i + \sum_j h_j\big) \). Higher-order and subgraph GNNs go beyond 1-WL at higher cost.
+>
+> **Over-squashing.** Distinct from over-smoothing: information from exponentially many distant nodes must pass through a few edges (the bridge 2–3 in the stepper) into a fixed-size vector (Alon and Yahav, 2021). Fixes include graph rewiring (Topping et al., 2022, curvature-based) and adding global attention.
+>
+> **Graph Transformers.** Full attention between all nodes plus structural encodings (Laplacian eigenvectors, random-walk or shortest-path features; Graphormer, Ying et al., 2021; GPS, Rampášek et al., 2022) avoid squashing but cost \( O(N^2) \).
+>
+> **Where they matter.** GraphCast (Lam et al., Science 2023) forecasts global weather with message passing on a multi-scale icosahedral mesh and beat the leading operational system on most targets. GNoME (Merchant et al., Nature 2023) used GNNs to propose 2.2 million new crystal structures. Molecular property prediction, fraud rings in transaction graphs and recommendation (PinSage) are standard industrial uses. Equivariant GNNs (E(n)-GNN, Satorras et al., 2021) respect 3-D rotations for physics and chemistry.
+
+> [!REMEMBER]
+> - Message passing: aggregate neighbours with a permutation-invariant function, update with shared weights; \( k \) layers = \( k \)-hop receptive field.
+> - GCN: \( \hat{D}^{-1/2}(A+I)\hat{D}^{-1/2} H W \). GraphSAGE: sample + concat(self, AGG) → inductive. GAT: learned softmax weights over neighbours.
+> - Shallow is normal: over-smoothing (features converge) and over-squashing (bottleneck edges) limit depth; sum aggregation maximises expressivity (GIN, 1-WL).
+
+### Interview angle
+
+Expect "how would you build a fraud or recommendation model on a graph of 1B nodes?". Strong answer: GraphSAGE-style neighbour sampling with mini-batches, inductive embeddings for new users, time-respecting train/test splits, link-prediction negatives, and serving embeddings from an ANN index.
+
+### Check yourself
+- Why must a GNN aggregator be permutation invariant? :: Neighbours have no natural order; renumbering the graph must not change a node's representation.
+- What do the self-loops and the 1/√(d_i d_j) factor do in GCN? :: Self-loops keep a node's own features in the average; symmetric degree normalisation stops high-degree nodes from dominating and keeps the scale stable.
+- What makes GraphSAGE inductive? :: It learns aggregation functions over sampled neighbourhoods rather than per-node embeddings, so it can embed unseen nodes from their features and neighbours.
+- What is over-smoothing and why does it happen? :: With many layers node vectors converge to the same values because repeated neighbourhood averaging is a low-pass filter converging to the top eigenvector.
+- Why is sum aggregation more expressive than mean? :: Sum is injective on multisets, so it distinguishes neighbourhoods with different counts; mean and max lose multiplicities (GIN, 1-WL bound).
+
+### Flashcards
+- Message passing (Gilmer 2017) :: m_i = ⊕_{j∈N(i)} ψ(h_i, h_j, e_ij); h_i' = φ(h_i, m_i); weights shared over nodes.
+- GCN layer (Kipf & Welling 2017) :: H' = σ(D̂^(-1/2)(A+I)D̂^(-1/2) H W).
+- GraphSAGE (2017) :: Sample fixed neighbours per hop, h' = σ(W[h ‖ AGG(neighbours)]); inductive, scales to billions (PinSage).
+- GAT (2018) :: α_ij = softmax_j LeakyReLU(aᵀ[Wh_i ‖ Wh_j]); multi-head weighted neighbour sum.
+- Over-smoothing :: Deep propagation makes node features converge (Dirichlet energy → 0); keep GNNs shallow or add residuals/normalisation.
+- Over-squashing (2021) :: Exponentially growing receptive field compressed through bottleneck edges into fixed-size vectors.
+- GIN / 1-WL (Xu 2019) :: Message-passing GNNs are at most as powerful as 1-WL; sum aggregation with an MLP achieves it.
+
+# Audio and speech: spectrograms, CTC and Whisper
+<!-- mins: 20 | tags: audio, speech, asr, spectrogram, mel, ctc, whisper, wav2vec -->
+
+> [!TLDR]
+> Audio models rarely look at raw samples directly; they turn the waveform into a **log-Mel spectrogram**, an image of energy per frequency band over time, and then use vision- or Transformer-style encoders on it. Speech recognition must also solve **alignment**: thousands of audio frames map to a few dozen characters with unknown timing. **CTC** (2006) solves it by summing over all alignments with a blank symbol; **Whisper** (OpenAI, 2022) solves it with an encoder–decoder Transformer trained on 680,000 hours of weakly labelled audio.
+
+## The problem
+
+Speech at 16 kHz is 16,000 numbers per second. The information that matters (which phoneme, which speaker) lives in **which frequencies are present and how they change**, not in individual sample values; the same word said twice has almost no sample-level similarity.
+
+The second problem is alignment. "hello" lasts maybe 50 frames of 10 ms, but you have no label saying which frames are "h" and which are "e". Labelling frame boundaries by hand is impossibly expensive, so the loss itself must figure out the timing.
+
+## The intuition
+
+```diagram
+{"type":"flow","title":"A modern speech recogniser","nodes":[
+ {"id":"w","label":"Waveform","sub":"16,000 samples/s","kind":"tensor","col":0,"row":0},
+ {"id":"s","label":"STFT","sub":"25 ms window, 10 ms hop","col":1,"row":0},
+ {"id":"m","label":"Log-Mel","sub":"80 bands × 100 frames/s","kind":"tensor","col":2,"row":0,"hl":true},
+ {"id":"e","label":"Encoder","sub":"Conformer / Transformer","col":2,"row":1},
+ {"id":"c","label":"CTC head","sub":"per-frame softmax","col":1,"row":2},
+ {"id":"d","label":"Text decoder","sub":"autoregressive (Whisper)","col":2,"row":2}],
+ "edges":[{"from":"w","to":"s"},{"from":"s","to":"m","label":"|·|², Mel, log"},{"from":"m","to":"e"},{"from":"e","to":"c","label":"option A"},{"from":"e","to":"d","label":"option B"}],
+ "caption":"Everything after the log-Mel image is ordinary deep learning; the two heads are two answers to the alignment problem."}
+```
+
+> [!ANALOGY]
+> A spectrogram is sheet music written by the sound itself: time runs left to right, pitch bottom to top, loudness is ink darkness. Reading speech from it is like reading a song from a piano roll, which is why image-style models work on it.
+
+## How it works
+
+**Short-time Fourier transform.** Cut the signal into overlapping windows and take the Fourier transform of each:
+
+$$
+X(m, k) = \sum_{n=0}^{N-1} x[n + mH]\; w[n]\; e^{-2\pi i k n / N}
+$$
+
+\( x \) is the waveform, \( m \) the frame index, \( H \) the hop (160 samples = 10 ms at 16 kHz), \( w \) a window (Hann) of length \( N \) (400 samples = 25 ms), and \( k \) the frequency bin. Bin \( k \) corresponds to \( k \cdot f_s / N \) Hz, here 40 Hz per bin, up to the Nyquist frequency \( f_s/2 = 8 \) kHz. The spectrogram is \( |X|^2 \).
+
+**Mel scale.** Human pitch perception is roughly linear below 1 kHz and logarithmic above, so frequencies are pooled by triangular filters equally spaced on the Mel scale:
+
+$$
+\text{mel}(f) = 2595 \log_{10}\!\Big(1 + \frac{f}{700}\Big)
+$$
+
+Then take the log (loudness perception is logarithmic too, and it compresses a huge dynamic range). Result: an 80 × 100-per-second "image" instead of 16,000 numbers per second.
+
+```diagram
+{"type":"plot","title":"The Mel scale","x":[0,8000],"y":[0,3000],"xlabel":"frequency (Hz)","ylabel":"mel","series":[
+ {"label":"mel(f)","fn":"2595*log(1+x/700)/log(10)"},{"label":"linear (for reference)","fn":"x*2840/8000","style":"dashed"}],
+ "marks":[{"x":1000,"label":"1 kHz"}],
+ "caption":"Below 1 kHz the curve is steep (fine resolution where vowels live); above it, many Hz share one Mel band."}
+```
+
+**CTC** (Graves, Fernández, Gomez, Schmidhuber, "Connectionist Temporal Classification", 2006). The encoder outputs, for every frame \( t \), a softmax over characters plus a special **blank** symbol "-". A frame-level path \( \pi \) maps to text through a collapse function \( \mathcal{B} \): merge repeated symbols, then delete blanks. The loss sums over every path that collapses to the target \( y \):
+
+$$
+P(y \mid x) = \sum_{\pi \in \mathcal{B}^{-1}(y)} \prod_{t=1}^{T} p_t(\pi_t \mid x), \qquad \mathcal{L}_{\text{CTC}} = -\log P(y \mid x)
+$$
+
+There are exponentially many paths, but a forward (dynamic programming) recursion over the extended label "-h-e-l-l-o-" computes the sum in \( O(T \cdot |y|) \), like HMM forward. The blank lets the model emit "nothing yet" and separates genuine double letters.
+
+```diagram
+{"type":"array","title":"CTC collapse: merge repeats, then drop blanks","rows":[{"label":"frames","cells":["h","h","-","e","-","l","l","-","l","o"]}],
+ "steps":[
+  {"note":"Per-frame argmax over 10 frames. Several frames can repeat a letter; '-' is the blank."},
+  {"rows":[{"label":"frames","cells":["h","h","-","e","-","l","l","-","l","o"],"dim":[1,6]}],"note":"Step 1: merge consecutive repeats (the second h and the second l vanish)."},
+  {"rows":[{"label":"frames","cells":["h","h","-","e","-","l","l","-","l","o"],"dim":[1,6,2,4,7],"ok":[0,3,5,8,9]}],"note":"Step 2: delete blanks. The blank between the l's kept them separate: output 'hello'."},
+  {"rows":[{"label":"no blank","cells":["h","e","l","l","o"],"bad":[3]}],"note":"Without a blank between them, 'll' would merge into one l and give 'helo'."}]}
+```
+
+**CTC's assumption** is that frames are conditionally independent given the audio: no language model inside. Fixes: decode with beam search plus an external LM, use **RNN-T** (Graves, 2012), which adds a prediction network over previous outputs and is the standard for streaming on-device ASR, or use attention encoder–decoders.
+
+**Self-supervised speech.** wav2vec 2.0 (Baevski et al., 2020) masks spans of latent speech frames and solves a contrastive task against quantised targets; fine-tuned with CTC on just 10 minutes of labels it reached 4.8/8.2 WER on LibriSpeech clean/other. HuBERT (Hsu et al., 2021) predicts cluster ids of masked frames instead (BERT-style).
+
+**Whisper** (Radford et al., "Robust Speech Recognition via Large-Scale Weak Supervision", 2022). An encoder–decoder Transformer trained on 680,000 hours of web audio paired with existing transcripts. Audio is cut into 30-second chunks → log-Mel (80 bands; 128 in large-v3) at 100 frames/s = 3,000 frames → two 1-D convolutions (the second with stride 2) → 1,500 encoder positions. The decoder is prompted with special tokens: start-of-transcript, a language token, the task (transcribe or translate to English), and whether to predict timestamps. One model does multilingual ASR, translation to English, language identification and voice-activity detection (via a no-speech token). large-v3 (2023) trained on 1M hours weakly labelled plus 4M pseudo-labelled; large-v3-turbo (2024) prunes the decoder from 32 to 4 layers (809M parameters total) for much faster decoding with a small quality loss.
+
+**Word error rate:**
+
+$$
+\text{WER} = \frac{S + D + I}{N}
+$$
+
+\( S, D, I \) are the substitutions, deletions and insertions in the minimum edit-distance alignment, \( N \) the number of reference words. WER can exceed 100% because of insertions.
+
+## Worked example
+
+**Frames.** 16 kHz audio, 25 ms window = 400 samples, 10 ms hop = 160 samples: 100 frames per second, \( 400/2 + 1 = 201 \) frequency bins of 40 Hz. A 440 Hz tone peaks at bin 11 (440 Hz exactly). 30 seconds give 3,000 frames; Whisper's stride-2 convolution halves them to 1,500.
+
+**WER.** Reference "the cat sat on the mat" (6 words), hypothesis "the cat sit on mat": one substitution (sat→sit), one deletion (the). WER \( = 2/6 = 33\% \).
+
+**CTC alignments.** For target "ab" in 4 frames over {-, a, b} there are exactly 15 valid paths (e.g. "aabb", "-a-b", "ab--", "a-bb"). The forward algorithm sums them without enumerating, and the TRY below checks it against brute force.
+
+> [!TRY]
+> Build a spectrogram and a Mel filterbank, collapse CTC paths, and verify the CTC forward algorithm against brute-force enumeration (NumPy).
+>
+> ```python
+> import numpy as np, itertools
+>
+> sr = 16000
+> t = np.arange(sr) / sr                                         # 1 second of audio
+> x = np.where(t < 0.5, np.sin(2 * np.pi * 440 * t), np.sin(2 * np.pi * 1000 * t))   # 440 Hz then 1 kHz
+>
+> def stft_mag(x, n_fft=400, hop=160):                           # 25 ms window, 10 ms hop at 16 kHz
+>     win = np.hanning(n_fft)
+>     frames = np.stack([x[i:i + n_fft] * win for i in range(0, len(x) - n_fft + 1, hop)])   # (T, n_fft)
+>     return np.abs(np.fft.rfft(frames, axis=1))                 # (T, n_fft // 2 + 1)
+>
+> S = stft_mag(x)
+> freqs = np.fft.rfftfreq(400, 1 / sr)                           # bin spacing = 16000 / 400 = 40 Hz
+> print("spectrogram (frames, bins):", S.shape)
+> print("peak frame 10:", freqs[S[10].argmax()], "Hz | peak frame 80:", freqs[S[80].argmax()], "Hz")
+>
+> def hz_to_mel(f): return 2595 * np.log10(1 + f / 700)
+> def mel_to_hz(m): return 700 * (10 ** (m / 2595) - 1)
+> def mel_filterbank(n_mels=80, n_fft=400, sr=16000):
+>     pts = mel_to_hz(np.linspace(0, hz_to_mel(sr / 2), n_mels + 2))   # equally spaced in mel
+>     bins = np.floor((n_fft + 1) * pts / sr).astype(int)
+>     fb = np.zeros((n_mels, n_fft // 2 + 1))
+>     for m in range(1, n_mels + 1):
+>         l, c, r = bins[m - 1], bins[m], bins[m + 1]
+>         fb[m - 1, l:c] = (np.arange(l, c) - l) / max(c - l, 1)       # rising edge of the triangle
+>         fb[m - 1, c:r] = (r - np.arange(c, r)) / max(r - c, 1)       # falling edge
+>     return fb
+> logmel = np.log10(np.maximum(S ** 2 @ mel_filterbank().T, 1e-10))   # (T, 80)
+> print("log-Mel (frames, mels):", logmel.shape)
+>
+> def ctc_collapse(path, blank="-"):
+>     out, prev = [], None
+>     for ch in path:
+>         if ch != prev and ch != blank:
+>             out.append(ch)
+>         prev = ch
+>     return "".join(out)
+> print(ctc_collapse("hh-e-ll-lloo"), ctc_collapse("hel-lo"), ctc_collapse("hello"))   # hello hello helo
+>
+> V = ["-", "a", "b"]
+> rng = np.random.default_rng(4)
+> probs = rng.dirichlet(np.ones(len(V)), size=4)                 # (T=4, V) per-frame softmax outputs
+> target = "ab"
+> brute = sum(np.prod([probs[t, V.index(c)] for t, c in enumerate(p)])
+>             for p in itertools.product(V, repeat=4) if ctc_collapse(p) == target)
+>
+> def ctc_forward(probs, target):
+>     ext = ["-"] + [c for ch in target for c in (ch, "-")]       # "-a-b-": blanks between and around
+>     T, S_ = len(probs), len(ext)
+>     alpha = np.zeros((T, S_))
+>     alpha[0, 0] = probs[0, V.index(ext[0])]
+>     alpha[0, 1] = probs[0, V.index(ext[1])]
+>     for t in range(1, T):
+>         for s in range(S_):
+>             a = alpha[t - 1, s] + (alpha[t - 1, s - 1] if s >= 1 else 0.0)
+>             if s >= 2 and ext[s] != "-" and ext[s] != ext[s - 2]:
+>                 a += alpha[t - 1, s - 2]                       # skip a blank between different labels
+>             alpha[t, s] = a * probs[t, V.index(ext[s])]
+>     return alpha[-1, -1] + alpha[-1, -2]                       # end on final blank or final label
+> print("P(ab|x): brute", round(brute, 6), "| forward", round(ctc_forward(probs, target), 6))
+> print("valid alignments:", sum(1 for p in itertools.product(V, repeat=4) if ctc_collapse(p) == target))
+> ```
+
+## In code
+
+```python
+import torch, torch.nn as nn
+
+wave = torch.randn(2, 16000)                                   # (B, samples): 1 s at 16 kHz
+spec = torch.stft(wave, n_fft=400, hop_length=160, window=torch.hann_window(400), return_complex=True)
+power = spec.abs() ** 2                                        # (B, 201, 101) freq bins x frames
+# Mel version: torchaudio.transforms.MelSpectrogram(16000, n_fft=400, hop_length=160, n_mels=80)(wave)
+
+class TinyCTC(nn.Module):
+    def __init__(self, n_freq=201, d=128, vocab=29):          # blank (id 0) + 26 letters + space + '
+        super().__init__()
+        self.rnn = nn.GRU(n_freq, d, batch_first=True, bidirectional=True)
+        self.out = nn.Linear(2 * d, vocab)
+    def forward(self, feats):                                  # (B, T, n_freq)
+        h, _ = self.rnn(feats)                                 # (B, T, 2d)
+        return self.out(h).log_softmax(-1)                     # (B, T, vocab): CTCLoss needs log-probs
+
+model = TinyCTC()
+feats = torch.log(power + 1e-10).transpose(1, 2)               # (B, T, 201) log-power features
+log_probs = model(feats).transpose(0, 1)                       # (T, B, vocab): CTCLoss layout
+targets = torch.randint(1, 29, (2, 12))                        # label ids; never the blank id
+input_lengths = torch.full((2,), log_probs.shape[0], dtype=torch.long)
+target_lengths = torch.tensor([12, 9])                         # second utterance uses 9 of its 12 slots
+loss = nn.CTCLoss(blank=0, zero_infinity=True)(log_probs, targets, input_lengths, target_lengths)
+loss.backward()
+
+def greedy_decode(lp):                                         # lp: (T, vocab) for one utterance
+    out, prev = [], None
+    for i in lp.argmax(-1).tolist():
+        if i != prev and i != 0:                               # merge repeats, drop blanks
+            out.append(i)
+        prev = i
+    return out
+
+# Whisper (pip install openai-whisper): whisper.load_model("turbo").transcribe("talk.mp3")["text"]
+```
+
+> [!KEY]
+> Speech recognition = a good audio representation (log-Mel + encoder, or self-supervised wav2vec/HuBERT) + an answer to alignment (CTC's sum over blank-padded paths, RNN-T, or an attention decoder like Whisper's).
+
+> [!PITFALL]
+> CTC needs enough frames: \( T \ge |y| + \) (number of adjacent repeated labels), because repeats need a blank between them. Over-aggressive downsampling makes long transcripts impossible and the loss infinite (hence `zero_infinity=True`). Also pass log-softmax outputs, not raw logits.
+
+> [!PITFALL]
+> Sample-rate mismatches silently destroy accuracy: a model trained at 16 kHz fed 44.1 kHz audio sees every frequency shifted. Resample first. And Whisper, being a language model over text, can **hallucinate** fluent text on silence or music; use voice-activity detection and check the no-speech probability.
+
+> [!DEEP] Beyond recognition: audio tokens and speech-native LLMs
+> **Encoders.** Conformer (Gulati et al., 2020) interleaves convolution (local patterns) with self-attention (global context) and became the standard ASR encoder. Audio Spectrogram Transformer (Gong et al., 2021) treats the log-Mel image as ViT patches for sound classification (AudioSet).
+>
+> **Streaming.** Bidirectional encoders and Whisper's 30-second windows need future context. On-device dictation uses RNN-T with limited look-ahead or chunked attention, trading a little accuracy for latency of a few hundred milliseconds.
+>
+> **Neural audio codecs.** SoundStream (Zeghidour et al., 2021) and EnCodec (Défossez et al., 2022) compress audio into discrete tokens with **residual vector quantisation**: a stack of codebooks where each quantises the residual error of the previous one. At 24 kHz, a few codebooks at 75 frames/s give good quality at a few kbps.
+>
+> **Audio as language.** Once audio is tokens, next-token prediction applies: AudioLM (Borsos et al., 2022) combined semantic tokens (from w2v-BERT) with acoustic codec tokens; VALL-E (Wang et al., 2023) did zero-shot TTS from a 3-second voice prompt. Full-duplex speech models such as Moshi (Kyutai, 2024) model user and assistant audio streams simultaneously so they can listen while speaking; GPT-4o (2024) brought native audio input and output to a frontier assistant.
+>
+> **Evaluation subtleties.** WER depends heavily on text normalisation (casing, punctuation, numbers "twenty one" vs "21"); Whisper's paper ships its own normaliser for this reason. For TTS, metrics include intelligibility (WER of an ASR model on the output), speaker similarity (embedding cosine) and human MOS ratings.
+
+> [!REMEMBER]
+> - Waveform → STFT (25 ms / 10 ms) → Mel filterbank → log = the standard 80 × 100/s input "image".
+> - CTC: per-frame softmax with blank; collapse = merge repeats then drop blanks; loss sums all alignments by dynamic programming; assumes frame independence.
+> - Whisper: 680k hours weak supervision, 30 s log-Mel chunks, encoder–decoder with task tokens; turbo = 4-layer decoder.
+
+### Check yourself
+- Why use a log-Mel spectrogram instead of raw samples? :: It exposes frequency content over time, matches human pitch and loudness perception, compresses dynamic range and cuts the data rate from 16,000 to ~8,000 numbers per second in a structured 2-D layout.
+- What two jobs does the CTC blank do? :: It lets the model output "nothing" on frames between characters, and it separates genuine repeated characters (l-l) that would otherwise merge.
+- What is CTC's key independence assumption and how is it addressed? :: Output tokens are conditionally independent across frames given the audio; addressed with external LM beam search, RNN-T's prediction network, or attention decoders.
+- How does Whisper know whether to transcribe or translate? :: Special decoder prompt tokens specify the language and the task (transcribe or translate) and whether to emit timestamps.
+- Compute WER: reference 4 words, hypothesis has 1 substitution and 2 insertions. :: (1 + 0 + 2) / 4 = 75%.
+
+### Flashcards
+- STFT settings for speech :: 16 kHz, 25 ms Hann window (400 samples), 10 ms hop (160): 100 frames/s, 201 bins of 40 Hz.
+- Mel scale :: mel(f) = 2595·log10(1 + f/700); linear-ish below 1 kHz, logarithmic above.
+- CTC (Graves 2006) :: −log Σ over blank-augmented paths collapsing to y of Π_t p_t(π_t); computed by forward DP in O(T·|y|).
+- CTC collapse rule :: Merge consecutive repeats first, then remove blanks ("ll-l" → "ll").
+- RNN-T :: Transducer adding a prediction network over previous outputs to CTC-style alignment; standard for streaming ASR.
+- wav2vec 2.0 (2020) :: Masked contrastive SSL over quantised latent speech; 10 min of labels → 4.8/8.2 WER LibriSpeech.
+- Whisper (2022) :: Encoder–decoder Transformer, 680k h weak labels, 30 s log-Mel chunks → 1500 encoder positions, multitask via prompt tokens.
+- WER :: (substitutions + deletions + insertions) / reference words; can exceed 100%.
+
+# Video understanding basics
+<!-- mins: 16 | tags: video, action-recognition, 3d-conv, i3d, slowfast, timesformer, videomae -->
+
+> [!TLDR]
+> A video is a stack of images plus **motion**, and most of its pixels are redundant from frame to frame. Video models evolved from per-frame CNNs with pooling, to two-stream networks with optical flow (2014), to 3-D convolutions inflated from ImageNet weights (I3D, 2017), to factorised designs (R(2+1)D, SlowFast), to video Transformers with **divided space-time attention** or tubelet tokens (TimeSformer, ViViT, 2021), and now to masked or predictive self-supervised pre-training (VideoMAE, V-JEPA). The central engineering problem is cost: tokens grow with time × space.
+
+## The problem
+
+Ten seconds at 30 fps and 224×224 is \( 300 \times 224 \times 224 \times 3 \approx 45 \) million numbers. Labels are expensive and sparse (one action label per clip), and many tasks need **temporal reasoning**: "pushing something left to right" and "pushing it right to left" have identical frames in a different order.
+
+At the same time, many benchmarks can be solved from a single frame: a swimming pool implies "swimming". A good video model must exploit motion when it matters without paying full price for redundant frames.
+
+## The intuition
+
+```diagram
+{"type":"compare","title":"Four ways to add time to an image model","cols":[
+ {"title":"Frames + pooling","points":["2-D CNN per frame (TSN 2016)","Average the predictions","Cheap, strong on scene-biased data","Blind to order"],"verdict":"Baseline"},
+ {"title":"Two-stream","points":["RGB net + optical-flow net (2014)","Flow = explicit motion","Late fusion of scores","Flow is costly to compute"],"verdict":"Motion as input"},
+ {"title":"3-D / (2+1)-D conv","points":["Kernels span t × h × w","I3D inflates ImageNet weights","SlowFast: two frame rates","Local in time"],"verdict":"Motion learned","hl":true},
+ {"title":"Video Transformer","points":["Patch or tubelet tokens","Divided time/space attention","Global in time","Data hungry; MAE/JEPA pre-training"],"verdict":"Scales best"}]}
+```
+
+> [!ANALOGY]
+> A flipbook. Looking at one page tells you the setting (a kitchen). Flipping a few pages tells you the action (chopping). Reading every page at full resolution is wasteful; skimming many pages roughly while studying a few closely is what SlowFast and sparse sampling do.
+
+## How it works
+
+**Sparse sampling.** Temporal Segment Networks (Wang et al., 2016) split a video into \( K \) equal segments and sample one frame (or short snippet) from each, then average the per-segment predictions. Cheap, covers the whole video, and remains the standard input pipeline.
+
+**Two-stream** (Simonyan and Zisserman, 2014): one CNN on an RGB frame, another on a stack of 10 optical-flow fields (per-pixel motion vectors between consecutive frames), fused at the end. Flow made motion explicit and gave large gains, at the cost of computing flow offline.
+
+**3-D convolution** (C3D, Tran et al., 2015) slides a kernel over time as well as space:
+
+$$
+y(t, h, w) = \sum_{\tau, i, j} K(\tau, i, j)\; x(t + \tau,\, h + i,\, w + j)
+$$
+
+\( K \) is a \( k_t \times k_h \times k_w \) kernel (channels omitted). **I3D** (Carreira and Zisserman, "Quo Vadis, Action Recognition?", 2017) bootstraps from ImageNet by **inflating** every 2-D kernel into 3-D:
+
+$$
+K_{3D}(\tau, i, j) = \frac{1}{k_t} K_{2D}(i, j)
+$$
+
+so on a "boring video" (one frame repeated) the 3-D network produces exactly the 2-D network's activations. The same paper introduced Kinetics-400 (400 human-action classes, about 240k ten-second clips).
+
+**Factorising.** R(2+1)D (Tran et al., 2018) splits a \( t \times d \times d \) kernel into a \( 1 \times d \times d \) spatial conv then a \( t \times 1 \times 1 \) temporal conv, with an extra nonlinearity between them and the same parameter count. **SlowFast** (Feichtenhofer et al., 2019) runs a Slow pathway (few frames, many channels: semantics) and a Fast pathway (\( \alpha = 8 \times \) more frames, \( \beta = 1/8 \) the channels: motion) with lateral connections; the Fast path costs only about 20% of the compute. **TSM** (Lin, Gan, Han, 2019) gets temporal mixing for free by shifting a fraction of channels one frame forward or backward inside a 2-D CNN.
+
+**Video Transformers.** Split each of \( F \) frames into \( N \) patches. Joint attention over all \( FN \) tokens costs \( O((FN)^2) \). **TimeSformer** (Bertasius, Wang, Torresani, 2021) uses **divided space-time attention**: each block first attends over the same patch position across the \( F \) frames, then over the \( N \) patches within a frame:
+
+$$
+\text{cost}_{\text{joint}} \propto (FN)^2, \qquad \text{cost}_{\text{divided}} \propto FN\,(F + N)
+$$
+
+**ViViT** (Arnab et al., 2021) instead embeds **tubelets** (for example \( 2 \times 16 \times 16 \) voxels) so each token already spans time, and also explored factorised encoders.
+
+```diagram
+{"type":"stack","title":"TimeSformer block (divided attention)","layers":[
+ {"label":"x + MLP(LN(x))","sub":"per token","tag":"out"},
+ {"label":"Space attention","sub":"N patches of one frame","hl":true},
+ {"label":"Time attention","sub":"same patch across F frames","hl":true},
+ {"label":"Tokens F × N + [CLS]","sub":"patch + space + time embeddings","tag":"in"}],
+ "side":[{"label":"Each with residual + LayerNorm","from":1,"to":2}]}
+```
+
+**Self-supervised video.** VideoMAE (Tong et al., 2022) masks 90–95% of tubelets with **tube masking** (the same spatial positions hidden in every frame, so the model cannot copy from a neighbouring frame) and reconstructs pixels; redundancy makes such extreme ratios work and makes pre-training cheap. V-JEPA (Bardes et al., 2024) and V-JEPA 2 (Meta, 2025) predict masked regions in feature space instead of pixels; V-JEPA 2 was pre-trained on over a million hours of video and an action-conditioned variant was used for zero-shot robot planning.
+
+## Worked example
+
+**Token budget.** 8 frames at 224×224 with 16×16 patches: \( N = 196 \) per frame, 1,568 tokens.
+
+- Joint attention: \( 1568^2 = 2{,}458{,}624 \) query–key pairs per head per layer.
+- Divided: \( 1568 \times (8 + 196) = 319{,}872 \), about 7.7× fewer.
+- Tubelets of \( 2 \times 16 \times 16 \): only 784 tokens, so joint attention costs \( 784^2 = 614{,}656 \), 4× less than per-frame patches.
+
+**Parameter-matched (2+1)D.** For 64 input and 64 output channels, a \( 3\times3\times3 \) kernel has \( 27 \cdot 64 \cdot 64 = 110{,}592 \) weights. Choosing \( M = \lfloor 27 \cdot 64 \cdot 64 / (9 \cdot 64 + 3 \cdot 64) \rfloor = 144 \) intermediate channels gives \( 9\cdot64\cdot144 + 3\cdot144\cdot64 = 110{,}592 \): same budget, twice the nonlinearities.
+
+```diagram
+{"type":"bars","title":"Attention pairs per layer, 8 frames × 196 patches","items":[
+ {"label":"Joint space-time","value":2458624},
+ {"label":"Tubelets 2×16×16, joint","value":614656},
+ {"label":"Divided (time + space)","value":319872,"hl":true}],
+ "caption":"Factorising attention, or tokenising time, is the difference between feasible and infeasible video Transformers."}
+```
+
+> [!TRY]
+> Verify I3D inflation on a static video, count attention costs, match (2+1)D parameters, and apply a temporal shift (NumPy).
+>
+> ```python
+> import numpy as np
+> rng = np.random.default_rng(5)
+>
+> def conv2d_valid(x, k):
+>     H, W = x.shape; kh, kw = k.shape
+>     return np.array([[np.sum(x[i:i + kh, j:j + kw] * k) for j in range(W - kw + 1)] for i in range(H - kh + 1)])
+>
+> def conv3d_valid(v, k):                                   # v: (T, H, W), k: (kt, kh, kw)
+>     kt = k.shape[0]
+>     return np.stack([sum(conv2d_valid(v[t + dt], k[dt]) for dt in range(kt)) for t in range(v.shape[0] - kt + 1)])
+>
+> k2d = rng.normal(size=(3, 3))
+> k3d = np.repeat(k2d[None], 3, axis=0) / 3                 # inflate: copy over time, divide by depth
+> frame = rng.normal(size=(8, 8))
+> video = np.repeat(frame[None], 5, axis=0)                 # (5, 8, 8): a "boring" video
+> print("inflated 3-D == 2-D on a static video:", np.allclose(conv3d_valid(video, k3d)[0], conv2d_valid(frame, k2d)))
+>
+> F, H, W, p = 8, 224, 224, 16
+> N = (H // p) * (W // p)                                   # 196 patches per frame
+> joint = (F * N) ** 2                                      # every token attends to every token
+> divided = F * N * (F + N)                                 # time attention over F, then space over N
+> print(f"tokens={F * N}, joint pairs={joint:,}, divided pairs={divided:,}, saving={joint / divided:.1f}x")
+> print("2x16x16 tubelet tokens:", (F // 2) * N)
+>
+> C = 64
+> full = 3 * 3 * 3 * C * C
+> M = full // (3 * 3 * C + 3 * C)                           # R(2+1)D: choose mid channels to match params
+> print("3x3x3 params:", full, "| (2+1)D with M =", M, ":", 3 * 3 * C * M + 3 * M * C)
+>
+> feat = np.arange(4 * 8).reshape(4, 8).astype(float)       # (T=4, C=8) features of 4 frames
+> shifted = feat.copy()                                     # TSM: zero-FLOP temporal mixing
+> shifted[1:, 0] = feat[:-1, 0]; shifted[0, 0] = 0          # channel 0 now carries the previous frame
+> shifted[:-1, 1] = feat[1:, 1]; shifted[-1, 1] = 0         # channel 1 now carries the next frame
+> print(shifted[:, :3])
+> ```
+
+## In code
+
+```python
+import torch, torch.nn as nn
+
+def sample_frame_indices(n_frames, n_segments=8, train=True):
+    edges = torch.linspace(0, n_frames, n_segments + 1)     # TSN: equal segments over the whole video
+    if train:
+        idx = edges[:-1] + torch.rand(n_segments) * (edges[1:] - edges[:-1])   # random frame per segment
+    else:
+        idx = (edges[:-1] + edges[1:]) / 2                   # deterministic centre frames at test time
+    return idx.long().clamp(max=n_frames - 1)
+
+class Conv2Plus1D(nn.Sequential):
+    def __init__(self, c_in, c_out, c_mid):
+        super().__init__(
+            nn.Conv3d(c_in, c_mid, kernel_size=(1, 3, 3), padding=(0, 1, 1), bias=False),   # space
+            nn.BatchNorm3d(c_mid), nn.ReLU(inplace=True),                                   # extra nonlinearity
+            nn.Conv3d(c_mid, c_out, kernel_size=(3, 1, 1), padding=(1, 0, 0), bias=False))  # time
+
+video = torch.randn(1, 3, 300, 112, 112)        # (B, C, T, H, W): 10 s at 30 fps
+clip = video[:, :, sample_frame_indices(300, 16)]   # (1, 3, 16, 112, 112)
+print(Conv2Plus1D(3, 64, 45)(clip).shape)       # (1, 64, 16, 112, 112); 45 = torchvision's stem width
+# Pretrained: torchvision.models.video.r2plus1d_18(weights="KINETICS400_V1"), input (B, 3, T, 112, 112)
+```
+
+> [!KEY]
+> Video = images + time, and time is expensive. Every successful architecture spends compute unevenly: sparse frame sampling, cheap motion paths (SlowFast), factorised kernels or attention, tubelet tokens, or very high masking ratios during pre-training.
+
+> [!PITFALL]
+> **Scene bias.** On Kinetics, a single-frame model gets surprisingly close to full video models (Karpathy et al. already saw single-frame models nearly match fusion models on Sports-1M in 2014). To test genuine temporal reasoning use Something-Something v2 (174 fine-grained object-interaction classes) or reverse the frames and see whether predictions change.
+
+> [!PITFALL]
+> Reported accuracies usually use **multi-view testing**: for example 10 temporal clips × 3 spatial crops = 30 forward passes per video, averaged. Comparing a 30-view number with a 1-view number, or ignoring the 30× inference cost, is a common mistake. Also, video decoding is often the real bottleneck: decode on GPU or pre-extract frames.
+
+> [!DEEP] Motion, long videos and video in VLMs
+> **Optical flow today.** RAFT (Teed and Deng, 2020) computes all-pairs correlation volumes and iteratively refines flow with a recurrent unit; it remains the reference architecture. Two-stream networks have mostly faded because 3-D and attention models learn motion directly, but flow is still used for video editing, stabilisation and as a training signal.
+>
+> **Tracking and video segmentation.** SAM 2 (2024) adds a streaming **memory bank** of past frame features and predicted masks, attended by the current frame, to track any prompted object through a video. SAM 3 (2025) extends this to all instances of a text-specified concept.
+>
+> **Long videos.** Hour-long video cannot fit in attention. Strategies: sample few frames and pool tokens (most VLMs use 8–64 frames, each compressed to tens of tokens), token merging or pruning of redundant patches, memory-augmented streaming models, and retrieval over a clip index followed by focused reading.
+>
+> **Video in VLMs.** Typical recipe: a frozen or lightly tuned image encoder (SigLIP-style) applied per frame, temporal pooling or a small temporal module, and an LLM. The weakness this inherits is the frame-level, scene-biased view: fine motion and precise temporal ordering remain hard, which is exactly what benchmarks of temporal reasoning probe.
+>
+> **Predictive world models.** The JEPA line argues that predicting in representation space, not pixels, is the right objective for learning physics-like regularities from video, and that such encoders can be conditioned on actions for planning (V-JEPA 2-AC). Pixel-space video generators (diffusion Transformers such as Sora, 2024) are the generative counterpart.
+
+> [!REMEMBER]
+> - Sample sparsely (TSN), learn motion with 3-D or (2+1)-D kernels (I3D inflation, SlowFast), or with factorised attention (TimeSformer) and tubelets (ViViT).
+> - Divided attention cost \( FN(F+N) \) vs joint \( (FN)^2 \): ~7.7× cheaper at 8 × 196 tokens.
+> - Check for scene bias (Something-Something v2) and count multi-view inference cost.
+
+### Check yourself
+- Why does I3D divide the inflated kernel by its temporal depth? :: So that on a static (repeated-frame) video the 3-D network reproduces the 2-D ImageNet network's activations exactly, giving a good initialisation.
+- What do SlowFast's two pathways specialise in? :: Slow: few frames, many channels, spatial semantics. Fast: α× more frames, β× fewer channels, motion; joined by lateral connections.
+- Compute joint vs divided attention pairs for F = 4 frames and N = 100 patches. :: Joint (400)² = 160,000; divided 400 × (4 + 100) = 41,600.
+- Why can VideoMAE mask 90–95% of tokens? :: Video is highly redundant across frames; tube masking prevents copying from neighbouring frames, so the task stays hard but feasible.
+- How do you test whether a video model uses motion? :: Evaluate on motion-centric data (Something-Something v2) or shuffle/reverse frames and measure the drop.
+
+### Flashcards
+- TSN (2016) :: Split video into K segments, sample one frame per segment, average predictions; standard sparse sampling.
+- Two-stream (2014) :: Separate CNNs on RGB and stacked optical flow, fused late.
+- I3D inflation (2017) :: K3D(τ,i,j) = K2D(i,j)/k_t; reproduces 2-D activations on static video; introduced with Kinetics-400.
+- R(2+1)D (2018) :: Factor t×d×d into d×d spatial + t temporal conv with matched params and an extra nonlinearity.
+- SlowFast (2019) :: Slow low-frame-rate semantic path + Fast α = 8× frames, β = 1/8 channels motion path (~20% compute).
+- Divided space-time attention (TimeSformer 2021) :: Time attention across frames then space attention within frame; cost FN(F+N) vs (FN)².
+- VideoMAE (2022) :: 90–95% tube masking of spatio-temporal tubelets with pixel reconstruction.
+- Multi-view testing :: Average predictions over e.g. 10 clips × 3 crops; multiplies inference cost.
+
+# 3D vision basics: point clouds, NeRF and Gaussian splatting
+<!-- mins: 20 | tags: 3d, nerf, gaussian-splatting, volume-rendering, pointnet, novel-view-synthesis -->
+
+> [!TLDR]
+> 3D vision needs a representation of shape and appearance: points, meshes, voxels, a neural function (NeRF), or millions of little 3-D Gaussians (3DGS). **NeRF** (2020) stores a scene in an MLP that maps a 3-D point and view direction to density and colour, and renders pixels by **volume rendering** along camera rays; it is beautiful but slow. **3D Gaussian Splatting** (2023) uses the same rendering equation with explicit Gaussians that are sorted and alpha-blended by a GPU rasteriser, reaching real-time (≥ 30 fps at 1080p) novel-view synthesis.
+
+## The problem
+
+Given a few dozen photos of a scene with known camera poses, render it from a viewpoint no camera visited (**novel view synthesis**). The model must get geometry (what is where), occlusion (what hides what) and view-dependent effects (reflections, specular highlights) right, and everything must be differentiable so it can be fit to the photos by gradient descent.
+
+Classic 3-D formats each break something: point clouds have holes, meshes have fixed topology and are hard to optimise from images, and voxel grids cost \( O(n^3) \) memory.
+
+## The intuition
+
+```diagram
+{"type":"compare","title":"Ways to represent 3-D","cols":[
+ {"title":"Explicit points / mesh / voxels","points":["Points: LiDAR, depth sensors","Meshes: games, CAD","Voxels: n³ memory","PointNet (2017) for recognition"],"verdict":"Direct but rigid"},
+ {"title":"Neural field (NeRF)","points":["MLP: (x, y, z, view) → (σ, rgb)","Continuous, compact (~5 MB)","Sample many points per ray","Slow to train and render"],"verdict":"Quality, slow"},
+ {"title":"3D Gaussians (3DGS)","points":["Millions of coloured ellipsoids","Same rendering maths as NeRF","Sort + alpha-blend on GPU","Hundreds of MB per scene"],"verdict":"Quality, real-time","hl":true}]}
+```
+
+> [!ANALOGY]
+> NeRF is fog with colour: shine a torch (a ray) through the room and add up how much coloured fog you pass before the light is used up. Gaussian splatting replaces the fog with millions of tiny translucent coloured paint blobs that you can sort and stack very quickly, like layers of tinted glass.
+
+## How it works
+
+**Rays.** A pixel defines a ray \( r(t) = o + t\,d \) from the camera centre \( o \) in direction \( d \). Camera poses usually come from structure-from-motion (COLMAP), which also yields a sparse point cloud.
+
+**NeRF** (Mildenhall et al., "NeRF: Representing Scenes as Neural Radiance Fields for View Synthesis", 2020) learns \( F_\theta(x, d) = (c, \sigma) \): colour \( c \) depends on position and view direction, density \( \sigma \) on position only (so geometry is view-consistent). The colour of a ray is
+
+$$
+C(r) = \int_{t_n}^{t_f} T(t)\, \sigma(r(t))\, c(r(t), d)\, dt, \qquad T(t) = \exp\!\Big(-\int_{t_n}^{t} \sigma(r(s))\, ds\Big)
+$$
+
+\( T(t) \) is **transmittance**, the fraction of light that travels from the camera to depth \( t \) without being absorbed; \( \sigma \) is the probability density of hitting something at that point. With \( S \) samples spaced \( \delta_i \) apart, the integral becomes alpha compositing:
+
+$$
+\hat{C}(r) = \sum_{i=1}^{S} T_i\, \alpha_i\, c_i, \qquad \alpha_i = 1 - e^{-\sigma_i \delta_i}, \qquad T_i = \prod_{j<i} (1 - \alpha_j)
+$$
+
+Training minimises \( \lVert \hat{C}(r) - C_{\text{photo}}(r) \rVert^2 \) over random rays from all photos. NeRF used a coarse network with 64 samples per ray and a fine one with 128 more placed where the coarse weights were high (**hierarchical sampling**).
+
+**Positional encoding.** A plain MLP on \( (x, y, z) \) produces blurry results because networks learn low frequencies first (spectral bias). NeRF maps each coordinate through sines and cosines:
+
+$$
+\gamma(p) = \big(\sin(2^0 \pi p), \cos(2^0 \pi p), \ldots, \sin(2^{L-1} \pi p), \cos(2^{L-1} \pi p)\big)
+$$
+
+with \( L = 10 \) for position and \( L = 4 \) for direction, letting the MLP fit sharp detail (Tancik et al., "Fourier Features Let Networks Learn High Frequency Functions", 2020, explains why). Instant-NGP (Müller et al., 2022) replaced most of the MLP with a **multiresolution hash grid** of learned features, cutting training from hours to seconds or minutes.
+
+**3D Gaussian Splatting** (Kerbl, Kopanas, Leimkühler, Drettakis, 2023). The scene is a set of Gaussians, each with a mean \( \mu \), covariance \( \Sigma \), opacity \( o \), and view-dependent colour stored as spherical-harmonic coefficients (degree 3: 48 numbers). The covariance is parameterised so it is always valid:
+
+$$
+\Sigma = R\, S\, S^\top R^\top
+$$
+
+\( R \) is a rotation (stored as a quaternion) and \( S \) a diagonal scale matrix; any such product is positive semi-definite. To render, each Gaussian is projected to a 2-D ellipse (\( \Sigma' = J W \Sigma W^\top J^\top \), with \( W \) the view transform and \( J \) the Jacobian of the projection), the screen is split into 16×16 tiles, Gaussians are sorted by depth with one GPU radix sort, and each pixel blends them front to back with the same \( \sum_i T_i \alpha_i c_i \) formula, where \( \alpha_i \) is the opacity times the 2-D Gaussian's value at the pixel.
+
+Training starts from the SfM points and runs **adaptive density control**: clone small Gaussians in under-reconstructed regions, split large ones with large positional gradients, and prune near-transparent ones.
+
+```diagram
+{"type":"flow","title":"Same equation, two engines","nodes":[
+ {"id":"p","label":"Posed photos","sub":"COLMAP poses + points","kind":"store","col":0,"row":0.5},
+ {"id":"n","label":"NeRF","sub":"query MLP at ~192 points/ray","col":1,"row":0},
+ {"id":"g","label":"3DGS","sub":"project, sort, blend Gaussians","col":1,"row":1,"hl":true},
+ {"id":"c","label":"Σ T_i α_i c_i","sub":"alpha compositing","col":2,"row":0.5},
+ {"id":"l","label":"Photometric loss","sub":"vs real pixel","col":2,"row":1.5}],
+ "edges":[{"from":"p","to":"n"},{"from":"p","to":"g"},{"from":"n","to":"c"},{"from":"g","to":"c"},{"from":"c","to":"l"},{"from":"l","to":"p","label":"gradients","style":"dashed","bend":40}],
+ "caption":"NeRF samples a continuous field along rays (slow); 3DGS rasterises explicit primitives (fast). Both are fit by differentiable rendering."}
+```
+
+**Point clouds for recognition.** PointNet (Qi et al., 2017) handles an unordered point set by applying the same MLP to every point and aggregating with a symmetric function (max pooling), the same permutation-invariance trick as GNN aggregators; PointNet++ adds local neighbourhood grouping.
+
+## Worked example
+
+One ray, 4 samples spaced \( \delta = 0.5 \), densities \( \sigma = (0, 0.5, 4, 10) \), colours: empty, blue haze, red wall, green object behind.
+
+```diagram
+{"type":"array","title":"Volume rendering along one ray","rows":[{"label":"σ","cells":[0,0.5,4,10]}],
+ "steps":[
+  {"note":"Densities at 4 samples: empty air, thin blue haze, a red wall, a green object behind it."},
+  {"rows":[{"label":"σ","cells":[0,0.5,4,10]},{"label":"α","cells":[0,0.221,0.865,0.993]}],"note":"Opacity of each segment: α = 1 − exp(−σ·0.5)."},
+  {"rows":[{"label":"σ","cells":[0,0.5,4,10]},{"label":"α","cells":[0,0.221,0.865,0.993]},{"label":"T","cells":[1,1,0.779,0.105]}],"note":"Transmittance: light that survives to each sample = product of (1 − α) in front."},
+  {"rows":[{"label":"σ","cells":[0,0.5,4,10]},{"label":"α","cells":[0,0.221,0.865,0.993]},{"label":"T","cells":[1,1,0.779,0.105]},{"label":"w = Tα","cells":[0,0.221,0.673,0.105],"hl":[2]}],"note":"Weights: the red wall contributes 67%, the haze 22%, the hidden green object only 10%."}]}
+```
+
+Pixel colour \( = 0.221\,(\text{blue}) + 0.673\,(\text{red}) + 0.105\,(\text{green}) = (0.673, 0.105, 0.221) \) in RGB. The weights sum to 0.999 (an opaque ray). Using sample-centre depths 0.25, 0.75, 1.25, 1.75, the expected depth is \( \sum w_i t_i / \sum w_i = 1.19 \): the wall, as it should be.
+
+> [!TRY]
+> Volume rendering, positional encoding, a valid 3DGS covariance and splat compositing (NumPy).
+>
+> ```python
+> import numpy as np
+>
+> def render_ray(sigma, color, delta):
+>     alpha = 1 - np.exp(-sigma * delta)                        # opacity of each ray segment
+>     T = np.cumprod(np.concatenate([[1.0], 1 - alpha[:-1]]))   # transmittance: light surviving to segment i
+>     w = T * alpha                                             # how much each segment contributes
+>     return w, (w[:, None] * color).sum(0), w.sum()
+>
+> sigma = np.array([0.0, 0.5, 4.0, 10.0])                       # density at 4 samples along the ray
+> color = np.array([[0, 0, 0], [0, 0, 1], [1, 0, 0], [0, 1, 0]], float)   # empty, blue haze, red wall, green
+> delta = np.full(4, 0.5)                                       # spacing between samples
+> w, rgb, opacity = render_ray(sigma, color, delta)
+> print("alpha:", (1 - np.exp(-sigma * delta)).round(4))
+> print("weights:", w.round(4), "| pixel RGB:", rgb.round(3), "| opacity:", round(opacity, 4))
+> print("expected depth:", round((w * (np.arange(4) * 0.5 + 0.25)).sum() / w.sum(), 3))
+>
+> def posenc(p, L=4):                                           # gamma(p) from NeRF
+>     freqs = (2.0 ** np.arange(L)) * np.pi                     # pi, 2pi, 4pi, 8pi
+>     ang = p[..., None] * freqs                                # (..., 3, L)
+>     return np.concatenate([np.sin(ang), np.cos(ang)], -1).reshape(*p.shape[:-1], -1)
+> print("posenc of one 3-D point, L=4:", posenc(np.array([[0.1, 0.2, 0.3]])).shape)   # (1, 24)
+>
+> def rot_z(th):
+>     c, s = np.cos(th), np.sin(th); return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
+> S = np.diag([0.5, 0.1, 0.1]); R = rot_z(np.pi / 4)
+> Sigma = R @ S @ S.T @ R.T                                     # 3DGS parameterises covariance as R S S^T R^T
+> print("covariance eigenvalues (always >= 0):", np.linalg.eigvalsh(Sigma).round(4))
+>
+> alphas = np.array([0.3, 0.6, 0.9]); cols = np.eye(3)          # three depth-sorted splats: red, green, blue
+> T, out = 1.0, np.zeros(3)
+> for a, c in zip(alphas, cols):                                # front-to-back compositing
+>     out += T * a * c; T *= 1 - a
+> print("splat pixel:", out.round(3), "| leftover transmittance:", round(T, 3))
+> ```
+
+## In code
+
+```python
+import torch, torch.nn as nn, torch.nn.functional as F
+
+def posenc(x, L):                                  # x: (..., 3) -> (..., 3 + 6L)
+    freqs = (2.0 ** torch.arange(L, device=x.device)) * torch.pi
+    ang = x[..., None] * freqs                     # (..., 3, L)
+    return torch.cat([x, ang.sin().flatten(-2), ang.cos().flatten(-2)], -1)
+
+class TinyNeRF(nn.Module):
+    def __init__(self, L_x=10, L_d=4, W=128):
+        super().__init__()
+        self.L_x, self.L_d = L_x, L_d
+        self.trunk = nn.Sequential(nn.Linear(3 + 6 * L_x, W), nn.ReLU(), nn.Linear(W, W), nn.ReLU())
+        self.sigma = nn.Linear(W, 1)               # density: position only -> consistent geometry
+        self.rgb = nn.Sequential(nn.Linear(W + 3 + 6 * L_d, W // 2), nn.ReLU(), nn.Linear(W // 2, 3), nn.Sigmoid())
+    def forward(self, x, d):                       # x, d: (R, S, 3)
+        h = self.trunk(posenc(x, self.L_x))        # (R, S, W)
+        sigma = F.relu(self.sigma(h)).squeeze(-1)  # (R, S) non-negative density
+        rgb = self.rgb(torch.cat([h, posenc(d, self.L_d)], -1))   # (R, S, 3) view-dependent colour
+        return sigma, rgb
+
+def render(model, rays_o, rays_d, near=2.0, far=6.0, S=64):      # rays: (R, 3)
+    t = torch.linspace(near, far, S).expand(rays_o.shape[0], S)   # (R, S)
+    t = t + torch.rand_like(t) * (far - near) / S                 # stratified jitter: no fixed grid aliasing
+    x = rays_o[:, None] + t[..., None] * rays_d[:, None]          # (R, S, 3) sample points
+    sigma, rgb = model(x, rays_d[:, None].expand_as(x))
+    delta = torch.cat([t[:, 1:] - t[:, :-1], torch.full_like(t[:, :1], 1e10)], -1)
+    alpha = 1 - torch.exp(-sigma * delta)                         # (R, S)
+    T = torch.cumprod(torch.cat([torch.ones_like(alpha[:, :1]), 1 - alpha + 1e-10], -1), -1)[:, :-1]
+    w = T * alpha                                                 # (R, S) rendering weights
+    return (w[..., None] * rgb).sum(1), (w * t).sum(1)           # colour (R, 3), depth (R,)
+
+model = TinyNeRF()
+rays_o, rays_d = torch.zeros(1024, 3), F.normalize(torch.randn(1024, 3), dim=-1)
+color, depth = render(model, rays_o, rays_d)
+loss = ((color - torch.rand(1024, 3)) ** 2).mean()               # real code: target pixels of those rays
+loss.backward()
+# Gaussian splatting in practice: the official graphdeco-inria code, or gsplat / nerfstudio.
+```
+
+> [!KEY]
+> NeRF and 3DGS share one equation, \( \hat{C} = \sum_i T_i \alpha_i c_i \). NeRF evaluates a neural field at sampled points along each ray; 3DGS rasterises explicit Gaussians. Explicit + sorted + rasterised is why 3DGS is orders of magnitude faster to render.
+
+> [!PITFALL]
+> Both methods trust the camera poses. Bad COLMAP poses, moving objects, changing lighting or motion blur produce "floaters" (semi-transparent junk in mid-air) and blur. Capture with overlap, fixed exposure and a static scene, or use variants that model transients and refine poses.
+
+> [!PITFALL]
+> Per-scene optimisation is not learning in the usual sense: a vanilla NeRF or 3DGS model memorises one scene and generalises to no other. Generalisation across scenes needs feed-forward models (see Deep).
+
+> [!DEEP] Anti-aliasing, feed-forward 3D and generation
+> **Aliasing.** NeRF samples infinitesimal points, so rendering at a different resolution or distance aliases. Mip-NeRF (Barron et al., 2021) integrates positional encoding over a cone frustum (integrated positional encoding); Zip-NeRF (2023) combines that with hash grids. 3DGS has an analogous problem when zooming; Mip-Splatting (2024) adds 3-D smoothing and 2-D mip filters.
+>
+> **Why the covariance factorisation.** Optimising \( \Sigma \) directly by gradient descent can leave the positive semi-definite cone and produce invalid Gaussians; \( R S S^\top R^\top \) is valid by construction. Projection uses the EWA-splatting approximation (Zwicker et al., 2001): a local affine approximation of the perspective projection, which is why very large Gaussians near the camera are culled.
+>
+> **Feed-forward reconstruction.** DUSt3R (Wang et al., 2024) regresses dense 3-D point maps for an image pair with a Transformer and no known poses; MASt3R adds matching. VGGT (Wang et al., CVPR 2025 best paper) takes one to hundreds of views and predicts cameras, depth maps, point maps and tracks in a single forward pass, replacing much of the classical SfM pipeline. Feed-forward Gaussian predictors (pixelSplat, MVSplat, 2024) output splats directly from a few images.
+>
+> **Generation.** DreamFusion (Poole et al., 2022) optimised a NeRF so that its renderings score well under a 2-D text-to-image diffusion model (score distillation sampling). Later work generates multi-view images first and reconstructs, or generates Gaussians or meshes directly.
+>
+> **Engineering realities of 3DGS.** A scene can hold millions of Gaussians at 59 floats each (3 position, 3 scale, 4 rotation, 1 opacity, 48 SH), so hundreds of MB; compression via pruning, SH distillation and vector quantisation reduces this by 10–20×. Dynamic scenes add time-dependent deformation (4D Gaussians).
+
+> [!REMEMBER]
+> - Volume rendering: \( \hat{C} = \sum_i T_i \alpha_i c_i \), \( \alpha_i = 1 - e^{-\sigma_i \delta_i} \), \( T_i = \prod_{j<i}(1 - \alpha_j) \).
+> - NeRF: MLP(γ(x), γ(d)) → (σ, c), positional encoding to beat spectral bias, hierarchical sampling; slow.
+> - 3DGS: explicit anisotropic Gaussians (Σ = RSSᵀRᵀ, SH colour, opacity), tile-based sort and blend, adaptive densification; real-time.
+
+### Check yourself
+- Why does NeRF make density depend only on position but colour on position and direction? :: Geometry must be the same from every viewpoint; only appearance (reflections, specularities) should change with view direction.
+- What is transmittance T_i? :: The fraction of light reaching sample i unoccluded: the product of (1 − α_j) for all samples in front of it.
+- Why does NeRF need positional encoding? :: MLPs are biased toward low-frequency functions; mapping coordinates to sinusoids of increasing frequency lets them represent fine detail.
+- Why is 3DGS so much faster than NeRF at render time? :: It rasterises explicit primitives: project, tile, radix-sort by depth, alpha-blend, with no neural network evaluations at hundreds of points per ray.
+- How does 3DGS keep covariances valid during optimisation? :: It stores a rotation quaternion and per-axis scales and builds Σ = R S Sᵀ Rᵀ, which is always positive semi-definite.
+
+### Flashcards
+- NeRF (Mildenhall 2020) :: MLP F(γ(x), γ(d)) → (σ, rgb), volume-rendered along rays, fit per scene to posed photos.
+- Discrete volume rendering :: Ĉ = Σ T_i α_i c_i, α_i = 1 − exp(−σ_i δ_i), T_i = Π_{j<i}(1 − α_j).
+- NeRF positional encoding :: γ(p) = sin/cos(2^k π p) for k < L; L = 10 for position, 4 for direction.
+- Instant-NGP (2022) :: Multiresolution hash-grid features + tiny MLP; NeRF training in seconds to minutes.
+- 3D Gaussian Splatting (Kerbl 2023) :: Anisotropic Gaussians with SH colour and opacity, tile-based sorted alpha blending; ≥ 30 fps at 1080p.
+- 3DGS covariance :: Σ = R S Sᵀ Rᵀ from a quaternion and scales, guaranteeing positive semi-definiteness.
+- Adaptive density control :: Clone small and split large Gaussians where gradients are high; prune transparent ones.
+- PointNet (2017) :: Shared per-point MLP + max pooling: a permutation-invariant network for point clouds.
+
+# Efficient models and deployment: MobileNets, quantisation, distillation
+<!-- mins: 20 | tags: efficiency, mobilenet, quantization, int8, distillation, pruning, deployment, onnx -->
+
+> [!TLDR]
+> Shipping a vision model means meeting a latency, memory and power budget on specific hardware. Three levers: **efficient architectures** (MobileNet's depthwise separable convolutions and inverted residuals, about 8–9× fewer operations than standard convolutions), **compression** (INT8 quantisation with a scale and zero point, pruning, knowledge distillation), and the **runtime** (export to ONNX / TensorRT / Core ML / LiteRT, fused kernels). FLOPs are only a proxy: always measure latency on the target device.
+
+## The problem
+
+A ResNet-50 has 25.6M parameters (102 MB in FP32) and needs about 4 GFLOPs per image. A phone camera pipeline might allow 10 ms and a few tens of MB, shared with everything else, while running on battery. A server running billions of images a day pays for every millisecond in GPU cost.
+
+Bigger, slower models win benchmarks; deployed models must win on **accuracy per millisecond per joule**.
+
+## The intuition
+
+```diagram
+{"type":"flow","title":"From trained model to device","nodes":[
+ {"id":"t","label":"Trained FP32 model","sub":"PyTorch","col":0,"row":0},
+ {"id":"c","label":"Compress","sub":"distil, prune, quantise","col":1,"row":0,"hl":true},
+ {"id":"e","label":"Export graph","sub":"ONNX / torch.export","col":2,"row":0},
+ {"id":"r","label":"Runtime + compiler","sub":"TensorRT, Core ML, LiteRT, ExecuTorch","col":2,"row":1},
+ {"id":"d","label":"Device","sub":"GPU, NPU, DSP, CPU","kind":"external","col":1,"row":1},
+ {"id":"m","label":"Measure on device","sub":"p50 / p99 latency, accuracy","col":0,"row":1}],
+ "edges":[{"from":"t","to":"c"},{"from":"c","to":"e"},{"from":"e","to":"r","label":"fuse, pick kernels"},{"from":"r","to":"d"},{"from":"d","to":"m"},{"from":"m","to":"c","label":"iterate","style":"dashed"}],
+ "caption":"The loop closes on measured latency, not FLOPs: the same model can be fast on one chip and slow on another."}
+```
+
+> [!ANALOGY]
+> Packing for a hand-luggage-only flight. Choose lighter clothes (efficient architecture), roll them tightly (quantisation), leave out what you will not wear (pruning), and borrow a friend's notes instead of the textbook (distillation). Then actually weigh the bag at the airport (measure on device), because the airline's scale is the only one that counts.
+
+## How it works
+
+**Depthwise separable convolution** (MobileNetV1, Howard et al., 2017). A standard \( k \times k \) convolution from \( C_{in} \) to \( C_{out} \) channels on an \( H \times W \) map mixes space and channels at once. Split it into a **depthwise** \( k \times k \) conv (one filter per channel, spatial only) and a **pointwise** \( 1 \times 1 \) conv (channel mixing only):
+
+$$
+\frac{\text{separable}}{\text{standard}} = \frac{HW k^2 C_{in} + HW C_{in} C_{out}}{HW k^2 C_{in} C_{out}} = \frac{1}{C_{out}} + \frac{1}{k^2}
+$$
+
+For \( k = 3 \) that is roughly 8–9× fewer multiply-adds. Width (\( \alpha \)) and resolution (\( \rho \)) multipliers then trade accuracy for cost smoothly.
+
+**Inverted residual with linear bottleneck** (MobileNetV2, Sandler et al., 2018). Expand a thin tensor 6× with a 1×1 conv, filter it with a cheap depthwise 3×3, project back to thin with a 1×1 conv **without** a nonlinearity, and add a residual between the thin ends. ReLU on a low-dimensional tensor destroys information, so the projection stays linear.
+
+```diagram
+{"type":"stack","title":"MobileNetV2 inverted residual block","layers":[
+ {"label":"x + block(x)","sub":"residual on thin tensors","tag":"out"},
+ {"label":"1×1 conv project 6C → C, BN","sub":"linear: no ReLU","hl":true},
+ {"label":"3×3 depthwise conv, BN, ReLU6","sub":"spatial, per channel"},
+ {"label":"1×1 conv expand C → 6C, BN, ReLU6","sub":"cheap channel mixing"},
+ {"label":"x: H × W × C","sub":"thin","tag":"in"}],
+ "side":[{"label":"wide middle","from":1,"to":3}]}
+```
+
+MobileNetV3 (2019) added squeeze-and-excitation, the h-swish activation \( x \cdot \operatorname{ReLU6}(x+3)/6 \) and hardware-aware architecture search. MobileNetV4 (Qin et al., 2024) introduced the Universal Inverted Bottleneck and a mobile-optimised attention block, searched to be near Pareto-optimal across CPUs, DSPs, GPUs and NPUs at once.
+
+**Quantisation.** Represent real values with 8-bit integers using an affine map (Jacob et al., "Quantization and Training of Neural Networks for Efficient Integer-Arithmetic-Only Inference", 2018):
+
+$$
+r = s\,(q - z), \qquad q = \operatorname{clip}\big(\operatorname{round}(r/s) + z,\; q_{\min},\, q_{\max}\big)
+$$
+
+\( r \) is the real value, \( q \) the integer, \( s \) the scale (step size) and \( z \) the zero point, chosen so that real 0 maps exactly to an integer (padding and ReLU zeros stay exact). For a range \( [r_{\min}, r_{\max}] \) and INT8 \( [-128, 127] \): \( s = (r_{\max} - r_{\min})/255 \), \( z = \operatorname{round}(-128 - r_{\min}/s) \). Weights usually use **symmetric** (\( z = 0 \)) **per-channel** scales; activations use per-tensor scales found by calibration.
+
+A matrix product then runs in integers with 32-bit accumulation and one rescale at the end: \( y \approx s_x s_w \sum_k q_{x,k}\, q_{w,k} \). INT8 cuts memory 4× versus FP32 and uses much faster integer units.
+
+```diagram
+{"type":"compare","title":"Two ways to quantise","cols":[
+ {"title":"Post-training (PTQ)","points":["Take the trained FP32 model","Calibrate ranges on ~100–1000 samples","Minutes, no training pipeline","Per-channel INT8 usually within ~1–2% on CNNs"],"verdict":"Try first","hl":true},
+ {"title":"Quantisation-aware training (QAT)","points":["Insert fake-quant (round in forward)","Straight-through estimator in backward","Model learns to tolerate rounding","Needed for INT4, tiny models, depthwise-heavy nets"],"verdict":"When PTQ loses too much"}]}
+```
+
+**Pruning.** Remove weights (unstructured: individual zeros, needs sparse kernels to help) or whole channels and heads (structured: directly smaller dense layers). NVIDIA's 2:4 pattern (2 zeros in every 4 weights) gets hardware speed-up on Ampere-and-later GPUs.
+
+**Knowledge distillation** (Hinton, Vinyals, Dean, "Distilling the Knowledge in a Neural Network", 2015). Train a small student on the teacher's softened probabilities:
+
+$$
+\mathcal{L} = (1 - \lambda)\, \operatorname{CE}(y, p_s) + \lambda\, T^2\, \operatorname{KL}\big(p_t^{(T)} \,\Vert\, p_s^{(T)}\big)
+$$
+
+\( p^{(T)} = \operatorname{softmax}(z/T) \) at temperature \( T \) (2–8), \( p_t \) the teacher, \( p_s \) the student, \( \lambda \) a mixing weight. The soft targets carry "dark knowledge": which wrong classes are almost right. The \( T^2 \) keeps the gradient scale independent of \( T \).
+
+## Worked example
+
+**Operations.** On a 56×56 map with 128 → 128 channels and \( k = 3 \): standard conv \( = 56 \cdot 56 \cdot 9 \cdot 128 \cdot 128 = 462 \)M multiply-adds. Separable \( = 56 \cdot 56 \cdot 9 \cdot 128 + 56 \cdot 56 \cdot 128 \cdot 128 = 3.6\text{M} + 51.4\text{M} = 55 \)M. Ratio 8.4×, matching \( 1/(1/128 + 1/9) \). Note that 93% of the remaining cost is the 1×1 conv.
+
+**Quantising** \( r \in [-1.2, 2.3] \) to INT8: \( s = 3.5/255 = 0.013725 \), \( z = \operatorname{round}(-128 + 1.2/0.013725) = \operatorname{round}(-40.57) = -41 \).
+
+- \( r = 0.5 \): \( q = \operatorname{round}(36.43) - 41 = -5 \); dequantised \( 0.013725 \times 36 = 0.4941 \) (error 0.006, under half a step).
+- \( r = 0 \): \( q = -41 \), dequantised exactly 0.
+- \( r = -1.2 \to -128 \) and \( r = 2.3 \to 127 \): the ends of the range.
+
+**Memory.** ResNet-50: 25.6M parameters × 4 bytes = 102 MB in FP32, 25.6 MB in INT8.
+
+> [!TRY]
+> Count separable-conv savings, quantise and dequantise, run an integer matmul, see why per-channel scales matter, and compute a distillation loss (NumPy).
+>
+> ```python
+> import numpy as np
+> rng = np.random.default_rng(6)
+>
+> H = W = 56; Cin = Cout = 128; k = 3
+> standard = H * W * k * k * Cin * Cout
+> separable = H * W * k * k * Cin + H * W * Cin * Cout             # depthwise + pointwise
+> print(f"standard {standard / 1e6:.0f}M MACs | separable {separable / 1e6:.1f}M MACs | {standard / separable:.1f}x fewer")
+>
+> def quant_params(x_min, x_max, qmin=-128, qmax=127):
+>     x_min, x_max = min(x_min, 0.0), max(x_max, 0.0)              # 0.0 must be exactly representable
+>     scale = (x_max - x_min) / (qmax - qmin)
+>     zero_point = int(round(qmin - x_min / scale))
+>     return scale, zero_point
+> def quantize(x, s, zp): return np.clip(np.round(x / s) + zp, -128, 127).astype(np.int8)
+> def dequantize(q, s, zp): return s * (q.astype(np.int32) - zp)
+>
+> x = np.array([-1.2, 0.0, 0.5, 2.3])
+> s, zp = quant_params(x.min(), x.max())
+> q = quantize(x, s, zp)
+> print("scale", round(s, 6), "| zero_point", zp, "| q", q, "| dequant", dequantize(q, s, zp).round(4))
+>
+> Wf = rng.normal(0, 0.05, size=(64, 32)); Xf = rng.normal(0, 1, size=(8, 64))
+> sw, sx = np.abs(Wf).max() / 127, np.abs(Xf).max() / 127       # symmetric scales (zero_point = 0)
+> Wq, Xq = np.round(Wf / sw).astype(np.int8), np.round(Xf / sx).astype(np.int8)
+> acc = Xq.astype(np.int32) @ Wq.astype(np.int32)                 # (8, 32) INT32 accumulator
+> Y = acc * (sx * sw)                                             # rescale once at the end
+> print("INT8 matmul relative error:", round(np.linalg.norm(Y - Xf @ Wf) / np.linalg.norm(Xf @ Wf), 4))
+>
+> W2 = Wf.copy(); W2[:, 0] *= 50                                  # one output channel with huge weights
+> def err_normal_channels(Wm, per_channel):
+>     s = (np.abs(Wm).max(0) if per_channel else np.abs(Wm).max()) / 127
+>     Wr = np.round(Wm / s) * s
+>     return np.linalg.norm(Wr[:, 1:] - Wm[:, 1:]) / np.linalg.norm(Wm[:, 1:])
+> print("error on the other 31 channels: per-tensor", round(err_normal_channels(W2, False), 4),
+>       "| per-channel", round(err_normal_channels(W2, True), 4))
+>
+> def kd_loss(z_s, z_t, T=4.0):                                   # soft-target term of Hinton et al. 2015
+>     p_t = np.exp(z_t / T) / np.exp(z_t / T).sum()
+>     log_p_s = z_s / T - np.log(np.exp(z_s / T).sum())
+>     return T ** 2 * np.sum(p_t * (np.log(p_t) - log_p_s))       # T^2 keeps the gradient scale comparable
+> print("KD loss:", round(kd_loss(np.array([2.0, 1.0, 0.1]), np.array([3.0, 1.5, -1.0])), 4))
+> ```
+
+## In code
+
+```python
+import torch, torch.nn as nn, torch.nn.functional as F, time
+
+def fold_bn(conv, bn):                       # inference: absorb BatchNorm into the preceding conv
+    s = bn.weight / torch.sqrt(bn.running_var + bn.eps)               # (C_out,)
+    b = conv.bias if conv.bias is not None else torch.zeros_like(bn.running_mean)
+    fused = nn.Conv2d(conv.in_channels, conv.out_channels, conv.kernel_size, conv.stride,
+                      conv.padding, groups=conv.groups, bias=True)
+    fused.weight.data = conv.weight.data * s[:, None, None, None]
+    fused.bias.data = (b - bn.running_mean) * s + bn.bias
+    return fused
+
+conv, bn = nn.Conv2d(16, 32, 3, padding=1), nn.BatchNorm2d(32)
+bn.running_mean.uniform_(-1, 1); bn.running_var.uniform_(0.5, 2); bn.eval()   # pretend it was trained
+with torch.no_grad():
+    x = torch.randn(1, 16, 8, 8)
+    print("BN folded exactly:", torch.allclose(bn(conv(x)), fold_bn(conv, bn)(x), atol=1e-5))
+
+class FakeQuant(torch.autograd.Function):    # QAT: round in forward, identity gradient in backward
+    @staticmethod
+    def forward(ctx, x, scale):
+        return torch.clamp(torch.round(x / scale), -127, 127) * scale
+    @staticmethod
+    def backward(ctx, grad):
+        return grad, None                    # straight-through estimator: treat round() as identity
+
+class QATLinear(nn.Linear):
+    def forward(self, x):                    # x: (B, in)
+        scale = self.weight.detach().abs().amax(dim=1, keepdim=True) / 127   # per-output-channel, symmetric
+        return F.linear(x, FakeQuant.apply(self.weight, scale), self.bias)
+
+layer = QATLinear(64, 10)
+loss = F.cross_entropy(layer(torch.randn(32, 64)), torch.randint(0, 10, (32,)))
+loss.backward()                              # gradients reach the FP32 shadow weights
+
+def latency_ms(model, x, n=50):              # measure, don't guess: warm up, then time many runs
+    with torch.inference_mode():
+        for _ in range(5):
+            model(x)
+        t0 = time.perf_counter()             # on GPU call torch.cuda.synchronize() before both clock reads
+        for _ in range(n):
+            model(x)
+    return (time.perf_counter() - t0) / n * 1e3
+print(f"{latency_ms(layer, torch.randn(256, 64)):.3f} ms")
+
+# Real deployments: torchao (quantize_ with an INT8 config) or the vendor toolchain (TensorRT, Core ML Tools,
+# LiteRT, ExecuTorch) after torch.onnx.export / torch.export. API names change between releases: check docs.
+```
+
+> [!KEY]
+> Efficiency = architecture × numerics × runtime. Depthwise separable convs cut operations ~8×, INT8 cuts memory 4× and uses integer units, distillation recovers accuracy, and the compiler (fusion, kernel choice) decides what you actually get. Only on-device measurements settle it.
+
+> [!PITFALL]
+> **FLOPs are not latency.** Depthwise convolutions do few operations per byte moved, so they are memory-bound and run far below peak on GPUs; a MobileNet can be barely faster than a ResNet-50 on a big GPU. Element-wise ops, reshapes and small batch sizes also dominate in practice. Compare models by measured p50/p99 latency at the deployment batch size.
+
+> [!PITFALL]
+> PTQ failures usually come from a few places: calibrating on unrepresentative data, not folding BatchNorm before computing scales, per-tensor weight scales when one channel has outliers (the TRY shows a 0.6% vs 22% error), and quantising sensitive first/last layers. Keep those in higher precision if needed, and check accuracy per class, not just the average.
+
+> [!DEEP] The physics of fast inference, and the bridge to LLM quantisation
+> **Roofline model.** Attainable throughput \( = \min(\text{peak FLOP/s},\; \text{bandwidth} \times \text{arithmetic intensity}) \), where intensity is FLOPs per byte moved. A 1×1 conv on many channels is compute-bound; a depthwise conv has intensity of a few FLOPs per byte and is bandwidth-bound. Operator fusion (conv + BN + activation in one kernel) raises intensity by keeping data in registers or cache; this is a large part of what TensorRT and similar compilers do.
+>
+> **Why INT8 works.** Trained weights are roughly bell-shaped with small dynamic range per channel, and networks are robust to small additive noise; quantisation error behaves like noise of variance \( s^2/12 \). Problems appear with outliers: a few large activation channels force a large scale and crush everything else.
+>
+> **Transformers and LLMs.** LLM.int8() (Dettmers et al., 2022) found emergent outlier activation features in large Transformers and handled them in FP16. SmoothQuant (Xiao et al., 2022) migrates the difficulty from activations to weights with a per-channel rescaling. GPTQ (Frantar et al., 2022) quantises weights to 3–4 bits layer by layer using second-order (Hessian) error compensation; AWQ (Lin et al., 2023) protects the ~1% of weight channels that matter most, identified by activation magnitude. Weight-only INT4 is attractive for LLMs because single-stream decoding is memory-bandwidth-bound, so fewer bytes per weight directly means more tokens per second.
+>
+> **Floating-point formats.** FP8 (E4M3 for forward, E5M2 for gradients) is supported on NVIDIA Hopper and later and is used for both training and inference; newer GPUs add microscaling 4-bit formats (MXFP4, NVFP4) that store one shared scale per small block of values.
+>
+> **Searching for architectures.** MnasNet (Tan et al., 2018) put measured phone latency into the NAS reward; Once-for-All (Cai et al., 2020) trains one super-network from which sub-networks for many devices are extracted without retraining. For ViTs, token pruning and merging (ToMe, Bolya et al., 2023) remove redundant tokens between blocks, cutting cost by up to about 2× with small accuracy loss.
+
+> [!REMEMBER]
+> - Depthwise separable conv cost ratio \( 1/C_{out} + 1/k^2 \) (≈ 8–9× saving for 3×3); MobileNetV2 = expand, depthwise, linear project, residual.
+> - INT8: \( r = s(q - z) \); per-channel symmetric weights, calibrated activations; PTQ first, QAT with straight-through estimator if needed.
+> - Distillation \( T^2\,\mathrm{KL} \) on softened logits; always measure latency on the target hardware, at the target batch size.
+
+### Interview angle
+
+"Make this model run 4× faster on a phone with minimal accuracy loss." Walk through: profile on device; swap to an efficient backbone or shrink width/resolution; distil from the big model; INT8 PTQ with per-channel weights and fold BN; QAT if the drop is too big; export and let the vendor compiler fuse; re-measure p99 latency and accuracy per class.
+
+### Check yourself
+- Why is a depthwise separable conv cheaper, and by how much for 3×3? :: It splits spatial filtering (per channel) from channel mixing (1×1); cost ratio 1/C_out + 1/9, about 8–9× fewer multiply-adds.
+- Why does MobileNetV2's projection layer have no ReLU? :: ReLU on a low-dimensional bottleneck destroys information; keeping the thin projection linear preserves it.
+- Why must real zero be exactly representable in affine quantisation? :: Zero padding and ReLU outputs are extremely common; representing 0 exactly avoids systematic bias.
+- When is QAT needed over PTQ? :: When post-training quantisation loses too much accuracy: very low bit-widths (INT4), small or depthwise-heavy models, or outlier-prone layers.
+- Why can a model with fewer FLOPs be slower? :: Latency depends on memory traffic, kernel efficiency and parallelism; memory-bound ops like depthwise convs and unfused element-wise ops run far below peak.
+
+### Flashcards
+- Depthwise separable conv (MobileNetV1 2017) :: Per-channel k×k depthwise + 1×1 pointwise; cost ratio 1/C_out + 1/k².
+- Inverted residual (MobileNetV2 2018) :: 1×1 expand (6×) → 3×3 depthwise → 1×1 linear projection, residual between thin ends.
+- Affine quantisation :: r = s(q − z); s = (r_max − r_min)/255 for INT8; z chosen so 0 is exact.
+- Per-channel quantisation :: Separate scale per output channel of the weights; protects normal channels from one channel's outliers.
+- Straight-through estimator :: In QAT, treat round() as identity in the backward pass so gradients reach FP32 shadow weights.
+- Knowledge distillation (Hinton 2015) :: Student matches teacher's temperature-softened outputs; loss T²·KL plus hard-label CE.
+- Roofline :: Throughput = min(peak compute, bandwidth × FLOPs/byte); depthwise convs are memory-bound.
+- BN folding :: W' = W·γ/σ, b' = (b − μ)·γ/σ + β; removes BatchNorm at inference.
+
+# Rapid-fire review: vision and representation learning
+<!-- mins: 15 | tags: review, interview, rapid-fire, vision, representation -->
+
+> [!TLDR]
+> A compressed pass over the whole track: one-line answers to the questions interviewers and colleagues actually ask, the formula sheet you should be able to write from memory, back-of-envelope numbers, and a set of "expert separator" questions with full answers in the Deep section. Use it the night before, and use the Check yourself and Flashcards for spaced recall.
+
+## The problem
+
+Knowing a topic and retrieving it in 20 seconds under pressure are different skills. Retrieval is trained by practising retrieval: answer each question below out loud **before** reading the answer, then check. Connecting ideas across lessons (contrastive loss ↔ metric learning ↔ CLIP; GNN aggregation ↔ PointNet ↔ attention) is what makes you sound like the most knowledgeable person in the room.
+
+## The intuition
+
+```diagram
+{"type":"mindmap","center":"One-line answers","branches":[
+ {"label":"Backbones","items":["ResNet: identity shortcuts","ViT: patches + attention","ConvNeXt: modern CNN","MobileNet: depthwise"]},
+ {"label":"Dense tasks","items":["IoU, NMS, mAP","Focal loss: easy negs","DETR: Hungarian, no NMS","SAM: promptable masks"]},
+ {"label":"Signals","items":["Triplet / ArcFace","SimCLR / MoCo: negatives","BYOL / DINO: EMA teacher","MAE: mask 75%","CLIP / SigLIP: text"],"hl":true},
+ {"label":"Evaluation","items":["kNN, linear, fine-tune","Robustness sets","Leakage, equal budgets"]},
+ {"label":"Other data","items":["GNN: message passing","Audio: log-Mel, CTC","Video: divided attention","3D: NeRF, 3DGS"]}]}
+```
+
+> [!ANALOGY]
+> This lesson is the index card you would bring into an open-book exam: not the book, but the minimal set of cues that unlocks everything in it.
+
+## How it works
+
+**Backbones and recipes**
+
+- Why do residual connections help? The block learns \( F(x) \) in \( y = x + F(x) \); identity is easy (F = 0) and gradients flow through the shortcut unchanged, so very deep nets train.
+- Why 3×3 stacks (VGG)? Two 3×3 convs see 5×5 with fewer parameters (18C² vs 25C²) and an extra nonlinearity.
+- What is a 1×1 conv for? Channel mixing and cheap dimensionality reduction (Inception, ResNet bottlenecks).
+- ViT vs CNN? CNNs have locality and translation equivariance built in (better with less data); ViTs learn them and scale better with data and compute.
+- Label smoothing? Train against \( (1-\epsilon)\,y_{\text{one-hot}} + \epsilon/K \) instead of the one-hot target; prevents over-confident logits.
+- Mixup vs CutMix? Mixup blends whole images and labels linearly; CutMix pastes a patch and mixes labels by area.
+
+**Detection and segmentation**
+
+- IoU? Intersection area over union area of two boxes; the threshold for a "correct" detection (often 0.5, or averaged 0.5:0.95 in COCO mAP).
+- NMS? Sort by score, keep the best box, delete others with IoU above a threshold, repeat.
+- Focal loss? \( -(1-p_t)^\gamma \log p_t \) (with \( \alpha \) weighting, \( \gamma = 2 \)) down-weights the flood of easy background anchors in one-stage detectors.
+- DETR? A fixed set of object queries, Hungarian matching to ground truth, set loss; no anchors, no NMS.
+- Semantic vs instance vs panoptic? Per-pixel class; separate masks per object; both together (stuff + things).
+- SAM? Image encoder + prompt encoder (points, boxes, masks; SAM 3 adds text concepts) + light mask decoder, trained on over a billion masks.
+
+**Representation learning**
+
+- Triplet loss? \( \max(0, d(a,p) - d(a,n) + \alpha) \); needs semi-hard or batch-hard mining.
+- InfoNCE? Softmax cross-entropy where the classes are the candidates in the batch; positives on the diagonal.
+- How do BYOL/DINO avoid collapse? Asymmetry (predictor, stop-gradient) and an EMA teacher; DINO adds centering and sharpening.
+- Why mask 75% in MAE? Images are spatially redundant; a high ratio makes the task non-trivial and makes the encoder 4× cheaper.
+- CLIP zero-shot? Embed "a photo of a {class}." per class and take the nearest to the image embedding.
+- SigLIP vs CLIP? Independent sigmoid per pair (bias −10 at init) instead of a batch softmax; better at small batch, easier to shard.
+
+**Evaluation, graphs, audio, video, 3D, efficiency**
+
+- Linear probe vs fine-tune? Frozen features plus one linear layer vs updating everything; they can rank methods differently.
+- GCN layer? \( \sigma(\hat{D}^{-1/2}(A+I)\hat{D}^{-1/2} H W) \). Over-smoothing: many layers make nodes indistinguishable.
+- CTC blank? Lets frames emit nothing and separates repeated letters; collapse = merge repeats, drop blanks.
+- Divided space-time attention? Attend over time, then over space: \( FN(F+N) \) instead of \( (FN)^2 \).
+- NeRF vs 3DGS? Same alpha compositing; NeRF queries an MLP along rays, 3DGS rasterises sorted Gaussians in real time.
+- INT8? \( r = s(q - z) \), per-channel weight scales, 4× smaller than FP32; FLOPs ≠ latency.
+
+**Formula sheet**
+
+$$
+\text{IoU} = \frac{|A \cap B|}{|A \cup B|}, \qquad \text{FL}(p_t) = -\alpha_t (1 - p_t)^{\gamma} \log p_t
+$$
+
+$$
+\mathcal{L}_{\text{InfoNCE}} = -\log \frac{e^{s(q, k^+)/\tau}}{\sum_{k} e^{s(q, k)/\tau}}, \qquad \mathcal{L}_{\text{triplet}} = \max\big(0,\, d_{ap} - d_{an} + \alpha\big)
+$$
+
+$$
+\hat{C} = \sum_i T_i \alpha_i c_i, \qquad r = s\,(q - z), \qquad \text{RF}_{l} = \text{RF}_{l-1} + (k_l - 1)\prod_{i<l} s_i
+$$
+
+Symbols: \( A, B \) boxes; \( p_t \) the model's probability for the true class, \( \gamma \) the focusing parameter, \( \alpha_t \) a class weight; \( s(q,k) \) a similarity, \( \tau \) a temperature, \( k^+ \) the positive key; \( d_{ap}, d_{an} \) anchor–positive and anchor–negative distances; \( T_i, \alpha_i, c_i \) transmittance, opacity and colour of sample \( i \); \( s, q, z \) quantisation scale, integer and zero point; \( \text{RF}_l \) the receptive field after layer \( l \) with kernel \( k_l \) and strides \( s_i \).
+
+```diagram
+{"type":"compare","title":"Which tool when? (2026 defaults)","cols":[
+ {"title":"Frozen features","points":["Retrieval, clustering, few-shot","DINOv2/v3 for dense + global","SigLIP / CLIP when text matters","kNN or linear probe on top"],"verdict":"No training budget","hl":true},
+ {"title":"Fine-tuned backbone","points":["Domain shift (medical, satellite)","MAE-style init fine-tunes best","LLRD, strong augmentation","Watch robustness (WiSE-FT)"],"verdict":"Labels available"},
+ {"title":"Edge deployment","points":["MobileNetV4, EfficientNet-Lite","YOLO-family for detection","Distil from a big teacher","INT8 PTQ, then QAT"],"verdict":"Latency budget"}]}
+```
+
+## Worked example: back-of-envelope numbers
+
+- **ViT tokens.** 224 px with 16-px patches: \( 14^2 = 196 \) tokens, \( 196^2 = 38{,}416 \) attention pairs. At 384 px: 576 tokens and 331,776 pairs, 8.6× more attention for 2.9× more pixels. DINOv2's 518 px with 14-px patches: 1,369 tokens.
+- **Receptive field.** Three 3×3 stride-1 convs: \( 1 + 2 + 2 + 2 = 7 \). A 7×7 stride-2 conv, then 3×3 stride-2 pool, then 3×3 conv: \( 1 + 6 + 2\cdot2 + 2\cdot4 = 19 \).
+- **Parameters.** A 3×3 conv from 256 to 256 channels: \( 9 \cdot 256 \cdot 256 + 256 = 590{,}080 \).
+- **Chance-level InfoNCE** with 32,768 candidates: \( \ln 32768 = 10.4 \); a CLIP run whose loss starts far from this has a bug.
+- **Memory.** 7B parameters: 14 GB in FP16/BF16, 7 GB in INT8, 3.5 GB in INT4 (weights only).
+- **IoU.** Boxes (0,0,10,10) and (5,5,15,15): intersection 25, union 175, IoU 0.143.
+
+> [!TRY]
+> A pocket calculator for the numbers above (NumPy / plain Python).
+>
+> ```python
+> import numpy as np
+>
+> def conv_params(k, cin, cout, bias=True): return k * k * cin * cout + (cout if bias else 0)
+> def receptive_field(layers):                      # layers: list of (kernel, stride)
+>     rf, jump = 1, 1
+>     for k, s in layers:
+>         rf += (k - 1) * jump                      # each layer widens the view by (k-1) input-strides
+>         jump *= s
+>     return rf
+> def iou(a, b):                                    # boxes as (x1, y1, x2, y2)
+>     iw = max(0, min(a[2], b[2]) - max(a[0], b[0])); ih = max(0, min(a[3], b[3]) - max(a[1], b[1]))
+>     inter = iw * ih
+>     return inter / ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter)
+>
+> print("3x3 conv 256->256 params:", conv_params(3, 256, 256))
+> print("RF of three 3x3 stride-1 convs:", receptive_field([(3, 1)] * 3))
+> print("RF of conv7/2 -> pool3/2 -> conv3/1:", receptive_field([(7, 2), (3, 2), (3, 1)]))
+> for img, p in [(224, 16), (384, 16), (224, 14), (518, 14)]:
+>     n = (img // p) ** 2
+>     print(f"ViT {img}px, patch {p}: {n} tokens, {n * n:,} attention pairs")
+> print("IoU of (0,0,10,10) and (5,5,15,15):", round(iou((0, 0, 10, 10), (5, 5, 15, 15)), 4))
+> print("chance-level InfoNCE loss with 32,768 candidates:", round(np.log(32768), 2))
+> print("7B model weights, GB: FP16", 2 * 7e9 / 1e9, "| INT8", 7e9 / 1e9, "| INT4", 0.5 * 7e9 / 1e9)
+> ```
+
+> [!KEY]
+> Three ideas recur across the whole track: **permutation-invariant aggregation** (GNN neighbours, PointNet points, attention over tokens), **contrastive softmax over candidates** (metric learning, SimCLR, MoCo, CLIP), and **alpha compositing / weighted sums** (attention, NeRF, 3DGS). Seeing them as one idea in many costumes is what expertise looks like.
+
+> [!PITFALL]
+> Quoting a number without its protocol. "85.9% on ImageNet" means nothing without model size, resolution, pre-training data, and whether it is linear probe, fine-tune or zero-shot. Always attach the protocol when you cite results.
+
+> [!DEEP] Expert separator questions, with answers
+> **Why do ViTs need more data than CNNs, and what changed that?** They lack locality and translation-equivariance priors, so they must learn them; with ImageNet-1k alone, the original ViT underperformed ResNets. DeiT closed the gap with strong augmentation, regularisation and distillation; self-supervised pre-training (MAE, DINO) and web-scale data removed it.
+>
+> **Why does the SimCLR projection head get thrown away?** The contrastive loss makes the projector's output invariant to the augmentations, discarding information (colour, orientation) that downstream tasks may need; the layer before it keeps more. Empirically, in SimCLR's linear evaluation the features before the head were more than 10 points better.
+>
+> **Why did MoCo need "shuffling BN"?** With BatchNorm, the query and its positive key computed in the same batch can communicate through batch statistics, letting the model cheat the pretext task. Shuffling samples across GPUs for the key encoder breaks the leak.
+>
+> **Why is DETR slow to converge, and how was it fixed?** Each query starts with global, near-uniform cross-attention and the one-to-one matching gives sparse supervision. Deformable DETR (sparse sampling around reference points) and denoising/query-anchor variants (DN-DETR, DINO-DETR) cut training from 500 epochs to tens.
+>
+> **Why is CLIP robust to distribution shift but less so after ImageNet fine-tuning?** Zero-shot CLIP never fits ImageNet-specific shortcuts; fine-tuning does, moving it back to the "accuracy on the line" trend. Weight-space ensembling of zero-shot and fine-tuned weights (WiSE-FT) recovers much of the robustness.
+>
+> **Mean vs sum aggregation in GNNs?** Sum is injective on multisets and reaches 1-WL power (GIN); mean captures distributions (good for degree-agnostic signals); max captures the presence of salient neighbours. The choice is about what the task needs to distinguish.
+>
+> **Why are depthwise convolutions slow on GPUs despite few FLOPs?** Low arithmetic intensity: each weight is reused only \( H \times W \) times within a single channel, so the kernel is bound by memory bandwidth, and per-channel work underutilises wide matrix units.
+>
+> **Why can't NeRF generalise to new scenes, and what does?** The MLP weights are the scene; there is no encoder from images to representation. Feed-forward models (pixelNeRF, DUSt3R, VGGT, pixelSplat) learn that mapping across many scenes.
+
+> [!REMEMBER]
+> - Answer out loud first, then check; retrieval is the skill being trained.
+> - Carry the formula sheet (IoU, focal, InfoNCE, triplet, volume rendering, quantisation, receptive field) in your head.
+> - Always attach the protocol (data, size, resolution, probe vs fine-tune) to any number you quote.
+
+### Check yourself
+- In one sentence each, how do SimCLR, BYOL and MAE avoid collapse? :: SimCLR: negatives in the softmax make identical embeddings costly. BYOL: predictor + stop-gradient asymmetry with an EMA target. MAE: it reconstructs pixels, so a constant output cannot minimise the loss.
+- What is the receptive field of five stacked 3×3 stride-1 convolutions? :: 1 + 5 × 2 = 11 pixels.
+- How many tokens does a ViT-B/16 produce at 384×384, and how does attention cost scale vs 224? :: 24² = 576 tokens (+ CLS); attention pairs grow (576/196)² ≈ 8.6×.
+- Name a common idea shared by GNN aggregation, PointNet and self-attention. :: Permutation-invariant (or equivariant) aggregation over an unordered set with shared weights.
+- Why is "MobileNet has 10× fewer FLOPs so it is 10× faster" wrong? :: Latency is set by memory traffic, kernel efficiency and hardware utilisation; depthwise convs are memory-bound, so real speed-ups are much smaller, especially on GPUs.
+
+### Flashcards
+- Residual block :: y = x + F(x); identity is easy to represent and gradients pass through the shortcut, enabling very deep nets.
+- Focal loss :: −α_t(1 − p_t)^γ log p_t, γ = 2; down-weights easy negatives in dense detectors.
+- DETR in one line :: Object queries + Transformer + Hungarian matching set loss; no anchors, no NMS.
+- Collapse guards :: Negatives (SimCLR/MoCo), predictor + stop-grad + EMA (BYOL), centering + sharpening (DINO), reconstruction target (MAE).
+- Receptive field recurrence :: RF_l = RF_{l−1} + (k_l − 1)·(product of earlier strides).
+- Chance-level InfoNCE :: ln(number of candidates), e.g. ln 32768 ≈ 10.4 for CLIP's batch.
+- Three recurring ideas :: Permutation-invariant aggregation, contrastive softmax over candidates, weighted-sum compositing.
+- Quote with protocol :: Model size, resolution, pre-training data, and linear probe vs fine-tune vs zero-shot.

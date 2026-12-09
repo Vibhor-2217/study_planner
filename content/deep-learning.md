@@ -1,6 +1,9 @@
 # Deep learning: map of the track and why it works now
 <!-- mins: 8 | tags: deep-learning, overview, history -->
 
+> [!TLDR]
+> A deep network is a long composition of simple differentiable layers whose millions of parameters are fitted by gradient descent, with gradients from backpropagation. It wins on raw, high-dimensional data (pixels, audio, text) because it **learns its own features**. It became practical around 2012 when big data, GPUs, and a handful of training tricks arrived together.
+
 ## The problem deep learning solves
 
 Classic ML (linear and logistic regression, trees, SVMs) needs good input features. For tabular data a human can design them: age, income, number of past purchases. For an image, a sound clip or a sentence, nobody can write down the features by hand.
@@ -9,9 +12,29 @@ A 224x224 colour image is 150,528 numbers. "Is there a cat?" is not a linear fun
 
 Deep learning replaces hand-designed features with **learned** features. The network is a stack of simple layers. Early layers learn edges, middle layers learn textures and parts, late layers learn whole objects. This is called **representation learning**.
 
+```diagram
+{"type":"stack","title":"What each depth learns (a vision CNN)","layers":[
+ {"label":"Classifier: 'cat' 0.93","sub":"linear head","tag":"out"},
+ {"label":"Whole objects: faces, wheels","sub":"late layers","hl":true},
+ {"label":"Parts: eyes, ears, fur patches","sub":"middle layers"},
+ {"label":"Textures and simple shapes","sub":"early-middle"},
+ {"label":"Edges and colour blobs","sub":"first conv layer"},
+ {"label":"Raw pixels 3×224×224","sub":"150,528 numbers","tag":"in"}],
+ "side":[{"label":"Learned features","from":1,"to":4}],
+ "caption":"Nobody programs these features; they emerge because they reduce the loss (Zeiler and Fergus, 2014, visualised them)."}
+```
+
+> [!ANALOGY]
+> Classic ML is a chef who is handed pre-chopped ingredients (features) by a human sous-chef. Deep learning hires no sous-chef: it is given the whole raw vegetable and learns its own knife skills, layer by layer.
+
 ## The one-paragraph definition
 
 A deep network is a function `y = f(x; θ)` built by composing many simple differentiable functions (layers), with millions or billions of parameters `θ`. We pick `θ` by minimising a loss with gradient descent. The gradients come from **backpropagation**, which is the chain rule applied mechanically.
+
+> [!KEY] The whole field in two equations
+> The model is a composition of \( L \) layers, and training is gradient descent on the average loss:
+> $$ f(x;\theta) = f_L\big(\cdots f_2(f_1(x;\theta_1);\theta_2)\cdots;\theta_L\big), \qquad \theta \leftarrow \theta - \eta\,\nabla_\theta \frac{1}{B}\sum_{i=1}^{B} \ell\big(f(x_i;\theta), y_i\big) $$
+> Here \( f_l \) is layer \( l \) with parameters \( \theta_l \), \( \ell \) is the per-example loss, \( B \) is the mini-batch size and \( \eta \) is the learning rate. Backprop is just an efficient way to get \( \nabla_\theta \) for a composition.
 
 That is it. Everything else in this track is about making that recipe work: what layers to use, how to compute gradients efficiently, how to keep training stable, how to write it in PyTorch, and how to read code that does it.
 
@@ -42,6 +65,18 @@ update:    every parameter moves a little against its gradient
 
 Training repeats forward, backward, update millions of times on mini-batches of data.
 
+```diagram
+{"type":"flow","title":"Forward, backward, update","gap":[170,90],"nodes":[
+ {"id":"x","label":"batch x","kind":"tensor","col":0,"row":0},
+ {"id":"f","label":"layers f₁…f_L","sub":"parameters θ","col":1,"row":0},
+ {"id":"l","label":"loss ℓ(ŷ, y)","col":2,"row":0,"hl":true},
+ {"id":"g","label":"∇θ ℓ","sub":"backprop","col":1,"row":1},
+ {"id":"u","label":"θ ← θ − η∇θ","sub":"optimizer","col":0,"row":1}],
+ "edges":[{"from":"x","to":"f","label":"forward"},{"from":"f","to":"l"},
+ {"from":"l","to":"g","label":"backward","style":"dashed","hl":true},{"from":"g","to":"u","style":"dashed"},{"from":"u","to":"f","label":"next step","style":"dashed"}],
+ "caption":"Solid arrows carry activations forward; dashed arrows carry gradients back and update the weights."}
+```
+
 ## When deep learning is NOT the answer
 
 For small tabular datasets (thousands of rows, meaningful columns), gradient-boosted trees (XGBoost, LightGBM) usually beat neural nets and need far less tuning. Deep learning wins when the input is high-dimensional and raw: images, audio, text, video, or when you have a lot of data.
@@ -59,13 +94,60 @@ For small tabular datasets (thousands of rows, meaningful columns), gradient-boo
 
 Transformers and LLMs are covered in depth in the separate GenAI track. This track ends exactly where they begin: attention.
 
+Five later lessons go one level deeper: loss landscapes and double descent, why normalisation plus residuals make depth trainable, efficient training recipes, the Transformer as a general architecture, and Vision Transformers versus modern CNNs.
+
+```diagram
+{"type":"mindmap","center":"Deep learning","width":520,"branches":[
+ {"label":"Foundations","items":["Neuron, MLP","Activations","Shapes"]},
+ {"label":"Gradients","items":["Backprop by hand","Autograd engine"],"hl":true},
+ {"label":"Making it train","items":["Optimisers, init","Norm + residuals","Regularisation"]},
+ {"label":"PyTorch","items":["Tensors, modules","GPUs, debugging","Efficient recipes"]},
+ {"label":"Architectures","items":["CNN, RNN, embeddings","Attention, Transformer","ViT, VAE, GAN"]}]}
+```
+
 ## How to study this track
 
 Do the small numeric examples by hand before reading the code. When you see code, say the shape of every tensor out loud. The "Try it" snippets run in Google Colab (Runtime -> Change runtime type -> GPU for the GPU lessons); PyTorch is preinstalled there.
 
+> [!TRY] Feel why learned features matter
+> On your machine, with NumPy only: fit a linear classifier to XOR, then to XOR with one hand-made feature \( x_1 x_2 \) added.
+> ```python
+> import numpy as np
+> X = np.array([[0,0],[0,1],[1,0],[1,1]], float); y = np.array([0,1,1,0], float)
+> def fit(F):                                   # least-squares linear fit, F: (4, d)
+>     F = np.c_[F, np.ones(len(F))]             # add bias column
+>     w = np.linalg.lstsq(F, y, rcond=None)[0]
+>     return np.round(F @ w, 2)
+> print(fit(X))                                 # [0.5 0.5 0.5 0.5]: a line cannot do XOR
+> print(fit(np.c_[X, X[:,0]*X[:,1]]))           # [0 1 1 0] (up to -0.): one good feature solves it
+> ```
+> A hidden layer is a machine that discovers features like \( x_1 x_2 \) by itself.
+
 ### Interview angle
 
 "Why did deep learning take off in 2012 when backprop existed in 1986?" Answer with data, compute and algorithmic tricks, plus autodiff frameworks. A follow-up is "when would you not use deep learning?" Say small tabular data, need for interpretability, or tight latency/compute budgets.
+
+> [!INTERVIEW] Say the "bitter lesson" by name
+> Strong candidates connect 2012 to a pattern: Rich Sutton's *The Bitter Lesson* (2019) argues that general methods which scale with compute (search, learning) beat hand-built knowledge in the long run. Hand features (SIFT) lost to CNNs; CNN inductive biases partly lost to Transformers at scale. Then add the caveat: on small tabular data, trees still win (Grinsztajn et al., 2022).
+
+> [!PITFALL] "Deep = many layers, so deeper is always better"
+> Before residual connections (2015) and normalisation, plain nets deeper than ~20 layers trained *worse*, even on training data. Depth only helps when the optimisation can use it. "Deep" is about learned hierarchical features, not a layer count.
+
+> [!DEEP] Why depth, and why it works at all
+> **Depth is exponentially efficient for some functions.** Telgarsky (2016) built functions that a ReLU net of depth \( k^3 \) computes with a few units per layer but any net of depth \( k \) needs about \( 2^k \) units to approximate. Each ReLU layer can fold the input space like paper, so the number of linear regions can grow exponentially with depth (Montúfar et al., 2014) but only polynomially with width.
+>
+> **Universal approximation is not the reason.** One hidden layer can already approximate any continuous function on a compact set (Cybenko 1989, Hornik 1991). The question is *efficiency* and *learnability*: deep nets reach good functions with far fewer parameters, and SGD finds them.
+>
+> **The optimisation puzzle.** The loss is wildly non-convex, yet SGD reliably finds low training loss. Current understanding: in very wide/overparameterised nets most local minima are nearly as good as the global one, saddle points (not bad minima) are the main obstacle, and noise helps escape them. Later lessons cover the lazy/NTK regime and edge-of-stability dynamics.
+>
+> **Generalisation puzzle.** Zhang et al. (2017) showed ImageNet-sized nets can memorise *random labels* perfectly, so classic capacity bounds say nothing. Yet on real labels they generalise. Explanations combine implicit bias of SGD toward simple/flat solutions, architecture priors (convolution, attention), and data structure. This is still open research.
+>
+> **Scaling laws.** Kaplan et al. (2020) and Hoffmann et al. (Chinchilla, 2022) found test loss falls as a smooth power law in parameters, data and compute. That predictability is why labs bet billions on bigger models.
+
+> [!REMEMBER]
+> - Deep learning = composition of differentiable layers + loss + gradient descent + backprop.
+> - It wins by learning features from raw high-dimensional data; trees still win on small tabular data.
+> - 2012 = data (ImageNet) + compute (GPUs) + tricks (ReLU, dropout, init) + autodiff frameworks.
 
 ### Check yourself
 - What does "representation learning" mean? :: The model learns its own features from raw input (edges -> parts -> objects) instead of a human hand-designing them.
@@ -80,9 +162,13 @@ Do the small numeric examples by hand before reading the code. When you see code
 - Why GPUs suit neural nets :: Networks are dominated by matrix multiplications, which GPUs run in massive parallel.
 - Backpropagation :: The chain rule applied systematically from the loss back through every layer to get all parameter gradients.
 - Autodiff frameworks :: PyTorch/TensorFlow/JAX: you write the forward pass; gradients are derived automatically.
+- The Bitter Lesson (Sutton, 2019) :: General methods that scale with compute (learning, search) eventually beat hand-engineered knowledge.
 
 # The neuron and the perceptron
 <!-- mins: 9 | tags: deep-learning, neuron, perceptron, logistic-regression -->
+
+> [!TLDR]
+> A neuron computes a weighted sum of its inputs plus a bias, then squashes it with a non-linear activation: \( a = f(w^\top x + b) \). With a sigmoid and cross-entropy loss, one neuron *is* logistic regression. One neuron draws one straight boundary, which is why it cannot solve XOR and why we need layers.
 
 ## The problem
 
@@ -101,6 +187,33 @@ x3 ---w3---/
 - `z = w · x + b` is the **pre-activation** (also called the logit when it is the final output).
 - `a = f(z)` is the **activation** (the neuron's output).
 - With `f = sigmoid` and a cross-entropy loss, a single neuron **is** logistic regression.
+
+```diagram
+{"type":"flow","title":"One neuron, as a tiny computation graph","gap":[125,70],"nodes":[
+ {"id":"x1","label":"x₁ = 1","kind":"tensor","col":0,"row":0},
+ {"id":"x2","label":"x₂ = 2","kind":"tensor","col":0,"row":1},
+ {"id":"b","label":"b = 0.1","kind":"tensor","col":0,"row":2},
+ {"id":"s","label":"Σ","kind":"op","col":1,"row":1},
+ {"id":"f","label":"σ","kind":"op","col":2,"row":1,"hl":true},
+ {"id":"a","label":"a ≈ 0.525","kind":"tensor","col":3,"row":1}],
+ "edges":[{"from":"x1","to":"s","label":"w₁=0.5"},{"from":"x2","to":"s","label":"w₂=−0.25"},{"from":"b","to":"s"},
+ {"from":"s","to":"f","label":"z = 0.1"},{"from":"f","to":"a"}],
+ "caption":"Σ forms z = w·x + b; the activation σ turns z into the output. Everything in deep learning is built from this pattern."}
+```
+
+In symbols, for an input \( x \in \mathbb{R}^{d} \):
+
+$$
+z = w^\top x + b = \sum_{j=1}^{d} w_j x_j + b, \qquad a = f(z)
+$$
+
+\( w \in \mathbb{R}^d \) are the weights (how much each input matters), \( b \) is the bias (shifts the threshold), \( z \) is the pre-activation and \( f \) is the activation function. The set of points where \( z = 0 \) is a hyperplane: the neuron's decision boundary.
+
+> [!KEY]
+> A neuron is "dot product, add bias, apply a fixed non-linear function". The weights define a direction, the bias a threshold, and the activation decides how the output responds to crossing it.
+
+> [!ANALOGY]
+> A neuron is a committee vote. Each input is a member; the weight is how loud they are (negative weights vote against). The bias is the chair's prior lean. The activation turns the tally into a decision: a hard yes/no (step) or a confidence (sigmoid).
 
 The biological story (dendrites, firing) inspired the name. Do not lean on it. A neuron is a dot product, a bias and a non-linearity.
 
@@ -142,6 +255,14 @@ x2
 
 No single line puts both 1s on one side and both 0s on the other. Minsky and Papert pointed this out in 1969 and funding for neural nets collapsed for over a decade. The fix is to stack neurons into layers, which is the next lesson.
 
+```diagram
+{"type":"plot","title":"XOR: no single line separates the classes","x":[-0.5,1.5],"y":[-0.5,1.5],"xlabel":"x₁","ylabel":"x₂","series":[
+ {"label":"class 1","points":[[0,1],[1,0]],"kind":"scatter"},
+ {"label":"class 0","points":[[0,0],[1,1]],"kind":"scatter"},
+ {"label":"a try: x₁ + x₂ = 0.5","fn":"0.5 - x","style":"dashed"}],
+ "caption":"Any line you draw leaves a 0 on the wrong side of some 1. Two lines (two hidden neurons) are needed."}
+```
+
 ## In code
 
 ```python
@@ -177,14 +298,60 @@ Check neuron 2: `z = 1*1 + 1*2 + 0 = 3`, `sigmoid(3) ≈ 0.953`. Neuron 3: `z = 
 
 Run the second snippet in Colab. Then change `W` so that neuron 3 outputs more than 0.9 and confirm by computing `z` by hand first.
 
+> [!TRY] Train a perceptron: AND works, XOR never converges
+> Pure NumPy, runs locally. The same rule that learns AND in a few epochs cycles forever on XOR.
+> ```python
+> import numpy as np
+> X = np.array([[0,0],[0,1],[1,0],[1,1]], float)
+> def perceptron(y, epochs=20, lr=1.0):
+>     w, b = np.zeros(2), 0.0
+>     for ep in range(epochs):
+>         mistakes = 0
+>         for xi, yi in zip(X, y):
+>             y_hat = 1.0 if w @ xi + b > 0 else 0.0
+>             w += lr * (yi - y_hat) * xi       # moves w only on a mistake
+>             b += lr * (yi - y_hat)
+>             mistakes += int(y_hat != yi)
+>         if mistakes == 0:
+>             return f"converged after {ep+1} epochs, w={w}, b={b}"
+>     return f"still {mistakes} mistakes after {epochs} epochs"
+> print("AND:", perceptron(np.array([0,0,0,1.])))
+> print("XOR:", perceptron(np.array([0,1,1,0.])))
+> ```
+> Then change the activation to a sigmoid and the update to the gradient of cross-entropy: you have just re-derived logistic regression.
+
 ## Pitfalls
 
-- "A neuron is a perceptron." Historically the perceptron uses a step function and a non-gradient update rule. Modern neurons use smooth or piecewise-linear activations and gradient descent.
-- Forgetting the bias. Without `b`, every decision boundary must pass through the origin.
+> [!PITFALL]
+> - "A neuron is a perceptron." Historically the perceptron uses a step function and a non-gradient update rule. Modern neurons use smooth or piecewise-linear activations and gradient descent.
+> - Forgetting the bias. Without `b`, every decision boundary must pass through the origin.
+> - Reading the biology too literally. Real neurons spike in time, have thousands of synapses with complex dynamics and no backprop; the artificial neuron is a math convenience.
+
+> [!MATH] Why sigmoid + cross-entropy gives such a clean gradient
+> With \( p = \sigma(z) \), \( z = w^\top x + b \) and binary cross-entropy \( \ell = -[y\log p + (1-y)\log(1-p)] \), use \( \sigma'(z) = p(1-p) \):
+> $$ \frac{\partial \ell}{\partial z} = -\frac{y}{p}\,p(1-p) + \frac{1-y}{1-p}\,p(1-p) = p - y $$
+> So \( \nabla_w \ell = (p - y)\,x \) and \( \partial \ell / \partial b = p - y \). Compare to the perceptron update \( (y - \hat{y})\,x \): the same shape, but with a soft, confidence-weighted error instead of a 0/1 mistake.
+
+> [!DEEP] Perceptron convergence and what one neuron can and cannot do
+> **Novikoff's theorem (1962).** If the data is linearly separable with margin \( \gamma \) (some unit-norm \( w^* \) has \( y_i\, w^{*\top} x_i \ge \gamma \) with labels \( \pm 1 \)) and all \( \|x_i\| \le R \), the perceptron makes at most \( (R/\gamma)^2 \) mistakes, regardless of dataset size or order. Proof sketch: each mistake increases \( w^\top w^* \) by at least \( \gamma \) while \( \|w\|^2 \) grows by at most \( R^2 \); Cauchy-Schwarz caps the number of mistakes.
+>
+> **Non-separable data.** The perceptron never settles; it cycles. The pocket algorithm or averaged perceptron fix this in practice; logistic regression fixes it by optimising a smooth, convex loss.
+>
+> **Capacity of one neuron.** Cover's theorem (1965): \( n \) points in general position in \( d \) dimensions have \( 2\sum_{k=0}^{d-1}\binom{n-1}{k} \) linearly separable labelings. Up to \( n \approx 2d \) points, about half of all labelings are separable; beyond that, almost none are. This is the formal sense in which one neuron is weak.
+>
+> **Why the sigmoid neuron was the breakthrough.** Replacing the step with a differentiable function means a small change to \( w \) causes a small change in the output, so the chain rule can send blame through many stacked neurons. That one design decision is what makes backprop (Rumelhart, Hinton and Williams, 1986) possible.
+
+> [!REMEMBER]
+> - Neuron: \( a = f(w^\top x + b) \); a layer stacks neurons as rows of \( W \in \mathbb{R}^{n_{out} \times n_{in}} \).
+> - One neuron = one linear boundary, so it cannot do XOR.
+> - Smooth activations make neurons differentiable, which is what enables gradient training.
 
 ### Interview angle
 
 "How is logistic regression related to a neural network?" It is a one-neuron network with a sigmoid activation and cross-entropy loss. Follow-up: "Why can't a single perceptron learn XOR?" Because XOR is not linearly separable and one neuron produces a linear decision boundary.
+
+> [!INTERVIEW] The follow-up that separates candidates
+> "So what is the gradient of logistic loss with respect to the logit?" Answer instantly: \( p - y \). Then note that the same identity holds for softmax + cross-entropy in the multi-class case, which is why every classifier's backward pass starts with "probabilities minus one-hot labels".
 
 ### Check yourself
 - What two operations does a neuron perform? :: A weighted sum plus bias `z = w · x + b`, then a non-linear activation `a = f(z)`.
@@ -199,9 +366,14 @@ Run the second snippet in Colab. Then change `W` so that neuron 3 outputs more t
 - Perceptron update rule :: `w += lr * (y - y_hat) * x`; only changes weights on mistakes.
 - XOR problem :: Not linearly separable, so a single neuron cannot solve it; needs a hidden layer.
 - Layer as a matrix :: Stack neuron weight vectors as rows of `W` (n_out, n_in); compute `f(W @ x + b)` for all neurons at once.
+- Perceptron convergence (Novikoff) :: On separable data with margin γ and radius R, at most (R/γ)² mistakes.
+- Gradient of sigmoid + BCE w.r.t. the logit :: p − y.
 
 # Multi-layer perceptrons and why non-linearity matters
 <!-- mins: 10 | tags: deep-learning, mlp, universal-approximation -->
+
+> [!TLDR]
+> An MLP stacks fully connected layers with a non-linear activation between them: \( h = \text{ReLU}(W_1 x + b_1),\ y = W_2 h + b_2 \). Without the non-linearity, any stack of linear layers collapses into one linear layer. With it, each layer re-maps the data so the next layer's job is easier, and enough hinges can approximate any continuous function.
 
 ## The problem
 
@@ -210,6 +382,11 @@ One neuron gives one linear boundary. Real problems (XOR, images, language) need
 ## The multi-layer perceptron (MLP)
 
 An MLP (also "fully connected network" or "feed-forward network") is layers of neurons where every neuron in one layer connects to every neuron in the next.
+
+```diagram
+{"type":"nn","title":"MLP 2 → 3 → 1 (the XOR network)","layers":[{"n":2,"label":"input x"},{"n":3,"label":"hidden h = ReLU(W₁x + b₁)","hl":true},{"n":1,"label":"output y = W₂h + b₂"}],
+ "caption":"Every arrow is one weight: 2·3 + 3·1 = 9 weights, plus 3 + 1 = 4 biases."}
+```
 
 ```text
 input (2)      hidden (3)        output (1)
@@ -230,6 +407,11 @@ y = W2 @ h + b2            # output layer, W2 shape (out, hidden)
 
 The **hidden** layer is anything between input and output. "Depth" is the number of layers with weights; "width" is the number of neurons per layer.
 
+> [!MATH] An L-layer MLP in matrix form
+> With \( h^{(0)} = x \), for layers \( l = 1, \dots, L \):
+> $$ z^{(l)} = W^{(l)} h^{(l-1)} + b^{(l)}, \qquad h^{(l)} = \phi\big(z^{(l)}\big), \qquad \hat{y} = z^{(L)} $$
+> \( W^{(l)} \in \mathbb{R}^{n_l \times n_{l-1}} \) maps width \( n_{l-1} \) to width \( n_l \), \( b^{(l)} \in \mathbb{R}^{n_l} \), and \( \phi \) is applied elementwise (no activation on the last layer; the loss handles it). For a batch stored as rows of \( X \in \mathbb{R}^{B \times n_0} \), PyTorch writes the same thing as \( Z = X W^\top + b \).
+
 ## Why the non-linearity is essential
 
 Remove the `relu` and stack two linear layers:
@@ -243,6 +425,17 @@ y = W2 @ (W1 @ x + b1) + b2
 The result is a single linear layer with `W' = W2 @ W1`. No matter how many linear layers you stack, the whole network is still linear and still cannot solve XOR. The activation function between layers is what lets depth add expressive power.
 
 Concrete check: `W1 = [[2]]`, `W2 = [[3]]`, biases 0. Two layers compute `3 * (2 * x) = 6x`, identical to one layer with weight 6.
+
+> [!KEY]
+> Linear maps compose into a linear map: \( W_2(W_1 x + b_1) + b_2 = (W_2W_1)x + (W_2 b_1 + b_2) \). Depth only buys expressive power if something non-linear sits between the layers.
+
+```diagram
+{"type":"plot","title":"XOR along s = x₁ + x₂: a line cannot, two hinges can","x":[-0.5,2.5],"y":[-0.6,1.4],"xlabel":"s = x₁ + x₂","series":[
+ {"label":"targets (s=0,1,2)","points":[[0,0],[1,1],[2,0]],"kind":"scatter"},
+ {"label":"ReLU net: relu(s) − 2·relu(s−1)","fn":"relu(x) - 2*relu(x-1)"},
+ {"label":"best linear fit","fn":"0.5 + 0*x","style":"dashed"}],
+ "caption":"Any linear (or stacked-linear) model gives a straight line; two ReLU hinges bend it into the tent XOR needs."}
+```
 
 ## Solving XOR by hand
 
@@ -263,6 +456,9 @@ y  = h1 - 2*h2
 
 The hidden layer maps the four points into a new space where a linear output can separate them. That is the core idea of deep learning: **each layer transforms the data into a representation where the next step is easier**.
 
+> [!ANALOGY]
+> Four coins on a sheet of paper in an XOR pattern cannot be split by one straight cut. Fold the paper along the diagonal (the hidden layer) and the two same-colour coins land on top of each other; now one cut works. ReLU layers are paper folds.
+
 ## Universal approximation intuition
 
 The universal approximation theorem (Cybenko 1989, Hornik 1991) says: an MLP with one hidden layer and enough neurons can approximate any continuous function on a bounded region to any accuracy.
@@ -272,6 +468,14 @@ Intuition with ReLU: each ReLU neuron is a "hinge", flat then sloped. Adding hin
 ```text
 target curve:      ___/\___/\__
 sum of hinges:     ___/\___/\__   (straight segments joined at kinks)
+```
+
+```diagram
+{"type":"plot","title":"Three ReLU hinges approximate sin(x)","x":[0,6.283],"y":[-1.3,1.3],"xlabel":"x","series":[
+ {"label":"sin(x)","fn":"sin(x)"},
+ {"label":"0.64·relu(x) − 1.27·relu(x−π/2) + 1.27·relu(x−3π/2)","fn":"0.6366*relu(x) - 1.2732*relu(x-1.5708) + 1.2732*relu(x-4.7124)","style":"dashed"}],
+ "marks":[{"x":1.5708,"label":"kink"},{"x":4.7124,"label":"kink"}],
+ "caption":"Each hidden ReLU adds one kink; more hidden units means more kinks and a closer fit."}
 ```
 
 What the theorem does **not** say:
@@ -327,14 +531,63 @@ print(torch.sigmoid(model(X)).round().flatten())  # expect tensor([0., 1., 1., 0
 
 Now delete `nn.ReLU()` and rerun. The loss stalls near 0.693 (= ln 2) because the network is linear again.
 
+> [!TRY] XOR with a hand-written NumPy MLP (no framework)
+> The forward and backward passes are explicit; compare with and without the ReLU.
+> ```python
+> import numpy as np
+> rng = np.random.default_rng(0)
+> X = np.array([[0,0],[0,1],[1,0],[1,1]], float)          # (4, 2)
+> y = np.array([[0],[1],[1],[0]], float)                  # (4, 1)
+> def train(use_relu, steps=2000, lr=1.0, H=8):
+>     W1 = rng.normal(0, 1, (2, H)); b1 = np.zeros(H)     # (2, H)
+>     W2 = rng.normal(0, 1, (H, 1)) / np.sqrt(H); b2 = np.zeros(1)
+>     for _ in range(steps):
+>         z1 = X @ W1 + b1                                # (4, H)
+>         h = np.maximum(z1, 0) if use_relu else z1       # the non-linearity (or not)
+>         p = 1 / (1 + np.exp(-(h @ W2 + b2)))            # (4, 1)
+>         d2 = (p - y) / len(X)                           # dL/dlogit = p - y
+>         dW2 = h.T @ d2; db2 = d2.sum(0)
+>         dh = d2 @ W2.T                                  # (4, H)
+>         dz1 = dh * (z1 > 0) if use_relu else dh         # ReLU gate
+>         dW1 = X.T @ dz1; db1 = dz1.sum(0)
+>         for P, G in ((W1, dW1), (b1, db1), (W2, dW2), (b2, db2)):
+>             P -= lr * G
+>     loss = -np.mean(y*np.log(p) + (1-y)*np.log(1-p))
+>     return np.round(p.ravel(), 2), round(float(loss), 3)
+> print("with ReLU:", train(True))    # ~[0, 1, 1, 0], loss ~0.001
+> print("no ReLU:  ", train(False))   # [0.5]*4, loss 0.693 = ln 2
+> ```
+
 ## Pitfalls
 
-- Thinking more linear layers add capacity. Without activations, they collapse to one.
-- Reading the universal approximation theorem as "one hidden layer is enough in practice". It is an existence result, not a training recipe.
+> [!PITFALL]
+> - Thinking more linear layers add capacity. Without activations, they collapse to one.
+> - Reading the universal approximation theorem as "one hidden layer is enough in practice". It is an existence result, not a training recipe.
+> - Putting an activation on the final layer by habit. Regression outputs and classification logits should be raw; the loss applies any squashing.
+
+> [!DEEP] What width and depth really buy
+> **Universal approximation, precisely.** Leshno et al. (1993): a one-hidden-layer network with activation \( \phi \) is dense in continuous functions on compact sets *iff* \( \phi \) is not a polynomial. So ReLU, tanh, sigmoid, GELU all qualify; \( \phi(z) = z^2 \) does not. Barron (1993) gives rates: functions with a bounded Fourier moment are approximated to error \( O(1/\sqrt{n}) \) with \( n \) units, independent of input dimension.
+>
+> **Depth separation.** Eldan and Shamir (2016) exhibit a radial function in \( \mathbb{R}^d \) that a 3-layer net computes with poly(d) units but any 2-layer net needs \( e^{\Omega(d)} \) units. Telgarsky (2016) does the same for deep vs shallow ReLU nets via repeated "tent map" folding: \( k \) composed tents create \( 2^k \) linear pieces with \( O(k) \) units.
+>
+> **Linear regions.** A ReLU net is a continuous piecewise-linear function. Hanin and Rolnick (2019) showed that at initialisation and during training the *typical* number of regions grows roughly with the total number of neurons, not exponentially with depth. Depth's exponential capacity exists but is not automatically used; it is a potential, not a guarantee.
+>
+> **Width in the infinite limit.** As width goes to infinity with standard scaling, a randomly initialised MLP becomes a Gaussian process (Neal, 1996; Lee et al., 2018), and training it with small steps becomes kernel regression with the Neural Tangent Kernel (Jacot et al., 2018). Such nets barely move their weights ("lazy" regime) and do **not** learn features. Real nets work better precisely because they leave this regime; the optimisation lessons return to this.
+
+> [!MATH] Counting parameters in general
+> For widths \( n_0, n_1, \dots, n_L \), the parameter count is \( \sum_{l=1}^{L} (n_{l-1} n_l + n_l) \). It is dominated by the products of adjacent widths, so doubling every hidden width roughly quadruples the parameters while doubling depth only doubles them.
 
 ### Interview angle
 
 "Why do we need activation functions?" is one of the most common DL questions. Show the algebra `W2(W1x + b1) + b2 = W'x + b'`. Follow-up: "Then why go deep instead of wide?" Depth composes and reuses features, giving exponentially more expressive functions per parameter.
+
+> [!INTERVIEW]
+> When asked "is a two-layer net enough since it is a universal approximator?", say: universal approximation is about existence, not efficiency or learnability; depth-separation results show some functions need exponentially many units if shallow; and in practice depth with residual connections is what trains well.
+
+> [!REMEMBER]
+> - MLP layer: \( h = \phi(Wx + b) \) with \( W \) of shape (n_out, n_in).
+> - No non-linearity, no depth: linear layers collapse into one.
+> - Universal approximation = existence; depth = efficient, reusable features.
 
 ### Check yourself
 - Show why two stacked linear layers are equivalent to one. :: `W2(W1 x + b1) + b2 = (W2 W1) x + (W2 b1 + b2)`, a single linear map.
@@ -349,9 +602,14 @@ Now delete `nn.ReLU()` and rerun. The loss stalls near 0.693 (= ln 2) because th
 - Universal approximation theorem :: One hidden layer with enough units can approximate any continuous function on a compact set.
 - Parameters of Linear(n_in, n_out) :: `n_in * n_out + n_out` (weights plus biases).
 - Why depth over width :: Deep nets compose and reuse features, representing complex functions with far fewer parameters.
+- Which activations make a 1-hidden-layer net a universal approximator? :: Any non-polynomial one (Leshno et al., 1993): ReLU, tanh, sigmoid, GELU.
+- Depth separation :: Some functions need exponentially many units in a shallow net but only polynomially many in a deeper one (Telgarsky 2016; Eldan and Shamir 2016).
 
 # Activation functions and vanishing gradients
 <!-- mins: 11 | tags: deep-learning, activations, relu, gelu, softmax -->
+
+> [!TLDR]
+> The activation decides how gradients survive the backward trip: backprop multiplies one factor \( \phi'(z) \) per layer, so saturating functions (sigmoid, tanh) shrink gradients exponentially with depth. ReLU fixed this in 2012 with a derivative of exactly 1 for positive inputs; GELU and SiLU are smooth ReLUs used in Transformers; SwiGLU gates are standard in modern LLMs.
 
 ## The problem
 
@@ -362,6 +620,21 @@ The previous lesson showed you need a non-linearity. But which one? The choice d
 During backprop, the gradient reaching layer 1 is a **product** of per-layer factors, each including the activation's derivative `f'(z)`. If each factor is below 1, the product shrinks exponentially with depth. If above 1, it explodes.
 
 Example: sigmoid's derivative is at most 0.25. Through 10 sigmoid layers, even in the best case the gradient is scaled by `0.25^10 ≈ 9.5e-7`. Early layers barely learn. This is the **vanishing gradient problem**.
+
+> [!MATH] Where the product comes from
+> For a chain \( h^{(l)} = \phi(W^{(l)} h^{(l-1)}) \), the chain rule gives
+> $$ \frac{\partial \mathcal{L}}{\partial h^{(0)}} = \frac{\partial \mathcal{L}}{\partial h^{(L)}} \prod_{l=L}^{1} \operatorname{diag}\!\big(\phi'(z^{(l)})\big)\, W^{(l)} $$
+> Each layer contributes a Jacobian: the activation's slopes \( \phi'(z^{(l)}) \) on the diagonal, times the weights. If the typical gain of each factor is \( g \), the gradient scales like \( g^L \): it vanishes for \( g < 1 \) and explodes for \( g > 1 \). Activations control \( \phi' \); initialisation (later lesson) controls the size of \( W \).
+
+```diagram
+{"type":"plot","title":"Derivatives: how much gradient each activation lets through","x":[-5,5],"y":[-0.1,1.15],"xlabel":"z","series":[
+ {"label":"sigmoid′ = σ(1−σ), max 0.25","fn":"sigmoid(x)*(1-sigmoid(x))"},
+ {"label":"tanh′ = 1 − tanh², max 1","fn":"1 - tanh(x)^2"},
+ {"label":"ReLU′ = 1 for z > 0","fn":"x > 0 ? 1 : 0"},
+ {"label":"GELU′ (smooth step)","fn":"(gelu(x+0.001) - gelu(x-0.001))/0.002","style":"dashed"}],
+ "marks":[{"y":0.25,"label":"sigmoid ceiling"}],
+ "caption":"Sigmoid never passes more than a quarter of the gradient; ReLU passes all of it whenever the unit is active."}
+```
 
 ## The catalogue
 
@@ -374,6 +647,19 @@ Example: sigmoid's derivative is at most 0.25. Through 10 sigmoid layers, even i
 | GELU | `z * Φ(z)` (Φ = standard normal CDF) | ~(-0.17, inf) | smooth, small negative dip | BERT, GPT-2/3, ViT |
 | SiLU / Swish | `z * sigmoid(z)` | ~(-0.28, inf) | smooth | EfficientNet, inside SwiGLU |
 | Softmax | `e^zi / sum_j e^zj` | each in (0,1), sum 1 | vector function | Final layer for multi-class |
+
+```diagram
+{"type":"plot","title":"The activations themselves","x":[-4,4],"y":[-1.2,3],"xlabel":"z","series":[
+ {"label":"ReLU","fn":"relu(x)"},{"label":"sigmoid","fn":"sigmoid(x)"},{"label":"tanh","fn":"tanh(x)"},
+ {"label":"GELU","fn":"gelu(x)","style":"dashed"},{"label":"SiLU","fn":"x*sigmoid(x)","style":"dashed"}],
+ "marks":[{"y":0}],
+ "caption":"Sigmoid and tanh flatten (saturate) at both ends; ReLU-family curves stay sloped for positive z."}
+```
+
+> [!MATH] The formulas and their derivatives
+> $$ \sigma(z) = \frac{1}{1+e^{-z}},\quad \sigma'(z) = \sigma(z)\big(1-\sigma(z)\big) \qquad \tanh'(z) = 1 - \tanh^2(z) $$
+> $$ \text{ReLU}(z) = \max(0,z),\quad \text{ReLU}'(z) = \mathbb{1}[z>0] \qquad \text{GELU}(z) = z\,\Phi(z),\quad \text{SiLU}(z) = z\,\sigma(z) $$
+> \( \Phi \) is the standard normal CDF and \( \mathbb{1}[\cdot] \) is 1 when the condition holds, else 0. Note \( \tanh(z) = 2\sigma(2z) - 1 \): tanh is a rescaled, zero-centred sigmoid, which is why it trains better than sigmoid in hidden layers.
 
 ## Numbers to feel the shapes
 
@@ -393,6 +679,9 @@ ReLU's derivative is 1 for positive inputs, so gradients pass through unchanged.
 
 Its weakness is the **dead ReLU**. If a neuron's pre-activation is negative for every input (say after a big bad update), its gradient is 0 forever and it never recovers. Leaky ReLU keeps a small slope (0.01) on the negative side to prevent this.
 
+> [!ANALOGY]
+> Backprop through many layers is a message passed down a line of people, each of whom repeats it at some volume. Sigmoid people whisper at a quarter volume at best; after ten people nothing is left. ReLU people either repeat it at full volume or are asleep (zero), and a dead ReLU is someone who never wakes up.
+
 ## GELU and SiLU: smooth ReLUs
 
 GELU and SiLU look like ReLU but are smooth around zero and let small negative values through. Empirically they train slightly better in transformers. You do not need to derive them; recognise them in code: `nn.GELU()`, `F.gelu`, `nn.SiLU()`, `F.silu`.
@@ -407,6 +696,9 @@ SwiGLU(x) = (silu(x @ W1) * (x @ W3)) @ W2
 
 One branch acts as a learned "gate" on the other. That is why LLaMA code has three weight matrices (`w1`, `w2`, `w3`) in its MLP instead of two.
 
+> [!KEY]
+> In SwiGLU, \( \text{FFN}(x) = \big(\text{SiLU}(xW_1) \odot xW_3\big)W_2 \), where \( \odot \) is elementwise product. To keep the parameter count equal to a plain 4× FFN, LLaMA shrinks the hidden width to about \( \tfrac{2}{3}\cdot 4d \) (Shazeer, 2020, "GLU Variants Improve Transformer").
+
 ## Softmax: turning scores into probabilities
 
 Softmax takes a vector of logits and returns a probability distribution. Example `z = [2, 1, 0]`:
@@ -415,6 +707,12 @@ Softmax takes a vector of logits and returns a probability distribution. Example
 - softmax = `[0.665, 0.245, 0.090]`
 
 Softmax is invariant to adding a constant to all logits. Implementations subtract `max(z)` first to avoid overflow in `exp`.
+
+$$
+\operatorname{softmax}(z)_i = \frac{e^{z_i}}{\sum_{j} e^{z_j}} = \frac{e^{z_i - m}}{\sum_j e^{z_j - m}}, \qquad m = \max_j z_j
+$$
+
+The second form is mathematically identical (the \( e^{-m} \) cancels) but every exponent is now \( \le 0 \), so nothing overflows.
 
 In PyTorch, **do not** apply softmax before `nn.CrossEntropyLoss`. It expects raw logits and applies `log_softmax` internally in a numerically stable way.
 
@@ -461,15 +759,58 @@ for act in [torch.sigmoid, torch.relu]:
     print(act.__name__, x.grad.item())  # sigmoid: ~1e-13, relu: 1.0
 ```
 
+> [!TRY] Watch gradients vanish in a 30-layer NumPy network
+> ```python
+> import numpy as np
+> rng = np.random.default_rng(0)
+> acts = {"sigmoid": (lambda z: 1/(1+np.exp(-z)), lambda z: (s:=1/(1+np.exp(-z)))*(1-s)),
+>         "tanh":    (np.tanh, lambda z: 1 - np.tanh(z)**2),
+>         "relu":    (lambda z: np.maximum(z, 0), lambda z: (z > 0).astype(float))}
+> L, d, B = 30, 256, 64
+> for name, (f, df) in acts.items():
+>     gain = np.sqrt(2) if name == "relu" else 1.0          # He for ReLU, Xavier-like otherwise
+>     Ws = [rng.normal(0, gain/np.sqrt(d), (d, d)) for _ in range(L)]
+>     h = rng.normal(size=(B, d)); zs = []
+>     for W in Ws:                                          # forward, keep pre-activations
+>         z = h @ W; zs.append(z); h = f(z)                 # (B, d)
+>     g = np.ones_like(h) / B                               # pretend dLoss/dh_L = 1/B
+>     norms = []
+>     for W, z in zip(reversed(Ws), reversed(zs)):          # backward: g <- (g * f'(z)) @ W^T
+>         g = (g * df(z)) @ W.T; norms.append(np.linalg.norm(g))
+>     print(f"{name:8s} grad norm at layer 30: {norms[0]:.2e}   at layer 1: {norms[-1]:.2e}")
+> ```
+> Expect sigmoid to collapse to around \( 10^{-19} \) at layer 1 while tanh and ReLU (with matched init) stay order 1. Then set `gain = 1.0` for ReLU and watch it shrink too: activation and initialisation work as a pair.
+
 ## Pitfalls
 
-- Putting ReLU on the final layer of a regression model that must predict negative numbers.
-- Applying softmax and then `CrossEntropyLoss` (double softmax). The model still trains, badly.
-- Using sigmoid in hidden layers of a deep network. Use ReLU/GELU unless you have a reason.
+> [!PITFALL]
+> - Putting ReLU on the final layer of a regression model that must predict negative numbers.
+> - Applying softmax and then `CrossEntropyLoss` (double softmax). The model still trains, badly.
+> - Using sigmoid in hidden layers of a deep network. Use ReLU/GELU unless you have a reason.
+> - Computing `log(softmax(z))` in two steps. Use `log_softmax`, which applies the log-sum-exp trick and never takes \( \log 0 \).
+
+> [!DEEP] What experts know about activations
+> **Zero-centring matters.** Sigmoid outputs are always positive, so for a downstream neuron every weight gradient \( \partial \mathcal{L}/\partial w_j = \delta \cdot h_j \) has the same sign as \( \delta \). All weights must move up together or down together, producing zig-zag updates (LeCun et al., "Efficient BackProp", 1998). tanh fixes this; normalisation layers fix it more generally.
+>
+> **ReLU networks are positively homogeneous.** \( \text{ReLU}(cz) = c\,\text{ReLU}(z) \) for \( c > 0 \), so you can scale one layer's weights up by \( c \) and the next layer's down by \( c \) without changing the function. Loss surfaces therefore have flat "rescaling" directions, which is one reason sharpness-based generalisation measures need care (Dinh et al., 2017).
+>
+> **Why smooth activations help Transformers.** GELU (Hendrycks and Gimpel, 2016) has a non-zero gradient for slightly negative inputs and a continuous derivative, which gives smoother optimisation at the large learning rates used in LLM training. The gain over ReLU is modest (often a fraction of a perplexity point); gated variants (SwiGLU, GeGLU) give a larger, consistent improvement at equal parameters (Shazeer, 2020).
+>
+> **Dead units in practice.** With high learning rates, 10–40% of ReLU units in a layer can die. Remedies: lower LR or warmup, Leaky ReLU/ELU/GELU, careful init, and normalisation before the activation (which keeps pre-activations centred around zero, so about half are active).
+>
+> **Softmax temperature.** \( \operatorname{softmax}(z/T) \): \( T \to 0 \) approaches argmax (one-hot), \( T \to \infty \) approaches uniform. Its Jacobian is \( \operatorname{diag}(p) - pp^\top \), whose entries are bounded by 1/4, so a saturated softmax (one \( p_i \approx 1 \)) also vanishes gradients. This is exactly why attention divides by \( \sqrt{d_k} \).
 
 ### Interview angle
 
 "Why ReLU over sigmoid?" Non-saturating for positive inputs (gradient 1), cheap, sparse activations. Follow-ups: "What is a dead ReLU and how do you fix it?" (Leaky ReLU, lower learning rate, good init) and "Why does LLaMA have three matrices in its MLP?" (SwiGLU gating).
+
+> [!INTERVIEW]
+> Expect "derive the sigmoid derivative" (\( \sigma' = \sigma(1-\sigma) \)) and "what is the softmax Jacobian" (\( \partial p_i/\partial z_j = p_i(\delta_{ij} - p_j) \)). Being able to say both from memory, and that combined with cross-entropy they collapse to \( p - y \), signals real fluency.
+
+> [!REMEMBER]
+> - Backprop multiplies one \( \phi'(z) \) per layer; sigmoid' ≤ 0.25 makes deep sigmoid nets vanish.
+> - Hidden layers: ReLU (CNNs), GELU/SiLU (Transformers), SwiGLU in LLM FFNs; no activation on the output logits.
+> - Softmax: subtract the max; never softmax before `CrossEntropyLoss`.
 
 ### Check yourself
 - Why does sigmoid cause vanishing gradients in deep networks? :: Its derivative is at most 0.25 and near 0 when saturated, so multiplying many such factors shrinks the gradient exponentially.
@@ -487,9 +828,14 @@ for act in [torch.sigmoid, torch.relu]:
 - SwiGLU :: Gated FFN `(silu(xW1) * xW3) W2`, used in LLaMA-family models.
 - Softmax :: `exp(z_i) / sum_j exp(z_j)`; turns logits into a probability distribution; subtract max for stability.
 - Saturation :: Region where an activation is flat (large abs(z) for sigmoid/tanh), so its gradient is ~0.
+- Softmax Jacobian :: ∂p_i/∂z_j = p_i(δ_ij − p_j), i.e. diag(p) − p pᵀ.
+- Why zero-centred activations help :: Positive-only outputs force all of a neuron's weight gradients to share a sign, causing zig-zag updates.
 
 # Forward pass with shapes: the batch dimension
 <!-- mins: 12 | tags: deep-learning, tensors, shapes, pytorch -->
+
+> [!TLDR]
+> Most deep learning bugs are shape bugs. Real code always carries a leading **batch** dimension, so a Linear layer computes \( Y = XW^\top + b \) with \( X \) of shape (N, in). Learn four rules (matmul contracts the inner dimension, elementwise ops keep shape, reductions remove a dim, broadcasting stretches size-1 dims) and you can read any model by saying each tensor's shape out loud.
 
 ## The problem
 
@@ -509,6 +855,20 @@ batch:           H = X @ W.T + b      X: (N, in),   W.T: (in, out) -> H: (N, out
 ```
 
 `b` has shape `(out,)` and is **broadcast** (copied) across all `N` rows. PyTorch's `nn.Linear` stores `W` as `(out_features, in_features)` and computes `X @ W.T + b`.
+
+$$
+Y = XW^\top + \mathbf{1}b^\top, \qquad X \in \mathbb{R}^{N \times d_{in}},\; W \in \mathbb{R}^{d_{out} \times d_{in}},\; b \in \mathbb{R}^{d_{out}},\; Y \in \mathbb{R}^{N \times d_{out}}
+$$
+
+\( \mathbf{1} \) is a column of \( N \) ones; \( \mathbf{1}b^\top \) is the math way of writing "add \( b \) to every row", which is exactly what broadcasting does without materialising the copy.
+
+```diagram
+{"type":"matrix","title":"Batched Linear: (N=2, in=3) × (in=3, out=2)","items":[
+ {"label":"X (2×3)","values":[[1,2,3],[0,1,0]],"hl":[[1,0],[1,1],[1,2]]},
+ {"label":"Wᵀ (3×2)","values":[[1,0],[0,1],[1,1]],"hl":[[0,1],[1,1],[2,1]]},
+ {"label":"Y (2×2)","values":[[4,5],[0,1]],"hl":[[1,1]]}],"ops":["×","="],
+ "caption":"Each row of Y is one example's output; the shared inner size (3) is contracted away."}
+```
 
 ## The matmul shape rule
 
@@ -530,6 +890,22 @@ CrossEntropyLoss(y)     ()                y: (64,) integer class ids; loss is a 
 ```
 
 Elementwise ops (activations, dropout, adding a bias) never change shape. Linear layers change only the last dimension. Reductions (`sum`, `mean`, `max` over a `dim`) remove that dimension unless `keepdim=True`.
+
+```diagram
+{"type":"flow","title":"Shape tracking through the MNIST MLP","gap":[170,80],"nodes":[
+ {"id":"x","label":"(64, 1, 28, 28)","kind":"tensor","sub":"N, C, H, W","col":0,"row":0},
+ {"id":"f","label":"(64, 784)","kind":"tensor","col":1,"row":0},
+ {"id":"h","label":"(64, 256)","kind":"tensor","col":2,"row":0},
+ {"id":"r","label":"(64, 256)","kind":"tensor","col":2,"row":1},
+ {"id":"o","label":"(64, 10)","kind":"tensor","sub":"logits","col":1,"row":1,"hl":true},
+ {"id":"l","label":"()","kind":"tensor","sub":"scalar loss","col":0,"row":1}],
+ "edges":[{"from":"x","to":"f","label":"flatten(1)"},{"from":"f","to":"h","label":"Linear 784→256"},
+ {"from":"h","to":"r","label":"ReLU"},{"from":"r","to":"o","label":"Linear 256→10"},{"from":"o","to":"l","label":"CE with y (64,)"}],
+ "caption":"Only Linear layers change the last dim; ReLU keeps shape; the loss reduces everything to a scalar."}
+```
+
+> [!KEY]
+> Gradients mirror shapes: \( \partial \mathcal{L}/\partial T \) always has exactly the shape of \( T \). If your forward trace is right, your mental backward trace is free.
 
 ## Naming conventions you will see
 
@@ -614,16 +990,61 @@ for layer in model:                 # nn.Sequential is iterable
 
 Then deliberately break it: change `nn.Linear(784, 256)` to `nn.Linear(780, 256)` and read the error. It will say `mat1 and mat2 shapes cannot be multiplied (64x784 and 780x256)`. Learn to read that message: the first is your input, the second is the layer's `W.T`.
 
+> [!TRY] Shape trace and two silent bugs, in NumPy
+> ```python
+> import numpy as np
+> rng = np.random.default_rng(0)
+> X = rng.normal(size=(64, 1, 28, 28))                  # (N, C, H, W)
+> W1, b1 = rng.normal(size=(256, 784)) * 0.05, np.zeros(256)   # nn.Linear layout (out, in)
+> W2, b2 = rng.normal(size=(10, 256)) * 0.05, np.zeros(10)
+> h = X.reshape(64, -1);            print("flatten ", h.shape)    # (64, 784)
+> h = np.maximum(h @ W1.T + b1, 0); print("fc1+relu", h.shape)    # (64, 256)
+> logits = h @ W2.T + b2;           print("fc2     ", logits.shape)  # (64, 10)
+> # the silent broadcasting bug: targets (N,) vs predictions (N, 1)
+> pred, target = rng.normal(size=(64, 1)), rng.normal(size=(64,))
+> print("buggy diff shape:", (pred - target).shape)        # (64, 64)!
+> print("fixed diff shape:", (pred.squeeze(1) - target).shape)  # (64,)
+> # softmax over the wrong axis
+> p_bad = np.exp(logits) / np.exp(logits).sum(axis=0, keepdims=True)
+> p_ok = np.exp(logits) / np.exp(logits).sum(axis=1, keepdims=True)
+> print("rows sum to 1?", np.allclose(p_bad.sum(1), 1), np.allclose(p_ok.sum(1), 1))
+> ```
+> The buggy MSE would average 4,096 meaningless pairwise differences and still return a number. Add `assert pred.shape == target.shape` to every loss you write.
+
+> [!MATH] Broadcasting, precisely
+> Align shapes from the **right**. Two dimensions are compatible if they are equal or one of them is 1; a missing dimension counts as 1. The result takes the larger size in each position. So \( (64, 1) \) and \( (64,) \to (1, 64) \) broadcast to \( (64, 64) \), while \( (B, T, C) + (C,) \) adds a bias at every position. In the backward pass, broadcasting turns into a **sum** over the stretched axes, which is why `db = dY.sum(0)`.
+
 ## Pitfalls
 
-- Forgetting the batch dimension when testing on one example: use `x.unsqueeze(0)` to make `(1, ...)`.
-- Reducing over the wrong `dim`: `softmax(logits, dim=0)` normalises across the batch instead of across classes.
-- Silent broadcasting: `(N,)` minus `(N, 1)` gives `(N, N)`, not an error. Common in loss code with targets.
-- Using `view` after `transpose` without `.contiguous()`.
+> [!PITFALL]
+> - Forgetting the batch dimension when testing on one example: use `x.unsqueeze(0)` to make `(1, ...)`.
+> - Reducing over the wrong `dim`: `softmax(logits, dim=0)` normalises across the batch instead of across classes.
+> - Silent broadcasting: `(N,)` minus `(N, 1)` gives `(N, N)`, not an error. Common in loss code with targets.
+> - Using `view` after `transpose` without `.contiguous()`.
+
+> [!ANALOGY]
+> Think of a tensor as a warehouse with labelled aisles (dims). A Linear layer relabels only the last aisle; `transpose` swaps aisle labels without moving boxes; `contiguous` physically re-shelves the boxes so they sit in the new order; `view` changes the labels but only works if the boxes are already shelved in that order.
+
+> [!DEEP] Strides, memory and why shapes are a performance topic
+> **Strides.** A tensor is a pointer, a shape and a stride per dim (how many elements to skip to move one step along it). A contiguous `(8, 128, 512)` tensor has strides `(65536, 512, 1)`. `transpose(1, 2)` just swaps shape and stride entries (no copy), giving strides `(65536, 1, 512)`, which is no longer row-major. `view` needs a stride pattern compatible with the new shape; `reshape` falls back to a copy. `expand` creates a size-N dim with stride 0: broadcasting without memory.
+>
+> **Memory layout and speed.** GPU kernels are fastest when the innermost dimension is contiguous and a multiple of 8 or 16 (Tensor Core tile sizes). That is why model widths are 768, 4096, 5120, and why vocabulary sizes are padded (GPT-2's 50,257 is often padded to 50,304, a multiple of 64, for a measurable speed-up). CNNs often run faster in `channels_last` (NHWC) memory format on Tensor Cores even though the logical shape stays NCHW.
+>
+> **Activation memory.** Training stores every intermediate needed for backward. For a Transformer layer that is on the order of \( 34\,BTd \) bytes in 16-bit precision plus \( 5\,B\,n_{heads}T^2 \) for attention scores (Korthikanti et al., 2022). Shape arithmetic is how you predict out-of-memory errors before they happen.
+>
+> **einsum as documentation.** `einsum('bhtd,bhsd->bhts', q, k)` states every axis by name; it is the clearest way to write attention scores and is compiled to the same batched matmul. Libraries such as `einops` (`rearrange(x, 'b t (h d) -> b h t d', h=8)`) make reshapes self-checking.
 
 ### Interview angle
 
 Interviewers hand you a snippet and ask "what is the shape of `out`?" or "where is the bug?". Talk through each line. A classic trap: `nn.Linear(in, out).weight.shape` is `(out, in)`, not `(in, out)`.
+
+> [!INTERVIEW]
+> Narrate shapes with letters, not numbers: "x is B by T by C; the QKV projection makes B, T, 3C; split and view to B, T, H, C over H; transpose to B, H, T, head-dim". Interviewers read this as fluency. Then name one silent bug (broadcasting or wrong-dim softmax) and how you guard against it (asserts, einops).
+
+> [!REMEMBER]
+> - `nn.Linear(in, out)`: weight (out, in), computes `X @ W.T + b` on the last dim.
+> - Elementwise keeps shape; reductions drop a dim; broadcasting aligns from the right and stretches 1s.
+> - A gradient has the same shape as its tensor; assert shapes in loss code.
 
 ### Check yourself
 - What is the shape of `nn.Linear(784, 256).weight`? :: (256, 784), i.e. (out_features, in_features).
@@ -641,9 +1062,14 @@ Interviewers hand you a snippet and ask "what is the shape of `out`?" or "where 
 - `keepdim=True` :: Keeps the reduced dimension with size 1 so the result still broadcasts against the input.
 - `.contiguous()` :: Copies a tensor into row-major memory so `view` works (needed after transpose/permute).
 - Matmul shape rule :: `(..., a, b) @ (b, c) -> (..., a, c)`; inner dims must match.
+- Broadcasting rule :: Align shapes from the right; each dim must be equal or 1; size-1 dims stretch (stride 0, no copy).
+- Stride :: Elements to skip to move one step along a dim; transpose swaps strides without copying data.
 
 # Backpropagation by hand on a tiny network
 <!-- mins: 13 | tags: deep-learning, backprop, chain-rule, gradients -->
+
+> [!TLDR]
+> Backpropagation computes the gradient of the loss with respect to every weight in one backward sweep, at roughly the cost of one forward pass. It is the chain rule organised on a computation graph: cache values on the way forward, then multiply **upstream gradient × local derivative** at each node in reverse order, summing where paths merge. Do it once by hand with numbers and `loss.backward()` stops being magic.
 
 ## The problem
 
@@ -674,6 +1100,10 @@ y_hat = w2 * h + b2
 L     = (y_hat - y)^2
 ```
 
+```diagram
+{"type":"flow","title":"Backprop stepper: forward values, then gradients","gap":[125,74],"nodes":[{"id":"x","label":"x = 2","kind":"tensor","col":0,"row":0},{"id":"w1","label":"w₁ = 0.5","kind":"tensor","col":1,"row":0},{"id":"m1","label":"×","kind":"op","col":0.5,"row":1},{"id":"b1","label":"b₁ = 0","kind":"tensor","col":1.5,"row":1},{"id":"a1","label":"+","kind":"op","col":1,"row":2},{"id":"r","label":"relu","kind":"op","col":2,"row":2},{"id":"w2","label":"w₂ = 2","kind":"tensor","col":3,"row":1},{"id":"m2","label":"×","kind":"op","col":3,"row":2},{"id":"b2","label":"b₂ = −0.5","kind":"tensor","col":2,"row":3},{"id":"a2","label":"+","kind":"op","col":3,"row":3},{"id":"L","label":"(ŷ − y)²","kind":"op","col":3,"row":4},{"id":"y","label":"y = 1","kind":"tensor","col":2,"row":4}],"edges":[{"from":"x","to":"m1"},{"from":"w1","to":"m1"},{"from":"m1","to":"a1","label":"1.0"},{"from":"b1","to":"a1"},{"from":"a1","to":"r","label":"z₁=1.0"},{"from":"r","to":"m2","label":"h=1.0"},{"from":"w2","to":"m2"},{"from":"m2","to":"a2","label":"2.0"},{"from":"b2","to":"a2"},{"from":"a2","to":"L","label":"ŷ=1.5"},{"from":"y","to":"L"}],"steps":[{"edges":[{"from":"x","to":"m1"},{"from":"w1","to":"m1"},{"from":"m1","to":"a1","label":"1.0"},{"from":"b1","to":"a1"},{"from":"a1","to":"r","label":"z₁=1.0"},{"from":"r","to":"m2","label":"h=1.0"},{"from":"w2","to":"m2"},{"from":"m2","to":"a2","label":"2.0"},{"from":"b2","to":"a2"},{"from":"a2","to":"L","label":"ŷ=1.5","hl":true},{"from":"y","to":"L"}],"note":"Forward: compute and CACHE every value. z₁ = 0.5·2 + 0 = 1, h = 1, ŷ = 2·1 − 0.5 = 1.5, L = 0.25."},{"edges":[{"from":"x","to":"m1"},{"from":"w1","to":"m1"},{"from":"m1","to":"a1","label":"1.0"},{"from":"b1","to":"a1"},{"from":"a1","to":"r","label":"z₁=1.0"},{"from":"r","to":"m2","label":"h=1.0"},{"from":"w2","to":"m2"},{"from":"m2","to":"a2","label":"2.0"},{"from":"b2","to":"a2"},{"from":"a2","to":"L","label":"∂ŷ = 1.0","hl":true},{"from":"y","to":"L"}],"note":"Backward starts at ∂L/∂L = 1. Local derivative of (ŷ − y)² is 2(ŷ − y) = 1.0."},{"edges":[{"from":"x","to":"m1"},{"from":"w1","to":"m1"},{"from":"m1","to":"a1","label":"1.0"},{"from":"b1","to":"a1"},{"from":"a1","to":"r","label":"z₁=1.0"},{"from":"r","to":"m2","label":"h=1.0"},{"from":"w2","to":"m2"},{"from":"m2","to":"a2","label":"∂ = 1.0","hl":true},{"from":"b2","to":"a2","label":"∂b₂ = 1.0","hl":true},{"from":"a2","to":"L","label":"∂ŷ = 1.0"},{"from":"y","to":"L"}],"note":"Add node: copies the upstream gradient 1.0 to both inputs, so ∂L/∂b₂ = 1.0."},{"edges":[{"from":"x","to":"m1"},{"from":"w1","to":"m1"},{"from":"m1","to":"a1","label":"1.0"},{"from":"b1","to":"a1"},{"from":"a1","to":"r","label":"z₁=1.0"},{"from":"r","to":"m2","label":"∂h = 2.0","hl":true},{"from":"w2","to":"m2","label":"∂w₂ = 1.0","hl":true},{"from":"m2","to":"a2","label":"∂ = 1.0"},{"from":"b2","to":"a2","label":"∂b₂ = 1.0"},{"from":"a2","to":"L","label":"∂ŷ = 1.0"},{"from":"y","to":"L"}],"note":"Multiply node swaps inputs: ∂w₂ = 1.0 · h = 1.0 and ∂h = 1.0 · w₂ = 2.0."},{"edges":[{"from":"x","to":"m1"},{"from":"w1","to":"m1"},{"from":"m1","to":"a1","label":"1.0"},{"from":"b1","to":"a1"},{"from":"a1","to":"r","label":"∂z₁ = 2.0","hl":true},{"from":"r","to":"m2","label":"∂h = 2.0"},{"from":"w2","to":"m2","label":"∂w₂ = 1.0"},{"from":"m2","to":"a2","label":"∂ = 1.0"},{"from":"b2","to":"a2","label":"∂b₂ = 1.0"},{"from":"a2","to":"L","label":"∂ŷ = 1.0"},{"from":"y","to":"L"}],"note":"ReLU is a gate: z₁ = 1 > 0, so it is open and ∂z₁ = 2.0 passes unchanged."},{"edges":[{"from":"x","to":"m1"},{"from":"w1","to":"m1"},{"from":"m1","to":"a1","label":"∂ = 2.0","hl":true},{"from":"b1","to":"a1","label":"∂b₁ = 2.0","hl":true},{"from":"a1","to":"r","label":"∂z₁ = 2.0"},{"from":"r","to":"m2","label":"∂h = 2.0"},{"from":"w2","to":"m2","label":"∂w₂ = 1.0"},{"from":"m2","to":"a2","label":"∂ = 1.0"},{"from":"b2","to":"a2","label":"∂b₂ = 1.0"},{"from":"a2","to":"L","label":"∂ŷ = 1.0"},{"from":"y","to":"L"}],"note":"Add node again: ∂b₁ = 2.0."},{"edges":[{"from":"x","to":"m1","label":"∂x = 1.0"},{"from":"w1","to":"m1","label":"∂w₁ = 4.0","hl":true},{"from":"m1","to":"a1","label":"∂ = 2.0"},{"from":"b1","to":"a1","label":"∂b₁ = 2.0"},{"from":"a1","to":"r","label":"∂z₁ = 2.0"},{"from":"r","to":"m2","label":"∂h = 2.0"},{"from":"w2","to":"m2","label":"∂w₂ = 1.0"},{"from":"m2","to":"a2","label":"∂ = 1.0"},{"from":"b2","to":"a2","label":"∂b₂ = 1.0"},{"from":"a2","to":"L","label":"∂ŷ = 1.0"},{"from":"y","to":"L"}],"note":"Multiply: ∂w₁ = 2.0 · x = 4.0. Every gradient used only an upstream value and a cached forward value."}],"caption":"Press Next: edges first show cached forward values, then are relabelled with gradients (∂) as they flow right-to-left."}
+```
+
 ## Forward pass with numbers
 
 Values: `x = 2`, `y = 1`, `w1 = 0.5`, `b1 = 0`, `w2 = 2`, `b2 = -0.5`.
@@ -695,6 +1125,12 @@ Store every intermediate value. The backward pass needs them.
 | multiply | `a * b` | `∂/∂a = b`, `∂/∂b = a` (swaps the other input in) |
 | relu | `relu(a)` | `1` if `a > 0` else `0` (a gate) |
 | square error | `(a - y)^2` | `2(a - y)` |
+
+> [!KEY]
+> Every node only needs to know its own local derivative. The global gradient is assembled by one rule applied everywhere: **downstream gradient = upstream gradient × local derivative**, summed over all paths.
+
+> [!ANALOGY]
+> A company misses its profit target (the loss). The CEO sends blame down the org chart: each manager splits the blame they received among their reports in proportion to how much each report's output moved the manager's result. Nobody needs the whole org chart, only their own boss's blame and their own local sensitivity.
 
 ## Backward pass with numbers
 
@@ -754,6 +1190,16 @@ db = dY.sum(dim=0)   sum over the batch    -> (out,)
 
 Sanity rule: a gradient always has the same shape as the thing it is the gradient of. If you are unsure of a transpose, pick the one that makes the shapes work.
 
+> [!MATH] Backprop for an MLP in matrix form
+> Batch rows in \( X \), layers \( Z^{(l)} = H^{(l-1)}W^{(l)\top} + b^{(l)} \), \( H^{(l)} = \phi(Z^{(l)}) \), loss \( \mathcal{L} \). Write \( \Delta^{(l)} = \partial \mathcal{L}/\partial Z^{(l)} \) (shape \( N \times n_l \)). Then, from the top layer down:
+> $$ \frac{\partial \mathcal{L}}{\partial W^{(l)}} = \Delta^{(l)\top} H^{(l-1)}, \qquad \frac{\partial \mathcal{L}}{\partial b^{(l)}} = \mathbf{1}^\top \Delta^{(l)}, \qquad \Delta^{(l-1)} = \big(\Delta^{(l)} W^{(l)}\big) \odot \phi'\big(Z^{(l-1)}\big) $$
+> \( \odot \) is elementwise product and \( \mathbf{1}^\top \Delta \) sums over the batch. Three matmuls per layer backward versus one forward: that is where "backward costs about 2× forward" comes from.
+
+> [!MATH] Softmax + cross-entropy: the gradient is p − y
+> Logits \( z \in \mathbb{R}^K \), \( p = \operatorname{softmax}(z) \), one-hot label \( y \), loss \( \ell = -\sum_k y_k \log p_k = -z_c + \log\sum_j e^{z_j} \) for true class \( c \). Differentiate the second form:
+> $$ \frac{\partial \ell}{\partial z_i} = -\mathbb{1}[i=c] + \frac{e^{z_i}}{\sum_j e^{z_j}} = p_i - y_i $$
+> So the top-layer error signal is simply "predicted probabilities minus one-hot target" (divided by \( N \) for a batch mean). It is bounded in \( [-1, 1] \), never saturates while the answer is wrong, and is why frameworks fuse softmax and cross-entropy into one op.
+
 ## Verify with PyTorch
 
 ```python
@@ -776,15 +1222,75 @@ print(L.item(), w1.grad.item(), b1.grad.item(), w2.grad.item(), b2.grad.item())
 
 Change `b1` to `-1.5` so that `z1 = -0.5`. Predict all four gradients before running. (Answer: `w1` and `b1` get 0, `w2` gets 0 because `h = 0`, and `b2` gets `2*(-0.5 - 1) = -3`.)
 
+> [!TRY] Backprop a softmax MLP in NumPy and gradient-check it
+> Write the backward pass from the matrix formulas, then compare against central finite differences \( \frac{\mathcal{L}(\theta+\epsilon) - \mathcal{L}(\theta-\epsilon)}{2\epsilon} \).
+> ```python
+> import numpy as np
+> rng = np.random.default_rng(0)
+> N, D, H, K = 5, 4, 6, 3
+> X = rng.normal(size=(N, D)); y = rng.integers(0, K, N)
+> P = {"W1": rng.normal(size=(H, D)) * 0.5, "b1": np.zeros(H),
+>      "W2": rng.normal(size=(K, H)) * 0.5, "b2": np.zeros(K)}
+> def forward(P):
+>     Z1 = X @ P["W1"].T + P["b1"]                       # (N, H)
+>     Hh = np.maximum(Z1, 0)                             # (N, H)
+>     Z2 = Hh @ P["W2"].T + P["b2"]                      # (N, K) logits
+>     Z2 = Z2 - Z2.max(1, keepdims=True)                 # stable softmax
+>     Pr = np.exp(Z2) / np.exp(Z2).sum(1, keepdims=True) # (N, K)
+>     loss = -np.log(Pr[np.arange(N), y]).mean()
+>     return loss, (Z1, Hh, Pr)
+> def backward(P, cache):
+>     Z1, Hh, Pr = cache
+>     dZ2 = Pr.copy(); dZ2[np.arange(N), y] -= 1; dZ2 /= N   # softmax+CE: (p - y)/N
+>     g = {"W2": dZ2.T @ Hh, "b2": dZ2.sum(0)}
+>     dH = dZ2 @ P["W2"]                                     # (N, H)
+>     dZ1 = dH * (Z1 > 0)                                    # ReLU gate
+>     g["W1"] = dZ1.T @ X; g["b1"] = dZ1.sum(0)
+>     return g
+> loss, cache = forward(P); g = backward(P, cache)
+> eps = 1e-5
+> for name in P:                                             # central differences
+>     num = np.zeros_like(P[name])
+>     for i in np.ndindex(P[name].shape):
+>         old = P[name][i]
+>         P[name][i] = old + eps; lp, _ = forward(P)
+>         P[name][i] = old - eps; lm, _ = forward(P)
+>         P[name][i] = old; num[i] = (lp - lm) / (2 * eps)
+>     rel = np.abs(num - g[name]).max() / (np.abs(num).max() + np.abs(g[name]).max())
+>     print(f"{name}: max relative error {rel:.1e}")         # expect ~1e-10 or smaller
+> ```
+> Now introduce a bug (drop the `/= N` or the ReLU mask) and watch the relative error jump to order \( 10^{-1} \).
+
 ## Pitfalls
 
-- Thinking backprop is a learning algorithm. It only computes gradients; the optimiser (SGD, Adam) does the learning.
-- Forgetting that gradients accumulate on fan-out.
-- Confusing `∂L/∂h` (gradient w.r.t. an activation, used to continue backward) with `∂L/∂w` (gradient w.r.t. a parameter, used for the update).
+> [!PITFALL]
+> - Thinking backprop is a learning algorithm. It only computes gradients; the optimiser (SGD, Adam) does the learning.
+> - Forgetting that gradients accumulate on fan-out.
+> - Confusing `∂L/∂h` (gradient w.r.t. an activation, used to continue backward) with `∂L/∂w` (gradient w.r.t. a parameter, used for the update).
+> - Gradient-checking in float32 or with a kink nearby (ReLU at exactly 0): use float64 and small \( \epsilon \approx 10^{-5} \).
+
+> [!DEEP] Reverse mode, memory, and what frameworks actually do
+> **Forward vs reverse mode.** For \( f: \mathbb{R}^n \to \mathbb{R}^m \), forward mode computes Jacobian-vector products \( Jv \) (one input direction per pass); reverse mode computes vector-Jacobian products \( u^\top J \) (one output per pass). A loss has \( m = 1 \) and \( n = 10^9 \), so reverse mode gives the full gradient in one pass, while forward mode would need \( 10^9 \). The cheap-gradient principle (Baur–Strassen; Griewank) says the reverse pass costs a small constant multiple (≤ ~3–5×) of the forward pass.
+>
+> **Backprop never builds Jacobians.** The Jacobian of a Linear layer w.r.t. its input is \( N d_{out} \times N d_{in} \); nobody materialises it. Each op implements a VJP function: given \( \partial\mathcal{L}/\partial\text{out} \), return \( \partial\mathcal{L}/\partial\text{in} \). That is exactly what a PyTorch `autograd.Function.backward` is.
+>
+> **Memory is the real cost.** Reverse mode must keep every cached activation until its backward step: memory grows linearly with depth. **Gradient checkpointing** (Chen et al., 2016) stores only every \( \sqrt{L} \)-th activation and recomputes the rest during backward: \( O(\sqrt{L}) \) memory for one extra forward pass. LLM training uses it routinely.
+>
+> **Historical note.** Reverse-mode differentiation was described by Linnainmaa (1970) and applied to networks by Werbos (1974); Rumelhart, Hinton and Williams (1986) made it famous by showing hidden units learn useful representations.
+>
+> **Biological plausibility.** Backprop needs symmetric weights in the backward pass (the "weight transport problem"). Feedback alignment (Lillicrap et al., 2016) showed random fixed backward weights still train small nets, an active research area but not used in practice.
 
 ### Interview angle
 
 "Explain backpropagation" is near-certain. Say: forward pass caches intermediates; backward pass starts with `∂L/∂L = 1` and applies the chain rule in reverse topological order, multiplying upstream gradient by each node's local derivative; gradients sum at fan-out; cost is about the same as a forward pass. Follow-up: "why reverse mode and not forward mode?" One scalar loss, many parameters: reverse mode gets all gradients in one pass.
+
+> [!INTERVIEW]
+> A favourite whiteboard task: "derive the gradient of softmax cross-entropy w.r.t. the logits". Write \( \ell = -z_c + \log\sum_j e^{z_j} \), differentiate, get \( p - y \). Then "and for a Linear layer?" \( dW = \Delta^\top X \), \( dX = \Delta W \), \( db = \sum \Delta \). Close with "and I would gradient-check it with central differences in float64".
+
+> [!REMEMBER]
+> - Backward = upstream gradient × local derivative, reverse topological order, sum at fan-out.
+> - Linear backward: `dX = dY @ W`, `dW = dY.T @ X`, `db = dY.sum(0)`; softmax + CE gives `p − y`.
+> - Backprop costs ~2× forward in compute but stores all activations; that memory is what checkpointing trades away.
 
 ### Check yourself
 - What is the local derivative of `a * b` with respect to `a`? :: `b` (the other input).
@@ -802,9 +1308,15 @@ Change `b1` to `-1.5` so that `z1 = -0.5`. Predict all four gradients before run
 - Linear layer backward :: `dX = dY @ W`, `dW = dY.T @ X`, `db = dY.sum(0)`.
 - Shape rule for gradients :: `∂L/∂T` always has the same shape as `T`.
 - Why backprop is efficient :: Reuses cached forward values and upstream gradients; all gradients for ~1-2x forward cost.
+- Softmax + cross-entropy gradient w.r.t. logits :: p − y (probabilities minus one-hot), divided by N for a batch mean.
+- Gradient checkpointing :: Store only some activations and recompute the rest during backward; O(√L) memory for ~one extra forward.
+- Forward vs reverse mode AD :: Forward = JVP, one input direction per pass; reverse = VJP, one output per pass, ideal for scalar losses.
 
 # Build an autograd engine from scratch
 <!-- mins: 15 | tags: deep-learning, autograd, micrograd, backprop -->
+
+> [!TLDR]
+> An autograd engine wraps every number in an object that remembers its inputs and a tiny closure for its local chain-rule step. Ordinary arithmetic then builds a directed acyclic graph (DAG); `backward()` topologically sorts it and runs the closures in reverse, accumulating gradients with `+=`. PyTorch autograd is this exact idea on tensors, in C++/CUDA.
 
 ## The problem
 
@@ -820,6 +1332,23 @@ Wrap every number in a `Value` object that remembers:
 - `_backward`: a closure that pushes this node's `grad` into its children using the local derivative
 
 Overloading `+`, `*` and friends builds the graph automatically as you write ordinary arithmetic. This is exactly how PyTorch records operations on tensors with `requires_grad=True`.
+
+```diagram
+{"type":"graph","title":"The DAG for L = (a·b + c)·f","nodes":[
+ {"id":"a","label":"a=2","x":0,"y":0},{"id":"b","label":"b=−3","x":0,"y":1.2},{"id":"c","label":"c=10","x":1.4,"y":2.2},
+ {"id":"e","label":"e=a·b","x":1.4,"y":0.6},{"id":"d","label":"d=e+c","x":2.8,"y":1.2},{"id":"f","label":"f=−2","x":2.8,"y":2.4},
+ {"id":"L","label":"L=d·f","x":4.2,"y":1.8}],
+ "edges":[{"from":"a","to":"e","directed":true},{"from":"b","to":"e","directed":true},{"from":"e","to":"d","directed":true},
+ {"from":"c","to":"d","directed":true},{"from":"d","to":"L","directed":true},{"from":"f","to":"L","directed":true}],
+ "notes":{"e":"−6","d":"4","L":"−8"},
+ "steps":[
+  {"hl":["a","b","c","f"],"notes":{"e":"−6","d":"4","L":"−8"},"note":"Forward: leaves first, then e = −6, d = 4, L = −8. Topological order: a, b, e, c, d, f, L."},
+  {"hl":["L"],"done":[],"notes":{"L":"g=1"},"note":"Seed: L.grad = 1. Process nodes in REVERSE topological order."},
+  {"hl":["d","f"],"hlEdges":[["d","L"],["f","L"]],"notes":{"L":"g=1","d":"g=−2","f":"g=4"},"note":"L = d·f (multiply swaps): d.grad = f = −2, f.grad = d = 4."},
+  {"hl":["e","c"],"hlEdges":[["e","d"],["c","d"]],"notes":{"L":"g=1","d":"g=−2","f":"g=4","e":"g=−2","c":"g=−2"},"note":"d = e + c (add copies): e.grad = c.grad = −2."},
+  {"hl":["a","b"],"done":["L","d","f","e","c"],"hlEdges":[["a","e"],["b","e"]],"notes":{"L":"g=1","d":"g=−2","f":"g=4","e":"g=−2","c":"g=−2","a":"g=6","b":"g=−4"},"note":"e = a·b: a.grad = b·(−2) = 6, b.grad = a·(−2) = −4. Done in one reverse sweep."}],
+ "caption":"Each node only knows its own op; the reverse sweep stitches the chain rule together."}
+```
 
 ## The engine
 
@@ -898,6 +1427,12 @@ class Value:
 ```
 
 Each operation does two things: computes the forward value now, and stores a closure that knows how to do its piece of the chain rule later.
+
+> [!ANALOGY]
+> Each `Value` is a receipt that records which receipts it was computed from and how to split a refund. `backward()` walks the receipts newest-first and splits the refund (the gradient) back to the original purchases.
+
+> [!MATH] Autograd as vector-Jacobian products
+> Each op \( y = g(x) \) registers a VJP: given \( \bar{y} = \partial\mathcal{L}/\partial y \), it returns \( \bar{x} = \bar{y}^\top \frac{\partial y}{\partial x} \). For \( y = a \cdot b \): \( \bar{a} = \bar{y}\,b,\ \bar{b} = \bar{y}\,a \). For \( Y = XW \): \( \bar{X} = \bar{Y}W^\top,\ \bar{W} = X^\top \bar{Y} \). If a value feeds several ops, the multivariable chain rule says \( \bar{x} = \sum_{k} \bar{x}^{(k)} \): that sum is the `+=`.
 
 ## Check it on the previous lesson's network
 
@@ -995,15 +1530,86 @@ The five-step loop (forward, loss, zero grads, backward, update) is identical in
 2. Remove the `p.grad = 0.0` line. Gradients now accumulate across steps; watch training become unstable. This is the bug behind forgetting `optimizer.zero_grad()`.
 3. Add a `sigmoid` method (`s = 1/(1+exp(-x))`, local derivative `s*(1-s)`) and check its gradient against PyTorch.
 
+> [!TRY] Level up: a tensor autograd in NumPy (40 lines)
+> Same design as micrograd, but nodes hold arrays, so the closures are the matrix VJPs. Note the "un-broadcast" sum for the bias.
+> ```python
+> import numpy as np
+> class T:
+>     def __init__(self, data, prev=(), back=lambda: None):
+>         self.data = np.asarray(data, float); self.grad = np.zeros_like(self.data)
+>         self._prev, self._back = prev, back
+>     def __matmul__(self, o):
+>         out = T(self.data @ o.data, (self, o))
+>         def back():                                # VJP of matmul
+>             self.grad += out.grad @ o.data.T       # (N, out) @ (out, in) -> (N, in)
+>             o.grad += self.data.T @ out.grad       # (in, N) @ (N, out) -> (in, out)
+>         out._back = back; return out
+>     def __add__(self, o):                          # o may be a broadcast bias (out,)
+>         out = T(self.data + o.data, (self, o))
+>         def back():
+>             self.grad += out.grad
+>             o.grad += out.grad.sum(0) if o.data.ndim < out.data.ndim else out.grad
+>         out._back = back; return out
+>     def relu(self):
+>         out = T(np.maximum(self.data, 0), (self,))
+>         def back(): self.grad += (self.data > 0) * out.grad
+>         out._back = back; return out
+>     def mse(self, y):
+>         out = T(((self.data - y) ** 2).mean(), (self,))
+>         def back(): self.grad += 2 * (self.data - y) / self.data.size * out.grad
+>         out._back = back; return out
+>     def backward(self):
+>         topo, seen = [], set()
+>         def build(v):
+>             if id(v) not in seen:
+>                 seen.add(id(v)); [build(c) for c in v._prev]; topo.append(v)
+>         build(self); self.grad = np.ones_like(self.data)
+>         for v in reversed(topo): v._back()
+>
+> rng = np.random.default_rng(0)
+> X, y = rng.normal(size=(8, 3)), rng.normal(size=(8, 1))
+> W1, b1, W2, b2 = (T(rng.normal(size=s) * 0.5) for s in [(3, 4), (4,), (4, 1), (1,)])
+> out = (T(X) @ W1 + b1).relu() @ W2 + b2        # (8, 1)
+> loss = out.mse(y); loss.backward()
+> def f():                                        # same loss, plain NumPy
+>     return ((np.maximum(X @ W1.data + b1.data, 0) @ W2.data + b2.data - y) ** 2).mean()
+> eps, i = 1e-6, (1, 2)
+> W1.data[i] += eps; lp = f(); W1.data[i] -= 2 * eps; lm = f(); W1.data[i] += eps
+> print(f"autograd {W1.grad[i]:.6f}  numeric {(lp - lm) / (2 * eps):.6f}")  # should match
+> ```
+
 ## Pitfalls
 
-- Using `=` instead of `+=` in `_backward`: breaks any value used more than once.
-- Forgetting to reset gradients between steps.
-- Calling `backward()` twice on the same graph in PyTorch: by default the graph's saved values are freed after the first call (`retain_graph=True` keeps them).
+> [!PITFALL]
+> - Using `=` instead of `+=` in `_backward`: breaks any value used more than once.
+> - Forgetting to reset gradients between steps.
+> - Calling `backward()` twice on the same graph in PyTorch: by default the graph's saved values are freed after the first call (`retain_graph=True` keeps them).
+> - Modifying a tensor in place after autograd saved it (`x += 1`, `relu_(...)`): PyTorch raises "one of the variables needed for gradient computation has been modified by an inplace operation".
+
+> [!DEEP] How real autograd differs from micrograd
+> **Define-by-run tape.** PyTorch builds the graph dynamically during the forward pass: every op on a tensor with `requires_grad=True` creates a `grad_fn` node (e.g. `MulBackward0`) holding saved tensors and links (`next_functions`) to its inputs' nodes. Leaves you created accumulate into `.grad` through an `AccumulateGrad` node. The graph is freed after `backward()`, which is why Python control flow (loops, ifs) just works.
+>
+> **Saved tensors and version counters.** Each tensor has a version counter bumped by in-place ops. When backward unpacks a saved tensor whose version changed, it raises an error rather than silently computing a wrong gradient.
+>
+> **Turning it off.** `torch.no_grad()` / `torch.inference_mode()` skip graph building (less memory, faster eval). `x.detach()` returns a tensor sharing storage but cut from the graph: the standard way to stop gradients (target networks, straight-through tricks, logging).
+>
+> **Higher-order gradients.** `torch.autograd.grad(loss, params, create_graph=True)` makes the backward pass itself differentiable, enabling Hessian-vector products, gradient penalties (WGAN-GP) and MAML.
+>
+> **Functional autodiff.** JAX treats differentiation as a program transformation: `jax.grad`, `jax.vjp`, `jax.jvp`, composable with `jit` and `vmap`. PyTorch 2's `torch.func` offers the same, and `torch.compile` uses AOTAutograd to trace forward and backward into one graph that a compiler (Inductor) fuses into fast kernels.
+>
+> **Custom ops.** Subclass `torch.autograd.Function` with static `forward(ctx, ...)` (save what you need with `ctx.save_for_backward`) and `backward(ctx, grad_out)` returning one gradient per input. FlashAttention and fused kernels plug in exactly this way.
 
 ### Interview angle
 
 "Implement autograd for scalars" is a realistic ML-engineer coding question. Key points to state: each op records its inputs and a local-gradient closure; backward does a topological sort and runs closures in reverse; gradients accumulate with `+=`.
+
+> [!INTERVIEW]
+> Likely follow-ups: "Why does PyTorch accumulate gradients instead of overwriting?" (fan-out correctness, and it enables gradient accumulation across micro-batches). "What does `detach()` do?" (same data, no graph). "What is the difference between `no_grad` and `eval()`?" (`no_grad` stops graph building; `eval()` switches dropout/BatchNorm behaviour; you usually want both at inference).
+
+> [!REMEMBER]
+> - A node = value + inputs + local backward closure; arithmetic builds the DAG.
+> - `backward()`: topological sort, seed grad 1, run closures in reverse, `+=` at fan-out.
+> - Zero grads every step; never mutate in place what autograd saved.
 
 ### Check yourself
 - What four things does a micrograd `Value` store? :: `data`, `grad`, `_prev` (input nodes) and `_backward` (closure applying the local chain-rule step).
@@ -1019,9 +1625,14 @@ The five-step loop (forward, loss, zero grads, backward, update) is identical in
 - tanh local derivative :: `1 - tanh(a)^2`.
 - Why zero gradients each step :: `.grad` accumulates with `+=`; without zeroing, old gradients leak into new updates.
 - PyTorch equivalent of `_prev`/`_backward` :: `tensor.grad_fn` and its `next_functions`.
+- `x.detach()` :: Returns a tensor sharing x's data but cut off from the autograd graph (no gradient flows through it).
+- VJP :: Vector-Jacobian product ȳᵀ ∂y/∂x: what each op's backward computes, without ever building the Jacobian.
 
 # Optimisers: SGD, momentum, Adam and learning-rate schedules
 <!-- mins: 14 | tags: deep-learning, optimisers, adam, learning-rate -->
+
+> [!TLDR]
+> The optimiser turns gradients into weight updates. Mini-batch SGD makes cheap noisy steps; momentum averages steps to cancel zig-zags; Adam additionally divides each parameter's step by the RMS of its recent gradients, with a bias correction for the zero start. AdamW + linear warmup + cosine decay + gradient clipping is the default recipe for Transformers; SGD + momentum remains strong for CNNs.
 
 ## The problem
 
@@ -1042,6 +1653,15 @@ The estimate is noisy but unbiased, and you get thousands of updates per pass. T
 
 "SGD" in papers and in `torch.optim.SGD` almost always means mini-batch SGD.
 
+$$
+g_t = \frac{1}{B}\sum_{i \in \mathcal{B}_t} \nabla_\theta \ell(x_i, y_i; \theta_t), \qquad \theta_{t+1} = \theta_t - \eta\, g_t
+$$
+
+\( \mathcal{B}_t \) is the random mini-batch of size \( B \) at step \( t \) and \( \eta \) the learning rate. Because the batch is random, \( \mathbb{E}[g_t] \) equals the full-data gradient (unbiased), with variance shrinking like \( 1/B \).
+
+> [!ANALOGY]
+> Full-batch descent is polling every citizen before each policy change. SGD polls 64 random citizens: each decision is a bit noisy, but you make thousands of decisions in the time the census takes, and the average direction is right.
+
 ## Momentum
 
 Picture a long narrow valley. The gradient points mostly across the valley (steep walls), so SGD zig-zags and crawls along the floor.
@@ -1054,6 +1674,10 @@ w = w - lr * v
 ```
 
 Components that flip sign each step (the zig-zag) cancel out in `v`. Components that point the same way every step add up. With a constant gradient `g = 1` and `beta = 0.9`: `v = 1, 1.9, 2.71, 3.44, ...` approaching `1 / (1 - 0.9) = 10`. Momentum can speed consistent directions up to 10x.
+
+```diagram
+{"type":"plot","title":"Optimizers on an elongated bowl f = ½(w₁² + 20·w₂²)","x":[-4.5,1],"y":[-1.2,1.2],"xlabel":"w₁ (shallow direction)","ylabel":"w₂ (steep)","series":[{"label":"SGD (lr 0.09)","points":[[-4.0,1.0],[-3.64,-0.8],[-3.31,0.64],[-3.01,-0.51],[-2.74,0.41],[-2.5,-0.33],[-2.27,0.26],[-2.07,-0.21],[-1.88,0.17],[-1.71,-0.13],[-1.56,0.11],[-1.42,-0.09],[-1.29,0.07],[-1.17,-0.05],[-1.07,0.04],[-0.97,-0.04],[-0.88,0.03],[-0.8,-0.02],[-0.73,0.02],[-0.67,-0.01],[-0.61,0.01],[-0.55,-0.01],[-0.5,0.01],[-0.46,-0.01],[-0.42,0.0],[-0.38,-0.0]],"kind":"line"},{"label":"Momentum (lr 0.03, β 0.8)","points":[[-4.0,1.0],[-3.88,0.4],[-3.67,-0.32],[-3.39,-0.7],[-3.06,-0.59],[-2.71,-0.14],[-2.35,0.3],[-1.99,0.47],[-1.64,0.33],[-1.31,0.02],[-1.01,-0.24],[-0.74,-0.31],[-0.5,-0.17],[-0.29,0.04],[-0.12,0.18],[0.03,0.19],[0.14,0.08],[0.23,-0.06],[0.29,-0.13],[0.33,-0.11],[0.35,-0.03],[0.36,0.05],[0.36,0.09],[0.34,0.06],[0.32,0.01],[0.29,-0.04]],"kind":"line"},{"label":"Adam (lr 0.2)","points":[[-4.0,1.0],[-3.8,0.8],[-3.6,0.6],[-3.4,0.41],[-3.2,0.23],[-3.01,0.06],[-2.81,-0.09],[-2.62,-0.22],[-2.42,-0.31],[-2.24,-0.38],[-2.05,-0.41],[-1.87,-0.41],[-1.69,-0.39],[-1.51,-0.35],[-1.34,-0.29],[-1.18,-0.23],[-1.02,-0.16],[-0.86,-0.09],[-0.72,-0.01],[-0.58,0.05],[-0.44,0.11],[-0.32,0.15],[-0.2,0.18],[-0.1,0.2],[0.0,0.21],[0.09,0.2]],"kind":"line"},{"points":[[2.0,0.0],[1.97,0.078],[1.879,0.153],[1.732,0.224],[1.532,0.287],[1.286,0.343],[1.0,0.387],[0.684,0.42],[0.347,0.44],[0.0,0.447],[-0.347,0.44],[-0.684,0.42],[-1.0,0.387],[-1.286,0.343],[-1.532,0.287],[-1.732,0.224],[-1.879,0.153],[-1.97,0.078],[-2.0,0.0],[-1.97,-0.078],[-1.879,-0.153],[-1.732,-0.224],[-1.532,-0.287],[-1.286,-0.343],[-1.0,-0.387],[-0.684,-0.42],[-0.347,-0.44],[-0.0,-0.447],[0.347,-0.44],[0.684,-0.42],[1.0,-0.387],[1.286,-0.343],[1.532,-0.287],[1.732,-0.224],[1.879,-0.153],[1.97,-0.078],[2.0,-0.0]],"kind":"line","style":"dashed"},{"points":[[4.123,0.0],[4.06,0.16],[3.874,0.315],[3.571,0.461],[3.158,0.593],[2.65,0.706],[2.062,0.798],[1.41,0.866],[0.716,0.908],[0.0,0.922],[-0.716,0.908],[-1.41,0.866],[-2.062,0.798],[-2.65,0.706],[-3.158,0.593],[-3.571,0.461],[-3.874,0.315],[-4.06,0.16],[-4.123,0.0],[-4.06,-0.16],[-3.874,-0.315],[-3.571,-0.461],[-3.158,-0.593],[-2.65,-0.706],[-2.062,-0.798],[-1.41,-0.866],[-0.716,-0.908],[-0.0,-0.922],[0.716,-0.908],[1.41,-0.866],[2.062,-0.798],[2.65,-0.706],[3.158,-0.593],[3.571,-0.461],[3.874,-0.315],[4.06,-0.16],[4.123,-0.0]],"kind":"line","style":"dashed"}],"marks":[{"at":[0,0],"label":"minimum"},{"at":[-4,1],"label":"start"}],"steps":[{"series":[{"label":"SGD (lr 0.09)","points":[[-4.0,1.0],[-3.64,-0.8],[-3.31,0.64],[-3.01,-0.51]],"kind":"line"},{"label":"Momentum (lr 0.03, β 0.8)","points":[[-4.0,1.0],[-3.88,0.4],[-3.67,-0.32],[-3.39,-0.7]],"kind":"line"},{"label":"Adam (lr 0.2)","points":[[-4.0,1.0],[-3.8,0.8],[-3.6,0.6],[-3.4,0.41]],"kind":"line"},{"points":[[2.0,0.0],[1.97,0.078],[1.879,0.153],[1.732,0.224],[1.532,0.287],[1.286,0.343],[1.0,0.387],[0.684,0.42],[0.347,0.44],[0.0,0.447],[-0.347,0.44],[-0.684,0.42],[-1.0,0.387],[-1.286,0.343],[-1.532,0.287],[-1.732,0.224],[-1.879,0.153],[-1.97,0.078],[-2.0,0.0],[-1.97,-0.078],[-1.879,-0.153],[-1.732,-0.224],[-1.532,-0.287],[-1.286,-0.343],[-1.0,-0.387],[-0.684,-0.42],[-0.347,-0.44],[-0.0,-0.447],[0.347,-0.44],[0.684,-0.42],[1.0,-0.387],[1.286,-0.343],[1.532,-0.287],[1.732,-0.224],[1.879,-0.153],[1.97,-0.078],[2.0,-0.0]],"kind":"line","style":"dashed"},{"points":[[4.123,0.0],[4.06,0.16],[3.874,0.315],[3.571,0.461],[3.158,0.593],[2.65,0.706],[2.062,0.798],[1.41,0.866],[0.716,0.908],[0.0,0.922],[-0.716,0.908],[-1.41,0.866],[-2.062,0.798],[-2.65,0.706],[-3.158,0.593],[-3.571,0.461],[-3.874,0.315],[-4.06,0.16],[-4.123,0.0],[-4.06,-0.16],[-3.874,-0.315],[-3.571,-0.461],[-3.158,-0.593],[-2.65,-0.706],[-2.062,-0.798],[-1.41,-0.866],[-0.716,-0.908],[-0.0,-0.922],[0.716,-0.908],[1.41,-0.866],[2.062,-0.798],[2.65,-0.706],[3.158,-0.593],[3.571,-0.461],[3.874,-0.315],[4.06,-0.16],[4.123,-0.0]],"kind":"line","style":"dashed"}],"note":"3 steps: SGD bounces across the steep w₂ walls; momentum and Adam start smoothly."},{"series":[{"label":"SGD (lr 0.09)","points":[[-4.0,1.0],[-3.64,-0.8],[-3.31,0.64],[-3.01,-0.51],[-2.74,0.41],[-2.5,-0.33],[-2.27,0.26],[-2.07,-0.21],[-1.88,0.17]],"kind":"line"},{"label":"Momentum (lr 0.03, β 0.8)","points":[[-4.0,1.0],[-3.88,0.4],[-3.67,-0.32],[-3.39,-0.7],[-3.06,-0.59],[-2.71,-0.14],[-2.35,0.3],[-1.99,0.47],[-1.64,0.33]],"kind":"line"},{"label":"Adam (lr 0.2)","points":[[-4.0,1.0],[-3.8,0.8],[-3.6,0.6],[-3.4,0.41],[-3.2,0.23],[-3.01,0.06],[-2.81,-0.09],[-2.62,-0.22],[-2.42,-0.31]],"kind":"line"},{"points":[[2.0,0.0],[1.97,0.078],[1.879,0.153],[1.732,0.224],[1.532,0.287],[1.286,0.343],[1.0,0.387],[0.684,0.42],[0.347,0.44],[0.0,0.447],[-0.347,0.44],[-0.684,0.42],[-1.0,0.387],[-1.286,0.343],[-1.532,0.287],[-1.732,0.224],[-1.879,0.153],[-1.97,0.078],[-2.0,0.0],[-1.97,-0.078],[-1.879,-0.153],[-1.732,-0.224],[-1.532,-0.287],[-1.286,-0.343],[-1.0,-0.387],[-0.684,-0.42],[-0.347,-0.44],[-0.0,-0.447],[0.347,-0.44],[0.684,-0.42],[1.0,-0.387],[1.286,-0.343],[1.532,-0.287],[1.732,-0.224],[1.879,-0.153],[1.97,-0.078],[2.0,-0.0]],"kind":"line","style":"dashed"},{"points":[[4.123,0.0],[4.06,0.16],[3.874,0.315],[3.571,0.461],[3.158,0.593],[2.65,0.706],[2.062,0.798],[1.41,0.866],[0.716,0.908],[0.0,0.922],[-0.716,0.908],[-1.41,0.866],[-2.062,0.798],[-2.65,0.706],[-3.158,0.593],[-3.571,0.461],[-3.874,0.315],[-4.06,0.16],[-4.123,0.0],[-4.06,-0.16],[-3.874,-0.315],[-3.571,-0.461],[-3.158,-0.593],[-2.65,-0.706],[-2.062,-0.798],[-1.41,-0.866],[-0.716,-0.908],[-0.0,-0.922],[0.716,-0.908],[1.41,-0.866],[2.062,-0.798],[2.65,-0.706],[3.158,-0.593],[3.571,-0.461],[3.874,-0.315],[4.06,-0.16],[4.123,-0.0]],"kind":"line","style":"dashed"}],"note":"8 steps: SGD's zig-zag decays slowly; momentum builds speed along the valley floor; Adam moves diagonally, taking equal-size steps in both coordinates."},{"series":[{"label":"SGD (lr 0.09)","points":[[-4.0,1.0],[-3.64,-0.8],[-3.31,0.64],[-3.01,-0.51],[-2.74,0.41],[-2.5,-0.33],[-2.27,0.26],[-2.07,-0.21],[-1.88,0.17],[-1.71,-0.13],[-1.56,0.11],[-1.42,-0.09],[-1.29,0.07],[-1.17,-0.05],[-1.07,0.04],[-0.97,-0.04],[-0.88,0.03],[-0.8,-0.02],[-0.73,0.02],[-0.67,-0.01],[-0.61,0.01],[-0.55,-0.01],[-0.5,0.01],[-0.46,-0.01],[-0.42,0.0],[-0.38,-0.0]],"kind":"line"},{"label":"Momentum (lr 0.03, β 0.8)","points":[[-4.0,1.0],[-3.88,0.4],[-3.67,-0.32],[-3.39,-0.7],[-3.06,-0.59],[-2.71,-0.14],[-2.35,0.3],[-1.99,0.47],[-1.64,0.33],[-1.31,0.02],[-1.01,-0.24],[-0.74,-0.31],[-0.5,-0.17],[-0.29,0.04],[-0.12,0.18],[0.03,0.19],[0.14,0.08],[0.23,-0.06],[0.29,-0.13],[0.33,-0.11],[0.35,-0.03],[0.36,0.05],[0.36,0.09],[0.34,0.06],[0.32,0.01],[0.29,-0.04]],"kind":"line"},{"label":"Adam (lr 0.2)","points":[[-4.0,1.0],[-3.8,0.8],[-3.6,0.6],[-3.4,0.41],[-3.2,0.23],[-3.01,0.06],[-2.81,-0.09],[-2.62,-0.22],[-2.42,-0.31],[-2.24,-0.38],[-2.05,-0.41],[-1.87,-0.41],[-1.69,-0.39],[-1.51,-0.35],[-1.34,-0.29],[-1.18,-0.23],[-1.02,-0.16],[-0.86,-0.09],[-0.72,-0.01],[-0.58,0.05],[-0.44,0.11],[-0.32,0.15],[-0.2,0.18],[-0.1,0.2],[0.0,0.21],[0.09,0.2]],"kind":"line"},{"points":[[2.0,0.0],[1.97,0.078],[1.879,0.153],[1.732,0.224],[1.532,0.287],[1.286,0.343],[1.0,0.387],[0.684,0.42],[0.347,0.44],[0.0,0.447],[-0.347,0.44],[-0.684,0.42],[-1.0,0.387],[-1.286,0.343],[-1.532,0.287],[-1.732,0.224],[-1.879,0.153],[-1.97,0.078],[-2.0,0.0],[-1.97,-0.078],[-1.879,-0.153],[-1.732,-0.224],[-1.532,-0.287],[-1.286,-0.343],[-1.0,-0.387],[-0.684,-0.42],[-0.347,-0.44],[-0.0,-0.447],[0.347,-0.44],[0.684,-0.42],[1.0,-0.387],[1.286,-0.343],[1.532,-0.287],[1.732,-0.224],[1.879,-0.153],[1.97,-0.078],[2.0,-0.0]],"kind":"line","style":"dashed"},{"points":[[4.123,0.0],[4.06,0.16],[3.874,0.315],[3.571,0.461],[3.158,0.593],[2.65,0.706],[2.062,0.798],[1.41,0.866],[0.716,0.908],[0.0,0.922],[-0.716,0.908],[-1.41,0.866],[-2.062,0.798],[-2.65,0.706],[-3.158,0.593],[-3.571,0.461],[-3.874,0.315],[-4.06,0.16],[-4.123,0.0],[-4.06,-0.16],[-3.874,-0.315],[-3.571,-0.461],[-3.158,-0.593],[-2.65,-0.706],[-2.062,-0.798],[-1.41,-0.866],[-0.716,-0.908],[-0.0,-0.922],[0.716,-0.908],[1.41,-0.866],[2.062,-0.798],[2.65,-0.706],[3.158,-0.593],[3.571,-0.461],[3.874,-0.315],[4.06,-0.16],[4.123,-0.0]],"kind":"line","style":"dashed"}],"note":"25 steps: momentum is closest; Adam's sign-like steps of size ≈ lr make it hover once near the minimum unless lr decays."}],"caption":"Same start, same gradients, different update rules. Dashed ellipses are loss contours."}
+```
 
 ## RMSProp: per-parameter step sizes
 
@@ -1090,6 +1714,14 @@ Without bias correction, `m` and `v` would be tiny at the start and the update w
 
 Cost: Adam stores two extra numbers (`m`, `v`) per parameter, tripling optimiser memory versus plain SGD.
 
+> [!MATH] Adam and why bias correction is exactly right
+> With \( m_0 = v_0 = 0 \):
+> $$ m_t = \beta_1 m_{t-1} + (1-\beta_1) g_t, \quad v_t = \beta_2 v_{t-1} + (1-\beta_2) g_t^2, \quad \theta_t = \theta_{t-1} - \eta \frac{\hat{m}_t}{\sqrt{\hat{v}_t} + \epsilon} $$
+> Unrolling, \( m_t = (1-\beta_1)\sum_{k=1}^{t} \beta_1^{t-k} g_k \). If gradients are stationary with mean \( \mu \), then \( \mathbb{E}[m_t] = \mu\,(1-\beta_1)\sum_{k=0}^{t-1}\beta_1^{k} = \mu\,(1-\beta_1^t) \). So dividing by \( 1-\beta_1^t \) gives an unbiased estimate: \( \hat{m}_t = m_t/(1-\beta_1^t) \), and likewise \( \hat{v}_t = v_t/(1-\beta_2^t) \). With \( \beta_2 = 0.999 \), the uncorrected \( v_t \) would be 1000× too small at step 1, making the first steps up to \( \sqrt{1000} \approx 32\times \) too large.
+
+> [!KEY]
+> Adam's update \( \hat{m}/\sqrt{\hat{v}} \) is dimensionless and roughly in \( [-1, 1] \) per coordinate, so \( \eta \) is literally "how far each weight may move per step". That is why Adam needs ~1e-3 to 3e-4 while SGD on raw gradients may use 0.1.
+
 ## AdamW: decoupled weight decay
 
 Weight decay shrinks weights towards zero to regularise. In SGD, adding `lambda * w` to the gradient (L2 regularisation) is the same as decay. In Adam it is not: the added term gets divided by `sqrt(v_hat)`, so heavily-updated weights are barely decayed.
@@ -1121,6 +1753,19 @@ lr
  +---------------------------------> step
   warmup       cosine decay
 ```
+
+```diagram
+{"type":"plot","title":"Linear warmup (100 steps) + cosine decay to 10% (1000 steps)","x":[0,1000],"y":[0,1.1],"xlabel":"step","ylabel":"lr / peak lr","series":[
+ {"label":"warmup + cosine","fn":"x < 100 ? x/100 : 0.1 + 0.45*(1 + cos(PI*(x-100)/900))"},
+ {"label":"step decay ×0.1 at 500, 800","fn":"x < 500 ? 1 : (x < 800 ? 0.1 : 0.01)","style":"dashed"}],
+ "marks":[{"x":100,"label":"peak"},{"y":0.1,"label":"lr_min"}],
+ "caption":"Warmup protects the fragile start; cosine spends most steps at a high LR and anneals smoothly at the end."}
+```
+
+> [!MATH] The cosine schedule
+> For step \( t \) after a warmup of \( t_w \) steps and total \( T \):
+> $$ \eta_t = \eta_{\min} + \tfrac{1}{2}(\eta_{\max} - \eta_{\min})\Big(1 + \cos\big(\pi \tfrac{t - t_w}{T - t_w}\big)\Big) $$
+> LLM pretraining commonly uses \( \eta_{\min} = 0.1\,\eta_{\max} \). A newer alternative is **warmup-stable-decay (WSD)**: hold the peak LR flat and decay sharply only in the last ~10–20% of steps, which lets you branch checkpoints off the stable phase (introduced in MiniCPM, 2024; DeepSeek-V3 uses a similar constant-then-decay schedule).
 
 ## Gradient clipping
 
@@ -1167,16 +1812,63 @@ Other one-liners you will see: `torch.optim.SGD(params, lr=0.1, momentum=0.9, ne
 
 Plot the schedule: collect `sched.get_last_lr()[0]` each step into a list and plot with matplotlib. Then swap AdamW for `SGD(lr=3e-4)` and compare how fast the loss falls.
 
+> [!TRY] Race SGD, momentum and Adam on the elongated bowl (NumPy)
+> ```python
+> import numpy as np
+> A = np.array([1.0, 20.0])                  # curvature: shallow w1, steep w2 (condition number 20)
+> f = lambda w: 0.5 * np.sum(A * w**2)
+> grad = lambda w: A * w
+> def run(opt, lr, steps=25, beta=0.8):
+>     w = np.array([-4.0, 1.0]); m = np.zeros(2); v = np.zeros(2)
+>     for t in range(1, steps + 1):
+>         g = grad(w)
+>         if opt == "sgd":
+>             w = w - lr * g
+>         elif opt == "momentum":
+>             m = beta * m + g; w = w - lr * m
+>         else:                                  # Adam with bias correction
+>             m = 0.9 * m + 0.1 * g; v = 0.999 * v + 0.001 * g**2
+>             w = w - lr * (m / (1 - 0.9**t)) / (np.sqrt(v / (1 - 0.999**t)) + 1e-8)
+>     return f(w)
+> print("SGD      ", run("sgd", 0.09))        # try lr 0.11: diverges (lr > 2/20)
+> print("momentum ", run("momentum", 0.03))
+> print("Adam     ", run("adam", 0.2))
+> ```
+> Verify the stability limit: plain gradient descent on a quadratic with curvature \( \lambda \) diverges when \( \eta > 2/\lambda \). Here \( \lambda_{\max} = 20 \), so 0.1 is the edge.
+
 ## Pitfalls
 
-- Calling `sched.step()` before `opt.step()` (PyTorch warns; the first lr is skipped).
-- Clipping before `backward()` (nothing to clip) or after `step()` (too late).
-- Using `Adam(weight_decay=...)` and expecting AdamW behaviour. They differ.
-- Re-using a learning rate across optimisers: good SGD learning rates (0.1) are far too large for Adam.
+> [!PITFALL]
+> - Calling `sched.step()` before `opt.step()` (PyTorch warns; the first lr is skipped).
+> - Clipping before `backward()` (nothing to clip) or after `step()` (too late).
+> - Using `Adam(weight_decay=...)` and expecting AdamW behaviour. They differ.
+> - Re-using a learning rate across optimisers: good SGD learning rates (0.1) are far too large for Adam.
+> - Applying weight decay to biases and normalisation gains. Standard recipes (GPT-2, LLaMA codebases) put them in a no-decay parameter group.
+
+> [!DEEP] What experts know about optimisation dynamics
+> **Stability threshold and edge of stability.** On a quadratic, gradient descent is stable only if \( \eta < 2/\lambda_{\max} \), where \( \lambda_{\max} \) is the largest Hessian eigenvalue ("sharpness"). Cohen et al. (2021) found that full-batch training of real nets *drives* sharpness up until it reaches \( 2/\eta \), then hovers there while the loss keeps decreasing non-monotonically: the **edge of stability**. Adam shows an analogous adaptive edge (Cohen et al., 2022). Consequence: the learning rate implicitly selects how sharp a region you can live in, which links LR to generalisation.
+>
+> **Gradient noise scale and critical batch size.** McCandlish et al. (2018) define \( B_{\text{noise}} = \operatorname{tr}(\Sigma)/\lVert G \rVert^2 \) (per-example gradient variance over squared mean gradient). Below it, doubling the batch nearly halves the steps needed (perfect scaling); above it, returns diminish. \( B_{\text{noise}} \) grows as loss falls, which is why large-model runs ramp batch size up during training.
+>
+> **Scaling rules.** For SGD, the linear scaling rule (Goyal et al., 2017: ImageNet in one hour) multiplies LR by \( k \) when batch grows by \( k \), with warmup. For Adam a square-root rule (\( \eta \propto \sqrt{B} \)) is closer (Malladi et al., 2022), up to the critical batch size.
+>
+> **Adam vs SGD generalisation.** Wilson et al. (2017) showed adaptive methods can find solutions that generalise worse on vision tasks, and well-tuned SGD+momentum is still competitive for CNNs. For Transformers, Adam wins decisively; explanations include heavy-tailed gradient noise (Zhang et al., 2020) and heavy-tailed class imbalance in token frequencies, which hurts SGD on rare classes (Kunstner et al., 2024). Adam also can fail to converge on contrived problems (Reddi et al., 2018, AMSGrad), rarely an issue in practice.
+>
+> **μP and LR transfer.** Under standard parameterisation the best LR shifts as width grows, so tuning a small model does not transfer. Maximal Update Parametrisation (Yang and Hu, 2021; Tensor Programs V, 2022) rescales per-layer init and LR (for Adam, hidden-layer LR \( \propto 1/\text{width} \)) so that every layer's features move by \( \Theta(1) \) per step at any width; then hyperparameters tuned on a small proxy transfer to the large model.
+>
+> **Beyond Adam.** Lion (Chen et al., 2023) uses only the sign of a momentum (half Adam's memory). Shampoo and SOAP precondition with per-layer matrix statistics; Muon (Jordan, 2024) orthogonalises each weight matrix's momentum update with Newton-Schulz iterations and was scaled to large LLMs by Moonshot AI (2025). Adafactor and 8-bit Adam cut optimiser memory.
 
 ### Interview angle
 
 "Explain Adam" is very common: say momentum on the gradient, per-parameter scaling by RMS of past gradients, bias correction because the averages start at zero. Follow-ups: "Adam vs AdamW?" (decoupled decay), "Why warmup?" (unreliable early statistics and large early gradients), "Adam's memory cost?" (two extra states per parameter).
+
+> [!INTERVIEW]
+> Quantify memory to stand out: mixed-precision Adam training costs about 16 bytes per parameter (2 bf16 weights + 2 bf16 grads + 4 fp32 master weights + 4 + 4 for \( m, v \)), so a 7B model needs ~112 GB before activations. That number motivates ZeRO/FSDP sharding, 8-bit optimisers, and LoRA.
+
+> [!REMEMBER]
+> - Momentum cancels zig-zags; Adam = momentum + per-parameter RMS scaling + bias correction \( 1/(1-\beta^t) \).
+> - AdamW decouples weight decay; warmup + cosine (or WSD) is the default schedule.
+> - Clip global grad norm after `backward()`, before `step()`; GD is unstable above \( \eta = 2/\lambda_{\max} \).
 
 ### Check yourself
 - Why does momentum help in a narrow valley? :: Oscillating gradient components cancel in the running average while consistent components accumulate.
@@ -1194,9 +1886,15 @@ Plot the schedule: collect `sched.get_last_lr()[0]` each step into a list and pl
 - Warmup :: Linearly ramp the learning rate up over early steps to avoid instability.
 - Cosine schedule :: `lr_min + 0.5(lr_max - lr_min)(1 + cos(pi t/T))`.
 - Gradient clipping by norm :: If total grad norm > max_norm, scale all grads by max_norm/norm.
+- Edge of stability :: Full-batch GD raises Hessian sharpness until it hovers at 2/lr while loss keeps (non-monotonically) falling (Cohen et al., 2021).
+- Gradient noise scale :: tr(Σ)/|G|²; batch sizes below it scale almost perfectly, above it give diminishing returns.
+- μP (Maximal Update Parametrisation) :: Width-aware init/LR scaling so hyperparameters tuned on a small model transfer to a wide one.
 
 # Weight initialisation and normalisation layers
 <!-- mins: 14 | tags: deep-learning, initialisation, batchnorm, layernorm, rmsnorm -->
+
+> [!TLDR]
+> Every layer multiplies the signal's variance by about \( n_{in}\operatorname{Var}(w) \) (halved by ReLU), so across 50 layers a factor slightly off 1 explodes or vanishes. Initialisation picks \( \operatorname{Var}(w) \) to make that factor 1 (Xavier for tanh, He for ReLU); normalisation layers re-standardise activations during training. BatchNorm averages over the batch (CNNs), LayerNorm and RMSNorm over each example's features (Transformers, LLMs).
 
 ## The problem
 
@@ -1217,6 +1915,24 @@ Var(z) = n_in * Var(w) * Var(x)
 ```
 
 To keep `Var(z) = Var(x)` we need `Var(w) = 1 / n_in`. Weights with std 1 and `n_in = 512` would multiply the variance by 512 each layer.
+
+> [!MATH] Signal propagation through ReLU layers
+> For \( z_j = \sum_{i=1}^{n_{in}} w_{ji} x_i \) with i.i.d. zero-mean \( w \), independent of \( x \): \( \operatorname{Var}(z_j) = n_{in}\operatorname{Var}(w)\,\mathbb{E}[x_i^2] \). If \( x = \text{ReLU}(z') \) with \( z' \) symmetric around 0, then \( \mathbb{E}[x^2] = \tfrac12 \operatorname{Var}(z') \). So per layer
+> $$ \operatorname{Var}(z^{(l)}) = \tfrac{1}{2}\, n_{in} \operatorname{Var}(w)\, \operatorname{Var}(z^{(l-1)}) \;\Rightarrow\; \operatorname{Var}(w) = \frac{2}{n_{in}} \text{ (He) keeps it constant.} $$
+> The backward pass gives the same condition with \( n_{out} \) in place of \( n_{in} \); Glorot's \( 2/(n_{in}+n_{out}) \) averages the two (for tanh, without the ReLU factor of 1/2).
+
+```diagram
+{"type":"plot","title":"Activation scale vs depth (512-wide ReLU net)","x":[0,20],"y":[-10,10],"xlabel":"layer","ylabel":"log₁₀ std of activations","series":[
+ {"label":"std = 1: ×16 per layer","fn":"1.204*x"},
+ {"label":"std = 0.01: ×0.16 per layer","fn":"-0.796*x"},
+ {"label":"Xavier 1/n with ReLU: ×0.71","fn":"-0.1505*x","style":"dashed"},
+ {"label":"He 2/n: ×1","fn":"0*x"}],
+ "marks":[{"y":0}],
+ "caption":"Per-layer gain is √(n·Var(w)/2). Only He init keeps the gain at exactly 1 for ReLU; everything else is exponential."}
+```
+
+> [!ANALOGY]
+> A 50-person game of telephone where each person repeats the message at 1.1× volume ends in screaming; at 0.9× it ends in silence. Initialisation tunes each person's volume knob to exactly 1×; normalisation adds a sound engineer after every few people who resets the level.
 
 ## Xavier (Glorot) and He (Kaiming)
 
@@ -1244,6 +1960,25 @@ for name, std in [("std=1", 1.0), ("std=0.01", 0.01), ("He", (2 / 512) ** 0.5)]:
 # He       -> stays of order 1
 ```
 
+> [!TRY] The same experiment in NumPy, plus the BN vs LN axis check
+> ```python
+> import numpy as np
+> rng = np.random.default_rng(0)
+> x = rng.normal(size=(1000, 512))                         # unit-variance inputs
+> for name, std in [("std=1", 1.0), ("std=0.01", 0.01), ("Xavier 1/n", (1/512)**0.5), ("He 2/n", (2/512)**0.5)]:
+>     h, trace = x, []
+>     with np.errstate(over="ignore", invalid="ignore"):
+>         for layer in range(50):                          # 50 Linear+ReLU layers, no bias
+>             h = np.maximum(h @ (rng.normal(size=(512, 512)) * std), 0)
+>             if layer in (0, 9, 49): trace.append(f"{h.std():.2e}")
+>     print(f"{name:11s} std after layers 1/10/50: {trace}")
+> A = rng.normal(3, 5, size=(32, 4))                       # (N, D)
+> bn = (A - A.mean(0)) / np.sqrt(A.var(0) + 1e-5)          # stats per column (over N)
+> ln = (A - A.mean(1, keepdims=True)) / np.sqrt(A.var(1, keepdims=True) + 1e-5)  # per row (over D)
+> print("BN column means ~0:", np.allclose(bn.mean(0), 0), " LN row means ~0:", np.allclose(ln.mean(1), 0))
+> ```
+> Expect std=1 to reach ~1e59, std=0.01 ~1e-40, Xavier to fade to ~1e-8 (it ignores ReLU's halving) and He to stay order 1.
+
 ## Normalisation layers: the idea
 
 Even with good init, the distribution of each layer's inputs drifts as earlier layers' weights change. Normalisation layers re-standardise activations inside the network on every forward pass, then let the model rescale with learned parameters.
@@ -1256,6 +1991,13 @@ y = gamma * x_hat + beta         gamma, beta learned, one per feature
 ```
 
 The difference between variants is **which numbers the mean and variance are computed over**.
+
+```diagram
+{"type":"matrix","title":"Same (N=4, D=4) activations, different statistics axes","items":[
+ {"label":"BatchNorm: per feature, over N","values":[[1,5,0,2],[3,1,2,2],[5,3,1,6],[3,7,1,2]],"rows":["ex1","ex2","ex3","ex4"],"hl":[[0,1],[1,1],[2,1],[3,1]]},
+ {"label":"LayerNorm: per example, over D","values":[[1,5,0,2],[3,1,2,2],[5,3,1,6],[3,7,1,2]],"hl":[[2,0],[2,1],[2,2],[2,3]]}],
+ "caption":"BatchNorm's highlighted column (feature 2: mean 4) needs the other examples; LayerNorm's highlighted row (ex3: mean 3.75) needs only itself."}
+```
 
 ## BatchNorm (2015)
 
@@ -1273,6 +2015,11 @@ Consequences:
 - Behaviour depends on the batch. Small batches (below ~16) give noisy statistics.
 - At inference there may be one example, so BatchNorm keeps **running averages** of mean and variance during training and uses them in `model.eval()`. Forgetting `eval()` is a classic bug.
 - Dominant in CNNs (ResNet). Allows higher learning rates and faster training.
+
+> [!MATH] BatchNorm forward and a backward sketch
+> For one feature over a batch \( x_1..x_N \): \( \mu = \frac1N\sum_i x_i \), \( \sigma^2 = \frac1N\sum_i (x_i-\mu)^2 \), \( \hat{x}_i = (x_i-\mu)/\sqrt{\sigma^2+\epsilon} \), \( y_i = \gamma \hat{x}_i + \beta \). Given upstream \( \bar{y}_i \): \( \bar{\gamma} = \sum_i \bar{y}_i \hat{x}_i \), \( \bar{\beta} = \sum_i \bar{y}_i \), and with \( \bar{\hat{x}}_i = \gamma \bar{y}_i \):
+> $$ \bar{x}_i = \frac{1}{\sqrt{\sigma^2+\epsilon}}\Big(\bar{\hat{x}}_i - \frac{1}{N}\sum_j \bar{\hat{x}}_j - \hat{x}_i\,\frac{1}{N}\sum_j \bar{\hat{x}}_j \hat{x}_j\Big) $$
+> Read it as: scale the incoming gradient, then **project out** its mean and its component along \( \hat{x} \). Because \( \mu \) and \( \sigma \) depend on every example, each example's gradient depends on the whole batch; that coupling is both BatchNorm's regularising noise and its small-batch weakness.
 
 ## LayerNorm (2016)
 
@@ -1337,14 +2084,40 @@ class RMSNorm(nn.Module):                      # what you will see in LLaMA code
 
 ## Pitfalls
 
-- Zero init for all weights (symmetry never breaks). Zero init for biases is fine.
-- Running BatchNorm evaluation in train mode: predictions change with batch composition.
-- BatchNorm with batch size 1 or 2: statistics are meaningless; use GroupNorm or LayerNorm.
-- Normalising over the wrong axis in hand-written code (check the `dim`).
+> [!PITFALL]
+> - Zero init for all weights (symmetry never breaks). Zero init for biases is fine.
+> - Running BatchNorm evaluation in train mode: predictions change with batch composition.
+> - BatchNorm with batch size 1 or 2: statistics are meaningless; use GroupNorm or LayerNorm.
+> - Normalising over the wrong axis in hand-written code (check the `dim`).
+> - Multi-GPU BatchNorm computes statistics per GPU; with small per-GPU batches use `SyncBatchNorm`.
+
+> [!KEY]
+> Init sets the starting scale; normalisation enforces scale during training. With normalisation the network becomes scale-invariant in the preceding weights, so their norm stops mattering for the function but still matters for the *effective learning rate*.
+
+> [!DEEP] Initialisation theory and what BatchNorm really does
+> **Beyond variance: dynamical isometry.** Matching variance keeps the *average* gain at 1, but the singular values of the input-output Jacobian can still spread out with depth. Saxe et al. (2014) and Pennington et al. (2017) showed that orthogonal init with tanh can make *all* singular values near 1 ("dynamical isometry"), letting 10,000-layer vanilla CNNs train (Xiao et al., 2018). ReLU nets cannot achieve it, one reason residual connections matter.
+>
+> **Residual-aware init.** In a residual stack \( x_{l+1} = x_l + F(x_l) \), variances add, so the output grows with depth. Fixes: scale the last layer of each branch by \( 1/\sqrt{2L} \) (GPT-2), zero-init the last BatchNorm gamma in each ResNet block (Goyal et al., 2017) so every block starts as identity, or Fixup (Zhang et al., 2019), which trains 10,000-layer ResNets without any normalisation.
+>
+> **Why BatchNorm works.** The original "reduces internal covariate shift" story is weak: Santurkar et al. (2018) injected noise after BN to *increase* shift and training was still fast. The better explanation is that BN makes the loss smoother (smaller gradient Lipschitz constant), allowing larger learning rates. BN also auto-tunes the effective learning rate: since the output is invariant to scaling \( w \), the gradient is orthogonal to \( w \) and shrinks like \( 1/\lVert w \rVert \); weight decay keeps \( \lVert w \rVert \) small and so keeps the effective LR up (van Laarhoven, 2017; Li and Arora, 2020).
+>
+> **Noise as regulariser.** BN's batch-dependent statistics add example-dependent noise, a mild regulariser; it is why BN nets often need less dropout. "Ghost batch norm" deliberately computes stats over small virtual batches to keep this noise at large batch sizes.
+>
+> **Normaliser-free nets.** NFNets (Brock et al., 2021) reach strong ImageNet accuracy without BN using scaled weight standardisation and adaptive gradient clipping, showing that BN's benefits can be engineered separately.
+>
+> **Standard deviation 0.02.** GPT-style models use \( \mathcal{N}(0, 0.02^2) \) regardless of width; that is roughly \( 1/\sqrt{d} \) for \( d \approx 2500 \). At very different widths it is mis-scaled, which is part of what μP fixes.
 
 ### Interview angle
 
 "BatchNorm vs LayerNorm, and why do transformers use LayerNorm?" LayerNorm is per-example, independent of batch size and sequence padding, identical at train and test time. Follow-ups: "What does BatchNorm do at inference?" (running statistics) and "Why He init for ReLU?" (ReLU halves variance, so double it).
+
+> [!INTERVIEW]
+> If asked "why does BatchNorm help?", mention both stories and pick a side: the original internal-covariate-shift claim, and the better-supported loss-smoothing / effective-learning-rate explanation (Santurkar et al., 2018). Showing you know the folklore was revised is exactly the "most knowledgeable person in the room" signal.
+
+> [!REMEMBER]
+> - He init \( \operatorname{Var}(w) = 2/n_{in} \) for ReLU; Xavier \( 2/(n_{in}+n_{out}) \) for tanh; never all zeros.
+> - BatchNorm: stats over the batch per feature, running stats in `eval()`; LayerNorm/RMSNorm: per example.
+> - RMSNorm drops mean-centring and beta; it is the LLM default.
 
 ### Check yourself
 - Why not initialise all weights to zero? :: All neurons in a layer stay identical (same outputs, same gradients), so the layer acts as one neuron.
@@ -1362,9 +2135,14 @@ class RMSNorm(nn.Module):                      # what you will see in LLaMA code
 - LayerNorm :: Normalise each example across its features; same in train/eval; transformers.
 - RMSNorm :: `gamma * x / sqrt(mean(x^2) + eps)`; no mean subtraction; LLaMA-family.
 - BatchNorm eval bug :: Forgetting `model.eval()` makes BatchNorm use batch stats at inference.
+- Why BatchNorm helps (modern view) :: Smooths the loss landscape and auto-tunes the effective learning rate via scale invariance, allowing larger LRs.
+- Zero-init residual trick :: Initialise the last BN gamma (or output projection) of each residual branch to 0 so blocks start as identity.
 
 # Regularisation in deep learning
 <!-- mins: 12 | tags: deep-learning, regularisation, dropout, weight-decay, augmentation -->
+
+> [!TLDR]
+> Regularisation is anything that shrinks the train/validation gap without simply weakening the model. In deep learning the main tools are data augmentation (encode invariances), weight decay (prefer small weights), dropout (train an implicit ensemble of thinned networks), early stopping, and label smoothing. More data beats all of them; huge LLM pretraining runs use almost none because they rarely see an example twice.
 
 ## The problem
 
@@ -1375,6 +2153,18 @@ From classic ML you know L2 regularisation and the bias-variance trade-off. Deep
 ## Dropout
 
 During training, each activation is zeroed independently with probability `p` (commonly 0.1 to 0.5). Every forward pass uses a different random "thinned" network.
+
+```diagram
+{"type":"nn","title":"Dropout: a different thinned network every step","layers":[{"n":4,"label":"input"},{"n":6,"label":"hidden 1 (all 6)"},{"n":6,"label":"hidden 2 (all 6)"},{"n":2,"label":"logits"}],
+ "steps":[
+  {"layers":[{"n":4,"label":"input"},{"n":3,"label":"kept 3 of 6","hl":true},{"n":4,"label":"kept 4 of 6","hl":true},{"n":2,"label":"logits"}],"note":"Training step 1, p = 0.5: a random half of the hidden units is zeroed; survivors are scaled by 1/(1−p) = 2."},
+  {"layers":[{"n":4,"label":"input"},{"n":4,"label":"kept 4 of 6","hl":true},{"n":2,"label":"kept 2 of 6","hl":true},{"n":2,"label":"logits"}],"note":"Training step 2: a different mask, so a different sub-network gets this gradient update. All sub-networks share weights."},
+  {"layers":[{"n":4,"label":"input"},{"n":6,"label":"hidden 1 (all 6)"},{"n":6,"label":"hidden 2 (all 6)"},{"n":2,"label":"logits"}],"note":"model.eval(): dropout is the identity. The full network approximates the average of all 2^12 thinned networks."}],
+ "caption":"No unit can count on a particular partner being present, so features become redundant and robust."}
+```
+
+> [!ANALOGY]
+> Dropout is a team where random members call in sick every day. Nobody can be the single point of failure, so knowledge spreads across the team. On match day (eval) everybody shows up, and the team is stronger than any one day's line-up.
 
 Why it works:
 
@@ -1392,6 +2182,9 @@ eval:      [1, 2, 3, 4]              (identity)
 
 The expected training value of each element equals the eval value: for element 1, `0.5 * 2 + 0.5 * 0 = 1`.
 
+> [!MATH] Why inverted dropout preserves the mean
+> With mask \( m_i \sim \text{Bernoulli}(1-p) \) and output \( \tilde{h}_i = \frac{m_i}{1-p} h_i \): \( \mathbb{E}[\tilde{h}_i] = \frac{(1-p)}{1-p} h_i = h_i \). The variance is \( \frac{p}{1-p}h_i^2 \), which is the injected noise. Mean preserved, variance not: this mismatch is why dropout placed *before* a BatchNorm layer can shift its running statistics between train and eval (Li et al., 2019).
+
 ## Weight decay
 
 Add a penalty `(lambda / 2) * sum(w^2)` to the loss. Its gradient is `lambda * w`, so each step shrinks every weight a little:
@@ -1401,6 +2194,9 @@ w = w - lr * (g + lambda * w) = (1 - lr * lambda) * w - lr * g
 ```
 
 Smaller weights mean smoother functions that are less able to fit noise. In PyTorch this is the optimiser's `weight_decay` argument. With Adam, use **AdamW** (previous lesson). Biases and normalisation `gamma`/`beta` are usually excluded from decay in transformer training.
+
+> [!KEY] Weight decay is a prior
+> Minimising \( \mathcal{L}(\theta) + \frac{\lambda}{2}\lVert\theta\rVert^2 \) is MAP estimation with a Gaussian prior \( \theta \sim \mathcal{N}(0, \lambda^{-1} I) \) (for a negative log-likelihood loss). Every regulariser is a statement about which functions you believe in before seeing data.
 
 ## Data augmentation
 
@@ -1431,6 +2227,14 @@ val_tfm = transforms.Compose([                # NO random augmentation at valida
 ## Early stopping
 
 Track validation loss each epoch. When it stops improving for `patience` epochs, stop and restore the best checkpoint. Simple and almost free.
+
+```diagram
+{"type":"plot","title":"Early stopping: keep the checkpoint at the validation minimum","x":[0,60],"y":[0,2.4],"xlabel":"epoch","ylabel":"loss","series":[
+ {"label":"train loss","fn":"2*exp(-x/10) + 0.1"},
+ {"label":"validation loss","fn":"2*exp(-x/10) + 0.25 + 0.0004*x^2"}],
+ "marks":[{"x":24,"label":"best checkpoint"},{"x":29,"label":"stop (patience 5)"}],
+ "caption":"After epoch ~24 the model starts fitting noise: training loss keeps falling while validation loss rises."}
+```
 
 ```python
 import copy
@@ -1477,16 +2281,57 @@ print(model(x)[0, :3], model(x)[0, :3])    # identical: dropout disabled
 
 Run the last snippet. Then train any small model on 1,000 MNIST images with and without `nn.Dropout(0.5)` and compare the gap between training and validation accuracy.
 
+> [!TRY] Dropout's expectation and weight decay's rescue, in NumPy
+> ```python
+> import numpy as np
+> rng = np.random.default_rng(0)
+> # 1) inverted dropout keeps the expectation
+> h, p = np.array([1., 2., 3., 4.]), 0.5
+> masks = rng.random((100000, 4)) > p                       # keep with prob 1-p
+> print("mean of dropped-out h:", np.round((h * masks / (1 - p)).mean(0), 3))   # ~[1 2 3 4]
+> # 2) weight decay on an over-parameterised model: 15 points, degree-14 polynomial
+> x = np.sort(rng.uniform(-1, 1, 15)); y = np.sin(3 * x) + rng.normal(0, 0.2, 15)
+> xv = np.linspace(-1, 1, 200);       yv = np.sin(3 * xv)
+> F = lambda x: np.vander(x, 15, increasing=True)          # features 1, x, ..., x^14
+> for lam in [0.0, 1e-4, 1e-2, 1.0]:
+>     w = np.linalg.solve(F(x).T @ F(x) + lam * np.eye(15), F(x).T @ y)   # ridge = L2 / weight decay
+>     tr = np.mean((F(x) @ w - y) ** 2); va = np.mean((F(xv) @ w - yv) ** 2)
+>     print(f"lambda={lam:<7} train MSE {tr:.3f}  val MSE {va:.3g}  |w|={np.linalg.norm(w):.3g}")
+> ```
+> Without decay the model interpolates the noise with gigantic weights and validation error explodes; a tiny \( \lambda \) shrinks \( \lVert w \rVert \) by orders of magnitude and fixes it.
+
 ## Pitfalls
 
-- Forgetting `model.eval()` at test time: dropout keeps zeroing activations, predictions are noisy and worse.
-- Augmenting the validation or test set with random transforms.
-- Applying dropout and heavy weight decay to a model that is **underfitting**. Regularise only when there is a train/val gap.
-- Very large dropout in modern large models: big LLM pre-training runs often use dropout 0, relying on huge data instead.
+> [!PITFALL]
+> - Forgetting `model.eval()` at test time: dropout keeps zeroing activations, predictions are noisy and worse.
+> - Augmenting the validation or test set with random transforms.
+> - Applying dropout and heavy weight decay to a model that is **underfitting**. Regularise only when there is a train/val gap.
+> - Very large dropout in modern large models: big LLM pre-training runs often use dropout 0, relying on huge data instead.
+
+> [!DEEP] What regularisation means once models are huge
+> **Implicit regularisation of SGD.** Smith et al. (2021) showed that SGD with finite learning rate \( \eta \) follows, to first order, gradient flow on a modified loss \( \mathcal{L} + \frac{\eta}{4}\,\mathbb{E}_k\lVert\nabla\hat{\mathcal{L}}_k\rVert^2 \), where \( \hat{\mathcal{L}}_k \) is the loss on mini-batch \( k \): it implicitly penalises mini-batch gradient norms (whose variance part grows like \( 1/B \)), preferring flatter regions. Large LR and small batch strengthen this, which is why the LR/batch ratio affects generalisation, not just speed.
+>
+> **Dropout as approximate Bayesian inference.** Gal and Ghahramani (2016) showed a dropout net approximates a deep Gaussian process; keeping dropout on at test time and averaging \( T \) stochastic passes (**MC dropout**) gives cheap uncertainty estimates.
+>
+> **Label smoothing has costs.** Müller et al. (2019): it improves calibration and accuracy but clusters penultimate features tightly, erasing the "dark knowledge" in non-target logits, so smoothed teachers distil worse.
+>
+> **Mixup as vicinal risk minimisation.** Zhang et al. (2018): training on \( \lambda x_i + (1-\lambda)x_j \) with mixed labels encourages linear behaviour between examples, improving robustness and calibration.
+>
+> **Classical vs modern view.** Classic theory says regularise to stay on the left of the U-shaped bias-variance curve. Very large nets interpolate (zero training error) yet generalise, and test error can *drop again* past the interpolation point: **double descent** (Belkin et al., 2019; Nakkiran et al., 2020). Explicit regularisation then mainly smooths the peak. The lesson "Loss landscapes, generalization and double descent in deep nets" treats this fully.
+>
+> **Weight decay in normalised nets** acts less as a capacity penalty and more as a learning-rate controller (scale invariance, see the init/normalisation lesson). In LLMs, AdamW decay of 0.1 mostly improves optimisation stability and late-training loss.
 
 ### Interview angle
 
 "How does dropout work, and what changes at test time?" Mention inverted scaling by `1/(1-p)` in training and identity at eval. Follow-up: "How would you reduce overfitting?" Give an ordered list: more data or augmentation, weight decay, dropout, early stopping, smaller model, and check for train/val leakage.
+
+> [!INTERVIEW]
+> A sharp follow-up is "why don't LLMs use dropout?" Answer: single-epoch pretraining on trillions of tokens means the model almost never sees the same example twice, so overfitting is not the bottleneck; dropout would just waste capacity and compute. Dropout returns in fine-tuning on small datasets (e.g. LoRA dropout).
+
+> [!REMEMBER]
+> - Dropout: zero with prob p, scale survivors by 1/(1−p), identity at eval; `model.eval()` matters.
+> - Weight decay = Gaussian prior; with Adam use AdamW; exclude biases and norms.
+> - Augmentation encodes invariances; more data beats every regulariser; regularise only when there is a gap.
 
 ### Check yourself
 - Dropout p=0.5 on [1, 2, 3, 4] with mask [1, 0, 1, 0]: training output? :: [2, 0, 6, 0] (kept values scaled by 1/(1-p) = 2).
@@ -1504,9 +2349,14 @@ Run the last snippet. Then train any small model on 1,000 MNIST images with and 
 - Mixup / CutMix :: Blend two images (or paste patches) and mix their labels proportionally.
 - Label smoothing :: Soften one-hot targets (e.g. 0.9/0.1 spread) to reduce over-confidence.
 - Early stopping :: Halt when validation stops improving; keep the best weights.
+- MC dropout :: Keep dropout on at test time and average several passes to estimate predictive uncertainty (Gal and Ghahramani, 2016).
+- Implicit regularisation of SGD :: Finite-LR SGD effectively adds a gradient-norm penalty, biasing toward flat minima (Smith et al., 2021).
 
 # PyTorch 1: tensors, broadcasting and autograd
 <!-- mins: 14 | tags: pytorch, tensors, broadcasting, autograd -->
+
+> [!TLDR]
+> A PyTorch tensor is a typed, device-placed view (shape + strides) over flat storage, so transposes and slices are free metadata changes. Broadcasting stretches size-1 dimensions from the right without copying. Setting `requires_grad=True` turns on the micrograd idea for whole arrays: operations are recorded, `backward()` fills `.grad` (accumulating), and `no_grad`/`detach` switch it off.
 
 ## The problem
 
@@ -1532,6 +2382,20 @@ print(s.shape, s.dtype, s.device)         # torch.Size([2, 3]) torch.int64 cpu
 print(s.stride())                         # (3, 1): next row = skip 3, next column = skip 1
 print(s.t().stride())                     # (1, 3): transpose just swaps strides
 ```
+
+```diagram
+{"type":"array","title":"One storage, two views: s (2×3) and s.t() (3×2)","rows":[{"label":"storage","cells":[0,1,2,3,4,5]}],
+ "pointers":[{"at":0,"label":"s[0,0]"}],
+ "steps":[
+  {"rows":[{"label":"storage","cells":[0,1,2,3,4,5],"hl":[0,1,2]}],"pointers":[{"at":0,"label":"row 0"}],"note":"s has strides (3, 1): row 0 of s is elements 0, 1, 2, adjacent in memory (contiguous)."},
+  {"rows":[{"label":"storage","cells":[0,1,2,3,4,5],"hl":[3,4,5]}],"pointers":[{"at":3,"label":"row 1"}],"note":"Row 1 starts 3 elements later: that is the first stride."},
+  {"rows":[{"label":"storage","cells":[0,1,2,3,4,5],"hl":[0,3]}],"pointers":[{"at":0,"label":"t row 0"}],"note":"s.t() has strides (1, 3): its row 0 is elements 0 and 3, jumping by 3. Same storage, no copy, but not contiguous."},
+  {"rows":[{"label":"storage","cells":[0,1,2,3,4,5],"hl":[1,4]}],"pointers":[{"at":1,"label":"t row 1"}],"note":"So s.t().view(6) fails; .contiguous() or .reshape() copies into a fresh row-major block."}],
+ "caption":"Shape and strides are a lens over flat memory; many ops just swap lenses."}
+```
+
+> [!ANALOGY]
+> Storage is a bookshelf with numbered slots; shape and strides are reading instructions ("every 3rd book is a new row"). Transposing hands you different instructions for the same shelf. `contiguous()` is reshelving the books so the new instructions become "read left to right".
 
 ## dtype and device
 
@@ -1590,6 +2454,17 @@ print(col + row)                           # (3, 4): [[1,2,3,4],[11,...],[21,...
 
 A common use: normalising each row, `x / x.sum(dim=1, keepdim=True)`. Without `keepdim=True`, `(N, C) / (N,)` would fail or broadcast the wrong way.
 
+```diagram
+{"type":"matrix","title":"Broadcasting (3, 1) + (1, 4) → (3, 4)","items":[
+ {"label":"col (3×1)","values":[[0],[10],[20]],"hl":[[1,0]]},
+ {"label":"row (1×4)","values":[[1,2,3,4]],"hl":[[0,2]]},
+ {"label":"result (3×4)","values":[[1,2,3,4],[11,12,13,14],[21,22,23,24]],"hl":[[1,2]]}],"ops":["+","="],
+ "caption":"Each size-1 axis is virtually repeated (stride 0); result[1][2] = 10 + 3."}
+```
+
+> [!KEY]
+> Broadcast in the forward pass means **sum** in the backward pass: if `b` of shape (C,) was added to every row of an (N, C) tensor, `b.grad` is the upstream gradient summed over N. Autograd does this "un-broadcast" for you.
+
 ## Autograd
 
 Set `requires_grad=True` on a tensor and PyTorch records every operation on it into a graph. Call `.backward()` on a scalar result and gradients land in `.grad` of every leaf tensor that requires grad.
@@ -1610,6 +2485,9 @@ x.grad.zero_()                              # this is what optimizer.zero_grad()
 ```
 
 With tensors, `backward()` needs a scalar (a loss). For a weight matrix `W`, `W.grad` has the same shape as `W`.
+
+> [!MATH] What `backward()` on a non-scalar would need
+> For a vector output \( y \in \mathbb{R}^m \), the derivative is a Jacobian \( J \in \mathbb{R}^{m \times n} \), which autograd never builds. `y.backward(v)` computes the vector-Jacobian product \( v^\top J \) instead; `loss.backward()` is the special case \( v = 1 \) for a scalar. That is why calling `backward()` on a non-scalar raises "grad can be implicitly created only for scalar outputs".
 
 ## Linear regression with autograd
 
@@ -1644,16 +2522,56 @@ print(w)                                       # close to [2.0, -1.0, 0.5]
 
 Run all the snippets in Colab. Then compute by hand and check with autograd: `f = (a * b + a).sum()` with `a = [1., 2.]`, `b = [3., 4.]`. (Answer: `a.grad = b + 1 = [4, 5]`, `b.grad = a = [1, 2]`.)
 
+> [!TRY] Strides, broadcasting and a numeric gradient in NumPy
+> NumPy shares the same memory model, so you can verify every claim of this lesson locally.
+> ```python
+> import numpy as np
+> s = np.arange(6, dtype=np.int64).reshape(2, 3)
+> print("strides (bytes):", s.strides, " transposed:", s.T.strides)   # (24, 8) vs (8, 24)
+> print("shares memory:", np.shares_memory(s, s.T), " contiguous:", s.T.flags['C_CONTIGUOUS'])
+> col, row = np.array([[0.], [10.], [20.]]), np.array([[1., 2., 3., 4.]])
+> print((col + row).shape, (np.ones(64) - np.ones((64, 1))).shape)   # (3, 4) (64, 64)
+> ex = np.broadcast_to(row, (3, 4)); print("broadcast stride:", ex.strides)  # 0 on the stretched axis
+> # check the Try-it answer numerically: f = sum(a*b + a)
+> a, b, eps = np.array([1., 2.]), np.array([3., 4.]), 1e-6
+> f = lambda a, b: np.sum(a * b + a)
+> ga = [(f(a + eps * e, b) - f(a - eps * e, b)) / (2 * eps) for e in np.eye(2)]
+> gb = [(f(a, b + eps * e) - f(a, b - eps * e)) / (2 * eps) for e in np.eye(2)]
+> print("a.grad", np.round(ga, 4), " b.grad", np.round(gb, 4))      # [4 5] and [1 2]
+> ```
+> NumPy strides are in bytes (8 per int64); PyTorch's `.stride()` counts elements. Same idea.
+
 ## Pitfalls
 
-- Forgetting gradients accumulate.
-- In-place modification of a tensor needed for backward (error: "one of the variables needed for gradient computation has been modified by an inplace operation").
-- `torch.from_numpy` gives float64; models expect float32. Call `.float()`.
-- Calling `.numpy()` on a CUDA tensor or a tensor that requires grad: use `t.detach().cpu().numpy()`.
+> [!PITFALL]
+> - Forgetting gradients accumulate.
+> - In-place modification of a tensor needed for backward (error: "one of the variables needed for gradient computation has been modified by an inplace operation").
+> - `torch.from_numpy` gives float64; models expect float32. Call `.float()`.
+> - Calling `.numpy()` on a CUDA tensor or a tensor that requires grad: use `t.detach().cpu().numpy()`.
+> - Calling `.item()` or `print(tensor)` inside the hot loop on GPU: each forces a CPU-GPU synchronisation and can halve throughput.
+
+> [!DEEP] Under the hood of a PyTorch op
+> **The dispatcher.** Calling `torch.add(a, b)` goes through Python bindings into ATen (the C++ tensor library), where a dispatcher picks a kernel by dispatch keys: autograd (records a `grad_fn`), autocast (may change dtype), then the backend (CPU, CUDA, MPS). The same mechanism lets `torch.compile`, `vmap` and tensor subclasses intercept ops.
+>
+> **CUDA is asynchronous.** Python enqueues kernels on a CUDA stream and returns immediately; the GPU runs behind. Anything that needs a value on the CPU (`.item()`, `.cpu()`, `print`, Python `if` on a tensor, `nonzero()`) blocks until the queue drains. That is why naive timing with `time.time()` lies unless you call `torch.cuda.synchronize()`.
+>
+> **Caching allocator.** PyTorch keeps freed GPU blocks in a cache instead of returning them to the driver, so `nvidia-smi` shows "used" memory that is really reserved. `torch.cuda.memory_allocated()` vs `memory_reserved()` tells the truth; fragmentation can cause OOM even when total free memory looks sufficient (`PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` helps).
+>
+> **Type promotion.** `int64 + float32 → float32`, `float16 + float32 → float32`, but a Python float scalar does not upcast a float16 tensor. Unexpected promotion to float64 (from NumPy) silently doubles memory and slows GPUs dramatically.
+>
+> **Leaf vs non-leaf.** Only leaf tensors (created by you with `requires_grad=True`) get `.grad` populated; intermediates do not unless you call `t.retain_grad()`. Parameters inside `nn.Module` are leaves.
 
 ### Interview angle
 
 Expect "what does `requires_grad` / `no_grad` / `detach` do?" and broadcasting puzzles like "what is the shape of `a - b` for (64,) and (64, 1)?" (64, 64). Also: "why does `.grad` accumulate?" (to support fan-out and gradient accumulation across micro-batches).
+
+> [!INTERVIEW]
+> A senior-level question: "your training loop is slow and GPU utilisation is 40%; what in the Python code could cause it?" Answer: hidden host-device syncs (`.item()` every step, printing tensors, `.cpu()` for metrics), data loading on the main process, and many tiny kernels; fixes are logging every N steps, `num_workers`/`pin_memory`, and `torch.compile` to fuse ops.
+
+> [!REMEMBER]
+> - Tensor = storage + shape + strides + dtype + device; views are free, `contiguous()` copies.
+> - Broadcasting aligns from the right; size-1 dims stretch; in backward it becomes a sum.
+> - `.grad` accumulates; use `no_grad` for eval/updates, `detach` to cut, `.item()` only for logging.
 
 ### Check yourself
 - Default dtype of `torch.tensor([1, 2])` and of `torch.tensor([1.0, 2.0])`? :: int64 and float32.
@@ -1671,9 +2589,14 @@ Expect "what does `requires_grad` / `no_grad` / `detach` do?" and broadcasting p
 - `.detach()` :: Returns a tensor sharing data but disconnected from the autograd graph.
 - `.item()` :: Converts a one-element tensor to a Python number; use for logging losses.
 - Trailing underscore ops :: `add_`, `zero_`, `clamp_` modify the tensor in place.
+- Why `.item()` in the training loop can be slow :: It forces a CPU-GPU synchronisation, stalling the asynchronous CUDA queue.
+- Backward of a broadcast :: The gradient is summed over the broadcast (stretched) dimensions.
 
 # PyTorch 2: nn.Module, DataLoader and the training loop
 <!-- mins: 15 | tags: pytorch, nn-module, dataloader, training-loop, mnist -->
+
+> [!TLDR]
+> Three abstractions carry every PyTorch project: `nn.Module` (registers parameters, toggles train/eval, saves via `state_dict`), `Dataset`/`DataLoader` (index → example, then shuffle, batch and load in parallel), and `torch.optim` (applies updates). The loop is always the same five steps: forward, loss, `zero_grad()`, `backward()`, `step()`, with `model.eval()` + `torch.no_grad()` for validation.
 
 ## The problem
 
@@ -1744,6 +2667,19 @@ print(xb.shape, yb.shape)                                  # (64, 20) and (64,):
 
 Useful `DataLoader` arguments: `num_workers` (parallel loading processes), `pin_memory=True` (faster CPU-to-GPU copies), `drop_last=True` (avoid a tiny final batch).
 
+```diagram
+{"type":"flow","title":"From files to gradients","gap":[175,86],"nodes":[
+ {"id":"ds","label":"Dataset","sub":"__getitem__(i)","kind":"store","col":0,"row":0},
+ {"id":"w","label":"DataLoader workers","sub":"sampler → collate","col":1,"row":0},
+ {"id":"b","label":"batch (x, y)","kind":"tensor","sub":"pinned CPU memory","col":2,"row":0},
+ {"id":"m","label":"model(x)","sub":"nn.Module on GPU","col":2,"row":1,"hl":true},
+ {"id":"l","label":"loss_fn(logits, y)","col":1,"row":1},
+ {"id":"o","label":"optimizer.step()","sub":"after backward()","col":0,"row":1}],
+ "edges":[{"from":"ds","to":"w","label":"indices"},{"from":"w","to":"b","label":"stack"},{"from":"b","to":"m","label":".to(device)"},
+ {"from":"m","to":"l"},{"from":"l","to":"o","label":"backward","style":"dashed"},{"from":"o","to":"m","label":"update θ","style":"dashed"}],
+ "caption":"Workers prepare the next batch on CPU while the GPU trains on the current one."}
+```
+
 ## The canonical training loop
 
 Memorise this. Every training script is a variation of it.
@@ -1764,6 +2700,18 @@ for epoch in range(num_epochs):
 ```
 
 `zero_grad()` may come first or right before `backward()`; what matters is that it happens once per step before `backward()`.
+
+```diagram
+{"type":"cycle","title":"The training step (memorise it)","center":"one mini-batch","items":["1. forward: logits = model(x)","2. loss = loss_fn(logits, y)","3. optimizer.zero_grad()",{"label":"4. loss.backward()","hl":true},"5. optimizer.step()"]}
+```
+
+> [!ANALOGY]
+> The loop is a cook tasting soup: take a spoonful (batch), taste (forward + loss), wipe the old notes off the board (zero_grad), work out what is off and by how much (backward), adjust the seasoning (step). Then the next spoonful.
+
+> [!MATH] What `nn.CrossEntropyLoss` computes
+> For logits \( z \in \mathbb{R}^{N \times C} \) and integer labels \( y \):
+> $$ \mathcal{L} = \frac{1}{N}\sum_{n=1}^{N}\Big(-z_{n,y_n} + \log\sum_{c=1}^{C} e^{z_{n,c}}\Big) $$
+> That is `log_softmax` followed by negative log-likelihood, computed with the log-sum-exp trick. Its gradient w.r.t. the logits is \( (p - \text{onehot}(y))/N \), which is why you never put a softmax in `forward`.
 
 ## Full MNIST example (runs on Colab CPU in a few minutes)
 
@@ -1849,17 +2797,69 @@ print(label, probs.argmax().item(), probs.max().item())
 
 Run the full example. Then: remove `model.eval()` from `evaluate` and see accuracy wobble between runs (dropout active). Replace AdamW with `SGD(lr=0.1, momentum=0.9)` and compare.
 
+> [!TRY] The same skeleton with NumPy only
+> A `Dataset`, a tiny `DataLoader` generator and the five-step loop, training softmax regression on overlapping synthetic classes.
+> ```python
+> import numpy as np
+> rng = np.random.default_rng(0)
+> class Dataset:                                     # same protocol as torch.utils.data.Dataset
+>     def __init__(self, X, y): self.X, self.y = X, y
+>     def __len__(self): return len(self.X)
+>     def __getitem__(self, i): return self.X[i], self.y[i]
+> def loader(ds, batch_size, shuffle):               # a DataLoader in 6 lines
+>     idx = rng.permutation(len(ds)) if shuffle else np.arange(len(ds))
+>     for s in range(0, len(ds), batch_size):
+>         items = [ds[i] for i in idx[s:s + batch_size]]
+>         yield np.stack([x for x, _ in items]), np.array([y for _, y in items])   # default collate
+> centers = rng.normal(0, 0.4, (3, 20))              # 3 overlapping classes in 20-D
+> y = rng.integers(0, 3, 1200); X = centers[y] + rng.normal(size=(1200, 20))
+> train, val = Dataset(X[:1000], y[:1000]), Dataset(X[1000:], y[1000:])
+> W, b, lr = np.zeros((20, 3)), np.zeros(3), 0.1     # a linear "model": logits = xW + b
+> for epoch in range(3):
+>     for xb, yb in loader(train, 64, shuffle=True):
+>         z = xb @ W + b                             # 1. forward  (B, 3)
+>         z = z - z.max(1, keepdims=True); p = np.exp(z) / np.exp(z).sum(1, keepdims=True)
+>         loss = -np.log(p[np.arange(len(yb)), yb]).mean()   # 2. loss
+>         dz = p.copy(); dz[np.arange(len(yb)), yb] -= 1; dz /= len(yb)
+>         gW, gb = xb.T @ dz, dz.sum(0)              # 3-4. fresh grads each step (= zero_grad + backward)
+>         W -= lr * gW; b -= lr * gb                 # 5. step
+>     xv, yv = next(loader(val, 1000, False))        # eval: no shuffling, no updates
+>     print(f"epoch {epoch} last loss {loss:.3f} val acc {np.mean((xv @ W + b).argmax(1) == yv):.3f}")
+> ```
+> Expect validation accuracy around 0.8. Map each line to its PyTorch counterpart; then you can read any training script.
+
 ## Pitfalls
 
-- Using a Python list for layers (parameters not registered, never trained, not moved to GPU).
-- Forgetting `model.eval()` and `torch.no_grad()` in evaluation.
-- Adding softmax in `forward` and then using `CrossEntropyLoss`.
-- Labels as float or shape `(N, 1)`: `CrossEntropyLoss` wants int64 shape `(N,)`.
-- Creating the optimizer before `model.to(device)` is fine for most optimizers today, but the safest convention is to move the model first.
+> [!PITFALL]
+> - Using a Python list for layers (parameters not registered, never trained, not moved to GPU).
+> - Forgetting `model.eval()` and `torch.no_grad()` in evaluation.
+> - Adding softmax in `forward` and then using `CrossEntropyLoss`.
+> - Labels as float or shape `(N, 1)`: `CrossEntropyLoss` wants int64 shape `(N,)`.
+> - Creating the optimizer before `model.to(device)` is fine for most optimizers today, but the safest convention is to move the model first.
+> - A NumPy `Generator` created in your Dataset's `__init__` is copied identically into every worker, so "random" augmentations repeat across workers unless you reseed it in `worker_init_fn`. (PyTorch reseeds its own RNG, Python's `random` and, since 1.9, the legacy `np.random` state per worker.)
+
+> [!DEEP] How the abstractions actually work
+> **Registration is `__setattr__`.** `nn.Module.__setattr__` intercepts `self.fc1 = nn.Linear(...)` and stores it in `self._modules`; `nn.Parameter` goes into `self._parameters`; `register_buffer` into `self._buffers`. `parameters()` is a recursive walk over these dicts, and `state_dict` keys are the dotted attribute paths (`layers.0.attn.q_proj.weight`), which is why renaming an attribute breaks checkpoint loading.
+>
+> **Hooks.** `register_forward_hook` and `register_full_backward_hook` let you read or modify activations and gradients without editing the model: the basis of feature extraction, activation statistics, and many interpretability tools. `__call__` runs them around `forward`, which is why you must call `model(x)`.
+>
+> **DataLoader internals.** A `Sampler` yields indices (random, sequential, `DistributedSampler`, weighted); a `BatchSampler` groups them; workers call `dataset[i]` and `collate_fn` stacks samples into tensors; a prefetch queue (`prefetch_factor`, default 2 per worker) keeps batches ready. `persistent_workers=True` avoids re-spawning workers each epoch. For variable-length data, a custom `collate_fn` pads sequences and returns masks. `IterableDataset` streams data (web-scale corpora) where random access is impossible.
+>
+> **Reproducibility.** Seed Python, NumPy and torch; set `torch.backends.cudnn.benchmark = False` and `torch.use_deterministic_algorithms(True)` for bitwise repeatability (slower). Atomic-add kernels on GPU are non-deterministic by default, so two identical runs can diverge slightly.
+>
+> **`torch.compile`.** Wrapping `model = torch.compile(model)` (PyTorch 2.0+) captures the forward graph with TorchDynamo, derives backward with AOTAutograd, and generates fused Triton kernels via Inductor: often 1.3–2× faster training with no code changes, at the price of compile time and graph breaks on dynamic Python.
 
 ### Interview angle
 
 "Write a training loop in PyTorch" is common in ML-engineer screens. Narrate the five steps and mention `train()`/`eval()`, `no_grad()`, and device placement. A follow-up: "what does `model.eval()` change?" Only Dropout/BatchNorm-style behaviour; it does not disable gradients.
+
+> [!INTERVIEW]
+> Interviewers often plant one bug in a loop and ask you to find it. Scan in this order: missing `zero_grad`, `eval()`/`no_grad()` missing in validation, softmax before `CrossEntropyLoss`, wrong label dtype/shape, `loss` accumulated without `.item()` (memory leak), and `shuffle=True` on the validation loader (harmless but a smell) or `shuffle=False` on training (harmful).
+
+> [!REMEMBER]
+> - Five steps: forward, loss, `zero_grad`, `backward`, `step`; validate under `eval()` + `no_grad()`.
+> - Register layers as attributes or in `nn.ModuleList`; buffers via `register_buffer`; save `state_dict`.
+> - `Dataset` = `__len__` + `__getitem__`; `DataLoader` = sampler + workers + collate.
 
 ### Check yourself
 - What are the five steps inside the training loop? :: Forward, compute loss, `optimizer.zero_grad()`, `loss.backward()`, `optimizer.step()`.
@@ -1877,9 +2877,14 @@ Run the full example. Then: remove `model.eval()` from `evaluate` and see accura
 - `state_dict` :: Ordered dict of parameter/buffer name -> tensor; the recommended way to save models.
 - Resuming training checkpoint :: Save model, optimizer (and scheduler) state dicts plus epoch/step.
 - `model.train()` / `model.eval()` :: Toggle training-time behaviour of Dropout and BatchNorm.
+- Forward hook :: A callback registered on a module that sees (and can modify) its inputs/outputs on every forward call.
+- `torch.compile` :: Captures the model graph (Dynamo), derives backward (AOTAutograd) and emits fused kernels (Inductor) for speed.
 
 # Training on GPUs: devices, mixed precision and distributed training
 <!-- mins: 15 | tags: pytorch, gpu, cuda, mixed-precision, distributed -->
+
+> [!TLDR]
+> GPUs are fast at big matmuls but short on memory and slow to feed from the CPU. Use one GPU well first: move the model once, keep batches flowing, train in bf16 mixed precision, and use gradient accumulation and activation checkpointing to fit. Then scale out: DDP replicates the model and all-reduces gradients; FSDP/ZeRO shards weights, gradients and optimizer state; tensor and pipeline parallelism split the model itself.
 
 ## The problem
 
@@ -1933,6 +2938,22 @@ GPUs compute much faster in 16-bit formats (tensor cores) and 16-bit tensors tak
 | fp16 | 5 | 10 | 65,504 | small range: gradients can underflow to 0 or overflow |
 | bf16 | 8 | 7 | ~3.4e38 | fp32's range, less precision; no loss scaling needed (A100, H100, TPUs) |
 
+```diagram
+{"type":"bars","title":"Largest representable value (log scale)","log":true,"items":[
+ {"label":"fp32","value":3.4e38},
+ {"label":"bf16","value":3.4e38,"hl":true,"note":"fp32 range"},
+ {"label":"fp16","value":65504,"note":"5 exp bits"},
+ {"label":"fp8 E5M2","value":57344},
+ {"label":"fp8 E4M3","value":448,"note":"scaled"}],
+ "caption":"Exponent bits set the range; mantissa bits set precision. bf16 trades precision for fp32's range, which is why it rarely needs loss scaling."}
+```
+
+> [!MATH] Range versus precision
+> A normal float is \( (-1)^s \times 2^{e - \text{bias}} \times (1.m)_2 \). With \( E \) exponent bits the range spans about \( 2^{\pm 2^{E-1}} \); with \( M \) mantissa bits the relative rounding error (unit roundoff) is \( 2^{-(M+1)} \): about \( 6\times10^{-8} \) for fp32, \( 4.9\times10^{-4} \) for fp16, \( 3.9\times10^{-3} \) for bf16. So \( 1 + 0.001 \) is representable in fp16 but rounds to exactly 1 in bf16: that is why weight updates and long sums stay in fp32.
+
+> [!ANALOGY]
+> fp16 is a ruler with fine millimetre marks that is only 65 cm long; bf16 is a ruler as long as fp32's but marked only every centimetre. For gradients, which span many orders of magnitude, length matters more than fine marks.
+
 **Mixed precision** runs most ops (matmuls, convolutions) in 16-bit while keeping master weights and sensitive ops (reductions, softmax, loss) in fp32. In PyTorch, `torch.autocast` picks the precision per op.
 
 With fp16, small gradients underflow to zero. **Loss scaling** multiplies the loss by a large factor (say 65,536) before `backward()`, then divides the gradients by it before the update. `GradScaler` does this automatically and skips steps where gradients overflowed to inf.
@@ -1974,17 +2995,59 @@ for i, (x, y) in enumerate(train_dl):           # each batch has 64 examples
 
 The result matches a true batch of 256 except for BatchNorm, which still sees batches of 64. If you change the effective batch size, the learning rate usually needs retuning (a rough rule for SGD is to scale it linearly with batch size).
 
+> [!MATH] Why dividing by `accum_steps` makes it exact
+> With \( K \) micro-batches of size \( b \) and per-micro-batch mean loss \( \bar{\ell}_k \), the full-batch mean is \( \frac{1}{Kb}\sum_{k}\sum_{i} \ell_{k,i} = \frac{1}{K}\sum_k \bar{\ell}_k \). Gradients are linear, so accumulating \( \nabla(\bar{\ell}_k / K) \) over \( k \) equals \( \nabla \) of the full-batch mean. (If micro-batches have unequal sizes or you average over tokens with padding, weight by counts instead.)
+
 ## Distributed training overview
 
 When one GPU is too slow or too small:
 
 **Data parallel (DDP).** Every GPU holds a full copy of the model and processes a different slice of each batch. After `backward()`, gradients are averaged across GPUs with an **all-reduce**, so every copy takes the identical step. Simplest and most common. Requires the model to fit on one GPU.
 
+```diagram
+{"type":"flow","title":"DDP: replicate the model, all-reduce the gradients","gap":[170,80],"nodes":[
+ {"id":"s0","label":"data shard 0","kind":"tensor","col":0,"row":0},
+ {"id":"s1","label":"data shard 1","kind":"tensor","col":2,"row":0},
+ {"id":"g0","label":"GPU 0: fwd + bwd","sub":"full weights + Adam","col":0,"row":1},
+ {"id":"g1","label":"GPU 1: fwd + bwd","sub":"full weights + Adam","col":2,"row":1},
+ {"id":"ar","label":"all-reduce","sub":"mean of gradients","col":1,"row":2,"hl":true},
+ {"id":"u0","label":"step (identical)","col":0,"row":3},
+ {"id":"u1","label":"step (identical)","col":2,"row":3}],
+ "edges":[{"from":"s0","to":"g0"},{"from":"s1","to":"g1"},{"from":"g0","to":"ar","label":"grads"},{"from":"g1","to":"ar","label":"grads"},
+ {"from":"ar","to":"u0"},{"from":"ar","to":"u1"}],
+ "caption":"Replicas stay in sync because they all apply the same averaged gradient. Memory per GPU is unchanged."}
+```
+
 **Fully sharded data parallel (FSDP, or DeepSpeed ZeRO).** Like DDP, but parameters, gradients and optimizer states are **sharded** across GPUs. Each GPU gathers the full weights of a layer only while computing it, then frees them. Lets you train models far larger than one GPU's memory.
+
+```diagram
+{"type":"flow","title":"FSDP / ZeRO-3: shard everything, gather just in time","gap":[170,80],"nodes":[
+ {"id":"h0","label":"GPU 0 owns shard 0","sub":"θ₀, grad₀, Adam₀","kind":"store","col":0,"row":0},
+ {"id":"h1","label":"GPU 1 owns shard 1","sub":"θ₁, grad₁, Adam₁","kind":"store","col":2,"row":0},
+ {"id":"ag","label":"all-gather","sub":"one layer's full weights","col":1,"row":1},
+ {"id":"c0","label":"GPU 0: compute layer","sub":"then free gathered weights","col":0,"row":2},
+ {"id":"c1","label":"GPU 1: compute layer","sub":"then free gathered weights","col":2,"row":2},
+ {"id":"rs","label":"reduce-scatter","sub":"each GPU gets its grad shard","col":1,"row":3,"hl":true}],
+ "edges":[{"from":"h0","to":"ag"},{"from":"h1","to":"ag"},{"from":"ag","to":"c0"},{"from":"ag","to":"c1"},
+ {"from":"c0","to":"rs","label":"grads"},{"from":"c1","to":"rs","label":"grads"}],
+ "caption":"Each GPU stores only 1/N of the state; communication rises about 1.5× versus DDP in exchange for N× less memory."}
+```
 
 **Tensor parallelism.** Split individual weight matrices across GPUs: each GPU computes part of each matmul (for example, half the columns). Needs very fast interconnect (NVLink) because GPUs communicate inside every layer.
 
 **Pipeline parallelism.** Put different layers on different GPUs (layers 1-12 on GPU 0, 13-24 on GPU 1). Micro-batches flow through like an assembly line; idle time at the start and end is called the pipeline **bubble**.
+
+```diagram
+{"type":"timeline","title":"Pipeline (GPipe-style): 2 stages, 4 micro-batches","lanes":["GPU 0","GPU 1"],"unit":"t","max":15,"tick":1,"spans":[
+ {"lane":"GPU 0","start":0,"end":1,"label":"F1"},{"lane":"GPU 0","start":1,"end":2,"label":"F2"},{"lane":"GPU 0","start":2,"end":3,"label":"F3"},{"lane":"GPU 0","start":3,"end":4,"label":"F4"},
+ {"lane":"GPU 0","start":4,"end":7,"label":"bubble","kind":"bubble","hl":true},
+ {"lane":"GPU 0","start":7,"end":9,"label":"B4"},{"lane":"GPU 0","start":9,"end":11,"label":"B3"},{"lane":"GPU 0","start":11,"end":13,"label":"B2"},{"lane":"GPU 0","start":13,"end":15,"label":"B1"},
+ {"lane":"GPU 1","start":0,"end":1,"label":"idle","kind":"bubble"},
+ {"lane":"GPU 1","start":1,"end":2,"label":"F1"},{"lane":"GPU 1","start":2,"end":3,"label":"F2"},{"lane":"GPU 1","start":3,"end":4,"label":"F3"},{"lane":"GPU 1","start":4,"end":5,"label":"F4"},
+ {"lane":"GPU 1","start":5,"end":7,"label":"B4"},{"lane":"GPU 1","start":7,"end":9,"label":"B3"},{"lane":"GPU 1","start":9,"end":11,"label":"B2"},{"lane":"GPU 1","start":11,"end":13,"label":"B1"},
+ {"lane":"GPU 1","start":13,"end":15,"label":"idle","kind":"bubble"}],
+ "caption":"Backward (B) takes about twice as long as forward (F). More micro-batches shrink the bubble fraction; 1F1B schedules also cut activation memory."}
+```
 
 Large LLM training combines all of them ("3D parallelism"). For reading code: DDP scripts are launched with `torchrun --nproc_per_node=8 train.py`, wrap the model in `DistributedDataParallel(model)`, and use a `DistributedSampler` so each process gets different data.
 
@@ -2012,16 +3075,60 @@ dist.destroy_process_group()
 
 In Colab with a GPU runtime, time 100 steps of the MNIST MLP on CPU and GPU (call `torch.cuda.synchronize()` before stopping the timer). Then increase the hidden size to 4096 and compare again: GPUs shine as the matmuls grow.
 
+> [!TRY] See fp16 underflow, bf16 rounding and loss scaling in NumPy
+> ```python
+> import numpy as np
+> def bf16(x):                                    # emulate bfloat16: keep the top 16 bits of float32 (round-to-nearest-even)
+>     b = np.asarray(x, np.float32).view(np.uint32)
+>     b = (b + 0x7FFF + ((b >> 16) & 1)) & 0xFFFF0000
+>     return b.view(np.float32)
+> with np.errstate(over="ignore"):
+>     for v in [70000.0, 1e-8, 1.001]:
+>         print(f"{v:>10}: fp16 -> {float(np.float16(v)):<12g} bf16 -> {float(bf16(v)):g}")
+> print("fp16 eps:", np.finfo(np.float16).eps, " tiniest subnormal:", float(np.float16(2**-24)))
+> # loss scaling: tiny per-element gradients vanish in fp16 unless scaled first
+> rng = np.random.default_rng(0)
+> g = rng.normal(0, 1e-8, 10000).astype(np.float32)          # true fp32 grads ~1e-8
+> plain = g.astype(np.float16)
+> scaled = (g * 65536).astype(np.float16).astype(np.float32) / 65536
+> print("fraction zeroed, no scaling:", np.mean(plain == 0), " with scale 2^16:", np.mean(scaled == 0))
+> print("rel. error with scaling:", np.abs(scaled - g).sum() / np.abs(g).sum())
+> ```
+> fp16 overflows at 70,000 and flushes 1e-8 to zero; bf16 keeps both but rounds 1.001 to 1. Scaling by \( 2^{16} \) rescues ~99.7% of gradients from underflow.
+
 ## Pitfalls
 
-- Model on GPU, data on CPU (device mismatch error).
-- Calling `.item()` or `.cpu()` on every step for logging: forces syncs.
-- Forgetting to divide the loss by `accum_steps`.
-- Using fp16 without `GradScaler`: gradients underflow and training silently stalls.
+> [!PITFALL]
+> - Model on GPU, data on CPU (device mismatch error).
+> - Calling `.item()` or `.cpu()` on every step for logging: forces syncs.
+> - Forgetting to divide the loss by `accum_steps`.
+> - Using fp16 without `GradScaler`: gradients underflow and training silently stalls.
+> - With DDP + gradient accumulation, every micro-batch's `backward()` triggers an all-reduce; wrap the non-final ones in `model.no_sync()` to communicate once per step.
+
+> [!DEEP] The numbers distributed-training engineers carry around
+> **ZeRO stages (Rajbhandari et al., 2020).** With \( \Psi \) parameters, mixed-precision Adam needs \( 2\Psi + 2\Psi + 12\Psi = 16\Psi \) bytes (bf16 weights, bf16 grads, fp32 master + m + v). Across \( N_d \) data-parallel GPUs: ZeRO-1 shards optimizer state (\( 4\Psi + 12\Psi/N_d \)), ZeRO-2 also gradients (\( 2\Psi + 14\Psi/N_d \)), ZeRO-3 (= FSDP full shard) everything (\( 16\Psi/N_d \)). A 7.5B model on 64 GPUs drops from 120 GB to under 2 GB of state per GPU.
+>
+> **All-reduce cost.** Ring all-reduce sends \( 2\frac{N-1}{N} \) times the gradient size per GPU, nearly independent of \( N \): bandwidth-optimal. DDP hides it by bucketing gradients (~25 MB) and launching all-reduce for a bucket as soon as its gradients are ready, overlapping communication with the rest of backward.
+>
+> **Pipeline bubble.** With \( p \) stages and \( m \) micro-batches, the idle fraction of GPipe is \( (p-1)/(m+p-1) \). The 1F1B schedule (PipeDream, Megatron-LM) keeps the same bubble but caps stored activations at \( p \) micro-batches; interleaved and zero-bubble schedules (Qi et al., 2024) shrink it further.
+>
+> **Tensor parallelism inside a block.** Megatron-LM (Shoeybi et al., 2019) splits the MLP's first matrix by columns and the second by rows, so each GPU computes its half independently and only one all-reduce per sublayer is needed. It needs NVLink-class bandwidth, so TP stays within a node (typically 8 GPUs).
+>
+> **MFU and the roofline.** Training a dense Transformer costs about \( 6\Psi \) FLOPs per token (2 forward, 4 backward). Model FLOPs Utilisation = achieved / peak; good large runs reach 40–55% on H100s. Low arithmetic intensity ops (elementwise, norms, softmax) are memory-bound, which is why kernel fusion (FlashAttention, `torch.compile`) matters as much as raw FLOPs.
+>
+> **FP8.** Hopper GPUs run fp8 matmuls at about 2× bf16 throughput. Recipes keep master weights in higher precision and use per-tensor or fine-grained (block-wise) scaling; DeepSeek-V3 (2024) was trained largely in fp8 with tile-wise scaling.
 
 ### Interview angle
 
 "How would you train a model that does not fit on one GPU?" Walk through: mixed precision and activation checkpointing first, then FSDP/ZeRO sharding, then tensor/pipeline parallelism. Also "DDP vs FSDP?" and "why bf16 over fp16?" (same range as fp32, no loss scaling).
+
+> [!INTERVIEW]
+> Do the arithmetic out loud: "a 70B model at 16 bytes per parameter is 1.1 TB of training state, so even 8×80 GB is not enough without sharding; with ZeRO-3 across 64 GPUs it is about 17.5 GB each, plus activations, which I would control with checkpointing and sequence parallelism." Numbers win these questions.
+
+> [!REMEMBER]
+> - Mixed-precision Adam ≈ 16 bytes/param + activations; bf16 has fp32's range, fp16 needs a GradScaler.
+> - Gradient accumulation: divide loss by K, step every K micro-batches.
+> - DDP replicates + all-reduces grads; FSDP/ZeRO shards state (all-gather, reduce-scatter); TP splits matrices; PP splits layers (bubble).
 
 ### Check yourself
 - Roughly how many bytes per parameter does fp32 Adam training need (excluding activations)? :: 16: 4 weight + 4 gradient + 8 for Adam's m and v.
@@ -2039,6 +3146,9 @@ In Colab with a GPU runtime, time 100 steps of the MNIST MLP on CPU and GPU (cal
 - DDP :: Full model replica per GPU; all-reduce gradients; launched with `torchrun`.
 - Tensor vs pipeline parallelism :: Tensor: split matrices within a layer across GPUs. Pipeline: split layers across GPUs with micro-batches.
 - Activation checkpointing :: Recompute activations during backward instead of storing them, trading compute for memory.
+- ZeRO stages :: 1 shards optimizer state, 2 adds gradients, 3 adds parameters (= FSDP full shard); memory per GPU ~16Ψ/N at stage 3.
+- Pipeline bubble fraction (GPipe) :: (p − 1)/(m + p − 1) for p stages and m micro-batches.
+- Training FLOPs per token (dense Transformer) :: About 6 × number of parameters (2 forward, 4 backward).
 
 # Debugging neural network training
 <!-- mins: 13 | tags: deep-learning, debugging, training, monitoring -->

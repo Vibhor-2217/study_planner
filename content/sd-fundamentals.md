@@ -3485,21 +3485,54 @@ Checkout p99 alert fires: p99 rose from 400 ms to 2.5 s. Dashboard shows error r
 # Distributed transactions: 2PC, sagas, outbox, CDC
 <!-- mins: 12 | tags: system-design, transactions, saga, outbox -->
 
+> [!TLDR]
+> When one business action spans several services or databases, there is no single transaction to make it all-or-nothing. Two-phase commit gives true atomicity but blocks and is rarely usable across services; sagas chain local transactions with compensating undos; the transactional outbox (often relayed by CDC) makes "update my DB and publish an event" atomic. Everything must be idempotent.
+
 ## The problem
 
 Placing an order must: create the order, reserve inventory, charge payment. In one database, a transaction makes this all-or-nothing. With separate services and databases, there is no shared transaction. If payment succeeds but inventory fails, you have charged a customer for nothing.
 
 A related, everyday problem: you write to your DB and must also publish an event to Kafka. If you commit then crash before publishing, the event is lost. If you publish then the commit fails, consumers act on something that never happened. This is the dual-write problem.
 
+```diagram
+{"type":"flow","title":"The dual-write problem","gap":[180,96],"nodes":[
+ {"id":"s","label":"Order service","col":0,"row":0},
+ {"id":"db","label":"Orders DB","sub":"COMMIT ok","kind":"store","col":1,"row":0},
+ {"id":"k","label":"Kafka","sub":"OrderCreated","kind":"queue","col":2,"row":0},
+ {"id":"c","label":"Email, analytics, search","kind":"actor","col":2,"row":1}],
+ "edges":[{"from":"s","to":"db","label":"1. write"},{"from":"s","to":"k","label":"2. publish","bend":-50,"style":"dashed"},{"from":"k","to":"c","style":"dashed"}],
+ "steps":[
+  {"note":"Happy path: commit the row, then publish the event. Two separate systems, two separate writes."},
+  {"nodes":[{"id":"s","label":"Order service","sub":"crashes here","col":0,"row":0,"bad":true},{"id":"db","label":"Orders DB","sub":"COMMIT ok","kind":"store","col":1,"row":0},{"id":"k","label":"Kafka","sub":"no event","kind":"queue","col":2,"row":0,"bad":true},{"id":"c","label":"Email, analytics, search","kind":"actor","col":2,"row":1}],
+   "note":"Crash between step 1 and step 2: the order exists but nobody downstream ever hears about it. Reversing the order just creates the opposite bug."}],
+ "caption":"No ordering of two independent writes is safe; you need one atomic write (the outbox) or a coordinated protocol."}
+```
+
+> [!ANALOGY]
+> Booking a trip by phone: you call the airline, then the hotel. If the hotel is full after the flight is booked, nobody "rolls back" the airline for you; you must phone them and cancel. That phone call is a compensating transaction, and the whole trip is a saga.
+
 ## Two-phase commit (2PC)
 
 A coordinator asks all participants to prepare, then commit.
 
-```text
- Phase 1 (prepare):  Coordinator -> all: "can you commit?"
-                     each participant writes changes durably, holds locks, votes YES/NO
- Phase 2 (commit):   if all YES -> "commit" to all; else -> "abort" to all
+- Phase 1 (prepare): the coordinator asks every participant "can you commit?". Each participant writes its changes durably, holds its locks, and votes YES or NO.
+- Phase 2 (commit): if all voted YES, the coordinator durably logs COMMIT and tells everyone to commit; otherwise it tells everyone to abort.
+
+```diagram
+{"type":"sequence","title":"Two-phase commit","actors":["Coordinator","Inventory DB","Payment DB"],"gap":170,"reveal":true,"messages":[
+ {"from":"Coordinator","to":"Inventory DB","label":"PREPARE","why":"Phase 1 begins: ask each participant whether it can commit."},
+ {"from":"Coordinator","to":"Payment DB","label":"PREPARE","why":"Prepares go to all participants, usually in parallel."},
+ {"from":"Inventory DB","to":"Inventory DB","label":"log + hold locks","why":"A YES vote is a promise: the participant must be able to commit even after a crash, so it writes changes durably and keeps its locks."},
+ {"from":"Inventory DB","to":"Coordinator","label":"YES","why":"Once it votes YES, the participant can no longer decide alone; it is 'in doubt' until told the outcome."},
+ {"from":"Payment DB","to":"Coordinator","label":"YES","why":"All votes are in. A single NO (or a timeout) would mean abort."},
+ {"divider":"commit point: coordinator logs COMMIT","why":"The transaction is decided the instant the coordinator's decision is durable, not when participants hear it."},
+ {"from":"Coordinator","to":"Inventory DB","label":"COMMIT","hl":true,"why":"Phase 2: broadcast the decision. Participants commit and release locks."},
+ {"from":"Coordinator","to":"Payment DB","label":"COMMIT","hl":true,"why":"If the coordinator crashed just before this, both participants would sit in doubt holding locks: that is why 2PC is called blocking."},
+ {"from":"Payment DB","to":"Coordinator","label":"ACK","style":"dashed","why":"Acks let the coordinator forget the transaction."}]}
 ```
+
+> [!KEY]
+> 2PC gives real atomicity, but a YES vote surrenders autonomy: a prepared participant must wait for the coordinator, however long that takes.
 
 Pros: atomicity across resources; strong consistency. Used inside distributed databases (Spanner uses 2PC over Paxos groups; XA transactions across databases).
 
@@ -3512,17 +3545,37 @@ Cons:
 
 So 2PC is used within a database system, rarely across microservices.
 
+> [!PITFALL]
+> "Just use 2PC across our services" fails in practice: third-party APIs (Stripe, airlines) don't speak it, locks are held across network round trips, and one slow participant stalls everyone. Reach for 2PC only inside a database that implements it for you.
+
 ## Saga
 
-A saga is a sequence of local transactions, each in one service. If a step fails, previously completed steps are undone by compensating transactions.
+A saga is a sequence of local transactions, each in one service. If a step fails, previously completed steps are undone by compensating transactions, in reverse order.
 
-```text
- T1 Create order (PENDING) -> T2 Reserve inventory -> T3 Charge payment -> T4 Confirm order
-                                    if T3 fails:
-                              C2 Release inventory <- C1 Cancel order
+```diagram
+{"type":"flow","title":"Order saga with compensation","gap":[130,100],"nodes":[
+ {"id":"t1","label":"T1 Create","sub":"order PENDING","col":0,"row":0},
+ {"id":"t2","label":"T2 Reserve","sub":"stock","col":1,"row":0},
+ {"id":"t3","label":"T3 Charge","sub":"card","col":2,"row":0},
+ {"id":"t4","label":"T4 Confirm","col":3,"row":0},
+ {"id":"c2","label":"C2 Release","sub":"stock","col":1,"row":1},
+ {"id":"c1","label":"C1 Cancel","sub":"order CANCELLED","col":0,"row":1}],
+ "edges":[{"from":"t1","to":"t2"},{"from":"t2","to":"t3"},{"from":"t3","to":"t4"},
+  {"from":"t3","to":"c2","label":"if T3 fails","style":"dashed"},{"from":"c2","to":"c1","style":"dashed"}],
+ "steps":[
+  {"nodes":[{"id":"t1","label":"T1 Create","sub":"order PENDING","col":0,"row":0,"ok":true},{"id":"t2","label":"T2 Reserve","sub":"stock","col":1,"row":0,"ok":true},{"id":"t3","label":"T3 Charge","sub":"card","col":2,"row":0,"ok":true},{"id":"t4","label":"T4 Confirm","col":3,"row":0,"ok":true},{"id":"c2","label":"C2 Release","sub":"stock","col":1,"row":1,"dim":true},{"id":"c1","label":"C1 Cancel","sub":"order CANCELLED","col":0,"row":1,"dim":true}],
+   "note":"Happy path: four local transactions, each committed in its own service's database."},
+  {"nodes":[{"id":"t1","label":"T1 Create","sub":"order PENDING","col":0,"row":0,"ok":true},{"id":"t2","label":"T2 Reserve","sub":"stock","col":1,"row":0,"ok":true},{"id":"t3","label":"T3 Charge","sub":"card declined","col":2,"row":0,"bad":true},{"id":"t4","label":"T4 Confirm","col":3,"row":0,"dim":true},{"id":"c2","label":"C2 Release","sub":"stock","col":1,"row":1},{"id":"c1","label":"C1 Cancel","sub":"order CANCELLED","col":0,"row":1}],
+   "note":"T3 fails. T1 and T2 already committed and were visible, so they can't be rolled back."},
+  {"nodes":[{"id":"t1","label":"T1 Create","sub":"order PENDING","col":0,"row":0,"dim":true},{"id":"t2","label":"T2 Reserve","sub":"stock","col":1,"row":0,"dim":true},{"id":"t3","label":"T3 Charge","sub":"card declined","col":2,"row":0,"bad":true},{"id":"t4","label":"T4 Confirm","col":3,"row":0,"dim":true},{"id":"c2","label":"C2 Release","sub":"stock","col":1,"row":1,"hl":true},{"id":"c1","label":"C1 Cancel","sub":"order CANCELLED","col":0,"row":1,"hl":true}],
+   "note":"Run compensations in reverse order: release the stock, then cancel the order. The end state is consistent, but other requests saw the intermediate PENDING state."}],
+ "caption":"Each forward step has a semantic undo; a saga trades isolation for availability."}
 ```
 
 Compensations are semantic undos (refund, release, cancel), not rollbacks; the intermediate states were visible. Sagas give eventual consistency, not isolation: another request may see the order as PENDING. Handle with explicit states and, where needed, semantic locks (e.g. an inventory reservation with expiry).
+
+> [!KEY]
+> A saga is "ACD without the I": atomic in the end (all steps or all compensations), but intermediate states are visible to everyone.
 
 ### Orchestration vs choreography
 
@@ -3534,33 +3587,67 @@ Compensations are semantic undos (refund, release, cancel), not rollbacks; the i
 | Complexity growth | Manageable for long flows | Hard to follow beyond a few steps; risk of cyclic dependencies |
 | Tools | Temporal, Cadence (Uber), AWS Step Functions, Camunda | Kafka events |
 
-```text
- Orchestration:                         Choreography:
-  Order Saga Orchestrator                OrderCreated -> Inventory
-    -> Inventory: reserve                InventoryReserved -> Payment
-    <- reserved                          PaymentCompleted -> Order (confirm)
-    -> Payment: charge                   PaymentFailed -> Inventory (release)
-    <- failed                                          -> Order (cancel)
-    -> Inventory: release
-    -> Order: cancel
+```diagram
+{"type":"sequence","title":"Orchestration: the failed-payment path","actors":["Orchestrator","Inventory","Payment","Order"],"gap":120,"reveal":true,"messages":[
+ {"from":"Orchestrator","to":"Inventory","label":"reserve","why":"The orchestrator (e.g. a Temporal workflow) owns the saga state and issues each command."},
+ {"from":"Inventory","to":"Orchestrator","label":"reserved","style":"dashed","why":"Step 1 done; the orchestrator records progress durably before moving on."},
+ {"from":"Orchestrator","to":"Payment","label":"charge","why":"Step 2."},
+ {"from":"Payment","to":"Orchestrator","label":"failed","style":"dashed","hl":true,"why":"Payment declined: the orchestrator switches to compensation mode."},
+ {"from":"Orchestrator","to":"Inventory","label":"release","why":"Undo step 1. Commands carry idempotency keys so a retry after an orchestrator crash is harmless."},
+ {"from":"Orchestrator","to":"Order","label":"cancel","why":"The order moves to CANCELLED. The whole workflow is visible in one place."}]}
+```
+
+```diagram
+{"type":"flow","title":"Choreography: services react to events","gap":[175,110],"nodes":[
+ {"id":"o","label":"Order service","col":0,"row":0},
+ {"id":"i","label":"Inventory service","col":2,"row":0},
+ {"id":"p","label":"Payment service","col":1,"row":1}],
+ "edges":[{"from":"o","to":"i","label":"OrderCreated","style":"dashed"},
+  {"from":"i","to":"p","label":"InventoryReserved","style":"dashed"},
+  {"from":"p","to":"o","label":"PaymentCompleted / Failed","style":"dashed","hl":true},
+  {"from":"p","to":"i","label":"PaymentFailed","style":"dashed","bend":-40}],
+ "caption":"No one owns the workflow: each service subscribes to events (e.g. on Kafka) and emits the next one. Easy for three steps, hard to follow at ten."}
 ```
 
 Guideline: choreography for simple, 2-3 step flows; orchestration for complex business workflows.
 
 Every saga step and compensation must be idempotent and retryable, since messages may be redelivered.
 
+> [!PITFALL]
+> Compensations can fail too, and some actions can't be undone (an email was sent, a parcel shipped). Order steps so irreversible ones come last ("pivot" step), retry compensations until they succeed, and alert a human if they never do.
+
 ## Transactional outbox
 
 Solves the dual-write problem. Instead of writing to the DB and publishing to Kafka separately, write the event into an outbox table in the same local transaction as the business change.
 
-```text
- BEGIN;
-   INSERT INTO orders (...) VALUES (...);
-   INSERT INTO outbox (id, aggregate_id, type, payload) VALUES (...);
- COMMIT;
+```sql
+BEGIN;
+  INSERT INTO orders (...) VALUES (...);
+  INSERT INTO outbox (id, aggregate_id, type, payload) VALUES (...);
+COMMIT;
 
- Relay process: reads new outbox rows -> publishes to Kafka -> marks sent
-   (or CDC tails the DB log and publishes outbox inserts)
+-- Relay process: reads new outbox rows -> publishes to Kafka -> marks sent
+--   (or CDC tails the DB log and publishes outbox inserts)
+```
+
+```diagram
+{"type":"flow","title":"Outbox + CDC relay","gap":[180,96],"nodes":[
+ {"id":"s","label":"Order service","col":0,"row":0},
+ {"id":"o","label":"orders","kind":"store","col":1,"row":0},
+ {"id":"ob","label":"outbox","sub":"event rows","kind":"store","col":1,"row":1,"hl":true},
+ {"id":"r","label":"Relay / Debezium","sub":"tails the WAL","col":2,"row":1},
+ {"id":"k","label":"Kafka","kind":"queue","col":2,"row":2},
+ {"id":"c","label":"Consumers","sub":"dedupe by event id","kind":"actor","col":1,"row":2}],
+ "edges":[{"from":"s","to":"o","label":"INSERT"},{"from":"s","to":"ob","label":"same txn"},
+  {"from":"ob","to":"r","label":"read log"},{"from":"r","to":"k","label":"publish","style":"dashed"},{"from":"k","to":"c","label":"at least once","style":"dashed"}],
+ "groups":[{"label":"One DB, one transaction","nodes":["o","ob"]}],
+ "steps":[
+  {"note":"The business row and the event row commit together, or not at all. This is the only atomic step, and it is local."},
+  {"nodes":[{"id":"s","label":"Order service","sub":"crashed","col":0,"row":0,"bad":true},{"id":"o","label":"orders","kind":"store","col":1,"row":0},{"id":"ob","label":"outbox","sub":"event rows","kind":"store","col":1,"row":1,"hl":true},{"id":"r","label":"Relay / Debezium","sub":"tails the WAL","col":2,"row":1,"hl":true},{"id":"k","label":"Kafka","kind":"queue","col":2,"row":2},{"id":"c","label":"Consumers","sub":"dedupe by event id","kind":"actor","col":1,"row":2}],
+   "note":"Even if the service crashes right after COMMIT, the event row is durable; the relay finds it and publishes it later."},
+  {"nodes":[{"id":"s","label":"Order service","col":0,"row":0},{"id":"o","label":"orders","kind":"store","col":1,"row":0},{"id":"ob","label":"outbox","sub":"event rows","kind":"store","col":1,"row":1},{"id":"r","label":"Relay / Debezium","sub":"tails the WAL","col":2,"row":1},{"id":"k","label":"Kafka","kind":"queue","col":2,"row":2},{"id":"c","label":"Consumers","sub":"dedupe by event id","kind":"actor","col":1,"row":2,"hl":true}],
+   "note":"The relay may crash after publishing but before recording progress, so it re-publishes: consumers must be idempotent."}],
+ "caption":"Atomicity comes from one local transaction; delivery is at-least-once, so duplicates are handled at the consumer."}
 ```
 
 Atomicity comes from the single local transaction: either both rows exist or neither. The relay delivers at least once, so consumers must be idempotent (use the outbox row ID as the message ID).
@@ -3577,6 +3664,9 @@ Uses:
 
 Advantages: captures every committed change, including from code paths you forgot; no dual writes; ordered per row/table. Cost: coupling consumers to your table schema (mitigate by publishing outbox/domain events rather than raw table changes), plus operating the CDC pipeline.
 
+> [!KEY]
+> Outbox makes the event part of your transaction; CDC turns your database's own log into the event stream. Together: one write, reliable publication, no polling.
+
 ## Comparison
 
 | Approach | Consistency | Availability | Use when |
@@ -3590,8 +3680,22 @@ Advantages: captures every committed change, including from code paths you forgo
 
 Travel booking: book flight, hotel, car via three external providers. 2PC is impossible (external APIs). Orchestrated saga in Temporal: reserve flight, reserve hotel, reserve car, then confirm all. If the car fails, cancel hotel and flight (compensations). Each call includes an idempotency key so retries after orchestrator crashes don't double-book. Order state machine: PENDING, CONFIRMED, CANCELLED, visible to the user.
 
-### Interview angle
-Interviewers ask "how do you keep order and payment consistent across services?" Answer: avoid distributed transactions if possible (same DB); otherwise saga with compensations; publish events with an outbox; make everything idempotent. Mention why not 2PC.
+> [!INTERVIEW]
+> Interviewers ask "how do you keep order and payment consistent across services?" Answer: avoid distributed transactions if possible (same DB); otherwise saga with compensations; publish events with an outbox; make everything idempotent. Mention why not 2PC.
+
+> [!DEEP] Isolation, ordering, and how real databases do distributed commit
+> **Serializability vs linearizability.** Serializability is about *transactions*: the result equals some serial order of them (any order, even one that contradicts real time). Linearizability is about *single objects*: each operation appears to take effect at one instant between its start and end, so a read after a completed write sees it. **Strict serializability** is both at once, and is what Spanner calls external consistency. A saga provides neither across services.
+>
+> **Saga anomalies** (Garcia-Molina and Salem introduced sagas at SIGMOD 1987): lost updates (a saga overwrites a change another saga made), dirty reads (reading a PENDING order that will be cancelled), and non-repeatable reads. Countermeasures catalogued by Chris Richardson: *semantic locks* (a PENDING flag others must respect), *commutative updates* (debit/credit rather than set-balance), *pessimistic view* (reorder steps so risky ones come last), *reread value* (optimistic check before overwriting), and *version files* (record operations so they can be reordered).
+>
+> **Making 2PC non-blocking.** Three-phase commit (Skeen, 1981) is non-blocking only under bounded network delay, so practice took another path: make the coordinator itself fault tolerant. Spanner (Corbett et al., OSDI 2012) runs 2PC where every participant and the coordinator is a Paxos group, so a "crash" just elects a new leader with the decision intact. Percolator (Peng and Dabek, OSDI 2010) and its descendant TiDB store the commit decision in a *primary lock* row; any reader that finds an orphaned lock checks the primary to roll forward or back. CockroachDB's *parallel commits* reduce commit to roughly one consensus round trip.
+>
+> **Ordering without synchronized clocks.** Many of these systems stamp transactions with **hybrid logical clocks** (Kulkarni et al., 2014): a timestamp is (physical time, logical counter). On every send or receive, a node takes the max of its clock and the incoming timestamp and bumps the counter on ties. HLC stays within the clock-skew bound of real time yet still respects causality (if A happened before B, then HLC(A) < HLC(B)). CockroachDB uses HLC; Spanner instead waits out TrueTime's uncertainty (a few milliseconds) before acknowledging a commit.
+
+> [!REMEMBER]
+> - Avoid distributed transactions by keeping data that must change together in one database.
+> - 2PC: atomic but blocking; sagas: local steps plus compensations, eventually consistent, no isolation.
+> - Outbox (plus CDC relay) fixes dual writes; delivery is at-least-once, so every consumer and step is idempotent.
 
 ### Check yourself
 - Why is 2PC called blocking? :: If the coordinator fails after participants vote yes, they must hold locks and wait; they can't decide alone.
@@ -3608,19 +3712,39 @@ Interviewers ask "how do you keep order and payment consistent across services?"
 - Saga choreography :: Services react to each other's events with no central coordinator.
 - Transactional outbox :: Write business row and event row in one transaction; a relay publishes events.
 - Debezium :: Open-source CDC tool streaming DB log changes, typically into Kafka.
+- Strict serializability :: Serializable transactions whose order also respects real time (serializability + linearizability); Spanner's external consistency.
 
 # Consensus and coordination: leader election, Raft, ZooKeeper, locks
 <!-- mins: 11 | tags: system-design, consensus, raft, locks -->
+
+> [!TLDR]
+> Consensus lets a group of machines agree on one value or one ordered log despite crashes and delays, by requiring a majority for every decision. Raft does it with a leader, terms, and majority-replicated logs; etcd and ZooKeeper package it as a small, strongly consistent store for leader election, config and locks. Any lock with a lease needs fencing tokens, because a paused holder can wake up after its lease expired.
 
 ## The problem
 
 Many systems need several machines to agree on one thing: who is the leader, what the current config is, whether a lock is held, what the next log entry is. Machines crash, messages are delayed, and clocks drift. Getting agreement that survives these failures is consensus.
 
-Intuition: a committee that only makes decisions when a majority is present and records every decision in a numbered minute book. Any later majority must include at least one person who saw the previous decision.
+> [!ANALOGY]
+> Intuition: a committee that only makes decisions when a majority is present and records every decision in a numbered minute book. Any later majority must include at least one person who saw the previous decision.
 
 ## Why majorities
 
 With 2f + 1 nodes, a majority is f + 1. Any two majorities overlap in at least one node, so a new majority always contains someone who knows the latest decision. A 3-node cluster tolerates 1 failure; 5 nodes tolerate 2. Even sizes add no fault tolerance (4 nodes still tolerate only 1).
+
+$$
+\text{quorum} = \left\lfloor \frac{n}{2} \right\rfloor + 1, \qquad f_{\max} = \left\lfloor \frac{n-1}{2} \right\rfloor
+$$
+
+Here \( n \) is the number of nodes, the quorum is the smallest majority, and \( f_{\max} \) is how many nodes can fail while a majority remains.
+
+```diagram
+{"type":"bars","title":"Failures tolerated by cluster size","items":[
+ {"label":"3 nodes","value":1},{"label":"4 nodes","value":1,"note":"no gain, more votes needed","hl":true},{"label":"5 nodes","value":2},{"label":"6 nodes","value":2,"note":"no gain"},{"label":"7 nodes","value":3}],
+ "caption":"Going from odd to even adds a node that must vote but buys no extra fault tolerance."}
+```
+
+> [!KEY]
+> Two majorities of the same group always share a member. Every safety argument in Paxos, Raft and quorum systems rests on that overlap.
 
 ## Raft at intuition level
 
@@ -3632,11 +3756,32 @@ Roles: leader, follower, candidate. Time is divided into terms (monotonically in
 2. Log replication: clients send commands to the leader. The leader appends to its log and sends entries to followers. Once a majority has stored an entry, it is committed; the leader applies it to its state machine and replies. Followers apply committed entries in the same order, so all replicas reach the same state.
 3. Safety: a stale leader (from an old term) is rejected by nodes that have seen a higher term, so it steps down.
 
-```text
- Client -> Leader (term 5) log: [1:x=1][2:y=2][3:x=3]
-              |  AppendEntries        |
-          Follower A (has 1-3)    Follower B (has 1-2)
-   Entry 3 committed once leader + A (majority of 3) store it.
+```diagram
+{"type":"sequence","title":"Raft leader election (3 nodes)","actors":["S1","S2","S3"],"gap":170,"reveal":true,"messages":[
+ {"note":"S1 is leader of term 4, then crashes","over":["S1"],"why":"Heartbeats (empty AppendEntries) from S1 stop arriving."},
+ {"from":"S2","to":"S2","label":"timeout: term 5, vote self","why":"S2's randomised election timeout (say 210 ms) fires before S3's (say 280 ms), so S2 becomes a candidate first."},
+ {"from":"S2","to":"S3","label":"RequestVote(term 5)","why":"The candidate sends its term and how up to date its log is (last entry: index 3, from term 4)."},
+ {"from":"S3","to":"S2","label":"vote granted","hl":true,"why":"S3 has not voted in term 5 and S2's log is at least as up to date. S2 now has 2 of 3 votes: a majority."},
+ {"from":"S2","to":"S3","label":"heartbeat (term 5)","why":"The new leader asserts itself immediately so others reset their election timers."},
+ {"from":"S1","to":"S3","label":"AppendEntries (term 4)","style":"dashed","why":"S1 recovers, still believing it leads term 4."},
+ {"from":"S3","to":"S1","label":"reject: current term is 5","why":"Any message with an old term is refused; S1 learns the new term and steps down to follower."}]}
+```
+
+```diagram
+{"type":"array","title":"Log replication: when is entry 3 committed?","rows":[
+ {"label":"Leader (t5)","cells":["1: x=1","2: y=2","3: x=3"],"hl":[2]},
+ {"label":"Follower A","cells":["1: x=1","2: y=2","-"],"dim":[2],"indices":false},
+ {"label":"Follower B","cells":["1: x=1","2: y=2","-"],"dim":[2],"indices":false}],
+ "pointers":[{"row":0,"at":1,"label":"commit"}],
+ "steps":[
+  {"note":"Client sends x=3. The leader appends it as entry 3 but it is not committed yet: only 1 of 3 nodes has it."},
+  {"rows":[{"label":"Leader (t5)","cells":["1: x=1","2: y=2","3: x=3"],"ok":[0,1,2]},{"label":"Follower A","cells":["1: x=1","2: y=2","3: x=3"],"ok":[0,1,2],"indices":false},{"label":"Follower B","cells":["1: x=1","2: y=2","-"],"dim":[2],"indices":false}],
+   "pointers":[{"row":0,"at":2,"label":"commit"}],
+   "note":"Follower A stores entry 3 and acks. Leader + A = 2 of 3, a majority: entry 3 is committed, applied, and the client gets its reply."},
+  {"rows":[{"label":"Leader (t5)","cells":["1: x=1","2: y=2","3: x=3"],"ok":[0,1,2]},{"label":"Follower A","cells":["1: x=1","2: y=2","3: x=3"],"ok":[0,1,2],"indices":false},{"label":"Follower B","cells":["1: x=1","2: y=2","3: x=3"],"ok":[0,1,2],"indices":false}],
+   "pointers":[{"row":0,"at":2,"label":"commit"}],
+   "note":"B was slow, not wrong: the leader keeps retrying AppendEntries and B catches up. Commit never waited for it."}],
+ "caption":"Committed = stored on a majority. A slow minority never blocks progress, and every future leader must hold every committed entry."}
 ```
 
 Paxos solves the same problem (Google's Chubby, Spanner use Paxos variants); ZooKeeper uses ZAB, a similar atomic broadcast protocol.
@@ -3666,22 +3811,44 @@ A distributed lock ensures only one worker does something (process a file, run a
 
 The fundamental problem: a lock holder can pause (GC, VM migration) longer than its lease. The lease expires, another client acquires the lock, then the first wakes up believing it still holds the lock. Both write.
 
-```text
- Client 1: acquire (token 33) ... long GC pause ...    write(token 33) -> REJECTED
- Client 2:            lease expires, acquire (token 34) write(token 34) -> OK
- Storage remembers highest token seen (34) and rejects lower tokens.
+```diagram
+{"type":"sequence","title":"Fencing tokens stop a zombie lock holder","actors":["Client 1","Lock service","Client 2","Storage"],"gap":120,"reveal":true,"messages":[
+ {"from":"Client 1","to":"Lock service","label":"acquire","why":"Client 1 asks for the lock with a 10 s lease."},
+ {"from":"Lock service","to":"Client 1","label":"ok, token 33","style":"dashed","why":"Every grant carries a number that only ever increases (etcd revision, ZooKeeper zxid)."},
+ {"from":"Client 1","to":"Client 1","label":"GC pause","why":"A long stop-the-world pause. Client 1 cannot notice that its lease is running out."},
+ {"from":"Client 2","to":"Lock service","label":"acquire","why":"The lease expired, so the lock is free again."},
+ {"from":"Lock service","to":"Client 2","label":"ok, token 34","style":"dashed","why":"The new holder gets a higher token."},
+ {"from":"Client 2","to":"Storage","label":"write (34)","why":"Storage accepts it and remembers 34 as the highest token seen."},
+ {"from":"Client 1","to":"Storage","label":"write (33): REJECTED","hl":true,"why":"Client 1 wakes up still believing it holds the lock. Storage refuses any token lower than 34, so safety no longer depends on timing."}]}
 ```
 
 Fix: fencing tokens. The lock service returns a monotonically increasing number with each grant (etcd revision, ZooKeeper zxid). The protected resource rejects any write with a token lower than the highest it has seen. Safety then doesn't depend on timing.
 
 Redis-based locks (including the multi-node Redlock algorithm) don't provide fencing tokens and depend on timing assumptions; Martin Kleppmann's critique argues they're fine for efficiency (avoiding duplicate work) but not for correctness. For correctness-critical locks, use a consensus system with fencing, or design operations to be idempotent and conditional (compare-and-swap) so a lock isn't needed.
 
+> [!PITFALL]
+> "The lease is 30 s and my job takes 5 s, so it's safe" is the classic bug. GC pauses, VM live migration, a swapped-out process or a stalled disk can freeze a process for longer than any lease. Without a fencing check at the resource, a distributed lock is only a hint.
+
 ## Worked example
 
 A cron scheduler runs 3 instances for availability. They use etcd leader election with a 10 s lease. Only the leader triggers jobs, writing each trigger with its leadership revision as a fencing token to the jobs table via a conditional insert. If a paused old leader wakes and tries to trigger, its stale revision is rejected.
 
-### Interview angle
-You'll rarely be asked to explain Raft in detail at SDE-1/2. You should say: "Use etcd/ZooKeeper for leader election and config; they use Raft/ZAB consensus with majority quorums." Mention fencing tokens if you use locks; it's a strong signal.
+> [!INTERVIEW]
+> You'll rarely be asked to explain Raft in detail at SDE-1/2. You should say: "Use etcd/ZooKeeper for leader election and config; they use Raft/ZAB consensus with majority quorums." Mention fencing tokens if you use locks; it's a strong signal.
+
+> [!DEEP] Raft safety, FLP, and linearizable reads
+> **Why Raft never loses a committed entry** (Ongaro and Ousterhout, USENIX ATC 2014). *Election restriction*: a voter refuses any candidate whose log is less up to date (compare last entry's term, then log length). A committed entry sits on a majority; a winning candidate needs a majority of votes; the two majorities overlap, and the overlapping voter only votes for a log at least as complete. Hence *Leader Completeness*: every leader holds all previously committed entries. *Log Matching*: AppendEntries carries the index and term of the preceding entry, and a follower rejects it on mismatch, so if two logs agree at one (index, term) they agree on everything before it.
+>
+> **The subtle rule (the paper's Figure 8).** A leader may only commit entries *from its own current term* by counting replicas. An entry from an older term can be on a majority and still be overwritten by a later leader. Old entries become committed indirectly, once an entry from the current term after them commits. This is why a new leader immediately appends a no-op entry.
+>
+> **FLP impossibility** (Fischer, Lynch and Paterson, 1985): in a fully asynchronous network, no deterministic protocol can guarantee consensus terminates if even one node may crash. Raft and Paxos stay *safe* always and rely on timeouts (partial synchrony) only for *liveness*: during bad network periods they may fail to elect a leader, but they never disagree.
+>
+> **Reads are not free.** A leader that has been partitioned away may not know it was replaced. Linearizable reads therefore either go through the log, use *ReadIndex* (confirm leadership with a heartbeat round to a majority, then serve once applied up to the commit index), or use *leader leases* that rely on bounded clock drift. etcd's default reads are linearizable; serializable reads are cheaper but may be stale. **Pre-vote** (from Ongaro's thesis) stops a node rejoining after a partition from bumping the term and disrupting a healthy leader.
+
+> [!REMEMBER]
+> - 2f + 1 nodes tolerate f failures because any two majorities overlap; use 3 or 5 nodes.
+> - Raft: randomised timeouts elect one leader per term; an entry is committed once a majority stores it.
+> - Leases expire while you are paused: protect resources with fencing tokens or conditional writes.
 
 ### Check yourself
 - Why do consensus clusters use an odd number of nodes? :: Fault tolerance is f for 2f+1 nodes; adding one more (even) node adds no tolerance.
@@ -3702,9 +3869,15 @@ You'll rarely be asked to explain Raft in detail at SDE-1/2. You should say: "Us
 # Batch vs stream processing
 <!-- mins: 10 | tags: system-design, batch, streaming, kafka, spark -->
 
+> [!TLDR]
+> Batch processing runs periodically over a bounded dataset (yesterday's logs) for high throughput and easy recomputation; stream processing runs forever over unbounded events for second-level freshness, at the cost of handling state, late data and ordering. Streams are aggregated in event-time windows closed by watermarks. Modern stacks lean on one engine (Flink, Beam, Spark) and a replayable log (Kappa) instead of two codebases (Lambda).
+
 ## The problem
 
 Services generate huge volumes of events: clicks, views, payments, logs. Turning them into results (daily revenue reports, recommendation models, fraud alerts, trending topics) needs computation over terabytes. Two styles exist: process large bounded datasets periodically (batch), or process unbounded event streams continuously (stream).
+
+> [!ANALOGY]
+> Batch is the bank posting your statement once a month: complete, carefully reconciled, but late. Streaming is the push notification the moment your card is used: instant, but it must cope with a transaction that shows up out of order or a day late.
 
 ## Batch processing
 
@@ -3712,13 +3885,24 @@ Input is a bounded dataset (yesterday's logs in S3/HDFS). The job runs, produces
 
 ### MapReduce (the idea)
 
-```text
- Input splits -> Map (emit key,value) -> Shuffle (group by key across machines) -> Reduce (aggregate per key) -> Output
+Input splits go to Map tasks (emit key, value), the Shuffle groups pairs by key across machines, and Reduce tasks aggregate per key to produce the output.
 
- Word count:
-   map("the cat sat") -> (the,1) (cat,1) (sat,1)
-   shuffle            -> the:[1,1,1]  cat:[1,1]
-   reduce             -> (the,3) (cat,2)
+```diagram
+{"type":"flow","title":"MapReduce word count","gap":[180,100],"nodes":[
+ {"id":"s1","label":"Split 1","sub":"the cat sat","kind":"store","col":0,"row":0},
+ {"id":"s2","label":"Split 2","sub":"the cat the","kind":"store","col":0,"row":1},
+ {"id":"m1","label":"Map 1","sub":"(the,1) (cat,1) (sat,1)","col":1,"row":0},
+ {"id":"m2","label":"Map 2","sub":"(the,1) (cat,1) (the,1)","col":1,"row":1},
+ {"id":"r1","label":"Reduce: cat, sat","sub":"cat:[1,1]→2  sat:[1]→1","col":2,"row":0},
+ {"id":"r2","label":"Reduce: the","sub":"the:[1,1,1]→3","col":2,"row":1}],
+ "edges":[{"from":"s1","to":"m1"},{"from":"s2","to":"m2"},{"from":"m1","to":"r1"},{"from":"m1","to":"r2","label":"shuffle"},{"from":"m2","to":"r1"},{"from":"m2","to":"r2"}],
+ "steps":[
+  {"nodes":[{"id":"s1","label":"Split 1","sub":"the cat sat","kind":"store","col":0,"row":0},{"id":"s2","label":"Split 2","sub":"the cat the","kind":"store","col":0,"row":1},{"id":"m1","label":"Map 1","sub":"(the,1) (cat,1) (sat,1)","col":1,"row":0,"hl":true},{"id":"m2","label":"Map 2","sub":"(the,1) (cat,1) (the,1)","col":1,"row":1,"hl":true},{"id":"r1","label":"Reduce: cat, sat","sub":"waiting","col":2,"row":0,"dim":true},{"id":"r2","label":"Reduce: the","sub":"waiting","col":2,"row":1,"dim":true}],
+   "note":"Map runs where the data lives, one task per split, emitting (word, 1) for every word. No coordination needed."},
+  {"nodes":[{"id":"s1","label":"Split 1","sub":"the cat sat","kind":"store","col":0,"row":0,"dim":true},{"id":"s2","label":"Split 2","sub":"the cat the","kind":"store","col":0,"row":1,"dim":true},{"id":"m1","label":"Map 1","sub":"(the,1) (cat,1) (sat,1)","col":1,"row":0},{"id":"m2","label":"Map 2","sub":"(the,1) (cat,1) (the,1)","col":1,"row":1},{"id":"r1","label":"Reduce: cat, sat","sub":"cat:[1,1]  sat:[1]","col":2,"row":0,"hl":true},{"id":"r2","label":"Reduce: the","sub":"the:[1,1,1]","col":2,"row":1,"hl":true}],
+   "note":"Shuffle: every pair is routed by hash(key) to one reducer, so all counts for 'the' meet in one place. This all-to-all network step is usually the most expensive part."},
+  {"note":"Reduce sums each key's list: (the,3) (cat,2) (sat,1). A failed task is simply re-run on another machine."}],
+ "caption":"Map is embarrassingly parallel; the shuffle is what makes grouping by key possible across machines."}
 ```
 
 Google's MapReduce (2004) and Hadoop made it possible to process petabytes on commodity machines, with fault tolerance by re-running failed tasks. Its weakness was writing intermediate results to disk between every stage.
@@ -3741,6 +3925,30 @@ Key concepts:
 - State: counts, joins, and windows are stored in local state (RocksDB in Flink) with periodic checkpoints for fault tolerance.
 - Exactly-once state: Flink checkpoints state and source offsets consistently, so after failure it rewinds and recomputes without double counting (end-to-end exactly-once needs transactional or idempotent sinks).
 
+```diagram
+{"type":"timeline","title":"Three window types over the same events","width":400,"lanes":["events","tumbling 2 min","sliding (offset)","session, gap 1 min"],"unit":"min","max":6.5,"tick":1,
+ "spans":[{"lane":"events","start":0.25,"end":0.35},{"lane":"events","start":0.55,"end":0.65},{"lane":"events","start":1.35,"end":1.45},{"lane":"events","start":2.15,"end":2.25},{"lane":"events","start":2.45,"end":2.55},{"lane":"events","start":4.55,"end":4.65},{"lane":"events","start":5.05,"end":5.15},
+  {"lane":"tumbling 2 min","start":0,"end":2,"label":"3"},{"lane":"tumbling 2 min","start":2,"end":4,"label":"2"},{"lane":"tumbling 2 min","start":4,"end":6,"label":"2"},
+  {"lane":"sliding (offset)","start":1,"end":3,"label":"3","kind":"comm"},{"lane":"sliding (offset)","start":3,"end":5,"label":"1","kind":"comm"},
+  {"lane":"session, gap 1 min","start":0.3,"end":3.5,"label":"5 events","hl":true},{"lane":"session, gap 1 min","start":4.6,"end":6.1,"label":"2"}],
+ "caption":"Tumbling windows tile time; a 2-minute window sliding every minute adds the offset windows, so each event counts twice; session windows close after 1 minute of silence."}
+```
+
+```diagram
+{"type":"plot","title":"Event time vs processing time, with a watermark","x":[0,60],"y":[0,60],"xlabel":"processing time (s)","ylabel":"event time (s)","series":[
+ {"label":"events","points":[[5,4],[12,10],[20,19],[26,18],[33,31],[40,38],[47,30],[55,53]],"kind":"scatter"},
+ {"label":"ideal (no delay)","fn":"x","style":"dashed"},
+ {"label":"watermark","fn":"max(0, x - 10)"}],
+ "marks":[{"at":[47,30],"label":"too late"}],
+ "caption":"Events above the watermark are on time even if delayed (the one at 26 s); the one at 47 s carries event time 30 s, already behind the watermark, so its window has closed."}
+```
+
+> [!KEY]
+> Aggregate by **event time**, and let the **watermark** decide when a window is complete. The watermark is a trade-off dial: wait longer for fewer late events, or close sooner for fresher results.
+
+> [!PITFALL]
+> Windowing on processing time is easy and wrong: a phone that was offline for ten minutes uploads its clicks in one burst, and they land in the wrong minute. Replays and backfills also give completely different answers, because processing time changes on every run.
+
 ## Comparison
 
 | | Batch | Stream |
@@ -3754,12 +3962,21 @@ Key concepts:
 
 ## Lambda vs Kappa architecture
 
-Lambda architecture (Nathan Marz): run both.
+Lambda architecture (Nathan Marz): run both. Events feed a batch layer (Spark over all data: accurate, slow) and a speed layer (stream: approximate, recent), and a serving layer merges the two.
 
-```text
-              +--> Batch layer (Spark over all data, accurate, slow) --+
- Events ------+                                                         +--> Serving layer (merge)
-              +--> Speed layer (stream, approximate, recent) ----------+
+```diagram
+{"type":"flow","title":"Lambda vs Kappa","gap":[180,96],"nodes":[
+ {"id":"e","label":"Event log","sub":"Kafka","kind":"queue","col":0,"row":0.5},
+ {"id":"b","label":"Batch layer","sub":"Spark over all data","col":1,"row":0},
+ {"id":"s","label":"Speed layer","sub":"stream, recent only","col":1,"row":1},
+ {"id":"v","label":"Serving layer","sub":"merge views","kind":"store","col":2,"row":0.5}],
+ "edges":[{"from":"e","to":"b"},{"from":"e","to":"s"},{"from":"b","to":"v","label":"accurate, hours late"},{"from":"s","to":"v","label":"fresh, approximate","style":"dashed"}],
+ "steps":[
+  {"note":"Lambda: the same logic is written twice, once per layer, and the batch result periodically overwrites the approximate stream result."},
+  {"nodes":[{"id":"e","label":"Event log","sub":"long retention","kind":"queue","col":0,"row":0.5,"hl":true},{"id":"b","label":"Stream job v2","sub":"replaying from offset 0","col":1,"row":0},{"id":"s","label":"Stream job v1","sub":"live","col":1,"row":1},{"id":"v","label":"Serving layer","sub":"switch to v2 when caught up","kind":"store","col":2,"row":0.5}],
+   "edges":[{"from":"e","to":"b","label":"replay","style":"dashed","hl":true},{"from":"e","to":"s"},{"from":"b","to":"v","style":"dashed"},{"from":"s","to":"v"}],
+   "note":"Kappa: one stream codebase. To fix a bug or change logic, run a new version from the start of the retained log, then cut over."}],
+ "caption":"Kappa removes the duplicate codebase by treating 'batch' as replaying the stream."}
 ```
 
 Pros: accurate batch results eventually replace approximate real-time ones. Cons: two codebases implementing the same logic, which drift apart.
@@ -3772,8 +3989,22 @@ Modern practice leans Kappa or unified engines (Flink, Beam, Spark Structured St
 
 Trending hashtags in the last 15 minutes: Kafka topic of posts, Flink job extracts hashtags, counts per hashtag in 15-minute sliding windows advancing every minute (keyed by hashtag, event time, 30 s watermark), keeps top 50 per window, writes to Redis. Daily, a Spark batch job computes accurate per-country trends for analytics from S3.
 
-### Interview angle
-When a requirement says "real-time" or "within seconds", reach for Kafka + Flink/Kafka Streams; for reports, analytics, and ML training, batch with Spark over a data lake. Mention event time and late data if you go deep.
+> [!INTERVIEW]
+> When a requirement says "real-time" or "within seconds", reach for Kafka + Flink/Kafka Streams; for reports, analytics, and ML training, batch with Spark over a data lake. Mention event time and late data if you go deep.
+
+> [!DEEP] Little's law, consumer lag, and how Flink snapshots without stopping
+> **Little's law** (Little, 1961) holds for any stable queueing system: \( L = \lambda W \), where \( L \) is the average number of items in the system, \( \lambda \) the arrival rate, and \( W \) the average time each spends inside. For a stream job it sizes everything. Events arrive at 50,000/s and each takes 4 ms of processing: you need \( L = 50{,}000 \times 0.004 = 200 \) events in flight, i.e. at least 200 parallel slots, plus headroom. It also converts lag into delay: a consumer group 3 million messages behind, draining at a net 20,000/s above the arrival rate, needs 150 s to catch up. Lag in *time* (age of the oldest unprocessed event) is the metric to alert on, not lag in messages.
+>
+> **Backpressure.** If a stage is slower than its input, either buffers grow without bound (then crash) or the slowdown propagates upstream. Flink uses credit-based flow control so a slow operator throttles its senders, and ultimately the Kafka consumer simply reads more slowly: lag grows in Kafka, where it is durable and cheap, instead of in memory.
+>
+> **Consistent snapshots.** Flink's checkpoints (Carbone et al., 2015, "asynchronous barrier snapshotting") adapt the Chandy-Lamport algorithm (1985): sources inject numbered *barriers* into the stream; each operator snapshots its state when a barrier has arrived on all inputs, then forwards it. The checkpoint = all operator states + the source offsets at the barrier, taken without pausing the pipeline. Recovery restores state and rewinds Kafka to those offsets, giving exactly-once *state*; exactly-once *output* also needs a transactional sink (two-phase commit tied to the checkpoint) or idempotent writes.
+>
+> **The Dataflow model** (Akidau et al., VLDB 2015, Google) frames every pipeline as four questions: *what* is computed (aggregation), *where* in event time (windows), *when* in processing time results are emitted (watermarks and triggers, including early and late firings), and *how* refinements relate (discard, accumulate, or retract). Apache Beam implements it, and it is why batch is now treated as a special case of streaming over a bounded input.
+
+> [!REMEMBER]
+> - Batch: bounded input, high throughput, easy to rerun; stream: unbounded input, low latency, state + windows + late data.
+> - Window by event time; watermarks decide when a window is done; late events go to allowed lateness or a side output.
+> - Lambda = two codebases; Kappa = one stream job plus replay of a retained log.
 
 ### Check yourself
 - What are the three phases of MapReduce? :: Map (emit key-value pairs), shuffle (group by key), reduce (aggregate per key).
@@ -3795,11 +4026,17 @@ When a requirement says "real-time" or "within seconds", reach for Kafka + Flink
 # Geospatial indexing: geohash, quadtree, S2
 <!-- mins: 10 | tags: system-design, geospatial, geohash, quadtree -->
 
+> [!TLDR]
+> Proximity search needs an index where points near each other on the map are near each other in the index. Geohash turns (lat, lng) into a string whose shared prefix means a shared cell: query your cell plus its 8 neighbours, then filter by exact distance. Quadtrees adapt cell size to density; S2 and H3 give hierarchical cells on the sphere for global scale.
+
 ## The problem
 
 "Find drivers within 2 km of me" or "restaurants near this point". Latitude and longitude are two separate dimensions. A B-tree index on lat and another on lng can't efficiently answer "points within a circle": filtering by latitude range still leaves a huge band around the whole Earth to filter by longitude.
 
 Geospatial indexes map 2D space into structures where nearby points are near each other in the index.
+
+> [!ANALOGY]
+> Postal codes: you don't search every house in the country for "near me"; you look in your postcode and the ones next to it. A longer code names a smaller area, just like a longer geohash.
 
 ## Geohash
 
@@ -3808,6 +4045,17 @@ Recursively split the world into a grid and encode the cell as a string.
 1. Longitude range [-180, 180]: is the point in the left half (0) or right half (1)? Split, repeat.
 2. Same for latitude [-90, 90].
 3. Interleave bits (lng, lat, lng, lat, ...) and encode every 5 bits as a base32 character.
+
+```diagram
+{"type":"array","title":"First geohash character for Bengaluru (12.97, 77.59)","rows":[{"label":"bits","cells":["?","?","?","?","?"],"marks":{"0":"lng","1":"lat","2":"lng","3":"lat","4":"lng"}}],
+ "steps":[
+  {"rows":[{"label":"bits","cells":["1","?","?","?","?"],"hl":[0],"marks":{"0":"lng","1":"lat","2":"lng","3":"lat","4":"lng"}}],"note":"Longitude range [-180, 180], midpoint 0. 77.59 ≥ 0, so bit 1; the range becomes [0, 180]."},
+  {"rows":[{"label":"bits","cells":["1","1","?","?","?"],"hl":[1],"marks":{"0":"lng","1":"lat","2":"lng","3":"lat","4":"lng"}}],"note":"Latitude range [-90, 90], midpoint 0. 12.97 ≥ 0, so bit 1; the range becomes [0, 90]."},
+  {"rows":[{"label":"bits","cells":["1","1","0","?","?"],"hl":[2],"marks":{"0":"lng","1":"lat","2":"lng","3":"lat","4":"lng"}}],"note":"Longitude [0, 180], midpoint 90. 77.59 < 90, so bit 0; the range becomes [0, 90]."},
+  {"rows":[{"label":"bits","cells":["1","1","0","0","?"],"hl":[3],"marks":{"0":"lng","1":"lat","2":"lng","3":"lat","4":"lng"}}],"note":"Latitude [0, 90], midpoint 45. 12.97 < 45, so bit 0; the range becomes [0, 45]."},
+  {"rows":[{"label":"bits","cells":["1","1","0","0","1"],"ok":[0,1,2,3,4],"marks":{"0":"lng","1":"lat","2":"lng","3":"lat","4":"lng"}}],"note":"Longitude [0, 90], midpoint 45. 77.59 ≥ 45, so bit 1. Bits 11001 = 25, and base32 character 25 is 't'. Continuing gives tdr1v9."}],
+ "caption":"Each bit halves one dimension; five bits make one base32 character."}
+```
 
 Longer string means smaller cell, and points sharing a prefix are in the same larger cell.
 
@@ -3821,18 +4069,16 @@ Longer string means smaller cell, and points sharing a prefix are in the same la
 
 Query "nearby within 1 km": compute the user's geohash at precision 6, fetch points in that cell and its 8 neighbours, then filter by exact distance.
 
-```text
- +------+------+------+
- |  NW  |  N   |  NE  |
- +------+------+------+
- |  W   | user*|  E   |   * user's cell (e.g. "tdr1wx"); query the 3x3 block
- +------+------+------+
- |  SW  |  S   |  SE  |
- +------+------+------+
- Neighbour hashes are computed by a library function, not by string arithmetic.
+```diagram
+{"type":"matrix","title":"Query the 3×3 block around the user's cell","rows":["N","","S"],"cols":["W","","E"],
+ "values":[["tdr1v6","tdr1vd","tdr1vf"],["tdr1v3","tdr1v9","tdr1vc"],["tdr1v2","tdr1v8","tdr1vb"]],"hl":[[1,1]],
+ "caption":"User in Bengaluru at tdr1v9 (about 1.2 km × 0.6 km). Neighbour hashes come from a library function, not string arithmetic: the last characters jump around (3, 9, c) because of the bit interleaving."}
 ```
 
 Why neighbours: a user near a cell edge is close to points in the adjacent cell, which may share no prefix at all (cells either side of the equator or prime meridian have completely different geohashes).
+
+> [!PITFALL]
+> "Same prefix = nearby" is true; "nearby = same prefix" is false. Two points 111 m apart on either side of the equator (latitude +0.0005 and -0.0005 at longitude 10) hash to s0p058 and kpzpgx: not even the first character matches. A prefix-only query would miss the closer one.
 
 Pros: simple strings, works with any key-value store or B-tree index (prefix queries), easy sharding by prefix. Redis GEO commands use a 52-bit geohash stored as a sorted-set score. Cons: fixed grid ignores density (a Manhattan cell may have 10,000 drivers, a desert cell zero).
 
@@ -3840,13 +4086,21 @@ Pros: simple strings, works with any key-value store or B-tree index (prefix que
 
 A tree where each node covers a rectangle; if it holds more than K points (e.g. 100), split into 4 children (NW, NE, SW, SE).
 
-```text
- [World] -> split because > K points
-   NW  NE  SW  SE
-        |
-    dense city cell -> split again -> ... small cells downtown,
-                                       large cells in the countryside
+```diagram
+{"type":"tree","title":"Quadtree splitting where points are dense (K = 100)","root":{"id":"w","label":"World","sub":"998 pts","children":[
+  {"id":"nw","label":"NW","sub":"40"},
+  {"id":"ne","label":"NE","sub":"900 (city)","children":[
+    {"id":"a","label":"NW","sub":"60"},{"id":"b","label":"NE","sub":"700"},{"id":"c","label":"SW","sub":"70"},{"id":"d","label":"SE","sub":"70"}]},
+  {"id":"sw","label":"SW","sub":"3 (desert)"},
+  {"id":"se","label":"SE","sub":"55"}]},
+ "steps":[
+  {"hl":["w"],"dim":["a","b","c","d"],"note":"The root holds 998 points, more than K = 100, so it splits into four quadrants."},
+  {"hl":["ne"],"ok":["nw","sw","se"],"note":"Three quadrants are under K and stay leaves (even the huge, nearly empty desert). NE contains a city with 900 points, so it splits again."},
+  {"hl":["b"],"ok":["nw","sw","se","a","c","d"],"note":"Downtown (700 points) is still over K, so it would split again, and so on, until every leaf holds at most K points."},
+  {"hl":["w","ne","b"],"ok":["nw","sw","se","a","c","d"],"note":"Query from downtown: descend root to leaf (a few levels), then add neighbouring leaves until there are enough candidates."}]}
 ```
+
+Leaves end up small downtown and large in the countryside.
 
 Adapts to density: dense areas get deep, small cells. Query: descend to the leaf containing the user, then expand to neighbouring leaves until enough results. Usually built in memory on each server (a few GB for hundreds of millions of points). Updating frequently moving points requires removing and reinserting, and possibly splitting/merging nodes, which makes quadtrees better for slow-changing data (businesses, POIs) than for drivers updating every few seconds unless updates are batched.
 
@@ -3867,12 +4121,41 @@ Adapts to density: dense areas get deep, small cells. Query: descend to the leaf
 
 Databases: PostGIS (R-tree via GiST) for rich spatial queries, Elasticsearch geo queries, MongoDB 2dsphere, Redis GEO.
 
+## The final filter: exact distance
+
+Every cell-based query returns candidates; the last step computes true great-circle distance with the haversine formula:
+
+$$
+d = 2R \arcsin\!\sqrt{\sin^2\!\frac{\Delta\varphi}{2} + \cos\varphi_1 \cos\varphi_2 \sin^2\!\frac{\Delta\lambda}{2}}
+$$
+
+Here \( \varphi_1, \varphi_2 \) are the two latitudes and \( \Delta\varphi, \Delta\lambda \) the differences in latitude and longitude (all in radians), and \( R \approx 6{,}371 \) km is Earth's mean radius. For a few kilometres, an equirectangular approximation (scale longitude differences by \( \cos\varphi \)) is accurate enough and cheaper.
+
+> [!KEY]
+> Every geo index is a coarse filter: cells (or tree leaves) cheaply shrink millions of points to a few hundred candidates, and an exact distance check finishes the job.
+
 ## Worked example
 
 Ride hailing: 1M active drivers updating every 4 s = 250K updates/s. Store current driver location in Redis keyed by geohash-6 cell: a set per cell of driver IDs, plus driver to cell mapping. On update, if the cell changed, move the driver between sets. For a pickup query, read the 9 cells around the rider (each about 1.2 km x 0.6 km), filter by distance and availability, and rank by ETA. Shard Redis by city/region.
 
-### Interview angle
-Expect "how do you find nearby X?" in Yelp, Uber, and delivery designs. Explain geohash with neighbours first (simplest), then quadtree for uneven density, and name S2/H3. Discuss update rate: frequent updates favour geohash/cell-based approaches over rebuilding trees.
+> [!INTERVIEW]
+> Expect "how do you find nearby X?" in Yelp, Uber, and delivery designs. Explain geohash with neighbours first (simplest), then quadtree for uneven density, and name S2/H3. Discuss update rate: frequent updates favour geohash/cell-based approaches over rebuilding trees.
+
+> [!DEEP] Space-filling curves, distortion, and coverings
+> **Z-order vs Hilbert.** Geohash is a Z-order (Morton) curve: interleaving bits visits cells in a repeated "Z". It is cheap to compute, but the curve makes long jumps, so two adjacent cells can be far apart in key order, and a range scan over one prefix misses neighbours. The Hilbert curve that S2 uses is continuous: consecutive cell IDs are always adjacent on the ground, so a region maps to fewer, longer key ranges and nearby points cluster better on disk and across shards.
+>
+> **Cells are not squares.** Geohash cells are fixed in degrees, and a degree of longitude shrinks with latitude (about 111 km × \( \cos\varphi \)). A precision-6 cell is roughly 1.2 km × 0.6 km at the equator but only about 0.6 km wide at 60° N, and degenerate near the poles. S2 reduces this by projecting the sphere onto a cube and applying a non-linear transform, keeping cell areas within a small factor of each other at every level.
+>
+> **Coverings.** S2's RegionCoverer approximates any shape (a circle, a city boundary, a delivery zone) by a handful of cells at mixed levels, for example at most 8 cells. A radius query becomes "scan these 8 key ranges", which works on any sorted key-value store: Bigtable, DynamoDB, or a B-tree.
+>
+> **H3 details** (Uber, open-sourced 2018): 16 resolutions; each cell has about 7 children (aperture 7), but the children only approximately tile the parent, so H3 is not a strict hierarchy. Each resolution also contains exactly 12 pentagons (a sphere can't be tiled by hexagons alone). Hexagons are ideal for smoothing and neighbour analysis (surge pricing, demand heatmaps); for exact containment queries, S2's strict quadtree hierarchy is easier.
+>
+> **R-trees** (Guttman, 1984), used by PostGIS via GiST, index bounding rectangles of arbitrary shapes (roads, polygons), not just points, which is why GIS databases prefer them for rich spatial joins.
+
+> [!REMEMBER]
+> - Geohash: interleave lng/lat bisection bits, base32-encode; shared prefix = shared cell; length 6 ≈ 1.2 km × 0.6 km.
+> - Always search the cell plus its 8 neighbours, then filter by exact distance.
+> - Quadtree adapts to density (good for static POIs); S2 (Hilbert) and H3 (hexagons) for global scale.
 
 ### Check yourself
 - Why can't two separate B-tree indexes on lat and lng answer proximity efficiently? :: Each range filter alone selects a huge band; intersecting them is expensive, and the index doesn't keep 2D-near points together.
@@ -3893,9 +4176,15 @@ Expect "how do you find nearby X?" in Yelp, Uber, and delivery designs. Explain 
 # Real-time systems: WebSockets, presence, and fan-out
 <!-- mins: 11 | tags: system-design, websockets, real-time, presence -->
 
+> [!TLDR]
+> To push data the instant it happens, keep a connection open: SSE for one-way streams, WebSockets for two-way. At scale, stateful gateway servers hold the sockets, a connection registry maps each user to a gateway, and messages are routed there by RPC or pub/sub. Presence is heartbeats plus TTL, and the socket is only a delivery optimisation: the durable store is the source of truth.
+
 ## The problem
 
 HTTP is request-response: the client asks, the server answers. Chat messages, live scores, collaborative cursors, ride locations, and notifications need the server to push data to the client the moment it happens.
+
+> [!ANALOGY]
+> Polling is a child asking "are we there yet?" every minute. Long polling is asking once and waiting for the answer. A WebSocket is an open phone line: either side can speak whenever it has something to say.
 
 ## Options for server push
 
@@ -3908,17 +4197,41 @@ HTTP is request-response: the client asks, the server answers. Chat messages, li
 
 Rules of thumb: chat, games, collaboration need WebSockets. Server-to-client only streams (notifications, LLM token streaming, live feeds) are often simpler with SSE. Mobile apps in background rely on push notifications (APNs, FCM) because the OS kills idle connections.
 
+```diagram
+{"type":"sequence","title":"WebSocket opening handshake (RFC 6455)","actors":["Client","Server"],"reveal":true,"messages":[
+ {"from":"Client","to":"Server","label":"GET /chat  Upgrade: websocket","why":"An ordinary HTTP/1.1 request with Upgrade and a random Sec-WebSocket-Key; carry the auth token here too."},
+ {"from":"Server","to":"Client","label":"101 Switching Protocols","hl":true,"why":"Sec-WebSocket-Accept = base64(SHA-1(key + fixed GUID)) proves the server really speaks WebSocket. From now on the TCP connection carries frames, not HTTP."},
+ {"from":"Server","to":"Client","label":"frame: new message","why":"The server pushes whenever it wants; no request needed."},
+ {"from":"Client","to":"Server","label":"frame: typing…","why":"Full duplex: the client sends on the same connection at the same time."},
+ {"from":"Server","to":"Client","label":"ping","style":"dashed","why":"Heartbeats detect dead peers and keep NATs and proxies from closing an idle connection."},
+ {"from":"Client","to":"Server","label":"pong","style":"dashed","why":"No pong within a timeout: treat the connection as dead and clean up."}]}
+```
+
 ## WebSockets at scale: the architecture
 
-```text
- Clients --(wss)--> L4/L7 LB --> Gateway (connection) servers  G1 G2 G3 ...
-                                     |  register user->gateway
-                                     v
-                         Connection registry (Redis: user_id -> gateway_id)
-                                     ^
- Chat/Notification service ----------+
-   to deliver to user U: look up gateway of U -> send to that gateway
-   (direct RPC or via pub/sub channel per gateway) -> gateway pushes on socket
+Clients connect over wss through an L4/L7 load balancer to gateway (connection) servers G1, G2, G3, ...; each gateway registers user → gateway in a connection registry. To deliver to user U, a service looks up U's gateway and sends to it (direct RPC or the gateway's pub/sub channel), and the gateway pushes on the socket.
+
+```diagram
+{"type":"flow","title":"Delivering Alice's message to Bob","gap":[180,96],"nodes":[
+ {"id":"a","label":"Alice","kind":"actor","col":0,"row":0},
+ {"id":"b","label":"Bob","kind":"actor","col":0,"row":2},
+ {"id":"g1","label":"Gateway G1","sub":"holds Alice's socket","col":1,"row":0},
+ {"id":"g2","label":"Gateway G2","sub":"holds Bob's socket","col":1,"row":2},
+ {"id":"st","label":"Message store","kind":"store","col":1,"row":1},
+ {"id":"cs","label":"Chat service","sub":"stateless","col":2,"row":1},
+ {"id":"reg","label":"Registry","sub":"user → gateway (Redis)","kind":"cache","col":2,"row":0},
+ {"id":"ps","label":"Pub/sub","sub":"channel per gateway","kind":"queue","col":2,"row":2}],
+ "edges":[{"from":"a","to":"g1","label":"wss","dir":"both"},{"from":"b","to":"g2","label":"wss","dir":"both"},
+  {"from":"g1","to":"cs","label":"send"},{"from":"cs","to":"st","label":"1. persist"},{"from":"cs","to":"reg","label":"2. lookup"},
+  {"from":"cs","to":"ps","label":"3. publish","style":"dashed"},{"from":"ps","to":"g2","style":"dashed"},{"from":"g2","to":"b","style":"dashed","label":"push"}],
+ "steps":[
+  {"edges":[{"from":"a","to":"g1","label":"wss","dir":"both","hl":true},{"from":"b","to":"g2","label":"wss","dir":"both"},{"from":"g1","to":"cs","label":"send","hl":true},{"from":"cs","to":"st","label":"1. persist","hl":true}],
+   "note":"Alice's frame reaches G1, which forwards it to the stateless chat service. The message is stored durably before anything else: that is what makes it 'sent'."},
+  {"edges":[{"from":"a","to":"g1","label":"wss","dir":"both"},{"from":"b","to":"g2","label":"wss","dir":"both"},{"from":"g1","to":"cs","label":"send"},{"from":"cs","to":"st","label":"1. persist"},{"from":"cs","to":"reg","label":"2. lookup","hl":true}],
+   "note":"Which gateway holds Bob? The registry answers G2 (one entry per device, refreshed by heartbeats). No entry means offline: send a push notification instead."},
+  {"edges":[{"from":"a","to":"g1","label":"wss","dir":"both"},{"from":"b","to":"g2","label":"wss","dir":"both"},{"from":"g1","to":"cs","label":"send"},{"from":"cs","to":"st","label":"1. persist"},{"from":"cs","to":"reg","label":"2. lookup"},{"from":"cs","to":"ps","label":"3. publish","style":"dashed","hl":true},{"from":"ps","to":"g2","style":"dashed","hl":true},{"from":"g2","to":"b","style":"dashed","label":"push","hl":true}],
+   "note":"Publish to G2's channel (or RPC to G2 directly); G2 pushes the frame down Bob's socket. If that fails, Bob still gets it from the store when he reconnects."}],
+ "caption":"Gateways only hold sockets; logic lives in stateless services, so deploying logic never drops connections."}
 ```
 
 Key ideas:
@@ -3947,6 +4260,15 @@ Heartbeat-based presence:
 - If heartbeats stop, the key expires: user is offline; last_seen is the last heartbeat time.
 - Debounce: only broadcast a status change if it persists for some seconds.
 
+```diagram
+{"type":"timeline","title":"Presence with heartbeats every 30 s and a 60 s TTL","width":400,"lanes":["heartbeats","presence key","friends see"],"unit":"s","max":180,"tick":30,
+ "spans":[{"lane":"heartbeats","start":0,"end":3},{"lane":"heartbeats","start":30,"end":33},{"lane":"heartbeats","start":60,"end":63},{"lane":"heartbeats","start":90,"end":93,"hl":true},
+  {"lane":"presence key","start":0,"end":150,"label":"online (TTL refreshed)"},
+  {"lane":"friends see","start":0,"end":150,"label":"online"},{"lane":"friends see","start":150,"end":180,"label":"offline","kind":"idle"}],
+ "markers":[{"at":90,"label":"phone loses signal"},{"at":150,"label":"key expires"}],
+ "caption":"No disconnect event is needed: when heartbeats stop, the key simply expires 60 s after the last one, and last_seen = 90 s."}
+```
+
 Fan-out of presence is expensive: a user with 500 friends going online triggers 500 notifications. Mitigations: only send presence to friends who are currently online and viewing relevant screens (subscribe on demand), batch updates, or fetch presence lazily when opening a chat. Large group chats often don't show per-member presence for this reason.
 
 ## Fan-out patterns for real-time
@@ -3955,12 +4277,32 @@ Fan-out of presence is expensive: a user with 500 friends going online triggers 
 - Group message (100 members): the service fans out to each member's gateway; batch by gateway so one gateway gets one message with 30 recipients.
 - Huge broadcast (live stream with 1M viewers, sports scores): use pub/sub topics; gateways subscribe to topics their clients joined; one publish reaches each gateway once, which fans out locally. Or SSE via CDN-like edge servers.
 
+> [!KEY]
+> Fan out in two tiers: the backend sends one copy per *gateway*, and each gateway copies to its local sockets. A 1M-viewer broadcast across 200 gateways is 200 sends from the core, not 1 million.
+
+> [!PITFALL]
+> Deploying or losing a gateway disconnects hundreds of thousands of clients at once. If they all reconnect immediately, the thundering herd overwhelms auth, the registry and the message store. Reconnect with jittered exponential backoff, drain gateways gradually, and make resync incremental (from the last sequence number), not "reload everything".
+
 ## Worked example
 
 Chat app with 50M concurrent connections. At 500K connections per gateway: 100 gateways (plus headroom, say 150). Heartbeats every 30 s: 50M / 30 = about 1.7M heartbeats/s, handled at the gateways; presence TTL refresh in Redis is batched or only done every few heartbeats to reduce writes. Registry: 50M entries x about 100 bytes = 5 GB in Redis, sharded.
 
-### Interview angle
-Expect follow-ups: "How does server A deliver to a user connected to server B?" (registry + pub/sub/RPC), "What if the user is offline?" (store and push notification), "How do you scale presence?" (heartbeats with TTL, lazy subscription).
+> [!INTERVIEW]
+> Expect follow-ups: "How does server A deliver to a user connected to server B?" (registry + pub/sub/RPC), "What if the user is offline?" (store and push notification), "How do you scale presence?" (heartbeats with TTL, lazy subscription).
+
+> [!DEEP] Ordering, resync, and collaborative editing (OT and CRDTs)
+> **Concurrent connections from Little's law.** \( L = \lambda W \): if 2 million users open the app per hour and each stays connected 45 minutes on average, \( L = (2{,}000{,}000 / 3600) \times 2700 \approx 1.5 \) million concurrent sockets. Size gateways for that L plus failover headroom (losing one gateway's clients must fit on the rest).
+>
+> **Per-conversation sequence numbers.** Assign each message a monotonically increasing sequence within its conversation at the store (one writer per conversation, or a per-conversation counter). Clients render by sequence, detect gaps ("I have 41, got 43"), and on reconnect ask "everything after 41". This makes delivery over the socket idempotent and order-preserving even with retries and multiple devices.
+>
+> **Collaborative editing.** When two users type into the same document, their edits are concurrent and must converge. *Operational transformation* (OT, Ellis and Gibbs 1989; used by Google Docs with a central server) rewrites each incoming operation against operations it hasn't seen, e.g. shifting an insert position right by one because another insert landed earlier. It works well with a central server ordering operations. *CRDTs* (Shapiro, Preguiça, Baquero and Zawirski, 2011) are data types whose merge is commutative, associative and idempotent, so replicas that have seen the same set of updates reach the same state in any order, with no central coordinator: grow-only counters (per-replica counts, merge by max), last-writer-wins registers, OR-sets, and sequence CRDTs for text (Yjs, Automerge). The cost is metadata (unique IDs per character, tombstones for deletions) that must be compacted.
+>
+> **Why not Redis pub/sub alone?** It is fire-and-forget: a gateway that is restarting misses messages forever. That is acceptable only because the durable store plus client resync is the real delivery guarantee; the pub/sub path just makes the common case fast.
+
+> [!REMEMBER]
+> - SSE for server-to-client streams; WebSockets for bidirectional; push notifications when the app is in the background.
+> - Gateways hold sockets, a registry maps user → gateway, routing uses RPC or per-gateway pub/sub; persist before pushing.
+> - Presence = heartbeat + TTL; reconnect with jittered backoff and resync from the last sequence number.
 
 ### Check yourself
 - When is SSE preferable to WebSockets? :: When data flows only from server to client (notifications, token streaming) and you want simplicity, HTTP compatibility, and auto-reconnect.
@@ -3981,6 +4323,9 @@ Expect follow-ups: "How does server A deliver to a user connected to server B?" 
 # Probabilistic data structures: Bloom filter, HyperLogLog, count-min sketch
 <!-- mins: 10 | tags: system-design, bloom-filter, hyperloglog, sketches -->
 
+> [!TLDR]
+> When exact answers over billions of items cost too much memory, trade a small, known error for tiny fixed memory. A Bloom filter answers "have I seen x?" with false positives but never false negatives; HyperLogLog counts distinct items in 12 KB at about 0.8% error; a count-min sketch estimates frequencies and only ever overestimates. All three are mergeable, which makes them ideal for distributed systems.
+
 ## The problem
 
 Some questions over billions of items are too expensive to answer exactly:
@@ -3991,6 +4336,9 @@ Some questions over billions of items are too expensive to answer exactly:
 
 Exact answers need memory proportional to the data. Probabilistic structures answer with small, bounded error using tiny, fixed memory.
 
+> [!ANALOGY]
+> A Bloom filter is a nightclub bouncer who remembers only a few features of every guest (tall, red jacket, glasses). If you lack any of those features, you were definitely never inside. If you match all of them, you were probably inside, though a stranger could match by coincidence.
+
 ## Bloom filter: set membership
 
 A bit array of m bits and k independent hash functions.
@@ -3998,12 +4346,21 @@ A bit array of m bits and k independent hash functions.
 - Add(x): set bits h1(x), ..., hk(x) to 1.
 - Query(x): if any of those bits is 0, x is definitely not in the set. If all are 1, x is probably in the set.
 
-```text
- m = 16 bits, k = 3
- add "cat": bits 2, 7, 11 -> 1
- add "dog": bits 4, 7, 14 -> 1
- query "cow": bits 2, 4, 9 -> bit 9 is 0 -> definitely absent
- query "emu": bits 2, 11, 14 -> all 1 (set by others) -> false positive
+```diagram
+{"type":"array","title":"Bloom filter, m = 16 bits, k = 3","rows":[
+ {"label":"bits 0-7","cells":[0,0,0,0,0,0,0,0],"indices":false,"marks":{"0":"0","1":"1","2":"2","3":"3","4":"4","5":"5","6":"6","7":"7"}},
+ {"label":"bits 8-15","cells":[0,0,0,0,0,0,0,0],"indices":false,"marks":{"0":"8","1":"9","2":"10","3":"11","4":"12","5":"13","6":"14","7":"15"}}],
+ "steps":[
+  {"note":"Start: all 16 bits are 0. The empty set."},
+  {"rows":[{"label":"bits 0-7","cells":[0,0,1,0,0,0,0,1],"hl":[2,7],"indices":false,"marks":{"0":"0","1":"1","2":"2","3":"3","4":"4","5":"5","6":"6","7":"7"}},{"label":"bits 8-15","cells":[0,0,0,1,0,0,0,0],"hl":[3],"indices":false,"marks":{"0":"8","1":"9","2":"10","3":"11","4":"12","5":"13","6":"14","7":"15"}}],
+   "note":"add \"cat\": its three hashes are 2, 7, 11, so set those bits."},
+  {"rows":[{"label":"bits 0-7","cells":[0,0,1,0,1,0,0,1],"hl":[4,7],"indices":false,"marks":{"0":"0","1":"1","2":"2","3":"3","4":"4","5":"5","6":"6","7":"7"}},{"label":"bits 8-15","cells":[0,0,0,1,0,0,1,0],"hl":[6],"indices":false,"marks":{"0":"8","1":"9","2":"10","3":"11","4":"12","5":"13","6":"14","7":"15"}}],
+   "note":"add \"dog\": hashes 4, 7, 14. Bit 7 was already 1; bits are shared between items."},
+  {"rows":[{"label":"bits 0-7","cells":[0,0,1,0,1,0,0,1],"ok":[2,4],"indices":false,"marks":{"0":"0","1":"1","2":"2","3":"3","4":"4","5":"5","6":"6","7":"7"}},{"label":"bits 8-15","cells":[0,0,0,1,0,0,1,0],"bad":[1],"indices":false,"marks":{"0":"8","1":"9","2":"10","3":"11","4":"12","5":"13","6":"14","7":"15"}}],
+   "note":"query \"cow\": hashes 2, 4, 9. Bit 9 is 0, so \"cow\" is definitely absent. One zero is proof."},
+  {"rows":[{"label":"bits 0-7","cells":[0,0,1,0,1,0,0,1],"hl":[2],"indices":false,"marks":{"0":"0","1":"1","2":"2","3":"3","4":"4","5":"5","6":"6","7":"7"}},{"label":"bits 8-15","cells":[0,0,0,1,0,0,1,0],"hl":[3,6],"indices":false,"marks":{"0":"8","1":"9","2":"10","3":"11","4":"12","5":"13","6":"14","7":"15"}}],
+   "note":"query \"emu\": hashes 2, 11, 14, all 1, set by cat and dog. The filter says 'probably present', but emu was never added: a false positive."}],
+ "caption":"Bits only ever go from 0 to 1, so a filter can't forget: no false negatives, and no deletion."}
 ```
 
 Properties:
@@ -4012,6 +4369,19 @@ Properties:
 - False positive rate approx (1 - e^(-kn/m))^k for n items. Optimal k = (m/n) ln 2. About 10 bits per item with k = 7 gives about 1% false positives; about 14.4 bits per item gives 0.1%.
 - Cannot delete (clearing a bit may remove other items). Counting Bloom filters use small counters instead of bits to allow deletion at more memory.
 
+$$
+p \approx \left(1 - e^{-kn/m}\right)^{k}, \qquad k_{\text{opt}} = \frac{m}{n}\ln 2
+$$
+
+Here \( p \) is the false positive probability, \( m \) the number of bits, \( n \) the number of items added, and \( k \) the number of hash functions. With the optimal \( k \), \( p \approx 0.6185^{\,m/n} \).
+
+```diagram
+{"type":"plot","title":"False positive rate vs bits per item (optimal k)","x":[2,16],"y":[0,0.25],"xlabel":"bits per item (m/n)","ylabel":"false positive rate","series":[
+ {"label":"optimal k","fn":"pow(0.6185, x)"},{"label":"fixed k = 3","fn":"pow(1 - exp(-3/x), 3)","style":"dashed"}],
+ "marks":[{"at":[9.6,0.01],"label":"1% at ~9.6 bits"}],
+ "caption":"Each extra ~4.8 bits per item cuts the false positive rate by 10×, whether you store 1,000 items or a billion."}
+```
+
 Uses: Cassandra, HBase, RocksDB check a Bloom filter per SSTable to skip disk reads for absent keys; web crawlers avoid revisiting URLs; CDNs (Akamai) avoid caching one-hit-wonder objects by caching only on the second request; checking weak passwords against a breached list; preventing cache penetration.
 
 Example sizing: 1 billion URLs at 1% false positives needs about 1.2 GB (10 bits each), versus about 100 GB to store the URLs themselves.
@@ -4019,6 +4389,24 @@ Example sizing: 1 billion URLs at 1% false positives needs about 1.2 GB (10 bits
 ## HyperLogLog: count distinct
 
 Intuition: if you hash items to random bit strings, seeing a hash that starts with 20 leading zeros is a 1-in-a-million event, suggesting roughly a million distinct items have been seen. One observation is noisy, so HLL splits items into many buckets (by the first bits of the hash), tracks the max leading-zero run per bucket, and combines them with a harmonic mean plus corrections.
+
+```diagram
+{"type":"array","title":"HyperLogLog with 8 registers (first 3 hash bits pick the register)","rows":[{"label":"registers","cells":[0,0,0,0,0,0,0,0]}],
+ "steps":[
+  {"note":"Each register stores the largest ρ seen in its bucket, where ρ = position of the first 1-bit in the rest of the hash."},
+  {"rows":[{"label":"registers","cells":[0,0,4,0,0,0,0,0],"hl":[2]}],"note":"\"alice\" hashes to 010 | 0001 1010…: bucket 2, three leading zeros so ρ = 4. Register 2 = max(0, 4) = 4."},
+  {"rows":[{"label":"registers","cells":[0,0,4,0,0,0,0,1],"hl":[7]}],"note":"\"bob\" hashes to 111 | 1011…: bucket 7, ρ = 1."},
+  {"rows":[{"label":"registers","cells":[0,0,4,0,0,0,0,1],"ok":[2]}],"note":"\"carol\" hashes to 010 | 1…: bucket 2, ρ = 1 < 4, no change."},
+  {"rows":[{"label":"registers","cells":[0,0,4,0,0,0,0,1],"ok":[2,7]}],"note":"\"alice\" again: identical hash, identical update. Duplicates can never raise a register, which is why HLL counts distinct items."},
+  {"rows":[{"label":"registers","cells":[3,2,4,1,2,5,3,2],"hl":[5]}],"note":"After many items, every register holds a small number. The estimate combines them with a harmonic mean, so one lucky long run (5) can't dominate."}],
+ "caption":"Memory is one small register per bucket, no matter how many items stream through."}
+```
+
+$$
+E = \alpha_m\, m^2 \left( \sum_{j=1}^{m} 2^{-M[j]} \right)^{-1}, \qquad \text{std. error} \approx \frac{1.04}{\sqrt{m}}
+$$
+
+Here \( m \) is the number of registers, \( M[j] \) the value in register \( j \), and \( \alpha_m \approx 0.7213/(1 + 1.079/m) \) a bias-correction constant. Redis uses \( m = 16{,}384 \) registers of 6 bits (12 KB), giving \( 1.04/128 \approx 0.81\% \).
 
 Properties:
 
@@ -4037,6 +4425,19 @@ A 2D array of d rows x w counters, with one hash function per row.
 
 Collisions only add counts, so estimates never underestimate; taking the min picks the least-collided row. With w = ceil(e / epsilon) and d = ceil(ln(1/delta)), the overestimate is at most epsilon x N (N = total count) with probability 1 - delta.
 
+```diagram
+{"type":"matrix","title":"Count-min sketch, d = 3 rows × w = 6 counters","rows":["h1","h2","h3"],"cols":["0","1","2","3","4","5"],
+ "values":[[0,0,0,0,0,0],[0,0,0,0,0,0],[0,0,0,0,0,0]],
+ "steps":[
+  {"note":"Three hash functions, one per row. Stream: #ai ×3, #cat ×2, #dog ×1."},
+  {"values":[[0,3,0,0,0,0],[0,0,0,0,3,0],[0,0,3,0,0,0]],"hl":[[0,1],[1,4],[2,2]],"note":"add #ai three times: h1 → 1, h2 → 4, h3 → 2. Each of those counters goes up by 3."},
+  {"values":[[0,5,0,0,0,0],[2,0,0,0,3,0],[0,0,3,0,0,2]],"hl":[[0,1],[1,0],[2,5]],"note":"add #cat twice: h1 → 1 collides with #ai (now 5), h2 → 0, h3 → 5."},
+  {"values":[[0,5,0,1,0,0],[2,0,0,0,4,0],[0,0,3,0,0,3]],"hl":[[0,3],[1,4],[2,5]],"note":"add #dog once: h1 → 3, h2 → 4 collides with #ai (now 4), h3 → 5 collides with #cat (now 3)."},
+  {"values":[[0,5,0,1,0,0],[2,0,0,0,4,0],[0,0,3,0,0,3]],"hl":[[0,1],[1,4],[2,2]],"note":"estimate #ai = min(5, 4, 3) = 3. Every row was inflated except one, and the min finds it: exact."},
+  {"values":[[0,5,0,1,0,0],[2,0,0,0,4,0],[0,0,3,0,0,3]],"hl":[[0,1],[1,4],[2,5]],"note":"estimate #fox (never added; hashes 1, 4, 5) = min(5, 4, 3) = 3. True count 0: when every row collides, you overestimate. Never underestimate."}],
+ "caption":"Wider rows mean fewer collisions (smaller error); more rows mean a lower chance that all rows collide at once."}
+```
+
 Example: epsilon = 0.001, delta = 0.01 gives w = 2,719, d = 5: about 13,600 counters (about 54 KB with 4-byte counters) to estimate frequencies in a stream of billions.
 
 Uses: heavy hitters/top-K (combine with a min-heap of current top candidates), hot key detection in caches, network traffic monitoring, rate limiting approximations.
@@ -4053,8 +4454,28 @@ Uses: heavy hitters/top-K (combine with a min-heap of current top candidates), h
 
 When exactness is required (billing, payments, inventory), or the data is small enough for an exact hash set. Always state the error and why it's acceptable.
 
-### Interview angle
-These appear as optimisations inside cases: Bloom filter in a web crawler's URL-seen test or KV store reads, HyperLogLog for unique counts in analytics, count-min sketch for top-K/trending. Naming them with their error characteristics is a strong signal.
+> [!KEY]
+> Each sketch has a one-sided or bounded error you can state in advance: Bloom only says "yes" wrongly, count-min only overcounts, HLL is within about 1% either way. Naming the direction of the error is what makes using them defensible.
+
+> [!PITFALL]
+> A Bloom filter must be sized for its final item count. Insert twice the planned n and the false positive rate does not double; it explodes (10 bits/item at 1% becomes 5 bits/item, about 14% with k = 7). Track the count and rebuild into a bigger filter, or use a scalable Bloom filter that adds layers.
+
+> [!INTERVIEW]
+> These appear as optimisations inside cases: Bloom filter in a web crawler's URL-seen test or KV store reads, HyperLogLog for unique counts in analytics, count-min sketch for top-K/trending. Naming them with their error characteristics is a strong signal.
+
+> [!DEEP] Where the formulas come from, and the modern variants
+> **Bloom derivation** (Bloom, 1970). After inserting \( n \) items with \( k \) hashes into \( m \) bits, a given bit is still 0 with probability \( (1 - 1/m)^{kn} \approx e^{-kn/m} \). A false positive needs all \( k \) probed bits to be 1: \( p \approx (1 - e^{-kn/m})^k \). Minimising over \( k \) gives \( k = (m/n)\ln 2 \), at which exactly half the bits are set and \( p = 2^{-k} \). Solving for memory: \( m/n = -\ln p / (\ln 2)^2 \approx 1.44 \log_2(1/p) \) bits per item, i.e. 9.6 bits for 1%, 14.4 for 0.1%. An exact set of 64-bit hashes would need 64 bits per item.
+>
+> **Cuckoo filters** (Fan, Andersen, Kaminsky and Mitzenmacher, CoNEXT 2014) store short fingerprints in a cuckoo hash table. They support deletion, have better locality (one or two cache lines per lookup), and use less space than Bloom filters below about 3% false positives. RocksDB has since added *ribbon filters*, which save around 30% memory over Bloom at the same error for a little more CPU.
+>
+> **HyperLogLog** (Flajolet, Fusy, Gandouet and Meunier, 2007) has large bias at small cardinalities, so implementations switch to *linear counting* (estimate from the number of empty registers) when many registers are 0. Google's **HyperLogLog++** (Heule, Nunkesser and Hall, EDBT 2013) uses 64-bit hashes, empirical bias correction, and a *sparse representation* for small sets; Redis similarly stores small HLLs sparsely and converts to the dense 12 KB form as they grow.
+>
+> **Count-min** (Cormode and Muthukrishnan, 2005). Each row's error is the sum of colliding counts, with expected value \( N/w \); Markov's inequality makes it exceed \( eN/w = \varepsilon N \) with probability at most \( 1/e \), and requiring all \( d \) independent rows to fail gives \( e^{-d} = \delta \). **Conservative update** (Estan and Varghese, 2002) increments only the counters currently equal to the row minimum, sharply reducing overestimation for heavy-tailed streams. For pure top-K, the deterministic **Space-Saving** algorithm (Metwally et al., 2005) is often more accurate per byte.
+
+> [!REMEMBER]
+> - Bloom filter: k hashes into m bits; "no" is certain, "yes" is probable; ~10 bits/item for 1%.
+> - HyperLogLog: distinct count from max leading-zero runs; 12 KB, ~0.81% error, merge by register-wise max.
+> - Count-min sketch: d × w counters, estimate = min over rows; only overestimates; pair with a heap for top-K.
 
 ### Check yourself
 - What errors can a Bloom filter make? :: False positives only; never false negatives.
@@ -4075,9 +4496,26 @@ These appear as optimisations inside cases: Bloom filter in a web crawler's URL-
 # Security in system design
 <!-- mins: 10 | tags: system-design, security, auth, encryption -->
 
+> [!TLDR]
+> Security in a design is a handful of precise decisions: authenticate users (sessions or short-lived JWTs, OIDC for federated login) and services (mTLS); authorise every request at the object level; encrypt in transit (TLS) and at rest (envelope encryption with a KMS); keep secrets out of code; and protect the edge with a CDN/WAF and rate limits. Least privilege everywhere.
+
 ## Why it matters in a design interview
 
 You won't be asked to implement crypto, but a design that ignores who can access what, or sends data in plaintext, is incomplete. A few precise sentences on authentication, authorisation, encryption, secrets, and abuse protection show maturity.
+
+> [!ANALOGY]
+> A hotel: the front desk checks your passport (authentication), your key card opens only your room and the gym (authorisation), the safe in the room protects valuables even if someone gets in (encryption at rest), and the doorman turns away a crowd trying to rush the lobby (rate limiting and DDoS protection).
+
+```diagram
+{"type":"stack","title":"Defence in depth along one request","layers":[
+ {"label":"CDN / WAF / DDoS scrubbing","sub":"absorb floods, block bad patterns","tag":"edge"},
+ {"label":"TLS + rate limiting","sub":"per IP, user, API key"},
+ {"label":"API gateway: authenticate","sub":"validate JWT / session"},
+ {"label":"Service: authorise every object","sub":"owner? shared? role?","hl":true},
+ {"label":"mTLS between services","sub":"zero trust inside"},
+ {"label":"Data encrypted at rest (KMS)","sub":"plus audit log","tag":"data"}],
+ "caption":"Each layer assumes the one above it can fail; object-level authorisation is the one most often missing."}
+```
 
 ## Authentication (authN): who are you?
 
@@ -4087,6 +4525,20 @@ You won't be asked to implement crypto, but a design that ignores who can access
 - OAuth 2.0 / OpenID Connect: delegated authorisation and federated login ("Sign in with Google"). OAuth grants an app scoped access to a user's resources; OIDC adds an identity token on top. Use the authorization code flow with PKCE for mobile/SPA apps.
 - Service-to-service: mutual TLS (mTLS) certificates, often via a service mesh, or signed service tokens.
 
+```diagram
+{"type":"sequence","title":"OAuth 2.0 authorization code flow with PKCE","actors":["App","Auth server","API"],"gap":170,"reveal":true,"messages":[
+ {"from":"App","to":"App","label":"make verifier + challenge","why":"The app invents a random secret (code_verifier) and keeps it; only its hash travels in the first request."},
+ {"from":"App","to":"Auth server","label":"/authorize + challenge","why":"The browser is redirected to the auth server, where the user logs in (with MFA) and consents to the requested scopes."},
+ {"from":"Auth server","to":"App","label":"redirect with code","style":"dashed","why":"A short-lived, single-use authorization code comes back via the redirect URI. On a phone, another app could intercept it."},
+ {"from":"App","to":"Auth server","label":"/token: code + verifier","hl":true,"why":"PKCE's point: the code is useless without the verifier, which never left the app. The server checks SHA256(verifier) == challenge."},
+ {"from":"Auth server","to":"App","label":"access + refresh + ID token","style":"dashed","why":"Access token (JWT, ~10 min), refresh token (long-lived, revocable), and with OIDC an ID token describing who logged in."},
+ {"from":"App","to":"API","label":"Authorization: Bearer JWT","why":"Every API call carries the access token."},
+ {"from":"API","to":"API","label":"verify JWT, then authZ","why":"The API verifies signature, expiry and scopes locally with the issuer's public key, then still checks object-level permission for the specific resource."}]}
+```
+
+> [!KEY]
+> Authentication answers "who is calling?" once per request; authorisation answers "may *this* caller touch *this* object?" on every request. A valid token is not permission.
+
 ## Authorisation (authZ): what may you do?
 
 - RBAC (role-based): users have roles (admin, editor, viewer); roles have permissions.
@@ -4094,6 +4546,9 @@ You won't be asked to implement crypto, but a design that ignores who can access
 - ReBAC (relationship-based): permissions derived from relationships ("can view if member of a group that owns the folder"). Google Zanzibar is the reference system (Drive, YouTube sharing); open-source implementations include SpiceDB and OpenFGA.
 
 Enforce authorisation on the server for every request, including object-level checks: GET /orders/123 must verify order 123 belongs to the caller. Missing object-level checks (IDOR, broken object level authorisation) is among the most common API vulnerabilities.
+
+> [!PITFALL]
+> Checking "is the user logged in?" but not "does this order belong to them?" is the classic IDOR bug: change /orders/123 to /orders/124 and read a stranger's order. It tops the OWASP API Security Top 10 as Broken Object Level Authorization. Unguessable IDs help, but the fix is an ownership check in every handler (or in a shared authorisation layer).
 
 ## Encryption in transit
 
@@ -4105,6 +4560,16 @@ Enforce authorisation on the server for every request, including object-level ch
 
 - Disk/volume encryption and database/storage encryption (S3 SSE, RDS encryption) protect against stolen disks and snapshots.
 - Envelope encryption: data is encrypted with a data key; the data key is encrypted by a master key held in a KMS (AWS KMS, Google Cloud KMS, HSMs). Rotating the master key doesn't require re-encrypting all data.
+
+```diagram
+{"type":"sequence","title":"Envelope encryption with a KMS","actors":["Service","KMS","Storage"],"gap":170,"reveal":true,"messages":[
+ {"from":"Service","to":"KMS","label":"GenerateDataKey","why":"The request names a master key id; the master key never leaves the KMS (often backed by an HSM). Calls are authorised by IAM and logged."},
+ {"from":"KMS","to":"Service","label":"plaintext DK + encrypted DK","style":"dashed","why":"The data key comes back twice: in the clear for immediate use, and wrapped (encrypted) under the master key."},
+ {"from":"Service","to":"Service","label":"encrypt locally, wipe DK","hl":true,"why":"Bulk encryption (e.g. AES-256-GCM) happens locally and fast; the plaintext data key is discarded from memory afterwards."},
+ {"from":"Service","to":"Storage","label":"ciphertext + encrypted DK","why":"Store the wrapped key next to the data. A stolen disk or backup yields only ciphertext and a key nobody can unwrap without KMS access."},
+ {"divider":"later: read"},
+ {"from":"Service","to":"KMS","label":"Decrypt(encrypted DK)","why":"To read, unwrap the data key via KMS (permission checked and audited), then decrypt locally. Rotating the master key only re-wraps small data keys."}]}
+```
 - Application-level (field-level) encryption for highly sensitive fields (card numbers, national IDs) so even DB admins see ciphertext. Payment systems also use tokenisation: replace the card number with a token; only a PCI-scoped vault maps it back.
 
 ## Secrets management
@@ -4135,8 +4600,22 @@ Design so the origin isn't directly reachable (only via the CDN/WAF).
 
 File sharing service: users log in via OIDC; API gateway validates a 10-minute JWT access token. Authorisation uses a ReBAC service: can_view(user, file) checks ownership, shares, and folder membership. Files live in S3 with SSE-KMS; downloads use 5-minute presigned URLs issued only after the authZ check. Share links are random 128-bit tokens, rate limited against enumeration. All service traffic uses mTLS via mesh. Admin access is logged to an append-only audit log.
 
-### Interview angle
-Add a security sentence in the API and high-level steps: "Gateway validates JWT; every endpoint does object-level authZ; TLS everywhere, mTLS internally; data encrypted at rest with KMS; rate limiting and WAF at the edge." Go deeper only when asked.
+> [!INTERVIEW]
+> Add a security sentence in the API and high-level steps: "Gateway validates JWT; every endpoint does object-level authZ; TLS everywhere, mTLS internally; data encrypted at rest with KMS; rate limiting and WAF at the edge." Go deeper only when asked.
+
+> [!DEEP] JWT traps, password hashing cost, and Zanzibar's consistency trick
+> **JWT pitfalls.** Never trust the token's own `alg` header: historic libraries accepted `alg: none` (no signature) or let an attacker switch RS256 to HS256 and sign with the server's *public* key as the HMAC secret. Pin the expected algorithm, validate `iss`, `aud`, `exp` and `nbf`, and fetch signing keys from the issuer's JWKS endpoint by `kid` so keys can rotate. A JWT is signed, not encrypted: anyone can base64-decode its claims, so never put secrets in it.
+>
+> **Password hashing is deliberately slow.** A GPU computes billions of SHA-256 hashes per second, so a leaked table of fast hashes falls to brute force. OWASP's current baseline is **Argon2id** with at least 19 MiB of memory, 2 iterations and parallelism 1 (or bcrypt with cost ≥ 10 where Argon2id isn't available). Memory-hardness is the point: it makes each guess expensive on GPUs and ASICs, not just slow on CPUs. A unique salt per user defeats precomputed rainbow tables; an optional *pepper* (a secret key held outside the DB, e.g. in a KMS) protects hashes if only the database leaks. Compare hashes and HMACs with constant-time functions to avoid timing leaks.
+>
+> **Zanzibar** (Pang et al., USENIX ATC 2019) is Google's authorisation system behind Drive, YouTube and Calendar sharing, serving over 10 million checks per second. Permissions are relation tuples such as `doc:readme#viewer@group:eng#member`, and a check walks this graph. Its subtle problem is the *new enemy* problem: you remove Bob from a folder, then add a secret file; a stale replica might still let Bob see it. Zanzibar solves it with **zookies**, opaque tokens carrying a Spanner commit timestamp: content writes store the zookie of the ACL state they were checked against, and later checks must evaluate at a snapshot at least that fresh. SpiceDB and OpenFGA implement the model.
+>
+> **Zero trust** (Google BeyondCorp, 2014): no request is trusted because of where it comes from. Every call is authenticated (mTLS workload identity such as SPIFFE IDs), authorised, and encrypted, even inside the data centre.
+
+> [!REMEMBER]
+> - AuthN proves identity (sessions, short-lived JWT + refresh tokens, OIDC, mTLS); authZ checks every object on every request.
+> - TLS in transit, mTLS internally; at rest use envelope encryption with keys in a KMS; secrets in a secrets manager, rotated.
+> - Hash passwords with Argon2id/bcrypt; protect the edge with CDN/WAF and rate limits; least privilege everywhere.
 
 ### Check yourself
 - Why are short-lived JWT access tokens paired with refresh tokens? :: JWTs are hard to revoke, so short expiry limits damage; refresh tokens are checked against a store and can be revoked.
@@ -4158,7 +4637,24 @@ Add a security sentence in the API and high-level steps: "Gateway validates JWT;
 # System design rapid-fire
 <!-- mins: 12 | tags: system-design, review, rapid-fire -->
 
+> [!TLDR]
+> A one-page review of the decisions that recur in every design: how to scale reads and writes, which store and consistency level, when to go async, how to stay up when dependencies fail, and which specialised tool fits (geo, real-time, sketches). Cover each answer, say it out loud, then check the reasoning.
+
 A fast review of the decisions that come up most often. For each, the one-line answer you should be able to give and the reasoning behind it.
+
+```diagram
+{"type":"mindmap","center":"Decisions","width":560,"branches":[
+ {"label":"Scale","items":["Stateless + LB","Cache + replicas","Queue + shard writes"]},
+ {"label":"Data","items":["SQL vs NoSQL","Shard key","Consistent hashing"]},
+ {"label":"Consistency","items":["CAP / quorums","Outbox","Sagas"],"hl":true},
+ {"label":"Async","items":["Queues + workers","Idempotency","DLQ"]},
+ {"label":"Reliability","items":["Timeouts","Backoff + jitter","Breakers, shedding"]},
+ {"label":"Specialised","items":["Geohash","WebSockets","Bloom / HLL"]}],
+ "caption":"Six families of questions; most interview follow-ups are one of these in disguise."}
+```
+
+> [!KEY]
+> Every answer below is a trade-off, not a fact. Say the choice, the reason, and what you give up ("cache-aside: fast reads, but stale for up to the TTL").
 
 ## Scaling and traffic
 
@@ -4251,6 +4747,24 @@ A fast review of the decisions that come up most often. For each, the one-line a
 6. Async where the user doesn't need to wait.
 7. Idempotency for retries.
 8. Monitoring and the first thing that breaks at 10x.
+
+> [!PITFALL]
+> Reciting the toolkit without numbers. "Add a cache" is weak; "the hot set is ~20 GB, so one Redis primary with a replica serves 50K reads/s at a 95% hit rate, leaving 2.5K/s for the DB" shows you know why it works.
+
+> [!INTERVIEW]
+> Use this checklist in the last five minutes: walk one read and one write through your diagram, name the single points of failure and how you removed them, then volunteer "what breaks first at 10x" before the interviewer asks.
+
+> [!DEEP] Three formulas that settle most capacity arguments
+> **Availability composes.** Components in series (all needed) multiply: three services at 99.9% each give \( 0.999^3 \approx 99.7\% \), about 26 hours of downtime a year instead of 8.8. Redundant copies in parallel (any one suffices) fail only together: two independent 99% replicas give \( 1 - 0.01^2 = 99.99\% \). Real failures are correlated (same AZ, same bad deploy), so the parallel figure is an upper bound.
+>
+> **Little's law**, \( L = \lambda W \): concurrency equals throughput times latency. 2,000 req/s at 150 ms each means about 300 requests in flight; with 50 concurrent requests per instance you need at least 6 instances, more for headroom. If latency doubles in an incident, required concurrency doubles too, which is how slow dependencies exhaust thread pools.
+>
+> **Tail at scale**: if one backend call exceeds its p99 with probability 0.01, a request that fans out to \( n \) backends is slow with probability \( 1 - 0.99^{n} \): 63% for \( n = 100 \). Fan-out turns rare tail latency into the common case, which is why hedged requests, tighter per-call timeouts, and reducing fan-out matter at scale.
+
+> [!REMEMBER]
+> - Reads: cache, replicas, CDN, denormalise. Writes: queue, batch, LSM, shard.
+> - Strong consistency for money, inventory, uniqueness and locks; eventual for likes, feeds and presence.
+> - Every retry needs idempotency, backoff with jitter, and a budget; every call needs a timeout.
 
 ### Check yourself
 - Your read-heavy service's DB is at 90% CPU. What three things do you add? :: A cache (cache-aside Redis), read replicas, and a CDN for static/media content.

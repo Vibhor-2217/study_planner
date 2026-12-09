@@ -1610,9 +1610,15 @@ Expect "Explain DIP vs DI". Then use DIP in every LLD: services take repositorie
 # DRY, KISS, YAGNI, coupling and cohesion
 <!-- mins: 7 | tags: design, principles, coupling, cohesion -->
 
+> [!TLDR]
+> **DRY** keeps each piece of *knowledge* in one place, **KISS** picks the simplest design that works, and **YAGNI** refuses abstractions nobody needs yet. Underneath them all are two dials: **low coupling** (modules know little about each other) and **high cohesion** (each module does one focused job).
+
 ## The problem
 
 SOLID tells you how to structure classes. These smaller principles keep you from two opposite failures: duplicated, tangled code on one side and over-engineered, abstract-everything code on the other. Interviewers want to see balance.
+
+> [!ANALOGY]
+> A well-designed codebase is like a kitchen with labelled drawers. Cohesion: all knives live in the knife drawer. Coupling: the chef reaches into one drawer, not into the dishwasher's internals. DRY: there is one recipe card for the sauce, not five slightly different copies.
 
 ## DRY: Don't Repeat Yourself
 
@@ -1629,6 +1635,9 @@ double withGst(double x) { return x * (1 + kGstRate); }
 ```
 
 DRY is about *knowledge*, not text. Two functions that look alike today but represent different business rules (say, a shipping fee and a tax that happen to both be 18) should stay separate; merging them couples rules that will diverge. This is "accidental duplication".
+
+> [!KEY]
+> Ask "if this rule changes, how many places must I edit?" The answer should be one. If two snippets would change for *different* reasons, they are not duplicates, however alike they look.
 
 ## KISS: Keep It Simple
 
@@ -1672,9 +1681,26 @@ Good: [ A: x x x ] ----> [ B: y y y ]    one narrow link, focused parts
 
 SRP raises cohesion. DIP and ISP lower coupling. Most of design is pushing these two dials.
 
+```diagram
+{"type":"compare","title":"The two dials","cols":[
+ {"title":"High coupling, low cohesion","points":["OrderManager prices, emails, logs and saves","Reads Customer's fields directly","Global config mutated from 4 places","One change ripples through many files"],"verdict":"Change is scary"},
+ {"title":"Low coupling, high cohesion","points":["PriceCalculator, Notifier, OrderRepository each do one job","Talk through narrow interfaces","Config injected, read-only","A pricing change touches one class"],"verdict":"Change is local","hl":true}]}
+```
+
 ## Law of Demeter (bonus)
 
 "Talk only to your immediate friends." Avoid chains like `order.getCustomer().getAddress().getCity()`; the caller now depends on three classes' structure. Prefer `order.shippingCity()`.
+
+```diagram
+{"type":"flow","title":"Law of Demeter: who the caller knows","gap":[170,90],"nodes":[
+ {"id":"c","label":"Checkout","sub":"caller","col":0,"row":0},
+ {"id":"o","label":"Order","sub":"shippingCity()","col":1,"row":0,"hl":true},
+ {"id":"cu","label":"Customer","sub":"address()","col":2,"row":0},
+ {"id":"a","label":"Address","sub":"city()","col":2,"row":1}],
+ "edges":[{"from":"c","to":"o","label":"uses"},{"from":"o","to":"cu","label":"has-a"},{"from":"cu","to":"a","label":"has-a"},
+ {"from":"c","to":"a","label":"chain reaches here","style":"dashed","bend":40}],
+ "caption":"With the chain, Checkout depends on three classes; with order.shippingCity() it depends only on Order."}
+```
 
 ## Pitfalls
 
@@ -1682,9 +1708,27 @@ SRP raises cohesion. DIP and ISP lower coupling. Most of design is pushing these
 - Citing YAGNI to skip an abstraction the prompt explicitly asks for.
 - Thinking zero coupling is the goal. Modules must collaborate; aim for narrow, explicit coupling.
 
+> [!PITFALL] The flag-parameter helper
+> Merging two similar functions into `doThing(x, bool isTax, bool roundUp)` is DRY applied to text, not knowledge. Every new caller adds a flag, and the helper becomes control-coupled to all of them. Two small honest functions beat one clever one.
+
+> [!DEEP] Rule of three, connascence and measuring coupling
+> - **Rule of three** (Don Roberts, popularised in Fowler's *Refactoring*): tolerate the second copy; extract on the third. Two examples are rarely enough to see the true shared abstraction, and a wrong abstraction costs more than duplication (Sandi Metz: "duplication is far cheaper than the wrong abstraction").
+> - **Connascence** (Meilir Page-Jones) is a finer-grained vocabulary for coupling: two parts are connascent if changing one forces a change in the other. Static forms, weakest to strongest: *name, type, meaning* (magic values), *position* (argument order), *algorithm* (both sides must hash the same way). Dynamic forms: *execution order, timing, value, identity*. Refactor toward weaker forms (e.g. replace positional args with a named struct) and keep strong connascence inside one class.
+> - **Robert Martin's package metrics**: afferent coupling \( C_a \) (who depends on me), efferent coupling \( C_e \) (whom I depend on), instability \( I = C_e / (C_a + C_e) \). Stable packages (\( I \approx 0 \)) should be abstract; volatile ones (\( I \approx 1 \)) concrete. This is DIP measured.
+> - **Cohesion scale** (Stevens, Myers, Constantine, 1974), worst to best: coincidental, logical, temporal, procedural, communicational, sequential, functional. The coupling table above comes from the same structured-design work.
+> - **Tell, don't ask** is the behavioural cousin of Demeter: instead of pulling data out and deciding, ask the owner to do it (`account.withdraw(x)` instead of `if (account.balance() >= x) account.setBalance(...)`).
+
+> [!REMEMBER]
+> - DRY is about knowledge: one rule, one place. Similar-looking code with different reasons to change stays separate.
+> - KISS and YAGNI: build the simplest thing for stated requirements; abstract when the second real variant arrives.
+> - Aim for low coupling and high cohesion; SRP raises cohesion, DIP and ISP lower coupling.
+
 ### Interview angle
 
 Asked directly ("What is coupling vs cohesion?") or indirectly when reviewing your design: "What happens if the pricing rule changes?" A good answer shows one place changes (DRY, high cohesion) and nothing else notices (low coupling).
+
+> [!INTERVIEW]
+> When the interviewer pushes "what if X changes?", name the single class that changes and the interfaces that shield everyone else. That one sentence demonstrates DRY, cohesion and low coupling at once.
 
 ### Check yourself
 - What does DRY really protect? :: A single authoritative representation of each piece of knowledge, not just avoiding repeated text.
@@ -1703,9 +1747,24 @@ Asked directly ("What is coupling vs cohesion?") or indirectly when reviewing yo
 # Creational patterns: Singleton, Factory, Builder, Prototype
 <!-- mins: 12 | tags: patterns, creational, singleton, factory, builder -->
 
+> [!TLDR]
+> Creational patterns take `new Concrete(...)` out of business code. **Singleton**: one instance (Meyers static, thread-safe since C++11). **Factory**: pick a subtype at runtime. **Abstract Factory**: a matching family of products. **Builder**: readable, validated construction with many optional parts. **Prototype**: copy through a base pointer with virtual `clone()`.
+
 ## Why creational patterns exist
 
 `new ConcreteClass(...)` hard-codes a type at the call site. Creational patterns move *what* gets created and *how* into dedicated places, so callers depend on abstractions and construction logic is not duplicated.
+
+> [!ANALOGY]
+> You order "a large latte" at the counter; you do not walk into the kitchen and assemble the machine. The counter is a factory (you name *what*, it decides *how*), the barista following your "extra shot, oat milk, no foam" list is a builder, and the one espresso machine everyone shares is a singleton.
+
+```diagram
+{"type":"mindmap","center":"Creational","width":540,"branches":[
+ {"label":"Singleton","items":["one instance","Meyers static","prefer DI"]},
+ {"label":"Factory","items":["subtype from input","registry map","OCP-friendly"],"hl":true},
+ {"label":"Abstract Factory","items":["product families","no mixing"]},
+ {"label":"Builder","items":["optional params","chaining","validate in build()"]},
+ {"label":"Prototype","items":["virtual clone()","copy via base ptr"]}]}
+```
 
 ## Singleton
 
@@ -1737,6 +1796,19 @@ C++11 guarantees that a function-local static is initialized exactly once even i
 
 Note the two separate concerns: creation is thread-safe automatically, but `log` still needs its own mutex because the shared object's *methods* can race.
 
+```diagram
+{"type":"sequence","title":"Two threads race to the first instance() call","gap":170,"actors":["Thread A","Logger::instance","Thread B"],"reveal":true,"messages":[
+ {"from":"Thread A","to":"Logger::instance","label":"instance()","why":"First call: the static is not yet initialized, so A starts constructing it."},
+ {"from":"Thread B","to":"Logger::instance","label":"instance()","why":"B arrives during construction. The compiler-generated guard makes B wait."},
+ {"from":"Logger::instance","to":"Logger::instance","label":"construct inst once","hl":true,"why":"Exactly one construction, guaranteed by C++11 [stmt.dcl]/4 (magic statics)."},
+ {"from":"Logger::instance","to":"Thread A","label":"Logger&","why":"A gets the reference."},
+ {"from":"Logger::instance","to":"Thread B","label":"same Logger&","why":"B wakes and gets the very same object; later calls skip the guard via a fast flag check."},
+ {"note":"log() calls can still race: they need the mutex","over":["Thread A","Thread B"],"why":"Thread-safe creation says nothing about thread-safe methods."}]}
+```
+
+> [!PITFALL] Thread-safe creation is not thread-safe use
+> Magic statics protect only the constructor. Every method that touches shared state (`log`, `get`, `set`) needs its own synchronization, exactly as for any shared object.
+
 **Older alternative**: double-checked locking with a `std::atomic<Logger*>` and a mutex. It is easy to get wrong; the Meyers version is preferred.
 
 **Criticisms**: hidden global state, hard to mock in tests, hides dependencies, lifetime issues at program exit. Many designs prefer creating one instance in `main` and injecting it.
@@ -1762,6 +1834,36 @@ public:
 
 The **Factory Method** pattern proper makes creation a virtual method that subclasses override: `class Dialog { virtual std::unique_ptr<Button> createButton() = 0; }`, with `WindowsDialog` and `WebDialog` returning their own buttons. A registry map from string to creator lambda removes the `if` chain entirely and satisfies OCP.
 
+```diagram
+{"type":"flow","title":"Factory: the client never names a concrete class","gap":[200,92],"nodes":[
+ {"id":"cl","label":"Client","sub":"create(\"car\")","kind":"actor","col":0,"row":0},
+ {"id":"f","label":"VehicleFactory","sub":"create(type)","col":1,"row":0,"hl":true},
+ {"id":"v","label":"«interface» Vehicle","sub":"wheels() = 0","col":1,"row":1},
+ {"id":"car","label":"Car","sub":"wheels() → 4","col":0.5,"row":2},
+ {"id":"bike","label":"Bike","sub":"wheels() → 2","col":1.5,"row":2}],
+ "edges":[{"from":"cl","to":"f","label":"uses"},{"from":"f","to":"v","label":"returns unique_ptr<Vehicle>"},
+ {"from":"car","to":"v","label":"implements","style":"dashed"},{"from":"bike","to":"v","label":"implements","style":"dashed"}],
+ "caption":"Only the factory names Car and Bike; the client sees a Vehicle. Adding Truck touches the factory (or its registry), never the client."}
+```
+
+> [!KEY]
+> A factory centralises the one place that is *allowed* to know concrete types. Everything else holds `std::unique_ptr<Vehicle>`. With a registry map, even the factory stops changing: new types register themselves.
+
+```cpp
+// Registry factory: open for extension, closed for modification
+using Creator = std::function<std::unique_ptr<Vehicle>()>;
+std::unordered_map<std::string, Creator>& registry() {
+    static std::unordered_map<std::string, Creator> r;   // Meyers static avoids init-order bugs
+    return r;
+}
+std::unique_ptr<Vehicle> make(const std::string& type) {
+    auto it = registry().find(type);
+    if (it == registry().end()) throw std::invalid_argument("unknown: " + type);
+    return it->second();
+}
+// registry()["car"] = [] { return std::make_unique<Car>(); };
+```
+
 ## Abstract Factory
 
 **Problem**: create *families* of related objects that must match, like light-theme or dark-theme widgets.
@@ -1780,6 +1882,17 @@ public:
 ```
 
 The client receives one `UIFactory&` and cannot accidentally mix a dark button with a light checkbox. Factory: one product. Abstract Factory: a consistent family of products.
+
+```diagram
+{"type":"flow","title":"Abstract Factory: one choice fixes the whole family","gap":[180,96],"nodes":[
+ {"id":"app","label":"Application","sub":"holds UIFactory&","kind":"actor","col":0,"row":0},
+ {"id":"uf","label":"«interface» UIFactory","sub":"button(), checkbox()","col":1,"row":0,"hl":true},
+ {"id":"dk","label":"DarkFactory","sub":"→ DarkButton, DarkCheckbox","col":0.5,"row":1},
+ {"id":"lt","label":"LightFactory","sub":"→ LightButton, LightCheckbox","col":1.5,"row":1},
+ {"id":"main","label":"main()","sub":"picks theme once","kind":"note","col":2,"row":0}],
+ "edges":[{"from":"app","to":"uf","label":"uses"},{"from":"dk","to":"uf","label":"implements","style":"dashed"},{"from":"lt","to":"uf","label":"implements","style":"dashed"},{"from":"main","to":"app","label":"injects DarkFactory","bend":-45}],
+ "caption":"Swapping the theme is one line in main(); a dark button can never meet a light checkbox."}
+```
 
 ## Builder
 
@@ -1813,6 +1926,14 @@ public:
 
 Returning `*this` enables chaining. `build()` is the place to validate the combination before the object exists.
 
+```diagram
+{"type":"sequence","title":"Builder in use","gap":170,"actors":["Client","RequestBuilder","HttpRequest"],"reveal":true,"messages":[
+ {"from":"Client","to":"RequestBuilder","label":"RequestBuilder(url)","why":"The mandatory part goes in the constructor."},
+ {"from":"Client","to":"RequestBuilder","label":".method(\"POST\").header(...).body(\"{}\")","why":"Each setter mutates the draft and returns *this, so calls chain and read like named arguments."},
+ {"from":"Client","to":"RequestBuilder","label":".build()","hl":true,"why":"Validation runs once, on the whole combination (e.g. GET with a body is rejected)."},
+ {"from":"RequestBuilder","to":"HttpRequest","label":"return validated copy","why":"Only a valid object ever exists; the client never sees a half-built request."}]}
+```
+
 ## Prototype
 
 **Problem**: create new objects by copying an existing configured one, especially when you only have a base pointer and do not know the concrete type.
@@ -1843,9 +1964,27 @@ A copy constructor cannot be virtual, so a virtual `clone()` is the C++ way to c
 | Builder | many optional parameters or step-by-step validated construction |
 | Prototype | copy objects via base pointer, or cloning is cheaper than building |
 
+> [!PITFALL] Shallow clone
+> `std::make_unique<Circle>(*this)` uses the copy constructor. If the class owns raw pointers, both copies now share and later double-delete them. Own members through values or `unique_ptr` (whose copy is deleted, forcing you to write a deep copy), and test that a clone is independent.
+
+> [!DEEP] Init-order fiasco, double-checked locking, CRTP clone and self-registering factories
+> - **Static initialization order fiasco**: globals in different translation units initialize in unspecified order. A global `Logger g;` used by another TU's global constructor may be used before it exists. A function-local static (Meyers) is initialized on first use, which sidesteps the problem. The mirror problem exists at shutdown: a singleton destroyed before another static's destructor logs through it (*dead reference*). Fixes: leak on purpose (`static Logger* p = new Logger;`) or the Schwarz/nifty counter used by `std::cout`.
+> - **Double-checked locking** done right needs acquire/release ordering: load the `std::atomic<T*>` with `memory_order_acquire`; if null, lock, re-check, construct, store with `memory_order_release`. Without the release/acquire pair, another thread could see a non-null pointer to an object whose fields are not yet visible (Meyers and Alexandrescu, 2004, showed this was unfixable in pre-C++11 C++). `std::call_once` is the library version. Magic statics compile to essentially this pattern (Itanium ABI `__cxa_guard_acquire`).
+> - **Covariant returns vs smart pointers**: a raw-pointer `clone()` may return `Circle*` in the override (covariant return type), but `std::unique_ptr<Circle>` is not covariant with `std::unique_ptr<Shape>`. The CRTP fix: `template<class D, class B> struct Cloneable : B { std::unique_ptr<B> clone() const override { return std::make_unique<D>(static_cast<const D&>(*this)); } };`, so every subclass gets `clone()` without writing it.
+> - **Self-registering factories**: `static bool reg = (registry()["car"] = makeCar, true);` in `car.cpp` registers at load time. Pitfall: if the object file is in a static library and nothing references it, the linker drops it and the type silently vanishes (use `--whole-archive` / `/WHOLEARCHIVE` or explicit registration in main).
+> - **Builder in modern C++**: designated initializers (C++20) `HttpRequest{.url = u, .timeoutMs = 2000}` cover many simple cases. For a builder over a move-only product, give `build() &&` an rvalue ref-qualifier and `return std::move(r_)` so the draft is not copied.
+
+> [!REMEMBER]
+> - Meyers singleton: function-local static, thread-safe init since C++11; methods still need locks; prefer injecting one instance.
+> - Factory picks one product subtype; Abstract Factory picks a consistent family; a registry map makes the factory OCP-compliant.
+> - Builder = chaining setters returning `*this` plus validation in `build()`; Prototype = virtual `clone()` because constructors cannot be virtual.
+
 ### Interview angle
 
 "Write a thread-safe singleton in C++" is very common: write the Meyers version, explain magic statics, delete copy operations, and mention the testability downside. "Factory vs Abstract Factory" and "Why Builder?" are frequent follow-ups.
+
+> [!INTERVIEW]
+> After writing the singleton, volunteer the downside: "In production I would create one Logger in main and inject it, so tests can pass a fake." That turns a rote answer into a design judgement.
 
 ### Check yourself
 - Why is the Meyers singleton thread-safe? :: C++11 guarantees a function-local static is initialized exactly once even under concurrent first calls.
@@ -1866,9 +2005,15 @@ A copy constructor cannot be virtual, so a virtual `clone()` is the C++ way to c
 # Structural patterns: Adapter, Decorator, Facade, Proxy, Composite
 <!-- mins: 12 | tags: patterns, structural -->
 
+> [!TLDR]
+> Structural patterns wrap and combine objects. **Adapter** converts an interface, **Decorator** adds behaviour behind the same interface (stackable), **Proxy** controls access behind the same interface, **Facade** puts one simple front on a subsystem, and **Composite** lets a group be used exactly like a single item. Same shapes, different *intent*: name them by intent.
+
 ## Why structural patterns exist
 
 They are about how objects are *wrapped and combined* to form larger structures. Several look similar in code (an object holding another object of a related type); the difference is *intent*. Learn the intent and you will name them correctly.
+
+> [!KEY]
+> Ask two questions about any wrapper: (1) Does it expose the *same* interface as what it wraps? (2) Why does it exist: to convert, to enhance, to guard, or to simplify? The answers name the pattern.
 
 ## Adapter
 
@@ -1896,6 +2041,19 @@ public:
 ```
 
 The adapter translates names, units and return types. It changes the *interface*, not the behaviour.
+
+```diagram
+{"type":"flow","title":"Adapter: our interface on their class","gap":[230,92],"nodes":[
+ {"id":"cs","label":"CheckoutService","sub":"gateway.pay(user, paise)","kind":"actor","col":0,"row":0},
+ {"id":"pg","label":"«interface» PaymentGateway","sub":"pay(user, paise) = 0","col":1,"row":0},
+ {"id":"ad","label":"StripeAdapter","sub":"paise → rupees, 200 → true","col":1,"row":1,"hl":true},
+ {"id":"lg","label":"LegacyStripeClient","sub":"makeCharge(rupees, id)","kind":"external","col":1,"row":2}],
+ "edges":[{"from":"cs","to":"pg","label":"uses"},{"from":"ad","to":"pg","label":"implements","style":"dashed"},{"from":"ad","to":"lg","label":"has-a, translates"}],
+ "caption":"Checkout never sees Stripe's names or units; the adapter is the only class that knows both worlds."}
+```
+
+> [!ANALOGY]
+> A travel plug adapter: the laptop charger (client) and the wall socket (third-party) both stay exactly as they are. The adapter changes the *shape*, never the electricity.
 
 ## Decorator
 
@@ -1938,6 +2096,15 @@ public:
 
 Without Decorator, every combination would need a subclass (`EspressoWithMilkAndCaramel`). Real uses: buffered or compressed streams, logging or retry wrappers around a service.
 
+```diagram
+{"type":"sequence","title":"Decorator: cost() travels through the wrappers","gap":170,"actors":["Caramel","Milk","Espresso"],"reveal":true,"messages":[
+ {"from":"Caramel","to":"Milk","label":"inner_->cost()","why":"The outermost wrapper cannot answer alone; it asks what it wraps."},
+ {"from":"Milk","to":"Espresso","label":"inner_->cost()","why":"Milk does the same. Each layer only knows 'a Coffee', not what is inside it."},
+ {"from":"Espresso","to":"Milk","label":"100","why":"The real component answers."},
+ {"from":"Milk","to":"Caramel","label":"100 + 20 = 120","why":"On the way back, each wrapper adds its own behaviour."},
+ {"note":"Caramel returns 120 + 30 = 150","over":["Caramel","Milk"],"hl":true,"why":"Stacking order is a runtime choice; no EspressoWithMilkAndCaramel class needed."}]}
+```
+
 ## Facade
 
 **Intent**: give a simple, unified entry point to a complex subsystem.
@@ -1960,6 +2127,18 @@ public:
 ```
 
 The subsystem classes still exist for advanced users. Facade reduces coupling between clients and many internals.
+
+```diagram
+{"type":"flow","title":"Facade: one door into the subsystem","gap":[175,90],"nodes":[
+ {"id":"cl","label":"Client","sub":"placeOrder(42)","kind":"actor","col":0,"row":1},
+ {"id":"f","label":"OrderFacade","sub":"placeOrder(id)","col":1,"row":1,"hl":true},
+ {"id":"i","label":"Inventory","sub":"reserve(id)","col":2,"row":0},
+ {"id":"p","label":"Payment","sub":"charge(id)","col":2,"row":1},
+ {"id":"s","label":"Shipping","sub":"schedule(id)","col":2,"row":2}],
+ "edges":[{"from":"cl","to":"f","label":"uses"},{"from":"f","to":"i","label":"1"},{"from":"f","to":"p","label":"2"},{"from":"f","to":"s","label":"3"}],
+ "groups":[{"label":"Subsystem","nodes":["i","p","s"]}],
+ "caption":"The client knows one class; the order of the three calls lives in exactly one place."}
+```
 
 ## Proxy
 
@@ -1993,6 +2172,19 @@ public:
 
 **Decorator vs Proxy**: same shape. Decorator *adds behaviour* and is usually composed by the client, often stacked. Proxy *controls access* to one subject and often manages its lifecycle.
 
+```diagram
+{"type":"sequence","title":"Virtual proxy: pay for loading only once","gap":170,"actors":["Client","LazyImage","RealImage"],"reveal":true,"messages":[
+ {"from":"Client","to":"LazyImage","label":"LazyImage(\"cat.png\")","why":"Construction is cheap: only the file name is stored."},
+ {"from":"Client","to":"LazyImage","label":"show()  (first)","why":"The first real use arrives."},
+ {"from":"LazyImage","to":"RealImage","label":"make_unique<RealImage>(file)","hl":true,"why":"Only now is the expensive disk load paid."},
+ {"from":"LazyImage","to":"RealImage","label":"show()","why":"Then the call is forwarded."},
+ {"from":"Client","to":"LazyImage","label":"show()  (again)","why":"real_ is already set, so no reload."},
+ {"from":"LazyImage","to":"RealImage","label":"show()","why":"Pure forwarding. The client never knew a proxy was involved."}]}
+```
+
+> [!PITFALL] Thread-unsafe lazy proxy
+> `if (!real_) real_ = ...` races if two threads call `show()` first at the same time: both load, one leaks or is destroyed mid-use. Guard it with `std::call_once` or a mutex when the proxy is shared.
+
 ## Composite
 
 **Intent**: treat individual objects and groups of objects uniformly through a tree.
@@ -2023,6 +2215,17 @@ public:
 
 Client code calls `size()` without caring whether it holds a file or a folder. Uses: file systems, UI widget trees, org charts, expression trees.
 
+```diagram
+{"type":"tree","title":"Composite: size() of the root folder","root":{"id":"root","label":"/ (Folder)","children":[
+  {"id":"docs","label":"docs (Folder)","children":[{"id":"a","label":"a.pdf 300"},{"id":"b","label":"b.txt 20"}]},
+  {"id":"img","label":"img.png 500"}]},
+ "steps":[
+  {"hl":["root"],"note":"Client calls root->size(). It does not know or care that root is a Folder."},
+  {"hl":["docs","a","b"],"labels":{"docs":"docs = 320"},"note":"Folder::size() recurses: docs sums its children 300 + 20."},
+  {"hl":["img"],"labels":{"docs":"docs = 320"},"note":"A File answers directly: 500."},
+  {"ok":["root"],"labels":{"docs":"docs = 320","root":"/ = 820"},"note":"Root sums 320 + 500 = 820. Same call, any depth of tree."}]}
+```
+
 ## Cheat sheet
 
 | Pattern | Same interface as wrapped? | Purpose |
@@ -2033,9 +2236,25 @@ Client code calls `size()` without caring whether it holds a file or a folder. U
 | Facade | New simpler one | simplify a subsystem |
 | Composite | Yes (leaf and group) | part-whole trees |
 
+> [!DEEP] Class adapters, static decorators, proxy objects in the standard library, Composite trade-offs
+> - **Object vs class adapter**: the adapter above *holds* the adaptee (object adapter). A class adapter inherits privately from the adaptee and publicly from the target interface (`class StripeAdapter : public PaymentGateway, private LegacyStripeClient`). It can override the adaptee's virtuals and avoids an extra object, but binds to one concrete adaptee type. Object adapters are the default.
+> - **Static decorators**: when the stack is known at compile time, mixins avoid virtual hops and heap nodes: `template<class Base> struct Logged : Base { auto send(auto&&... a) { log(); return Base::send(a...); } };` then `using Client = Retrying<Logged<HttpClient>>;`. Each layer inlines; you lose runtime reconfiguration.
+> - **Cost of deep wrappers**: each dynamic decorator adds one indirect call and one heap allocation; for I/O wrappers this is noise, in a tight inner loop it blocks inlining (the compiler cannot see through `inner_->cost()` unless it can devirtualise, e.g. with `final` classes and LTO).
+> - **Proxies in the standard library**: `std::vector<bool>::reference` is a proxy for one bit (which is why `auto x = v[0];` gives a proxy, not a `bool&`, a famous gotcha). `std::shared_ptr` and `std::unique_ptr` are smart-reference proxies; `std::function` is an adapter that makes any callable fit one call signature (type erasure, typically with small-buffer optimisation for small callables).
+> - **Composite: transparency vs safety** (GoF discussion): putting `add()/remove()` on the base `FsNode` lets clients treat everything uniformly but makes `File::add` a runtime error (an LSP smell). Putting them only on `Folder` is type-safe but forces a downcast when building trees. Modern C++ usually picks safety, or models the tree as `std::variant<File, Folder>` and visits it.
+> - **Facade vs Mediator**: a Facade is one-way (clients call into the subsystem, subsystem classes do not know it). A Mediator is two-way: colleagues talk *through* it and it coordinates them.
+
+> [!REMEMBER]
+> - Adapter converts, Decorator enhances, Proxy guards, Facade simplifies, Composite unifies one and many.
+> - Decorator and Proxy share a shape (same interface, holds an inner object); only intent differs.
+> - Decorators beat subclass explosions because wrappers compose at runtime in any order.
+
 ### Interview angle
 
 The most common trap is "Decorator vs Proxy vs Adapter". Answer with intent: adapter converts, decorator enhances, proxy guards. Coffee add-ons and stream wrappers are the classic decorator examples; file system is the classic composite.
+
+> [!INTERVIEW]
+> In an LLD round, reach for these by name: "Payment providers go behind an Adapter per vendor; retries and metrics are Decorators on the gateway; the checkout controller talks to an OrderFacade." Three patterns, one sentence, and each is justified by a concrete need.
 
 ### Check yourself
 - Adapter vs Decorator? :: Adapter converts one interface into another; Decorator keeps the same interface and adds behaviour.
@@ -2053,6 +2272,9 @@ The most common trap is "Decorator vs Proxy vs Adapter". Answer with intent: ada
 
 # Behavioral patterns I: Strategy, Observer, Command
 <!-- mins: 12 | tags: patterns, behavioral, strategy, observer, command -->
+
+> [!TLDR]
+> Behavioral patterns turn behaviour into objects. **Strategy**: swap an algorithm behind one interface. **Observer**: a subject notifies many subscribers without knowing them. **Command**: a request becomes an object you can queue, log, retry or undo. Together they cover "which algorithm?", "who needs to know?" and "how do I undo?" in almost every LLD round.
 
 ## Why behavioral patterns exist
 
@@ -2089,6 +2311,20 @@ public:
 ```
 
 Lightweight C++ alternative: store a `std::function<double(double)>`. Use a full interface when a strategy has several methods or its own state.
+
+```diagram
+{"type":"flow","title":"Strategy: the calculator holds an algorithm, not an if/else","gap":[210,90],"nodes":[
+ {"id":"c","label":"ParkingFeeCalculator","sub":"fee(hours), setStrategy()","col":0,"row":0},
+ {"id":"m","label":"main() / config","sub":"chooses one","kind":"note","col":1,"row":0},
+ {"id":"s","label":"«interface» PricingStrategy","sub":"price(hours) = 0","col":0.5,"row":1,"hl":true},
+ {"id":"h","label":"HourlyPricing","sub":"40 × h","col":0,"row":2},
+ {"id":"w","label":"WeekendPricing","sub":"60 × h","col":1,"row":2}],
+ "edges":[{"from":"c","to":"s","label":"has-a"},{"from":"h","to":"s","label":"implements","style":"dashed"},{"from":"w","to":"s","label":"implements","style":"dashed"},{"from":"m","to":"c","label":"injects"}],
+ "caption":"A new pricing rule is a new class; ParkingFeeCalculator never changes (OCP via composition)."}
+```
+
+> [!KEY]
+> Strategy is the pattern you will use most in LLD interviews. Whenever you hear "different ways to compute X" (pricing, spot allocation, split rules, scheduling), put X behind an interface and inject it.
 
 **Use when**: pricing, sorting, routing, payment methods, matching algorithms, elevator scheduling. Any `if/else` on "which algorithm" is a candidate.
 
@@ -2127,6 +2363,18 @@ public:
 ```
 
 **Pitfalls**: dangling observers (an observer destroyed without unsubscribing). Use `weak_ptr` or RAII subscription tokens. Notification order is not guaranteed by design. A slow observer blocks the subject unless notifications are queued. Modifying the observer list during iteration is a classic bug, hence the snapshot.
+
+```diagram
+{"type":"sequence","title":"Observer: one setPrice, many reactions","gap":170,"actors":["StockTicker","AlertService","Dashboard"],"reveal":true,"messages":[
+ {"from":"AlertService","to":"StockTicker","label":"subscribe(this)","why":"Observers register themselves; the ticker stores only StockObserver pointers."},
+ {"from":"Dashboard","to":"StockTicker","label":"subscribe(this)","why":"A second, unrelated observer. The ticker does not know either concrete type."},
+ {"from":"StockTicker","to":"StockTicker","label":"setPrice(\"INFY\", 1020): snapshot = obs_","hl":true,"why":"Copy the list first, so a callback that unsubscribes cannot invalidate the loop."},
+ {"from":"StockTicker","to":"AlertService","label":"onPrice(\"INFY\", 1020)","why":"Alert crosses its 1000 threshold and prints."},
+ {"from":"StockTicker","to":"Dashboard","label":"onPrice(\"INFY\", 1020)","why":"Dashboard redraws. Both ran synchronously on the ticker's thread: a slow observer delays everyone."}]}
+```
+
+> [!PITFALL] The dangling observer
+> `obs_` holds raw pointers. If `Dashboard` is destroyed without calling `unsubscribe`, the next `setPrice` calls a method on freed memory. Return an RAII subscription token whose destructor unsubscribes, or store `std::weak_ptr` and skip expired ones.
 
 **Use when**: UI events, notification fan-out (booking confirmed: email, SMS, analytics), cache invalidation, elevator display panels.
 
@@ -2172,6 +2420,20 @@ public:
 
 Redo is a second stack: popped commands move there and are re-executed on redo; any new command clears it.
 
+```diagram
+{"type":"array","title":"Undo and redo stacks (text starts empty)","rows":[{"label":"done","cells":["","","",""]},{"label":"redo","cells":["","","",""]},{"label":"text","cells":["\"\""],"indices":false}],
+ "note":"Empty editor, both stacks empty.",
+ "steps":[
+  {"rows":[{"label":"done","cells":["Ins Hi","","",""],"hl":[0]},{"label":"redo","cells":["","","",""]},{"label":"text","cells":["\"Hi\""],"indices":false}],"note":"run(Insert \"Hi\"): execute, push onto done."},
+  {"rows":[{"label":"done","cells":["Ins Hi","Ins !","",""],"hl":[1]},{"label":"redo","cells":["","","",""]},{"label":"text","cells":["\"Hi!\""],"indices":false}],"note":"run(Insert \"!\"): text is now \"Hi!\"."},
+  {"rows":[{"label":"done","cells":["Ins Hi","","",""]},{"label":"redo","cells":["Ins !","","",""],"hl":[0]},{"label":"text","cells":["\"Hi\""],"indices":false}],"note":"undo(): pop \"!\", call its undo(), push it onto redo."},
+  {"rows":[{"label":"done","cells":["Ins Hi","Ins !","",""],"hl":[1]},{"label":"redo","cells":["","","",""]},{"label":"text","cells":["\"Hi!\""],"indices":false}],"note":"redo(): pop from redo, execute() again, push back onto done."},
+  {"rows":[{"label":"done","cells":["Ins Hi","Ins !","Ins ?",""],"hl":[2]},{"label":"redo","cells":["","","",""],"bad":[0]},{"label":"text","cells":["\"Hi!?\""],"indices":false}],"note":"A brand-new command always clears redo: the old future no longer applies."}]}
+```
+
+> [!ANALOGY]
+> Ctrl+Z is a stack of order slips. Undo takes the top slip, reverses it, and puts it on a second pile; redo takes it back. Writing a new slip throws away the second pile.
+
 **Use when**: undo/redo, job queues, transactional operations, macro recording, remote controls with configurable buttons.
 
 ## Choosing between them
@@ -2182,9 +2444,24 @@ Redo is a second stack: popped commands move there and are re-executed on redo; 
 | Many parties react to one event | Observer |
 | Treat an action as data (queue, log, undo) | Command |
 
+> [!DEEP] std::function strategies, thread-safe observers, and commands as the basis of event sourcing
+> - **Strategy cost models**: a virtual interface costs one indirect call; `std::function` costs an indirect call plus possible heap allocation for large captures (libstdc++ and libc++ store small callables inline, roughly 16 bytes, via small-buffer optimisation). A template parameter (`template<class Pricing>`) inlines completely but fixes the choice at compile time: the "policy-based design" of Alexandrescu's *Modern C++ Design* (2001).
+> - **Thread-safe Observer**: protect `obs_` with a mutex, but never hold the lock while calling observers (a callback that subscribes would self-deadlock, and a slow one blocks publishers). Copy the list under the lock, release, then notify. For lifetime, store `weak_ptr<StockObserver>` and `lock()` each before calling; an observer being destroyed concurrently then simply drops out. Libraries such as Boost.Signals2 implement exactly this, including disconnect-on-destruction tokens.
+> - **Synchronous vs asynchronous**: in-process Observer is synchronous by default. Put a queue between subject and observers and you have an event bus; across processes it becomes Kafka/SNS pub-sub, with the new problems of ordering, at-least-once delivery and idempotent handlers.
+> - **Undo strategies**: a Command can store the inverse operation (compact, but every command must be invertible) or a *memento* snapshot of prior state (simple, memory-heavy). Editors combine them and coalesce small commands (typing a word is one undo step).
+> - **Commands as data** are the core of *event sourcing* and write-ahead logs: persist the command/event stream and rebuild state by replaying it. Making `execute()` idempotent and serialisable is what lets job queues retry safely.
+
+> [!REMEMBER]
+> - Strategy: algorithm behind an interface, injected and swappable; replaces if/else on "which algorithm".
+> - Observer: subject keeps a list of interfaces and notifies on change; watch lifetimes, iterate a snapshot, beware slow observers.
+> - Command: request as object with execute/undo; undo stack plus redo stack, and any new command clears redo.
+
 ### Interview angle
 
 Strategy appears in nearly every LLD (pricing, payment, spot allocation). Observer appears whenever the prompt says "notify". Command is the go-to answer for "how would you implement undo?". Expect follow-ups on observer lifetime and thread safety.
+
+> [!INTERVIEW]
+> Listen for trigger words: "different ways to..." means Strategy, "notify / when X happens" means Observer, "undo / queue / retry / audit" means Command. Saying the pattern name the moment you hear the trigger shows fluency.
 
 ### Check yourself
 - What is the intent of Strategy? :: Encapsulate interchangeable algorithms behind one interface and select one at runtime.
@@ -2203,6 +2480,9 @@ Strategy appears in nearly every LLD (pricing, payment, spot allocation). Observ
 # Behavioral patterns II: State, Chain of Responsibility, Template Method, Iterator
 <!-- mins: 12 | tags: patterns, behavioral, state, chain, template-method, iterator -->
 
+> [!TLDR]
+> **State**: an object delegates to a state object, and states trigger their own transitions, so `switch(state)` disappears. **Chain of Responsibility**: a request walks a chain of handlers until one takes it (middleware, approvals). **Template Method**: the base fixes the algorithm's order, subclasses fill in steps (NVI). **Iterator**: traverse without exposing internals; STL iterators are the pattern.
+
 ## State
 
 **Intent**: let an object change its behaviour when its internal state changes, by delegating to a state object. It looks as if the object changed class.
@@ -2210,6 +2490,19 @@ Strategy appears in nearly every LLD (pricing, payment, spot allocation). Observ
 Analogy: a vending machine's "insert coin" button does different things when idle, when it has a coin, and when sold out.
 
 Without the pattern, every method has a `switch(state)`. With it, each state is a class handling its own transitions.
+
+```diagram
+{"type":"graph","title":"Vending machine states","nodes":[{"id":"Idle","x":0,"y":1},{"id":"HasCoin","x":2.5,"y":1},{"id":"SoldOut","x":1.25,"y":2.6}],
+ "edges":[{"from":"Idle","to":"HasCoin","w":"insertCoin","directed":true,"bend":30},{"from":"HasCoin","to":"Idle","w":"pressButton, stock > 0","directed":true,"bend":30},{"from":"HasCoin","to":"SoldOut","w":"press, stock = 0","directed":true},{"from":"SoldOut","to":"Idle","w":"refill","directed":true}],
+ "steps":[
+  {"hl":["Idle"],"note":"Idle: pressButton just prints \"Insert coin first\"; insertCoin moves to HasCoin."},
+  {"hl":["HasCoin"],"hlEdges":[["Idle","HasCoin"]],"note":"HasCoin: the same insertCoin button now prints \"Already has coin\". Same call, different behaviour."},
+  {"hl":["Idle"],"hlEdges":[["HasCoin","Idle"]],"note":"pressButton dispenses, decrements stock, and the state object itself calls setState(Idle)."},
+  {"hl":["SoldOut"],"hlEdges":[["HasCoin","SoldOut"]],"note":"Adding SoldOut is a new class plus one transition, not a new case in every switch."}]}
+```
+
+> [!KEY]
+> Draw the state graph first (states as nodes, method calls as edges), then make each node a class whose methods implement its outgoing edges. Illegal calls become a one-line "not allowed here" in that state.
 
 ```cpp
 class VendingMachine;
@@ -2250,6 +2543,9 @@ void Idle::insertCoin(VendingMachine& m) { m.setState(std::make_unique<HasCoin>(
 
 Caution: `setState` destroys the current state object while its method is still running. That is safe only if the method does not touch its own members afterwards. A common alternative is to keep all states alive as members and switch a raw pointer.
 
+> [!PITFALL] Deleting `this` mid-call
+> In `HasCoin::pressButton`, after `m.setState(...)` the `HasCoin` object is gone. Any later read of a member (or a virtual call on `this`) is use-after-free. Make the transition the last statement, or keep states as long-lived members and switch a pointer.
+
 **State vs Strategy**: identical structure. Strategy is chosen by the client and rarely changes itself; State objects trigger transitions to other states.
 
 **Use when**: elevators (idle, moving up, moving down, maintenance), orders (created, paid, shipped, cancelled), traffic lights, document workflows.
@@ -2288,6 +2584,15 @@ public:
 // auto lead = std::make_unique<TeamLead>(); lead->setNext(std::make_unique<Manager>());
 ```
 
+```diagram
+{"type":"sequence","title":"Chain of Responsibility: a 5000 expense claim","gap":170,"actors":["Client","TeamLead","Manager"],"reveal":true,"messages":[
+ {"from":"Client","to":"TeamLead","label":"handle(5000)","why":"The client only knows the head of the chain."},
+ {"from":"TeamLead","to":"TeamLead","label":"5000 > 1000: cannot approve","why":"Each handler checks whether the request is within its authority."},
+ {"from":"TeamLead","to":"Manager","label":"Handler::handle(5000)","why":"The base class forwards to next_."},
+ {"from":"Manager","to":"Manager","label":"5000 ≤ 10000: approve","hl":true,"why":"First suitable handler wins and stops the walk."},
+ {"from":"Manager","to":"Client","label":"true","why":"Had nobody approved, the last handler's next_ is null and the base returns false: define that default explicitly."}]}
+```
+
 **Use when**: approval workflows, HTTP middleware (auth, then rate limit, then logging), logging levels, ATM cash dispensing by denominations, validation pipelines. Pitfall: a request may fall off the end unhandled; define a default.
 
 ## Template Method
@@ -2320,6 +2625,15 @@ protected:
 ```
 
 This is the Non-Virtual Interface (NVI) idiom: public non-virtual entry point, private or protected virtual steps. The base controls order and invariants.
+
+```diagram
+{"type":"stack","title":"Template Method: exportData() fixes the order","layers":[
+ {"label":"exportData()","sub":"public, non-virtual, in base","tag":"call","hl":true},
+ {"label":"1. fetch()","sub":"pure virtual: subclass must"},
+ {"label":"2. format(rows)","sub":"pure virtual: subclass must"},
+ {"label":"3. write(out)","sub":"hook: default prints"}],
+ "side":[{"label":"CsvExporter fills","from":1,"to":3}]}
+```
 
 **Template Method vs Strategy**: Template Method varies steps via inheritance (fixed at compile time); Strategy varies the whole algorithm via composition (swappable at runtime).
 
@@ -2357,9 +2671,24 @@ public:
 | Fixed algorithm order, variable steps | Template Method |
 | Traverse a structure without exposing it | Iterator |
 
+> [!DEEP] Table-driven and variant state machines, middleware chains, CRTP template methods, iterator invalidation
+> - **Alternatives to the State pattern**: for many states with few behaviours, a transition table `std::map<std::pair<State, Event>, State>` is shorter and easier to verify. In modern C++, `std::variant<Idle, HasCoin, SoldOut>` plus `std::visit` gives closed, allocation-free states where the compiler checks every (state, event) pair is handled. Libraries: Boost.MSM, Boost.SML. Use the class-based State pattern when each state carries significant behaviour or data.
+> - **Middleware chains** in web frameworks (Express, ASP.NET Core, gRPC interceptors) are Chain of Responsibility where every handler typically *also* calls `next()` and can act before and after it, making it a pipeline rather than first-wins. Order matters: authentication must run before rate-limiting per user.
+> - **Static Template Method via CRTP**: `template<class D> struct Exporter { void exportData() { auto r = self().fetch(); self().write(self().format(r)); } D& self() { return static_cast<D&>(*this); } };` gives the same fixed skeleton with zero virtual dispatch; the steps inline. This is how many high-performance libraries get "virtual-like" customisation for free.
+> - **NVI rationale** (Herb Sutter, "Virtuality", 2001): keep public functions non-virtual and virtuals private, so the base can add pre/post-conditions, locking or logging around every override in one place.
+> - **Iterator categories and invalidation**: input, forward, bidirectional, random access, contiguous (C++20). Algorithms pick faster code paths by category (`std::distance` is O(1) for random access). Mutating a container can invalidate iterators: `vector::push_back` may reallocate and invalidate all; `unordered_map` insert can rehash and invalidate iterators (but not references to elements); `list` and `map` keep other iterators valid. C++20 ranges add sentinels, letting `end()` be a different type from `begin()`.
+
+> [!REMEMBER]
+> - State: delegate to a state object; states own their transitions; same shape as Strategy, different intent.
+> - Chain of Responsibility: handlers either handle or forward; always define what happens at the end of the chain.
+> - Template Method = NVI: base fixes the order, subclasses override steps; Strategy swaps the whole algorithm by composition.
+
 ### Interview angle
 
 State is central in Elevator, Vending Machine and ATM designs. Chain of Responsibility answers "design an ATM dispenser" and "design middleware". Expect "State vs Strategy?" and "Template Method vs Strategy?".
+
+> [!INTERVIEW]
+> For any device-like prompt (vending machine, ATM, elevator, traffic light), sketch the state graph in the first five minutes. It exposes illegal operations ("press button with no coin") that interviewers love to ask about, and it maps one-to-one onto State classes.
 
 ### Check yourself
 - State vs Strategy? :: Same structure; Strategy is chosen externally and swapped by the client, State objects drive their own transitions as internal state changes.
@@ -2378,9 +2707,15 @@ State is central in Elevator, Vending Machine and ATM designs. Chain of Responsi
 # UML class diagram basics
 <!-- mins: 7 | tags: uml, lld, diagrams -->
 
+> [!TLDR]
+> A UML class diagram shows which classes exist and how they relate, using about ten symbols: boxes with `+`/`-`/`#` members, a hollow triangle for inheritance (dashed for implementing an interface), diamonds on the *whole* for aggregation (hollow) and composition (filled), and multiplicities like `1..*`. In interviews, clarity beats notation purity.
+
 ## Why it matters
 
 In an LLD interview you have minutes to communicate a design. A class diagram is the shared language for "which classes exist and how they relate". You do not need full UML; you need about ten symbols drawn consistently.
+
+> [!ANALOGY]
+> A class diagram is a city map, not a street-view video. It shows which buildings exist and which roads connect them; it says nothing about the traffic at 9 a.m. (that is what sequence diagrams are for).
 
 ## A class box
 
@@ -2412,6 +2747,9 @@ Dependency       Report - - -> Printer           dashed arrow, temporary use
 
 The diamond always sits on the side of the *whole* (the container). The triangle always points to the *parent* or interface.
 
+> [!KEY]
+> Two rules fix most mistakes: **triangles point up to the more general thing** (parent or interface), and **diamonds sit on the owner**. Solid line = "is" or "has"; dashed line = "implements" or "uses for a moment".
+
 ## Multiplicity
 
 Written at line ends: `1`, `0..1`, `*` (many), `1..*` (at least one).
@@ -2421,6 +2759,15 @@ ParkingLot 1 <#>------ 1..* Floor 1 <#>------ * Spot
 ```
 
 Read: a parking lot is composed of one or more floors; each floor has many spots; spots die with their floor.
+
+```diagram
+{"type":"flow","title":"Multiplicity read left to right","gap":[240,90],"nodes":[
+ {"id":"l","label":"ParkingLot","sub":"park(), unpark()","col":0,"row":0},
+ {"id":"f","label":"Floor","sub":"findSpot(size)","col":1,"row":0},
+ {"id":"s","label":"Spot","sub":"isFree(), assign()","col":1,"row":1,"hl":true}],
+ "edges":[{"from":"l","to":"f","label":"has-a  1 → 1..*"},{"from":"f","to":"s","label":"has-a  1 → *"}],
+ "caption":"Composition both times: destroying a floor destroys its spots."}
+```
 
 ## Worked example: library system
 
@@ -2439,6 +2786,18 @@ Read: a parking lot is composed of one or more floors; each floor has many spots
 
 Library owns books (composition). A member has zero to five loans. Each loan references one book (association). Library realizes `Searchable`.
 
+```diagram
+{"type":"flow","title":"Library system as a class diagram","gap":[250,100],"nodes":[
+ {"id":"sr","label":"«interface» Searchable","sub":"search(q) = 0","col":0,"row":0},
+ {"id":"lib","label":"Library","sub":"addBook(), search(q)","col":0,"row":1,"hl":true},
+ {"id":"bk","label":"Book","sub":"isbn, title","col":1,"row":1},
+ {"id":"mb","label":"Member","sub":"borrow(b), giveBack(b)","col":0,"row":2},
+ {"id":"ln","label":"Loan","sub":"dueDate, isOverdue()","col":1,"row":2}],
+ "edges":[{"from":"lib","to":"sr","label":"implements","style":"dashed"},{"from":"lib","to":"bk","label":"has-a (owns) 1 → *"},
+ {"from":"mb","to":"ln","label":"has-a 1 → 0..5"},{"from":"ln","to":"bk","label":"uses 1"}],
+ "caption":"Dashed = implements an interface; 'owns' marks composition; Loan only refers to a Book it does not own."}
+```
+
 ## Other diagrams worth knowing by name
 
 - **Sequence diagram**: time flows downward; shows message order between objects for one use case (for example, booking a seat). Useful for explaining a flow.
@@ -2451,9 +2810,26 @@ Library owns books (composition). A member has zero to five loans. Each loan ref
 - Drawing inheritance where a has-a relation is meant.
 - Spending ten minutes on perfect notation. Interviewers want clarity, not UML pedantry; label lines in words if unsure.
 
+> [!PITFALL] Inheritance where has-a is meant
+> `class Library : public std::vector<Book>` reads as "a library *is a* list of books" and exposes every vector method. Drawn in UML the triangle looks wrong immediately: a library *has* books. Use the diagram as a sanity check on your C++.
+
+> [!DEEP] Mapping UML to C++ and what interviewers actually check
+> - **Composition** maps to a value member or `std::unique_ptr` member (lifetime tied to the owner). **Aggregation** maps to a non-owning pointer/reference or `std::weak_ptr` (the part outlives the whole). **Association** is any stored reference; **dependency** is a parameter or local variable used inside one method. Choosing the right C++ ownership type *is* the UML decision.
+> - **Navigability**: an arrowhead on an association says which side can reach the other. Bidirectional associations (each side holds the other) are a source of `shared_ptr` cycles; make one direction a `weak_ptr` or a raw observer pointer.
+> - **Qualified associations**: `Library [isbn] → 0..1 Book` says the library looks books up by ISBN: in code, `std::unordered_map<Isbn, Book>`. This tiny annotation tells the interviewer your lookup complexity.
+> - **UML versions**: UML 2.5.1 (OMG, 2017) is current. In practice, teams use C4 model diagrams for architecture and keep UML class diagrams for local design; tools like PlantUML and Mermaid generate them from text.
+
+> [!REMEMBER]
+> - Triangle points to the parent; solid for inheritance, dashed for implementing an interface.
+> - Diamond on the whole: hollow = aggregation (parts survive), filled = composition (parts die with the whole).
+> - Multiplicities (`1`, `0..1`, `*`, `1..*`) at line ends turn a sketch into a specification.
+
 ### Interview angle
 
 You are rarely asked to "draw UML" explicitly, but drawing a quick class diagram after listing entities organizes your thinking and lets the interviewer correct you early. Expect "difference between aggregation and composition in UML?"
+
+> [!INTERVIEW]
+> Draw the class diagram *before* coding and talk while you draw: "ParkingLot owns Floors, Floors own Spots, Ticket just refers to a Spot." The interviewer can correct a wrong relationship in ten seconds instead of after twenty minutes of code.
 
 ### Check yourself
 - Which UML symbol means inheritance? :: Solid line with a hollow triangle pointing to the parent.
@@ -2471,9 +2847,15 @@ You are rarely asked to "draw UML" explicitly, but drawing a quick class diagram
 # How to approach an LLD or machine-coding interview
 <!-- mins: 10 | tags: lld, interview, framework -->
 
+> [!TLDR]
+> Pass LLD rounds with a fixed seven-step process: **requirements → entities → relationships → classes/interfaces → patterns → code → extensibility review**. Clarify and scope first, put interfaces only at stated variation points, get a runnable happy path early, and finish by showing that new requirements mean *adding* a class, not editing five.
+
 ## The problem
 
 Candidates fail LLD rounds less from lack of knowledge than from lack of process: jumping into code, building a god class, or running out of time with nothing runnable. A fixed framework keeps you calm and visibly structured.
+
+> [!ANALOGY]
+> An architect does not pour concrete while the client is still describing the house. Brief, floor plan, structural drawings, then construction, then a walkthrough of "what if we add a floor?". LLD rounds reward the same order.
 
 ## The framework
 
@@ -2486,6 +2868,21 @@ Candidates fail LLD rounds less from lack of knowledge than from lack of process
 6. Code              (30+ min) core flow first, runnable main()
 7. Extensibility     (5 min)   walk through 2-3 change scenarios, concurrency
 ```
+
+```diagram
+{"type":"bars","title":"A 60-minute machine-coding round","unit":"min","width":250,"items":[
+ {"label":"1. Requirements","value":5},
+ {"label":"2. Entities","value":5},
+ {"label":"3. Relationships","value":3},
+ {"label":"4. Classes","value":7},
+ {"label":"5. Patterns","value":2},
+ {"label":"6. Code","value":30,"note":"happy path first","hl":true},
+ {"label":"7. Extensibility","value":5}],
+ "caption":"Twenty-two minutes of design talk make the thirty minutes of code short; aim for a runnable demo by about minute 45."}
+```
+
+> [!KEY]
+> The marker that matters is "runnable demo by roughly two thirds of the time". Everything before it should make that code short; everything after it should show that the design absorbs change.
 
 ## Step 1: requirements
 
@@ -2517,6 +2914,17 @@ For each class, one line of responsibility. Separate:
 - **Repositories**: storage (in-memory maps are fine in interviews).
 
 Identify **variation points**: anything the interviewer said "may change" or "more types". Put an interface there.
+
+```diagram
+{"type":"flow","title":"The four kinds of classes and who depends on whom","gap":[180,96],"nodes":[
+ {"id":"m","label":"main() / Controller","sub":"wires and demos","kind":"actor","col":1,"row":0},
+ {"id":"s","label":"ParkingService","sub":"park(), unpark()","col":1,"row":1,"hl":true},
+ {"id":"st","label":"«interface» PricingStrategy","sub":"variation point","col":0,"row":2},
+ {"id":"r","label":"«interface» TicketRepository","sub":"in-memory map","col":2,"row":2},
+ {"id":"e","label":"Entities","sub":"Spot, Ticket, Vehicle","col":1,"row":2}],
+ "edges":[{"from":"m","to":"s","label":"uses"},{"from":"s","to":"st","label":"has-a"},{"from":"s","to":"r","label":"has-a"},{"from":"s","to":"e","label":"uses"}],
+ "caption":"Services orchestrate; strategies and repositories are injected interfaces; entities hold data and invariants."}
+```
 
 ## Step 5: patterns
 
@@ -2550,9 +2958,28 @@ That one paragraph demonstrates clarification, scoping, extensibility awareness 
 - Ignoring concurrency in booking-type problems.
 - Using inheritance for roles that change (a `User` who becomes `Admin`); model roles as data or composition.
 
+> [!PITFALL] The god class
+> If one class has `park`, `unpark`, `calculateFee`, `printReceipt`, `sendSms` and a 200-line `switch`, you have rebuilt the problem SOLID exists to prevent. Split by responsibility the moment a class needs a second reason to change.
+
+> [!DEEP] What strong candidates do differently
+> - **They state invariants**: "a spot holds at most one vehicle", "a seat is sold at most once", "balances across all users sum to zero". Invariants decide where locks go and which class owns which check, and saying them aloud signals senior thinking.
+> - **They separate concurrency from logic**: the domain classes stay single-threaded and testable; a thin service layer takes the lock (or uses per-entity locks/atomics) around the critical section. They can name the critical section precisely ("find free spot + mark occupied must be atomic").
+> - **They design for testability without frameworks**: clocks, random number generators and ID generators are injected (`Clock& now`), so fees and expiries are deterministic in tests. Time is the most commonly forgotten hidden dependency.
+> - **They make errors explicit**: `std::optional<Ticket>` for "no spot", `std::expected<T, Error>` (C++23) or exceptions for real failures, chosen consistently, with enums for error kinds rather than strings.
+> - **They budget code**: models and interfaces are written tersely (structs, aggregate init), and effort goes into the one or two algorithms that matter (allocation, booking, settlement).
+> - **They close the loop**: at the end they replay the original requirement list and tick each one off against classes, and name two things they would add with more time (persistence, metrics, idempotency keys).
+
+> [!REMEMBER]
+> - Seven steps: requirements, entities, relationships, classes/interfaces, patterns, code, extensibility review.
+> - Interfaces only at stated variation points; separate entities, services, strategies and repositories.
+> - Happy path running end to end with a `main()` demo before edge cases; mention concurrency for shared resources.
+
 ### Interview angle
 
 Interviewers often add a requirement mid-way ("now support monthly passes"). This is deliberate: they test whether your design absorbs change. If it requires editing five classes, explain what you would refactor; if it requires adding one strategy, say so explicitly.
+
+> [!INTERVIEW]
+> When a new requirement lands, answer in this shape: "That is a new `MonthlyPassPricing` implementing `PricingStrategy`, registered in the factory; `ParkingService` does not change." Name the added class, the interface it implements, and the classes that stay untouched.
 
 ### Check yourself
 - List the seven steps of the LLD framework. :: Requirements, entities, relationships, classes/interfaces, patterns, code, extensibility review.
@@ -2570,6 +2997,12 @@ Interviewers often add a requirement mid-way ("now support monthly passes"). Thi
 
 # Case study: Parking Lot
 <!-- mins: 14 | tags: lld, case-study, parking-lot -->
+
+> [!TLDR]
+> A parking lot is the canonical LLD warm-up: a `Vehicle` hierarchy, `Floor`s owning `Spot`s, `Ticket`s, and a `ParkingService` that injects a **spot-allocation strategy** and a **pricing strategy**. The one concurrency fact to nail: *find a free spot* and *mark it occupied* must happen in one critical section, or two gates can grab the same spot.
+
+> [!ANALOGY]
+> Think of the attendant at a real garage: one clipboard of free spots, one rule card for where to send each vehicle, one price chart at the exit. The clipboard is `ParkingService`'s state, the rule card is the allocation strategy, the price chart is the pricing strategy, and only one attendant may write on the clipboard at a time (the mutex).
 
 ## Requirements (agreed)
 
@@ -2600,11 +3033,42 @@ ParkingService uses SpotAllocationStrategy, PricingStrategy
 | `PricingStrategy` | compute fee |
 | `ParkingService` | orchestrates park/unpark, owns active tickets, thread safety |
 
+```diagram
+{"type":"flow","title":"Parking lot class diagram","gap":[180,92],"nodes":[
+ {"id":"svc","label":"ParkingService","sub":"park(v), unpark(id)","col":1,"row":0,"hl":true},
+ {"id":"al","label":"«interface» SpotAllocation","sub":"find(floors, v) = 0","col":0,"row":1},
+ {"id":"pr","label":"«interface» PricingStrategy","sub":"fee(v, hours) = 0","col":2,"row":1},
+ {"id":"fl","label":"Floor","sub":"number, spots","col":1,"row":1},
+ {"id":"lf","label":"LowestFloorFirst","sub":"tightest fit","col":0,"row":2},
+ {"id":"sp","label":"Spot","sub":"fits(v), occupied","col":1,"row":2},
+ {"id":"hp","label":"HourlyPricing","sub":"rate × ceil(h)","col":2,"row":2},
+ {"id":"tk","label":"Ticket","sub":"id, vehicle, spot, entry","col":0,"row":3},
+ {"id":"vh","label":"«abstract» Vehicle","sub":"needs(), type()","col":1,"row":3},
+ {"id":"bct","label":"Bike, Car, Truck","sub":"needs(): S, M, L","col":2,"row":3}],
+ "edges":[{"from":"svc","to":"al","label":"has-a"},{"from":"svc","to":"pr","label":"has-a"},{"from":"svc","to":"fl","label":"has-a 1..*"},
+ {"from":"lf","to":"al","label":"implements","style":"dashed"},{"from":"hp","to":"pr","label":"implements","style":"dashed"},{"from":"fl","to":"sp","label":"has-a *"},
+ {"from":"tk","to":"sp","label":"uses"},{"from":"tk","to":"vh","label":"uses"},{"from":"bct","to":"vh","label":"inherits"}],
+ "caption":"Two dashed arrows are the two variation points; everything else is plain data owned by the service."}
+```
+
 ## Key design decisions
 
 - **Size compatibility as ordering**: enum values Small < Medium < Large; a vehicle fits if `spot.size >= vehicle.size`. Adding an `ElectricCar` needs only a subclass.
 - **Strategy** for allocation and pricing (OCP).
 - **One mutex** in `ParkingService` around find-and-occupy so two gates cannot grab the same spot. Per-floor locks are an optimization to mention.
+
+```diagram
+{"type":"sequence","title":"Two gates, one free Medium spot","gap":170,"actors":["Gate A","ParkingService","Gate B"],"reveal":true,"messages":[
+ {"from":"Gate A","to":"ParkingService","label":"park(Car KA01)","why":"Gate A arrives first and takes mu_."},
+ {"from":"Gate B","to":"ParkingService","label":"park(Car KA03)","why":"Gate B arrives a microsecond later and blocks on the same mutex."},
+ {"from":"ParkingService","to":"ParkingService","label":"find → 0-M1; occupied = true","hl":true,"why":"Find and occupy happen inside one lock_guard scope: nobody can observe 0-M1 as free in between."},
+ {"from":"ParkingService","to":"Gate A","label":"ticket 1","why":"Lock released when park() returns."},
+ {"from":"ParkingService","to":"ParkingService","label":"B: find → no Medium+ spot free","why":"B now sees the updated state; 0-M1 is taken."},
+ {"from":"ParkingService","to":"Gate B","label":"nullopt (full)","why":"Without the single critical section, both gates could have been handed 0-M1."}]}
+```
+
+> [!KEY]
+> The bug to name is **check-then-act**: `if (spot.fits(v))` followed later by `spot.occupied = true`. The check is stale the moment another thread can run in between. Any "find then claim" must be atomic.
 
 ## Code
 
@@ -2727,6 +3191,16 @@ int main() {
 
 `Spot*` pointers stay valid because `floors_` and each `spots` vector never resize after construction. If spots could be added at runtime, store them in `unique_ptr` or a stable container.
 
+```diagram
+{"type":"array","title":"Tracing main(): spots after each call","rows":[{"label":"spots","cells":["0-S1 free","0-M1 free","1-L1 free"],"indices":false}],
+ "note":"Floor 0 has a Small and a Medium spot; floor 1 has a Large spot.",
+ "steps":[
+  {"rows":[{"label":"spots","cells":["0-S1 free","0-M1 Car","1-L1 free"],"indices":false,"hl":[1]}],"note":"park(Car KA01): S1 is too small; tightest fit on floor 0 is M1. Ticket 1."},
+  {"rows":[{"label":"spots","cells":["0-S1 free","0-M1 Car","1-L1 Truck"],"indices":false,"hl":[2]}],"note":"park(Truck KA02): nothing Large on floor 0, so floor 1's L1. Ticket 2."},
+  {"rows":[{"label":"spots","cells":["0-S1 free","0-M1 Car","1-L1 Truck"],"indices":false,"bad":[0]}],"note":"park(Car KA03): only S1 is free and a Car needs Medium+, so nullopt. Output: ok ok full."},
+  {"rows":[{"label":"spots","cells":["0-S1 free","0-M1 free","1-L1 Truck"],"indices":false,"ok":[1]}],"note":"unpark(1): under an hour rounds up to 1 hour, 40 × 1 = 40. M1 is free again."}]}
+```
+
 ## Extensibility walkthrough
 
 - **Electric vehicles with charging spots**: add `ElectricCar`, add a `charging` flag on `Spot`, and an allocation strategy that prefers charging spots. Service unchanged.
@@ -2740,9 +3214,27 @@ int main() {
 - Checking `fits` and setting `occupied` in separate critical sections: two gates can both see the spot free (check-then-act race).
 - A `switch` on vehicle type inside the service.
 
+> [!PITFALL] Locking only half the operation
+> A `std::atomic<bool> occupied` on each spot does not fix the race by itself: two threads can both read `false` and both write `true`. Either hold the mutex across find-and-occupy, or claim with `compare_exchange_strong(expected=false, true)` and move on to the next candidate if it fails.
+
+> [!DEEP] Scaling allocation, lock-free claiming, and money and time correctness
+> - **O(log n) allocation**: keep `std::set<SpotKey>` of free spots per size, ordered by (floor, distance). Parking pops the first element of the smallest compatible size set; unparking inserts back. Each operation is O(log n) instead of a linear scan of all floors.
+> - **Finer-grained locking**: one mutex serialises every gate. Per-floor (or per-size-class) mutexes allow parallel parking on different floors, but a request that must fall through to another floor needs a consistent lock order (always ascending floor number) to avoid deadlock. Measure first: at human arrival rates a single mutex is rarely the bottleneck.
+> - **Optimistic claiming**: scan without a lock, then `spot.occupied.compare_exchange_strong(f, true)`; on failure, continue scanning. This is lock-free for the claim and scales with many gates, at the cost of possible retries under contention.
+> - **Distributed version**: with several machines, the lock moves into the database: `UPDATE spots SET occupied = 1 WHERE id = ? AND occupied = 0` and check that one row changed (a conditional write), or `SELECT ... FOR UPDATE SKIP LOCKED` in Postgres so concurrent gates skip rows others are claiming.
+> - **Money**: represent fees as integer paise, never `double`; floating error accumulates in totals and breaks equality in tests. **Time**: use `std::chrono::steady_clock` for durations (wall clocks can jump with NTP or DST) and inject a clock interface so tests can advance time deterministically.
+
+> [!REMEMBER]
+> - Classes: Vehicle hierarchy, Floor owns Spots, Ticket refers to vehicle and spot, ParkingService injects allocation and pricing strategies.
+> - Compatibility as an ordered enum: a vehicle fits if the spot is free and `spot.size >= vehicle.needs()`.
+> - Find-and-occupy is one critical section; name the check-then-act race explicitly.
+
 ### Interview angle
 
 The interviewer usually extends one axis: new vehicle type, new pricing or multiple gates. Point to the strategy or subclass that absorbs it. Be ready to explain the check-then-act race and how the mutex prevents double allocation.
+
+> [!INTERVIEW]
+> When asked "what about multiple gates?", answer in three layers: single mutex (correct and simple), per-floor locks with ordered acquisition (faster), and a conditional database update (distributed). Showing the ladder is more impressive than jumping to the most complex rung.
 
 ### Check yourself
 - Which two strategies make the parking lot extensible? :: A spot-allocation strategy and a pricing strategy.
@@ -2760,6 +3252,9 @@ The interviewer usually extends one axis: new vehicle type, new pricing or multi
 # Case study: LRU Cache
 <!-- mins: 12 | tags: lld, case-study, lru, cache -->
 
+> [!TLDR]
+> An LRU cache evicts the entry used longest ago, with **O(1)** `get` and `put`. The trick is two structures working together: a **hash map** from key to a node, and a **doubly linked list** kept in recency order. In C++, `std::list::splice` moves a node to the front in O(1); in an LLD round, add an eviction-policy Strategy, a mutex (or shards), and TTL.
+
 ## The problem
 
 A cache holds a limited number of entries. When full, which entry do we evict? **Least Recently Used (LRU)** evicts the entry that was accessed longest ago, betting that recent use predicts future use. The interview requirement: `get` and `put` in **O(1)** time.
@@ -2767,6 +3262,9 @@ A cache holds a limited number of entries. When full, which entry do we evict? *
 ## Intuition
 
 Picture a stack of books on your desk. Whenever you read a book, you put it on top. When the desk is full, you remove the book at the bottom. The bottom is always the least recently used.
+
+> [!ANALOGY]
+> The desk stack gives you order but not speed: finding one book means scanning the pile. So you also keep an index card for every title saying exactly where it sits in the pile. The index card is the hash map; the pile is the linked list.
 
 ## Why two data structures
 
@@ -2780,6 +3278,20 @@ map:  key -> iterator into list
 list (most recent at front):
 front [ (3,c) ] <-> [ (1,a) ] <-> [ (2,b) ] back   <- evict from back
 ```
+
+```diagram
+{"type":"flow","title":"Map points into the list","gap":[175,100],"nodes":[
+ {"id":"m","label":"pos_ : unordered_map","sub":"key → list iterator","kind":"cache","col":1,"row":0,"hl":true},
+ {"id":"n3","label":"(3, c)","sub":"front: most recent","col":0,"row":1},
+ {"id":"n1","label":"(1, a)","col":1,"row":1},
+ {"id":"n2","label":"(2, b)","sub":"back: evict next","col":2,"row":1}],
+ "edges":[{"from":"n3","to":"n1","dir":"both"},{"from":"n1","to":"n2","dir":"both"},
+ {"from":"m","to":"n3","label":"3","style":"dashed"},{"from":"m","to":"n1","label":"1","style":"dashed"},{"from":"m","to":"n2","label":"2","style":"dashed"}],
+ "caption":"The map answers 'where is key k?' in O(1); the list answers 'who is oldest?' in O(1). Each node stores its key so eviction can erase the map entry."}
+```
+
+> [!KEY]
+> Neither structure alone is enough. The map has no order; the list has no fast lookup. Storing *iterators* (node handles) in the map is what lets you jump straight to a node and relink it in constant time.
 
 ## Operations
 
@@ -2840,6 +3352,19 @@ get(2)    miss
 put(1,z)  update, move to front; list: (1,z) (3,c)
 ```
 
+```diagram
+{"type":"array","title":"LRU stepper, capacity 2 (front = most recent)","rows":[{"label":"list","cells":["",""]},{"label":"map","cells":["{}"],"indices":false}],
+ "note":"Empty cache.",
+ "steps":[
+  {"rows":[{"label":"list","cells":["(1,a)",""],"hl":[0]},{"label":"map","cells":["{1}"],"indices":false}],"note":"put(1,a): not present, not full. Insert at front, record 1 → node."},
+  {"rows":[{"label":"list","cells":["(2,b)","(1,a)"],"hl":[0]},{"label":"map","cells":["{1, 2}"],"indices":false}],"note":"put(2,b): insert at front. The cache is now full."},
+  {"rows":[{"label":"list","cells":["(1,a)","(2,b)"],"ok":[0]},{"label":"map","cells":["{1, 2}"],"indices":false}],"note":"get(1): hit, returns a. splice moves (1,a) to the front; 2 becomes least recent."},
+  {"rows":[{"label":"list","cells":["(1,a)","(2,b)"],"bad":[1]},{"label":"map","cells":["{1, 2}"],"indices":false}],"note":"put(3,c): 3 is new and the cache is full, so the back node (2,b) must go."},
+  {"rows":[{"label":"list","cells":["(3,c)","(1,a)"],"hl":[0]},{"label":"map","cells":["{1, 3}"],"indices":false}],"note":"Erase key 2 from the map (using the key stored in the node), pop_back, then insert (3,c) at the front."},
+  {"rows":[{"label":"list","cells":["(3,c)","(1,a)"]},{"label":"map","cells":["{1, 3}"],"indices":false,"bad":[0]}],"note":"get(2): not in the map, so a miss. Nothing moves."},
+  {"rows":[{"label":"list","cells":["(1,z)","(3,c)"],"ok":[0]},{"label":"map","cells":["{1, 3}"],"indices":false}],"note":"put(1,z): present, so update the value in place and splice to the front. No eviction."}]}
+```
+
 ## Making it an LLD answer
 
 Interviewers often want this as a design, not just a LeetCode function:
@@ -2862,6 +3387,19 @@ public:
 
 This wrapper is itself a Proxy/Decorator adding synchronization.
 
+```diagram
+{"type":"flow","title":"LRU as an LLD answer","gap":[230,88],"nodes":[
+ {"id":"ts","label":"ThreadSafeCache","sub":"get/put under mutex","col":0,"row":0},
+ {"id":"c","label":"Cache<K,V>","sub":"get(k), put(k, v)","col":0,"row":1,"hl":true},
+ {"id":"st","label":"Storage","sub":"unordered_map<K, Entry>","kind":"store","col":1,"row":1},
+ {"id":"ep","label":"«interface» EvictionPolicy","sub":"keyAccessed, keyAdded, evict","col":0,"row":2},
+ {"id":"lru","label":"LRUPolicy","sub":"list + map, splice","col":0,"row":3},
+ {"id":"lfu","label":"LFUPolicy","sub":"freq → list, minFreq","col":1,"row":3}],
+ "edges":[{"from":"ts","to":"c","label":"has-a (decorates)"},{"from":"c","to":"st","label":"has-a"},{"from":"c","to":"ep","label":"has-a"},
+ {"from":"lru","to":"ep","label":"implements","style":"dashed"},{"from":"lfu","to":"ep","label":"implements","style":"dashed"}],
+ "caption":"Storage and policy are separate: switching LRU to LFU changes one injected object, not the cache."}
+```
+
 ## Pitfalls
 
 - Using `std::list::remove` or `std::find`: O(n). Always hold iterators.
@@ -2870,9 +3408,27 @@ This wrapper is itself a Proxy/Decorator adding synchronization.
 - Capacity 0 edge case.
 - Saying "shared_mutex for reads": LRU `get` is a write to the order.
 
+> [!PITFALL] Returning a reference out of the lock
+> If `get` returned `const V&` from `ThreadSafeLRU`, the caller would read it after the mutex is released, while another thread's `put` could evict and destroy that entry. Return by value (or `shared_ptr<const V>`) from a locked cache.
+
+> [!DEEP] What production caches do instead of a textbook LRU
+> - **Cache-friendliness**: `std::list` allocates one node per entry and `unordered_map` one per bucket node, so every access chases pointers across the heap. High-performance caches store entries in a contiguous array and link them by 32-bit indices (an intrusive list), cutting allocation and improving locality.
+> - **Approximate LRU**: Redis samples a few random keys (`maxmemory-samples`, default 5) and evicts the oldest of the sample, avoiding a global list. The Linux page cache and many databases use **CLOCK** (second chance): a circular buffer with a reference bit set on access; the hand clears bits and evicts the first entry whose bit is already clear. No reordering on reads means no write lock on reads.
+> - **Better hit rates**: LRU is fooled by one-off scans (a big sequential read flushes hot entries). **SLRU**/**2Q** keep a probation and a protected segment; **ARC** (Megiddo and Modha, IBM, 2003) adapts between recency and frequency; **W-TinyLFU** (Einziger, Friedman, Manes, 2017; used by Java's Caffeine) admits a new item only if a compact frequency sketch says it is more popular than the eviction victim.
+> - **Concurrency without a global lock**: sharding by hash (as above) is the simple answer. Caffeine records reads into lossy ring buffers and replays them under a try-lock in batches, so readers almost never block.
+> - **LFU in O(1)** (Shah, Mitra, Matani, 2010): map key → (value, freq, iterator), map freq → list of keys in LRU order, and track `minFreq`. On access move the key from list `f` to list `f+1` (updating `minFreq` if list `f` emptied); on insert set `minFreq = 1`; evict the back of list `minFreq`.
+
+> [!REMEMBER]
+> - Hash map (key → list iterator) for lookup plus doubly linked list in recency order: O(1) get and put.
+> - `splice` to the front on every hit or update; on a full insert evict the back and erase its key from the map (so nodes store keys).
+> - `get` mutates order, so use a plain mutex (or shards), not a reader-writer lock; policy can be a Strategy.
+
 ### Interview angle
 
 Asked both in DSA rounds (LeetCode 146) and LLD rounds. In LLD, add the eviction-policy interface, thread safety and TTL. Follow-up: "Design LFU in O(1)": map key to (value, freq), map freq to a list of keys in LRU order, and track the minimum frequency.
+
+> [!INTERVIEW]
+> Write the 30-line LRU first and trace it on capacity 2 out loud. Then, unprompted, say: "In LLD I would put eviction behind an `EvictionPolicy` interface and wrap it with a mutex or N shards." That earns both the DSA and the design marks.
 
 ### Check yourself
 - Which two structures give O(1) LRU and what does each contribute? :: Hash map for O(1) key lookup to a node, doubly linked list for O(1) recency reordering and eviction.
@@ -2891,6 +3447,9 @@ Asked both in DSA rounds (LeetCode 146) and LLD rounds. In LLD, add the eviction
 # Case study: Rate Limiter with a token bucket
 <!-- mins: 12 | tags: lld, case-study, rate-limiter, token-bucket, concurrency -->
 
+> [!TLDR]
+> A token bucket allows bursts up to **capacity** while capping the long-run rate at the **refill rate**. Refill lazily on each request (`tokens = min(cap, tokens + elapsed × rate)`), so no timer thread is needed. The LLD wraps it in a `RateLimiter` interface, keeps one bucket per client, and uses a short map lock plus a per-bucket lock so clients never contend with each other.
+
 ## The problem
 
 An API must protect itself from abuse and overload: "each user may make at most 10 requests per second, with short bursts allowed". A rate limiter decides, per request, allow or reject (HTTP 429).
@@ -2908,6 +3467,12 @@ An API must protect itself from abuse and overload: "each user may make at most 
 ## Token bucket intuition
 
 A bucket holds at most `capacity` tokens. Tokens drip in at `refillRate` per second. Each request takes one token; if none are left, reject. A quiet user accumulates tokens up to the cap, so a short burst is allowed, but the long-run average cannot exceed the refill rate.
+
+> [!ANALOGY]
+> An arcade card that gains one credit per minute, up to five stored. Skip the arcade for an hour and you can still play only five games in a row; play constantly and you get one game a minute.
+
+> [!KEY]
+> Over any window of length \( T \) seconds, a token bucket admits at most \( b + rT \) requests, where \( b \) is the capacity (burst) and \( r \) the refill rate in tokens per second. Capacity sets the burst; rate sets the average.
 
 ## Lazy refill: no background thread
 
@@ -2931,6 +3496,13 @@ t=2.0   request    -> tokens 0.1 + 1.9 = 2.0 -> allowed, tokens 1.0
 t=10.0  request    -> min(5, 1 + 8) = 5 -> allowed, tokens 4
 ```
 
+```diagram
+{"type":"plot","title":"Tokens over time (capacity 5, refill 1/s)","x":[0,11],"y":[0,5.5],"xlabel":"seconds","ylabel":"tokens","series":[
+ {"label":"tokens","kind":"line","points":[[0,5],[0.02,0],[0.1,0.1],[2,2],[2.02,1],[6,5],[10,5],[10.02,4],[11,5]]}],
+ "marks":[{"at":[0.1,0.1],"label":"rejected"},{"at":[2,1],"label":"allowed"},{"at":[6,5],"label":"capped at 5"},{"y":5}],
+ "caption":"The burst drains the bucket instantly; refill is a steady slope; idle time cannot push tokens above the cap."}
+```
+
 ## Class design
 
 ```text
@@ -2941,6 +3513,19 @@ t=10.0  request    -> min(5, 1 + 8) = 5 -> allowed, tokens 4
 TokenBucketLimiter --- owns map clientId -> TokenBucket
 TokenBucket: capacity, refillRate, tokens, lastRefill, mutex
 Clock (interface) injected for testability
+```
+
+```diagram
+{"type":"flow","title":"Rate limiter class diagram","gap":[170,96],"nodes":[
+ {"id":"api","label":"ApiHandler","sub":"429 if !allow(id)","kind":"actor","col":0,"row":0},
+ {"id":"rl","label":"«interface» RateLimiter","sub":"allow(clientId) = 0","col":1,"row":0},
+ {"id":"tbl","label":"TokenBucketLimiter","sub":"map id → bucket, mapMu_","col":1,"row":1,"hl":true},
+ {"id":"sw","label":"SlidingWindowLimiter","sub":"alternative","col":2,"row":1},
+ {"id":"tb","label":"TokenBucket","sub":"tryConsume(), refill(), mu_","col":0,"row":2},
+ {"id":"ck","label":"«interface» Clock","sub":"now()","col":2,"row":2}],
+ "edges":[{"from":"api","to":"rl","label":"uses"},{"from":"tbl","to":"rl","label":"implements","style":"dashed"},{"from":"sw","to":"rl","label":"implements","style":"dashed"},
+ {"from":"tbl","to":"tb","label":"has-a  1 → *"},{"from":"tbl","to":"ck","label":"uses"}],
+ "caption":"One bucket per client, each with its own lock; the clock is injected so tests control time."}
 ```
 
 ## Code
@@ -3009,6 +3594,15 @@ int main() {
 
 The raw `TokenBucket*` stays valid after releasing `mapMu_` because buckets are heap-allocated via `unique_ptr` and never erased in this version. If you add eviction of idle clients, use `shared_ptr` so an in-flight request keeps its bucket alive.
 
+```diagram
+{"type":"sequence","title":"allow(\"u1\"): two short locks, never one long one","gap":170,"actors":["Request","TokenBucketLimiter","TokenBucket u1"],"reveal":true,"messages":[
+ {"from":"Request","to":"TokenBucketLimiter","label":"allow(\"u1\")","why":"Every request from every client enters here."},
+ {"from":"TokenBucketLimiter","to":"TokenBucketLimiter","label":"lock mapMu_: find or create bucket","why":"The map lock is held only for a hash lookup, a few hundred nanoseconds."},
+ {"from":"TokenBucketLimiter","to":"TokenBucket u1","label":"tryConsume()","why":"mapMu_ is already released; other clients' requests proceed in parallel."},
+ {"from":"TokenBucket u1","to":"TokenBucket u1","label":"lock mu_: refill(now); tokens ≥ 1 ?","hl":true,"why":"Refill and consume are one critical section, or two requests could spend the same token."},
+ {"from":"TokenBucket u1","to":"Request","label":"true / false → 200 or 429","why":"Only requests from the same client ever wait on this lock."}]}
+```
+
 ## Design notes
 
 - **Two-level locking**: one short lock on the map, then a per-bucket lock. Users do not contend with each other.
@@ -3025,9 +3619,27 @@ The raw `TokenBucket*` stays valid after releasing `mapMu_` because buckets are 
 - Forgetting the `min(capacity, ...)` cap: a client idle for a day gets unlimited burst.
 - Using `system_clock`: time jumps break refill maths.
 
+> [!PITFALL] Fixed window boundary burst
+> With a limit of 10 per second, a client can send 10 requests at 0.99 s and 10 more at 1.01 s: 20 requests in 20 ms, all allowed. Token bucket and sliding windows avoid this; fixed windows cannot.
+
+> [!DEEP] GCRA, distributed limiting and the maths of burst
+> - **GCRA** (Generic Cell Rate Algorithm, from ATM networks): store one timestamp per client, the *theoretical arrival time* TAT. A request at time \( t \) is allowed if \( t \ge \text{TAT} - \tau \), where \( \tau \) is the burst tolerance; then \( \text{TAT} = \max(\text{TAT}, t) + 1/r \). It is mathematically equivalent to a token bucket but needs one number instead of two, which is why Redis-based limiters (e.g. `redis-cell`) and Stripe-style limiters favour it.
+> - **Lock-free bucket**: pack tokens and timestamp into one 64-bit word (e.g. tokens in milli-units in the high bits, milliseconds in the low bits) and update with a `compare_exchange_weak` loop. Under contention on one hot client, retries replace blocking.
+> - **Distributed**: N API servers each enforcing \( r/N \) is cheap but wrong when load is skewed. Centralising in Redis with a Lua script (atomic read-refill-consume-write, one round trip) is exact; at very high rates, nodes take tokens from Redis in batches (local leases) and trade a little accuracy for far fewer round trips. Envoy's global rate-limit service and Cloudflare's sliding-window counter are well-documented examples.
+> - **Sliding window counter** estimate: \( \text{count} = c_{\text{curr}} + c_{\text{prev}} \cdot \frac{W - \text{elapsed}}{W} \). Cloudflare reported (2017) that this approximation was off by only about 0.003% of requests versus exact counting on their traffic.
+> - **Response hygiene**: return 429 with `Retry-After`, and the IETF draft `RateLimit-Limit` / `RateLimit-Remaining` / `RateLimit-Reset` headers so well-behaved clients back off instead of hammering.
+
+> [!REMEMBER]
+> - Capacity bounds the burst, refill rate bounds the average: at most \( b + rT \) requests in any \( T \) seconds.
+> - Lazy refill on each request with `steady_clock` and fractional tokens, capped at capacity; refill and consume under one lock.
+> - Short map lock to find the client's bucket, then a per-bucket lock; Redis plus Lua for the distributed version.
+
 ### Interview angle
 
 Expect to compare algorithms (fixed window boundary burst is the classic follow-up), implement token bucket in code with lazy refill, and discuss concurrency and the distributed version. Mention returning 429 with a `Retry-After` header.
+
+> [!INTERVIEW]
+> Start by asking what "limit" means: per user, per IP or per API key; per second or per minute; hard reject or queue. Those answers choose between token bucket (bursty APIs) and leaky bucket (smooth downstream load) before you write a line.
 
 ### Check yourself
 - How does a token bucket refill without a background thread? :: Lazily: on each request add `elapsed * rate` tokens, capped at capacity, then update the last refill time.
@@ -3047,6 +3659,9 @@ Expect to compare algorithms (fixed window boundary burst is the classic follow-
 # Case study: Elevator System
 <!-- mins: 14 | tags: lld, case-study, elevator, state, strategy -->
 
+> [!TLDR]
+> An elevator system is three patterns working together: **State** for each car's lifecycle (Idle, MovingUp, MovingDown, Maintenance), **Strategy** for dispatching hall calls (a cost of distance, direction and load), and **Observer** for displays. Each car serves stops with the **LOOK** algorithm, using two ordered sets (stops above, stops below) so it never zig-zags.
+
 ## Requirements (agreed)
 
 - A building with N floors and M elevators.
@@ -3060,6 +3675,9 @@ Expect to compare algorithms (fixed window boundary burst is the classic follow-
 
 Like a disk head or a bus on a line: an elevator going up serves every requested floor above it in order, then turns around and serves the floors below. It never zig-zags for each new request, which would starve people and waste travel. SCAN goes all the way to the end before reversing; LOOK reverses at the last requested stop.
 
+> [!KEY]
+> Separate the two decisions. *Which car?* is a building-wide choice made once per hall call (dispatch Strategy). *Which floor next?* is a per-car choice made every tick (LOOK over two sorted sets). Mixing them produces the god class interviewers look for.
+
 ## Entities
 
 | Class | Responsibility |
@@ -3070,6 +3688,20 @@ Like a disk head or a bus on a line: an elevator going up serves every requested
 | `ElevatorController` | receives requests, uses strategy, ticks all elevators |
 | `Display` (observer) | shows floor and direction on each landing |
 
+```diagram
+{"type":"flow","title":"Elevator class diagram","gap":[174,96],"nodes":[
+ {"id":"ctl","label":"ElevatorController","sub":"hallCall(), carCall(), tick()","col":1,"row":0,"hl":true},
+ {"id":"ds","label":"«interface» DispatchStrategy","sub":"choose(es, floor, up) = 0","col":0,"row":1},
+ {"id":"el","label":"Elevator","sub":"addStop(f), step(), up_, down_","col":1,"row":1},
+ {"id":"obs","label":"«interface» ElevatorObserver","sub":"onFloor(id, floor, dir)","col":2,"row":1},
+ {"id":"ns","label":"NearestSuitable","sub":"distance + direction + load","col":0,"row":2},
+ {"id":"st","label":"State (enum)","sub":"Idle, Up, Down, Maint.","col":1,"row":2},
+ {"id":"dp","label":"LandingDisplay","sub":"shows floor and arrow","col":2,"row":2}],
+ "edges":[{"from":"ctl","to":"ds","label":"has-a"},{"from":"ctl","to":"el","label":"has-a 1..*"},{"from":"el","to":"obs","label":"notifies *"},
+ {"from":"ns","to":"ds","label":"implements","style":"dashed"},{"from":"el","to":"st","label":"has-a"},{"from":"dp","to":"obs","label":"implements","style":"dashed"}],
+ "caption":"Strategy chooses the car, State governs each car, Observer feeds the displays."}
+```
+
 State is modelled as `Idle`, `MovingUp`, `MovingDown`, `Maintenance`. For a small system an enum with clear transitions is fine; with richer behaviour per state (doors, overload), use the State pattern.
 
 ```text
@@ -3077,6 +3709,15 @@ Idle --(stop above)--> MovingUp --(no stops above, some below)--> MovingDown
   ^                         |                                         |
   +----(no stops left)------+--------------(no stops left)-----------+
 Any --(maintenance)--> Maintenance --(resume)--> Idle
+```
+
+```diagram
+{"type":"graph","title":"Elevator state machine","nodes":[{"id":"Idle","x":1.5,"y":0},{"id":"MovingUp","x":0,"y":2},{"id":"MovingDown","x":3,"y":2},{"id":"Maintenance","x":3.6,"y":0}],
+ "edges":[{"from":"Idle","to":"MovingUp","w":"stop above","directed":true,"bend":-20},{"from":"Idle","to":"MovingDown","w":"stop below","directed":true,"bend":20},
+ {"from":"MovingUp","to":"MovingDown","w":"only below left","directed":true,"bend":-30},{"from":"MovingDown","to":"MovingUp","w":"only above left","directed":true,"bend":-30},
+ {"from":"MovingUp","to":"Idle","w":"no stops","directed":true,"bend":-20},{"from":"MovingDown","to":"Idle","w":"no stops","directed":true,"bend":20},
+ {"from":"Maintenance","to":"Idle","w":"resume","directed":true,"style":"dashed"}],
+ "caption":"Any state can go to Maintenance (not drawn); it clears all stops, and dispatch skips it."}
 ```
 
 ## Pending stops: two ordered sets
@@ -3184,6 +3825,23 @@ int main() {
 
 Both elevators start idle at floor 0. The hall call at 5 costs 5 for each, so elevator 0 wins (first found). Elevator 1 gets car call 3. Ticks: E0 goes 1, 2, 3, 4, 5 and stops at 5; E1 goes 1, 2, 3 and stops at 3, then becomes idle.
 
+```diagram
+{"type":"sequence","title":"Hall call on floor 5, then six ticks","gap":170,"actors":["Controller","NearestSuitable","Elevator 0"],"reveal":true,"messages":[
+ {"from":"Controller","to":"NearestSuitable","label":"choose(es, 5, down)","why":"hallCall takes mu_ and asks the strategy; it does not know the cost rule."},
+ {"from":"NearestSuitable","to":"NearestSuitable","label":"E0: 5 + 0, E1: 5 + 0","why":"Both idle at floor 0: same distance, no direction penalty, no load. Strict < keeps the first, E0."},
+ {"from":"NearestSuitable","to":"Controller","label":"&E0","hl":true,"why":"The choice is returned, not executed: the strategy has no side effects."},
+ {"from":"Controller","to":"Elevator 0","label":"addStop(5)","why":"5 > 0, so it goes into up_ and the car switches Idle → MovingUp."},
+ {"from":"Controller","to":"Elevator 0","label":"tick() × 5: floors 1..5","why":"Each step moves one floor; at 5 the stop is erased, up_ and down_ are empty, so Idle."}]}
+```
+
+```diagram
+{"type":"timeline","title":"Worked trace, one span per tick","lanes":["E0","E1"],"unit":"tick","max":6,"tick":1,"spans":[
+ {"lane":"E0","start":0,"end":1,"label":"→1"},{"lane":"E0","start":1,"end":2,"label":"→2"},{"lane":"E0","start":2,"end":3,"label":"→3"},
+ {"lane":"E0","start":3,"end":4,"label":"→4"},{"lane":"E0","start":4,"end":5,"label":"stop 5","hl":true},{"lane":"E0","start":5,"end":6,"label":"idle","kind":"idle"},
+ {"lane":"E1","start":0,"end":1,"label":"→1"},{"lane":"E1","start":1,"end":2,"label":"→2"},{"lane":"E1","start":2,"end":3,"label":"stop 3","hl":true},
+ {"lane":"E1","start":3,"end":6,"label":"idle","kind":"idle"}]}
+```
+
 ## Design notes
 
 - **Strategy for dispatch**: nearest-car, zone-based (elevator A serves floors 1-10), or load-balanced, chosen per building.
@@ -3198,9 +3856,28 @@ Both elevators start idle at floor 0. The hall call at 5 costs 5 for each, so el
 - A single god `Elevator` class that also dispatches across elevators.
 - Forgetting maintenance mode in dispatch.
 
+> [!PITFALL] "Closest car" is not "best car"
+> A car one floor below you but heading down to the basement with eight stops is a worse choice than an idle car six floors away. Distance alone ignores direction and load; the `+100` penalty and `+pending()` term in `NearestSuitable` are there for exactly this.
+
+> [!DEEP] Real dispatch: destination control, cost functions and the simulation loop
+> - **Destination dispatch** (Schindler PORT, Otis CompassPlus, KONE): passengers enter their destination in the lobby instead of pressing Up. Knowing destinations up front lets the system group people going to nearby floors into the same car, cutting stops per trip; vendors report double-digit percentage improvements in handling capacity in up-peak traffic.
+> - **Cost functions in practice** estimate *time to serve* rather than distance: travel time (acceleration-limited, not constant per floor), door dwell per intermediate stop, and passengers already committed. Many systems minimise the sum of estimated waiting time across all assigned calls, re-evaluating assignments as new calls arrive (dynamic reassignment), which is why a lit hall button can occasionally be answered by a different car.
+> - **Up-peak and zoning**: in morning up-peak, sending idle cars back to the lobby (parking policy) matters more than the dispatch rule. Tall buildings split into zones and sky lobbies; that is the "zone-based strategy" generalised.
+> - **Simulation design**: separate a *discrete-time* `tick()` (simple, deterministic, ideal in interviews) from an *event-driven* simulation (priority queue of next events ordered by time), which scales to thousands of cars and gives exact timings. Either way, inject the clock so tests are deterministic.
+> - **Direction-correct hall calls**: store hall calls as `(floor, Direction)`. While moving up, stop for an up-call or a car call at that floor, but skip a down-call there and serve it on the way back. This is exactly LOOK applied per direction and fixes the simplification noted above.
+> - **Concurrency at scale**: rather than one mutex around everything, each car runs its own loop consuming from a thread-safe queue; the dispatcher only enqueues. This is the actor model, and it removes shared mutable state between cars.
+
+> [!REMEMBER]
+> - LOOK: keep going while stops remain ahead, reverse at the last stop; two `std::set`s give the next stop in O(log n).
+> - Dispatch is a Strategy with a cost of distance, direction and load; maintenance cars are skipped.
+> - State for each car's lifecycle, Observer for displays, a mutex (or per-car queues) for concurrent button presses.
+
 ### Interview angle
 
 Interviewers probe the scheduling rule (FIFO vs SCAN/LOOK), the dispatch cost function, and how state transitions work. Draw the state diagram. If asked about starvation, note that LOOK bounds waiting to roughly one full sweep.
+
+> [!INTERVIEW]
+> Open with the two-decision split ("dispatch picks the car, LOOK picks the floor"), draw the four-state graph, then code `Elevator::step()` first. A correct, tiny `step()` with the transitions is worth more than a half-finished controller.
 
 ### Check yourself
 - What is the LOOK algorithm? :: Keep moving in the current direction serving all stops ahead, reverse at the last requested stop, then serve the other direction.
@@ -3218,6 +3895,12 @@ Interviewers probe the scheduling rule (FIFO vs SCAN/LOOK), the dispatch cost fu
 
 # Case study: Movie Ticket Booking (BookMyShow)
 <!-- mins: 15 | tags: lld, case-study, bookmyshow, concurrency, locking -->
+
+> [!TLDR]
+> Movie booking is a concurrency problem dressed as LLD. Never hold a mutex across payment; instead take a **temporary seat hold with a TTL**, acquired **all-or-nothing** for every requested seat, then **confirm** only if the hold is still yours. Hide the hold behind a `SeatLockProvider` interface (in-memory now, Redis or database row locks in production), and back it with a unique constraint so double booking is impossible.
+
+> [!ANALOGY]
+> A shop assistant puts the jacket you like behind the counter with your name and "back in 10 minutes" on a tag. Nobody else can buy it while the tag is valid; if you do not return in time, it goes back on the rack. The tag is the TTL hold; the till is `confirm`.
 
 ## Requirements (agreed)
 
@@ -3241,6 +3924,20 @@ select seats -> HOLD (locked for user, expires in 10 min)
 
 The hold itself must be acquired atomically for *all* requested seats: all or nothing.
 
+```diagram
+{"type":"graph","title":"One seat for one show","nodes":[{"id":"FREE","x":0,"y":0},{"id":"HELD","x":2,"y":0},{"id":"BOOKED","x":4,"y":0}],
+ "edges":[{"from":"FREE","to":"HELD","w":"hold (all-or-nothing)","directed":true,"bend":-30},{"from":"HELD","to":"FREE","w":"TTL expires / release","directed":true,"bend":-30,"style":"dashed"},
+ {"from":"HELD","to":"BOOKED","w":"confirm: still mine?","directed":true}],
+ "steps":[
+  {"hl":["FREE"],"note":"Every seat of every show starts FREE."},
+  {"hl":["HELD"],"hlEdges":[["FREE","HELD"]],"note":"Asha holds A1 and A2 together: both FREE → HELD in one critical section, with expiry = now + 10 min."},
+  {"hl":["FREE"],"hlEdges":[["HELD","FREE"]],"note":"If she abandons payment, the hold simply expires. No thread was blocked and no cleanup job is required for correctness."},
+  {"done":["BOOKED"],"hlEdges":[["HELD","BOOKED"]],"note":"If she pays in time, confirm re-checks the hold is still hers and unexpired, then marks BOOKED. BOOKED never goes back (cancellation is a separate flow)."}]}
+```
+
+> [!KEY]
+> Two different "locks" are in play. The **mutex** protects the in-memory maps for microseconds. The **hold** is a business-level lease that lasts minutes. Confusing them (holding the mutex for minutes) is the classic failure.
+
 ## Entities
 
 | Class | Responsibility |
@@ -3253,6 +3950,20 @@ The hold itself must be acquired atomically for *all* requested seats: all or no
 | `Booking` | id, user, show, seats, status (Pending, Confirmed, Expired) |
 
 The lock provider is an interface because the in-memory version suits one server, while a real deployment uses Redis (`SET key user NX PX 600000`) or database row locks.
+
+```diagram
+{"type":"flow","title":"Booking class diagram","gap":[178,96],"nodes":[
+ {"id":"bs","label":"BookingService","sub":"hold(), confirm()","col":1,"row":0,"hl":true},
+ {"id":"slp","label":"«interface» SeatLockProvider","sub":"lock, isHeldBy, unlock","col":0,"row":1},
+ {"id":"ps","label":"«interface» PaymentService","sub":"charge(user, amount)","col":2,"row":1},
+ {"id":"bk","label":"Booking","sub":"id, seats, status","col":1,"row":1},
+ {"id":"mem","label":"InMemorySeatLock","sub":"show → seat → Hold","col":0,"row":2},
+ {"id":"rd","label":"RedisSeatLock","sub":"SET NX PX + Lua","kind":"cache","col":1,"row":2},
+ {"id":"sh","label":"Show","sub":"movie, screen, time","col":2,"row":2}],
+ "edges":[{"from":"bs","to":"slp","label":"has-a"},{"from":"bs","to":"ps","label":"has-a"},{"from":"bs","to":"bk","label":"has-a *"},
+ {"from":"mem","to":"slp","label":"implements","style":"dashed"},{"from":"rd","to":"slp","label":"implements","style":"dashed","bend":25},{"from":"bk","to":"sh","label":"uses"}],
+ "caption":"The lock provider is the variation point: same BookingService on one box or a fleet."}
+```
 
 ## Code
 
@@ -3359,6 +4070,17 @@ int main() {
 - **Booked check and hold under the service mutex**: a seat cannot be confirmed by one user while another user's hold succeeds.
 - **Expiry validated at confirm**: if payment took too long and someone else grabbed the seats after expiry, the confirm fails and the payment is refunded.
 
+```diagram
+{"type":"sequence","title":"Seat-lock race: Asha {A1, A2} vs Ravi {A2, A3}","gap":170,"actors":["Asha","BookingService","Ravi"],"reveal":true,"messages":[
+ {"from":"Asha","to":"BookingService","label":"hold(show1, {A1, A2})","why":"Asha's request takes the service mutex first."},
+ {"from":"Ravi","to":"BookingService","label":"hold(show1, {A2, A3})","why":"Ravi's arrives concurrently and waits on the mutex."},
+ {"from":"BookingService","to":"BookingService","label":"check A1, A2 free → take both","hl":true,"why":"Phase 1 checks every seat, phase 2 takes every seat, both under one lock: no partial holds."},
+ {"from":"BookingService","to":"Asha","label":"booking 1 (Pending, expires +10 min)","why":"Mutex released. Asha now goes to the payment page; no lock is held while she types."},
+ {"from":"BookingService","to":"BookingService","label":"Ravi: A2 held by asha → reject all","why":"All-or-nothing: A3 is free but Ravi does not get it alone, because he asked for the pair."},
+ {"from":"BookingService","to":"Ravi","label":"nullopt: pick other seats","why":"Ravi learns immediately instead of after paying."},
+ {"from":"Asha","to":"BookingService","label":"confirm(1) after payment","why":"confirm re-validates: every seat still held by asha and unexpired, then marks BOOKED and releases holds."}]}
+```
+
 ## In a real database
 
 - **Pessimistic**: `SELECT ... FROM show_seats WHERE show_id=? AND seat_id IN (...) FOR UPDATE`, check status, update to HELD with expiry, commit.
@@ -3372,9 +4094,27 @@ int main() {
 - Trusting the client's view of seat availability.
 - Using one global mutex at scale: mention per-show locks (a `map<showId, mutex>`) or sharding by show.
 
+> [!PITFALL] Locking seats one at a time
+> If `hold` locks A1, then A2, a concurrent request locking A2 then A1 can interleave so each user gets one seat of the pair (and with real per-seat mutexes, the opposite orders deadlock). Check-all-then-take-all under one lock, or acquire per-seat locks in sorted seat order.
+
+> [!DEEP] Distributed holds, fencing tokens, idempotent payments
+> - **Redis holds for many seats**: `SET k v NX PX ttl` is atomic for one key only. For a multi-seat hold, run a Lua script that checks every key and sets them all (scripts execute atomically on a single Redis node), and put all seats of a show on the same slot with a hash tag like `{show1}:A1` so Redis Cluster accepts the multi-key script.
+> - **Release safely**: delete a hold only if its value is still your user or token (`if redis.call('get', k) == token then return redis.call('del', k) end`); a blind `DEL` after your TTL expired would release someone else's new hold.
+> - **Fencing tokens** (Martin Kleppmann, "How to do distributed locking", 2016): a process can pause (GC, network) past its lease and act as if it still holds it. Attach a monotonically increasing token to each hold and have the final write (the bookings table) reject any token older than the latest seen. The database unique constraint on `(show_id, seat_id)` is the ultimate fence.
+> - **Payment idempotency**: send an idempotency key (the booking id) to the payment gateway, so a retried charge after a timeout is not double-billed. If payment succeeds but confirm fails (hold expired), the saga's compensation step is a refund.
+> - **Hot shows**: for a blockbuster opening, millions hit one show. Mitigations: a virtual waiting room (queue admission tokens), per-show sharding so one show's contention does not slow others, and seat-map reads served from a cache that is allowed to be slightly stale because the hold step re-checks authoritatively.
+
+> [!REMEMBER]
+> - Hold with TTL, then confirm: never keep a mutex (or DB transaction) open across payment.
+> - Multi-seat holds are all-or-nothing: check every seat, then take every seat, in one critical section.
+> - Confirm re-validates the hold; back it with a unique constraint on (show_id, seat_id) as the final safety net.
+
 ### Interview angle
 
 This problem exists to test concurrency. Lead with the hold-with-TTL idea, show atomic all-or-nothing locking, then discuss DB-level options (row locks, optimistic version checks, unique constraints) and Redis TTL keys. Patterns: Strategy for pricing and payment, Observer for notifications after confirmation, Factory for seat types.
+
+> [!INTERVIEW]
+> Say the invariant first: "a seat for a show is sold at most once". Then show the three layers that protect it: the in-process critical section, the TTL hold, and the database unique constraint. Interviewers listen for that defence in depth.
 
 ### Check yourself
 - Why hold seats with a TTL instead of booking immediately or holding a mutex during payment? :: Payment takes minutes; a TTL hold reserves seats without blocking threads and auto-releases if the user abandons.
@@ -3393,6 +4133,9 @@ This problem exists to test concurrency. Lead with the hold-with-TTL idea, show 
 # Case study: Splitwise
 <!-- mins: 13 | tags: lld, case-study, splitwise, strategy -->
 
+> [!TLDR]
+> Splitwise reduces to three ideas: **integer money** (paise, with remainders assigned deterministically), **split types as Strategies** chosen by a Factory (Equal, Exact, Percent, and anything new is one class), and **net balances** that always sum to zero. "Simplify debts" greedily matches the largest debtor with the largest creditor: at most \( n - 1 \) payments, while the true minimum is NP-hard.
+
 ## Requirements (agreed)
 
 - Users and groups. Any user can add an expense: who paid, amount, participants, split type.
@@ -3404,6 +4147,9 @@ This problem exists to test concurrency. Lead with the hold-with-TTL idea, show 
 ## Modelling money
 
 Never use `double` for money: 0.1 + 0.2 is not exactly 0.3 in binary floating point. Store amounts as integers in the smallest unit (paise). Splitting 100 paise three ways gives 34, 33, 33; decide deterministically who absorbs the remainder.
+
+> [!PITFALL] Shares that do not add up
+> `3000 / 7` per person times 7 is 2996, not 3000: four paise vanish. Every split strategy must guarantee `sum(shares) == amount`, distributing the remainder by a fixed rule (first participants, or the payer). Assert it in tests.
 
 ## Entities
 
@@ -3417,9 +4163,35 @@ Never use `double` for money: 0.1 + 0.2 is not exactly 0.3 in binary floating po
 | `BalanceSheet` | net balance per user (positive: is owed, negative: owes) |
 | `ExpenseService` | add expense, query balances, simplify |
 
+```diagram
+{"type":"flow","title":"Splitwise class diagram","gap":[178,96],"nodes":[
+ {"id":"es","label":"ExpenseService","sub":"addExpense(), simplify()","col":1,"row":0,"hl":true},
+ {"id":"sf","label":"SplitFactory","sub":"make(SplitType)","col":0,"row":1},
+ {"id":"bs","label":"BalanceSheet","sub":"net_: user → paise","kind":"store","col":2,"row":1},
+ {"id":"ss","label":"«interface» SplitStrategy","sub":"shares(amt, n, values) = 0","col":1,"row":1},
+ {"id":"eq","label":"EqualSplit","sub":"amt / n + remainder","col":0,"row":2},
+ {"id":"ex","label":"ExactSplit","sub":"validate sum","col":1,"row":2},
+ {"id":"pc","label":"PercentSplit","sub":"validate 100%","col":2,"row":2}],
+ "edges":[{"from":"es","to":"sf","label":"uses"},{"from":"es","to":"bs","label":"has-a"},{"from":"sf","to":"ss","label":"creates"},{"from":"es","to":"ss","label":"uses"},
+ {"from":"eq","to":"ss","label":"implements","style":"dashed"},{"from":"ex","to":"ss","label":"implements","style":"dashed"},{"from":"pc","to":"ss","label":"implements","style":"dashed"}],
+ "caption":"Adding 'split by shares' is one new class and one factory entry; ExpenseService is untouched."}
+```
+
 ## Net balances
 
 For an expense where P pays amount A and participant i's share is s_i: `net[P] += A` and `net[i] -= s_i` for each participant. The sum of all nets is always zero. A user with net +300 should receive 300 in total; one with net -300 should pay 300.
+
+> [!KEY]
+> Store **net balances**, not a ledger of who-owes-whom pairs. One number per user is enough to answer "how much do I owe overall?" and to settle up, and the invariant \( \sum_u \text{net}[u] = 0 \) is a free correctness check after every expense.
+
+```diagram
+{"type":"sequence","title":"addExpense(A pays 3000, equal among A, B, C)","gap":170,"actors":["ExpenseService","SplitFactory","EqualSplit"],"reveal":true,"messages":[
+ {"from":"ExpenseService","to":"SplitFactory","label":"make(Equal)","why":"The service never switches on split type; it asks the factory."},
+ {"from":"SplitFactory","to":"ExpenseService","label":"unique_ptr<SplitStrategy>","why":"Returned as the interface type."},
+ {"from":"ExpenseService","to":"EqualSplit","label":"shares(3000, 3, {})","why":"Each strategy validates its own inputs (Exact sums, Percent = 100)."},
+ {"from":"EqualSplit","to":"ExpenseService","label":"[1000, 1000, 1000]","why":"3000 % 3 = 0, so no remainder to spread this time."},
+ {"from":"ExpenseService","to":"ExpenseService","label":"net[A] += 3000; net[A,B,C] -= 1000","hl":true,"why":"A: +2000, B: -1000, C: -1000. Sum is zero, as always."}]}
+```
 
 ## Code
 
@@ -3523,9 +4295,27 @@ Expense 1: A pays 3000 split equally: each share 1000. Net: A +2000, B -1000, C 
 Expense 2: B pays 1200; B's share 200, C's 1000. Net: B -1000 + 1200 - 200 = 0, C -1000 - 1000 = -2000.
 Final: A +2000, B 0, C -2000. Simplify gives one transaction: C pays A 2000.
 
+```diagram
+{"type":"array","title":"Net balances (paise) after each step","rows":[{"label":"net","cells":[0,0,0],"marks":{"0":"A","1":"B","2":"C"},"indices":false}],
+ "note":"Everyone starts at zero.",
+ "steps":[
+  {"rows":[{"label":"net","cells":[2000,-1000,-1000],"marks":{"0":"A","1":"B","2":"C"},"indices":false,"hl":[0]}],"note":"A pays 3000, equal split: A +3000 − 1000, B −1000, C −1000. Sum 0."},
+  {"rows":[{"label":"net","cells":[2000,0,-2000],"marks":{"0":"A","1":"B","2":"C"},"indices":false,"hl":[1,2]}],"note":"B pays 1200, exact {B 200, C 1000}: B −1000 + 1200 − 200 = 0; C −1000 − 1000 = −2000."},
+  {"rows":[{"label":"net","cells":[0,0,0],"marks":{"0":"A","1":"B","2":"C"},"indices":false,"ok":[0,2]}],"note":"simplify(): largest creditor A (2000), largest debtor C (2000). C pays A 2000; both cleared in one transaction."}]}
+```
+
 ## About "simplify debts"
 
 The greedy settles each step by fully clearing at least one person, so it produces **at most n - 1 transactions** for n non-zero users. Finding the true *minimum* number of transactions is NP-hard in general (it relates to partitioning users into zero-sum subgroups), so production apps use a greedy like this. Say this explicitly; it impresses interviewers.
+
+```diagram
+{"type":"graph","title":"Why netting first helps: a debt chain","nodes":[{"id":"P","x":0,"y":0},{"id":"Q","x":2,"y":0},{"id":"R","x":1,"y":1.6}],
+ "edges":[{"from":"P","to":"Q","w":"500","directed":true},{"from":"Q","to":"R","w":"500","directed":true},{"from":"P","to":"R","w":"300","directed":true,"dim":true}],
+ "steps":[
+  {"notes":{"P":"owes","Q":"owes","R":"owed"},"note":"Raw debts: P→Q 500, Q→R 500, P→R 300. Three payments if settled pairwise."},
+  {"notes":{"P":"−800","Q":"0","R":"+800"},"hl":["Q"],"note":"Net balances: P −800, Q 0, R +800. Q is perfectly balanced and drops out entirely."},
+  {"notes":{"P":"0","Q":"0","R":"0"},"hlEdges":[["P","R"]],"done":["P","Q","R"],"note":"Greedy: largest debtor P pays largest creditor R 800. One payment instead of three."}]}
+```
 
 ## Pitfalls
 
@@ -3534,9 +4324,24 @@ The greedy settles each step by fully clearing at least one person, so it produc
 - Storing only pairwise debts and forgetting they need netting (A owes B 100 and B owes A 60 is really A owes B 40).
 - A `switch` on split type spread across the code instead of one factory.
 
+> [!DEEP] Exact minimum settlement, ledgers, and concurrency
+> - **Why the optimum is hard**: if the non-zero users can be partitioned into \( k \) groups that each sum to zero, the group can settle in \( n - k \) transactions, and the minimum is \( n - k_{\max} \). Maximising \( k \) generalises subset-sum, hence NP-hard. For small groups (\( n \le 20 \)) an exact answer is feasible with bitmask DP: compute the sum of every subset (\( 2^n \) masks) and let `dp[mask]` be the most zero-sum groups that `mask` splits into; this is LeetCode 465 "Optimal Account Balancing".
+> - **Product trade-off**: Splitwise's "simplify debts" may suggest that you pay someone you never shared an expense with (as P pays R above). Some groups dislike that, so it is a per-group setting, which is exactly a Strategy (`PairwiseSettlement` vs `SimplifiedSettlement`).
+> - **Ledger, not mutable balances**: production systems store immutable expense and payment events (double-entry style: every expense debits participants and credits the payer by equal totals) and derive balances by folding them. Editing or deleting an expense becomes a reversing entry, which keeps audit history and makes balance recomputation trivially correct.
+> - **Rounding rules**: banks and tax systems use explicit rules (round half to even, or the largest remainder method, which gives leftover paise to the participants with the largest fractional parts). The key is that the rule is deterministic and the shares sum to the total.
+> - **Concurrency**: two expenses added at once both do read-modify-write on `net_`. Guard with a mutex per group (groups are independent), or in a database apply each expense in one transaction that inserts the expense row and updates balance rows together.
+
+> [!REMEMBER]
+> - Money as integer paise; every split's shares must sum exactly to the amount.
+> - Split types are Strategies made by a Factory; the service never switches on type.
+> - Net balances sum to zero; greedy largest-debtor-to-largest-creditor gives at most n − 1 payments, and the exact minimum is NP-hard.
+
 ### Interview angle
 
 Key discussion points: Strategy plus Factory for split types (adding "by shares" is one class), integer money, validation per split type, the net-balance invariant (sum is zero), and the greedy simplify with its n - 1 bound and NP-hardness of the optimum. Concurrency: guard `net_` with a mutex if expenses are added concurrently.
+
+> [!INTERVIEW]
+> Bring up integer money before the interviewer does, and state the zero-sum invariant out loud. Both take ten seconds and immediately separate you from candidates who store `double balance` on a `User`.
 
 ### Check yourself
 - Why store money as integer paise? :: Binary floating point cannot represent most decimal fractions exactly, so sums and equality checks drift.
@@ -3555,6 +4360,9 @@ Key discussion points: Strategy plus Factory for split types (adding "by shares"
 # Case study: Snake and Ladder and Tic-Tac-Toe
 <!-- mins: 13 | tags: lld, case-study, games, snake-ladder, tic-tac-toe -->
 
+> [!TLDR]
+> Board-game prompts test pure modelling. **Snake and Ladder**: snakes and ladders are both just jumps, so one `map<int,int>` handles them; turns rotate through a `deque`; the `Dice` is injected so tests are deterministic. **Tic-Tac-Toe**: keep +1/−1 counters per row, column and both diagonals, and a win is any touched counter reaching \( \pm N \): O(1) per move.
+
 ## Why games are asked
 
 Board games are popular machine-coding prompts because rules are familiar, so the interview focuses purely on modelling: board, players, turns, rules, win detection, and extensibility (new dice, bigger boards, more players).
@@ -3570,12 +4378,28 @@ Board games are popular machine-coding prompts because rules are familiar, so th
 
 Key insight: snakes and ladders are the *same thing* for movement: a jump from one cell to another. Store one `unordered_map<int,int> jumps`. Keep separate counts only if the UI needs to draw them differently.
 
+> [!KEY]
+> Model by *behaviour*, not by name. A snake and a ladder have different pictures but identical behaviour (move from cell a to cell b), so they are one data entry, not two classes.
+
 | Class | Responsibility |
 |---|---|
 | `Dice` (interface) | `roll()`; `StandardDice`, `LoadedDice` for tests |
 | `Board` | size, jumps; `resolve(cell)` gives the final cell |
 | `Player` | name, position |
 | `Game` | queue of players, turn loop, winner detection |
+
+```diagram
+{"type":"flow","title":"Snake and Ladder class diagram","gap":[180,96],"nodes":[
+ {"id":"g","label":"SnakeLadderGame","sub":"play() → winner","col":1,"row":0,"hl":true},
+ {"id":"d","label":"«interface» Dice","sub":"roll() = 0","col":0,"row":1},
+ {"id":"b","label":"Board","sub":"size, jumps_, resolve(cell)","col":1,"row":1},
+ {"id":"p","label":"Player","sub":"name, pos","col":2,"row":1},
+ {"id":"sd","label":"StandardDice","sub":"count × uniform(1, 6)","col":0,"row":2},
+ {"id":"ld","label":"LoadedDice","sub":"fixed sequence, tests","col":1,"row":2}],
+ "edges":[{"from":"g","to":"d","label":"has-a"},{"from":"g","to":"b","label":"has-a"},{"from":"g","to":"p","label":"has-a deque *"},
+ {"from":"sd","to":"d","label":"implements","style":"dashed"},{"from":"ld","to":"d","label":"implements","style":"dashed"}],
+ "caption":"Randomness lives behind one interface, so the whole game becomes testable."}
+```
 
 ```cpp
 #include <bits/stdc++.h>
@@ -3649,6 +4473,16 @@ int main() {
 
 The `deque` rotation implements round-robin turns. Dice is injected (DIP), so a test can pass a `LoadedDice` returning a fixed sequence to verify jumps and the exact-landing rule deterministically. Validation should also reject chains that create cycles if you allow chained jumps.
 
+```diagram
+{"type":"sequence","title":"One turn: asha at 5 rolls a 1","gap":170,"actors":["Game","Dice","Board"],"reveal":true,"messages":[
+ {"from":"Game","to":"Game","label":"p = turn_.front(); pop_front()","why":"Round-robin: the player at the front of the deque moves."},
+ {"from":"Game","to":"Dice","label":"roll()","why":"The game does not know whether the dice is random or loaded."},
+ {"from":"Dice","to":"Game","label":"1","why":"next = 5 + 1 = 6, which is ≤ 100, so the move is legal."},
+ {"from":"Game","to":"Board","label":"resolve(6)","why":"Board looks 6 up in jumps_."},
+ {"from":"Board","to":"Game","label":"25 (ladder 6 → 25)","hl":true,"why":"A ladder and a snake are the same lookup; a cell with no jump returns itself."},
+ {"from":"Game","to":"Game","label":"pos = 25 ≠ 100 → push_back(p)","why":"Not a win, so asha goes to the back of the queue and ravi plays next."}]}
+```
+
 ## Tic-Tac-Toe: requirements
 
 - N x N board, two players (X and O), alternate turns.
@@ -3658,6 +4492,20 @@ The `deque` rotation implements round-robin turns. Dice is injected (DIP), so a 
 ## Tic-Tac-Toe: O(1) win detection
 
 Naive check scans the row, column and diagonals after each move: O(N). Better: keep counters. X adds +1, O adds -1 to `rows[r]`, `cols[c]`, and `diag` if `r == c`, `anti` if `r + c == N - 1`. A player wins when any touched counter reaches `+N` or `-N`.
+
+```diagram
+{"type":"matrix","title":"O(1) win detection, N = 3","items":[
+ {"label":"board","values":[[".",".","."],[".",".","."],[".",".","."]]},
+ {"label":"rows","values":[[0],[0],[0]]},
+ {"label":"cols","values":[[0,0,0]]},
+ {"label":"diag, anti","values":[[0,0]]}],
+ "steps":[
+  {"items":[{"label":"board","values":[[".",".","X"],[".",".","."],[".",".","."]],"hl":[[0,2]]},{"label":"rows","values":[[1],[0],[0]],"hl":[[0,0]]},{"label":"cols","values":[[0,0,1]],"hl":[[0,2]]},{"label":"diag, anti","values":[[0,1]],"hl":[[0,1]]}],"note":"X at (0,2): rows[0], cols[2] += 1; r + c = 2 = N − 1, so anti += 1."},
+  {"items":[{"label":"board","values":[["○",".","X"],[".",".","."],[".",".","."]],"hl":[[0,0]]},{"label":"rows","values":[[0],[0],[0]],"hl":[[0,0]]},{"label":"cols","values":[[-1,0,1]],"hl":[[0,0]]},{"label":"diag, anti","values":[[-1,1]],"hl":[[0,0]]}],"note":"O at (0,0): −1 to rows[0], cols[0] and diag (r == c). Row 0 is now mixed: 0."},
+  {"items":[{"label":"board","values":[["○",".","X"],[".","X","."],[".",".","."]],"hl":[[1,1]]},{"label":"rows","values":[[0],[1],[0]],"hl":[[1,0]]},{"label":"cols","values":[[-1,1,1]],"hl":[[0,1]]},{"label":"diag, anti","values":[[0,2]],"hl":[[0,0],[0,1]]}],"note":"X at the centre touches four counters: rows[1], cols[1], diag and anti. anti = 2."},
+  {"items":[{"label":"board","values":[["○",".","X"],["○","X","."],[".",".","."]],"hl":[[1,0]]},{"label":"rows","values":[[0],[0],[0]],"hl":[[1,0]]},{"label":"cols","values":[[-2,1,1]],"hl":[[0,0]]},{"label":"diag, anti","values":[[0,2]]}],"note":"O at (1,0): cols[0] = −2. O threatens column 0."},
+  {"items":[{"label":"board","values":[["○",".","X"],["○","X","."],["X",".","."]],"hl":[[0,2],[1,1],[2,0]]},{"label":"rows","values":[[0],[0],[1]],"hl":[[2,0]]},{"label":"cols","values":[[-1,1,1]],"hl":[[0,0]]},{"label":"diag, anti","values":[[0,3]],"hl":[[0,1]]}],"note":"X at (2,0) blocks O and makes anti = 3 = N: X wins, detected by checking four numbers, not scanning the board."}]}
+```
 
 ```cpp
 class TicTacToe {
@@ -3702,9 +4550,27 @@ Each move is O(1) time; memory is O(N) for counters plus O(N^2) for the grid (ne
 - Not validating that no jump starts at the final cell, or a snake and a ladder share a start.
 - Tic-Tac-Toe: checking the anti-diagonal with `r == n - c` (off by one; correct is `r + c == n - 1`).
 
+> [!PITFALL] Counters need the grid too
+> The counters alone cannot tell you a cell is already taken: X then O on the same cell would leave the counters looking legal. Keep the grid (or a bitset) to reject occupied cells; the counters only answer "did that move win?".
+
+> [!DEEP] Bitboards, minimax, and fair randomness
+> - **Bitboards**: for 3 × 3, each player's cells fit in a 9-bit mask; a win is `(mask & w) == w` for one of 8 precomputed winning masks. Chess engines use the same idea with 64-bit boards, where one AND/shift tests many squares at once.
+> - **An unbeatable bot**: Tic-Tac-Toe has at most 9! move orders (and only 5,478 legal positions), so plain minimax searches the whole tree instantly; perfect play by both sides is a draw. Alpha-beta pruning and memoising positions by bitboard make it trivial. Plug it in as `BotPlayer` behind the `Player` strategy interface.
+> - **Snake and Ladder as a Markov chain**: the game has no decisions, so the expected number of turns is computed exactly by solving the absorbing Markov chain (or by DP from cell 100 backwards with the exact-landing rule creating self-loops). Classic boards average roughly 30 to 40 turns for one player.
+> - **Randomness done right**: `rand() % 6` is biased and low quality; use `std::mt19937` with `std::uniform_int_distribution`. Seed once (not per roll), and for reproducible tests inject a fixed seed or a `LoadedDice`. `std::random_device` may be deterministic on some older platforms (notably MinGW before GCC 9.2), so do not rely on it alone for security.
+> - **Validating boards**: reject a jump starting at the last cell, two jumps from one start, and (if chaining is allowed) cycles. Cycle detection is a DFS over the jump map, since each cell has at most one outgoing jump: follow pointers and detect a revisit.
+
+> [!REMEMBER]
+> - Snakes and ladders are one jump map; turns rotate via a deque; dice injected for tests; overshoot means stay put.
+> - Tic-Tac-Toe: +1/−1 counters per row, column, diag (`r == c`) and anti (`r + c == n − 1`); win at \( |\text{counter}| = N \).
+> - Extensions land in one class each: Dice, Player strategy, WinningStrategy, Command for undo.
+
 ### Interview angle
 
 Expect extensions: "support 3 dice", "add a bot", "make win detection O(1)", "board size configurable". Show that each lands in one class: `Dice`, `Player` strategy, counters, `Board` constructor.
+
+> [!INTERVIEW]
+> When you write `play()`, immediately add a `LoadedDice` test case in `main()` that hits a ladder, a snake and an overshoot. Demonstrating testability of a random game is a cheap, memorable signal.
 
 ### Check yourself
 - Why can snakes and ladders share one data structure? :: Both are just jumps from one cell to another, so a single map from start cell to end cell handles both.
@@ -3722,9 +4588,20 @@ Expect extensions: "support 3 dice", "add a bot", "make win detection O(1)", "bo
 # OOP and LLD rapid-fire
 <!-- mins: 10 | tags: oop, lld, revision -->
 
+> [!TLDR]
+> Thirty-second answers to the OOP, SOLID, pattern and LLD questions interviewers ask most, plus a pattern-selection map. Answer each aloud before reading it; the expert section adds the C++ follow-ups (slicing, CRTP, devirtualisation, memory model, SBO) that separate a good answer from the best one in the room.
+
 ## How to use this lesson
 
 Short, interview-shaped answers for last-minute revision. Read the question, answer aloud, then check. Each answer is the version you would say in under 30 seconds.
+
+```diagram
+{"type":"mindmap","center":"Patterns","width":540,"branches":[
+ {"label":"Creating objects","items":["Factory: subtype at runtime","Abstract Factory: family","Builder: many options","Prototype: clone","Singleton: one (prefer DI)"]},
+ {"label":"Wrapping objects","items":["Adapter: convert","Decorator: enhance","Proxy: guard / lazy","Facade: simplify","Composite: trees"]},
+ {"label":"Varying behaviour","items":["Strategy: swap algorithm","State: lifecycle","Template Method: skeleton"],"hl":true},
+ {"label":"Communicating","items":["Observer: notify many","Command: undo / queue","Chain: escalate","Iterator: traverse"]}]}
+```
 
 ## OOP fundamentals
 
@@ -3815,6 +4692,22 @@ Short, interview-shaped answers for last-minute revision. Read the question, ans
 - Ignoring concurrency in shared-resource problems.
 - Floating point money.
 - Pattern stuffing without need.
+
+> [!PITFALL] Reciting definitions without a trade-off
+> "Singleton ensures one instance" is a definition. "Singleton ensures one instance, but it hides a global dependency, so I would rather create one in main and inject it" is an answer. Every rapid-fire reply should end with a *when not to*.
+
+> [!DEEP] Expert follow-ups in C++
+> - **Object slicing**: `Base b = derived;` copies only the `Base` subobject and sets `b`'s vptr to `Base`'s vtable, so virtual calls on `b` run base versions. It also bites in `catch (Base e)` (catch by `const Base&`) and `std::vector<Base>`. Prevent it by making polymorphic bases non-copyable (`Base(const Base&) = delete`, or protected copy) and storing `unique_ptr<Base>`.
+> - **CRTP** (curiously recurring template pattern, `struct Derived : Base<Derived>`): the base calls `static_cast<Derived*>(this)->impl()`, giving compile-time polymorphism with no vptr and full inlining. Used for static interfaces, mixins (`std::enable_shared_from_this<T>`), and counters per type. C++23 "deducing this" (`void f(this auto& self)`) replaces many CRTP uses.
+> - **Devirtualisation**: compilers turn a virtual call into a direct (inlinable) call when the dynamic type is provable: object used by value, class or method marked `final`, or whole-program knowledge with LTO (`-fwhole-program-vtables` in Clang, `-fdevirtualize-at-ltrans` in GCC). Speculative devirtualisation guesses the likely target and guards it with a vptr compare. Marking leaf classes `final` is a free hint.
+> - **Memory model**: data races on non-atomic objects are undefined behaviour in C++11 and later, not merely "stale reads". A mutex unlock *synchronises-with* the next lock of the same mutex, making all earlier writes visible; atomics give the same with `memory_order_release`/`acquire`. This is why magic statics, double-checked locking and the LLD "check-then-act under one lock" rules work.
+> - **Small buffer optimisation (SBO)**: `std::string` (typically 15 chars in libstdc++ and MSVC, 22 in libc++), `std::function` and `std::any` store small payloads inline, avoiding heap allocation. Consequences: moving a short string copies bytes rather than stealing a pointer, and type-erased strategies with small captures are cheaper than they look.
+> - **Virtual call cost** in numbers: an indirect call that the branch predictor gets right costs about as much as a direct call; the real price is lost inlining and, for megamorphic call sites, mispredictions (roughly 15 to 20 cycles each on modern x86).
+
+> [!REMEMBER]
+> - Pick a pattern by intent: create, wrap, vary behaviour, or communicate.
+> - Every answer ends with a trade-off or a "when not to".
+> - LLD case studies all reduce to: interfaces at variation points, one critical section around shared claims, integer money, injected time and randomness.
 
 ### Check yourself
 - Name the four pillars of OOP. :: Encapsulation, abstraction, inheritance, polymorphism.

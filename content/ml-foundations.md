@@ -2386,36 +2386,62 @@ print(brier_score_loss(y_te, p))
 - Naive Bayes vs random forest calibration :: NB overconfident (pushes to 0/1); RF underconfident near 0 and 1.
 
 # Regression metrics: MAE, RMSE, R²
-<!-- mins: 8 | tags: metrics, regression, rmse, r2 -->
+<!-- mins: 12 | tags: metrics, regression, rmse, r2, mae, mape -->
+
+> [!TLDR]
+> A regression metric turns a pile of residuals into one number. **MAE** is the typical miss (robust, aims at the median), **RMSE** punishes big misses (aims at the mean), **R²** compares you to always predicting the average. Pick the metric that matches the cost of errors, and always report it next to a baseline.
 
 ## Why this exists
 
 For regression the prediction is a number, so "right or wrong" does not apply. You need a measure of how far off predictions are, in a form that stakeholders understand and that matches the cost of errors. Different metrics tell different stories about the same predictions.
 
+## The intuition
+
+> [!ANALOGY]
+> Imagine fining a delivery driver for lateness. **MAE** fines a flat amount per minute late: ten one-minute delays cost the same as one ten-minute delay. **RMSE** fines by the square of the delay: the single ten-minute delay costs ten times more than the ten small ones together. Which fine is fair depends on whether one big miss is worse than many small ones.
+
+```diagram
+{"type":"plot","title":"How each metric charges a single residual","x":[-3,3],"y":[0,6],"xlabel":"residual r = y − ŷ","ylabel":"penalty",
+ "series":[{"label":"absolute |r| (MAE)","fn":"abs(x)"},{"label":"squared r² (MSE)","fn":"x*x"},{"label":"Huber (δ = 1)","fn":"abs(x)<=1 ? 0.5*x*x : abs(x)-0.5","style":"dashed"}],
+ "marks":[{"at":[2,4],"label":"r = 2 costs 4, not 2"}],
+ "caption":"Squared error is gentle on small residuals and brutal on large ones; absolute error is linear everywhere."}
+```
+
 ## The metrics
 
-With residuals `r_i = y_i - ŷ_i`:
+With residuals \( r_i = y_i - \hat{y}_i \) (true value minus prediction) over \( n \) examples:
 
-```text
-MAE   = (1/n) Σ |r_i|                       average absolute error, in target units
-MSE   = (1/n) Σ r_i^2                       average squared error, in squared units
-RMSE  = sqrt(MSE)                           back in target units, weights large errors
-MAPE  = (1/n) Σ |r_i / y_i|                 average percentage error
-R²    = 1 - Σ r_i^2 / Σ (y_i - ȳ)^2         fraction of variance explained
-```
+$$
+\text{MAE} = \frac{1}{n}\sum_{i=1}^n |r_i| \qquad \text{MSE} = \frac{1}{n}\sum_{i=1}^n r_i^2 \qquad \text{RMSE} = \sqrt{\text{MSE}}
+$$
+
+$$
+\text{MAPE} = \frac{1}{n}\sum_{i=1}^n \left|\frac{r_i}{y_i}\right| \qquad R^2 = 1 - \frac{\sum_i r_i^2}{\sum_i (y_i - \bar{y})^2}
+$$
+
+| Metric | Meaning | Units |
+|---|---|---|
+| MAE | average absolute error | target units |
+| MSE | average squared error | squared units |
+| RMSE | square root of MSE; weights large errors | target units |
+| MAPE | average percentage error | percent |
+| \( R^2 \) | fraction of variance explained, with \( \bar{y} \) the mean target | unitless |
 
 ## Worked example by hand
 
-`y = [3, 5, 7, 9]`, `ŷ = [2, 5, 8, 11]`. Residuals `y - ŷ = [1, 0, -1, -2]`.
+\( y = [3, 5, 7, 9] \), \( \hat{y} = [2, 5, 8, 11] \). Residuals \( y - \hat{y} = [1, 0, -1, -2] \).
 
-```text
-MAE   = (1 + 0 + 1 + 2) / 4         = 1.0
-MSE   = (1 + 0 + 1 + 4) / 4         = 1.5
-RMSE  = sqrt(1.5)                   ≈ 1.225
-MAPE  = (1/3 + 0 + 1/7 + 2/9) / 4   ≈ 0.175  (17.5%)
-mean y = 6;  SS_tot = 9 + 1 + 1 + 9 = 20;  SS_res = 6
-R²    = 1 - 6/20                    = 0.70
+```diagram
+{"type":"matrix","title":"Residual table","rows":["y","ŷ","r = y − ŷ","|r|","r²","|r / y|"],"cols":["#1","#2","#3","#4","mean"],"digits":3,
+ "values":[[3,5,7,9,6],[2,5,8,11,null],[1,0,-1,-2,null],[1,0,1,2,1],[1,0,1,4,1.5],[0.333,0,0.143,0.222,0.175]],
+ "hl":[[3,4],[4,4],[5,4]],
+ "caption":"The last column holds MAE = 1.0, MSE = 1.5 and MAPE = 0.175; RMSE is √1.5 ≈ 1.225."}
 ```
+
+- MAE \( = (1 + 0 + 1 + 2)/4 = 1.0 \)
+- MSE \( = (1 + 0 + 1 + 4)/4 = 1.5 \), so RMSE \( = \sqrt{1.5} \approx 1.225 \)
+- MAPE \( = (1/3 + 0 + 1/7 + 2/9)/4 \approx 0.175 \) (17.5%)
+- \( \bar{y} = 6 \); \( SS_{\text{tot}} = 9 + 1 + 1 + 9 = 20 \); \( SS_{\text{res}} = 6 \); \( R^2 = 1 - 6/20 = 0.70 \)
 
 ## Interpreting each
 
@@ -2425,13 +2451,16 @@ R²    = 1 - 6/20                    = 0.70
 
 **R²**: compares your model to the dumbest baseline, always predicting the mean.
 
-- `R² = 1`: perfect.
-- `R² = 0`: no better than predicting the mean.
-- `R² < 0`: worse than predicting the mean (possible on test data for a bad model).
+- \( R^2 = 1 \): perfect.
+- \( R^2 = 0 \): no better than predicting the mean.
+- \( R^2 < 0 \): worse than predicting the mean (possible on test data for a bad model).
 
 R² is unitless, so it compares across problems, but a "good" R² depends on the domain: 0.3 can be excellent for predicting human behaviour; 0.95 may be poor for a physics simulation.
 
 **MAPE**: intuitive ("8% off on average"), but explodes when true values are near zero and penalises over-predictions and under-predictions asymmetrically.
+
+> [!KEY]
+> Every metric secretly picks a "best constant prediction": MSE/RMSE are minimised by the **mean**, MAE by the **median**. Choosing a metric is choosing which centre of the error distribution you are aiming at.
 
 ## Always compare to a baseline
 
@@ -2439,124 +2468,196 @@ A metric in isolation means little. "RMSE 50,000 rupees" is only meaningful next
 
 ## Choosing
 
-```text
-explain to business, robust to outliers         -> MAE
-large errors are especially costly              -> RMSE
-compare model vs mean baseline, unitless        -> R²
-relative error matters, targets far from zero   -> MAPE (or a log-based error)
-```
+| Situation | Metric |
+|---|---|
+| Explain to business, robust to outliers | MAE |
+| Large errors are especially costly | RMSE |
+| Compare model vs mean baseline, unitless | \( R^2 \) |
+| Relative error matters, targets far from zero | MAPE (or a log-based error) |
 
 The loss used for training does not have to be the metric, but they should be aligned: training with MSE and judging by MAE is common and fine; just know the MSE-trained model aims at the mean, not the median.
 
+> [!MATH] Why the mean minimises MSE and the median minimises MAE
+> For a constant prediction \( c \), \( \frac{d}{dc}\sum_i (y_i - c)^2 = -2\sum_i (y_i - c) = 0 \Rightarrow c = \bar{y} \).
+> For MAE, \( \frac{d}{dc}\sum_i |y_i - c| = \sum_i -\operatorname{sign}(y_i - c) = \#\{y_i < c\} - \#\{y_i > c\} \). This is zero when as many points lie below \( c \) as above: the median.
+> Consequence: on \( y = [1, 2, 3, 100] \), the MSE-optimal constant is 26.5 and the MAE-optimal one is anywhere in \( [2, 3] \). One outlier drags the mean; it barely moves the median.
+
+> [!MATH] R² as a ratio of variances
+> Divide numerator and denominator by \( n \): \( R^2 = 1 - \frac{\text{MSE}}{\operatorname{Var}(y)} \). So R² is "how much of the target's variance the model removes". For ordinary least squares with an intercept, evaluated on its own training data, \( R^2 \) also equals the squared correlation between \( y \) and \( \hat{y} \). That identity fails on test data and for other models, which is why test R² can be negative while a squared correlation never is.
+
 ## Pitfalls
 
-- R² on training data says little about generalisation.
-- RMSE of a log-transformed target is in log units; transform predictions back before reporting.
-- Averages hide segments: check error by region, price band, or time period.
+> [!PITFALL]
+> - R² on training data says little about generalisation.
+> - RMSE of a log-transformed target is in log units; transform predictions back before reporting.
+> - Averages hide segments: check error by region, price band, or time period.
+> - Comparing R² across datasets with different target variance: the same RMSE gives a higher R² on a more spread-out target.
+> - MAPE with zeros or tiny targets in the data: a single \( y = 0.01 \) can dominate the average.
 
-## Try it
+> [!INTERVIEW]
+> Expect "MAE vs RMSE, which would you use and why?" (cost of large errors; mean vs median), "can R² be negative?" (yes, on held-out data), and "how do you evaluate a forecasting model?" (scale-free metrics like MASE against a naive last-value baseline, time-based splits). Mentioning that the metric decides which conditional statistic you are estimating is a strong signal.
 
-```python
-import numpy as np
-from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score, mean_absolute_percentage_error
-from sklearn.dummy import DummyRegressor
+> [!DEEP] What experts know about regression metrics
+> **Metric = statistic you are estimating.** Squared error elicits the conditional mean \( E[y \mid x] \); absolute error the conditional median; the **pinball (quantile) loss** \( \rho_\tau(r) = \max(\tau r, (\tau - 1) r) \) elicits the \( \tau \)-quantile, which is how prediction intervals are trained with gradient boosting (`loss="quantile"`). A metric is *consistent* for a statistic if that statistic minimises its expected value (Gneiting, 2011). Training with one loss and reporting a metric consistent for another (MSE-trained, judged by MAE on skewed targets) systematically leaves performance on the table.
+>
+> **Log-scale errors.** RMSLE \( = \sqrt{\frac{1}{n}\sum (\log(1 + \hat{y}_i) - \log(1 + y_i))^2} \) measures *ratio* errors: predicting 110 for 100 costs about the same as 1100 for 1000. It penalises under-prediction slightly more than over-prediction. Training on \( \log y \) with MSE and exponentiating gives the conditional *geometric* mean (median under log-normal noise), which is biased low for the arithmetic mean; multiply by \( e^{\hat{\sigma}^2/2} \) (smearing) if you need the mean.
+>
+> **Scale-free forecasting metrics.** MAPE is undefined at zero and favours under-forecasts (an under-forecast can at most be 100% wrong, an over-forecast unboundedly). sMAPE patches this but has its own asymmetry. **MASE** (Hyndman and Koehler, 2006) divides MAE by the in-sample MAE of the naive "last value" (or seasonal naive) forecast: MASE < 1 means you beat the naive method, and it works with zeros.
+>
+> **Adjusted R²** \( = 1 - (1 - R^2)\frac{n - 1}{n - p - 1} \) penalises adding \( p \) features, because in-sample R² can never fall when you add a feature. On a proper held-out set you do not need it.
+>
+> **Uncertainty.** Report a bootstrap confidence interval for the test metric, and when comparing two models, bootstrap the *difference* on paired samples. A 1% RMSE gain inside the noise band is not a win.
 
-y = np.array([3, 5, 7, 9.0])
-y_hat = np.array([2, 5, 8, 11.0])
-print(mean_absolute_error(y, y_hat), mean_squared_error(y, y_hat),
-      np.sqrt(mean_squared_error(y, y_hat)).round(3), r2_score(y, y_hat),
-      round(mean_absolute_percentage_error(y, y_hat), 3))        # 1.0 1.5 1.225 0.7 0.175
+> [!TRY] Compute every metric and meet a negative R²
+> ```python
+> import numpy as np
+> from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score, mean_absolute_percentage_error
+> from sklearn.dummy import DummyRegressor
+>
+> y = np.array([3, 5, 7, 9.0])
+> y_hat = np.array([2, 5, 8, 11.0])
+> print(mean_absolute_error(y, y_hat), mean_squared_error(y, y_hat),
+>       np.sqrt(mean_squared_error(y, y_hat)).round(3), r2_score(y, y_hat),
+>       round(mean_absolute_percentage_error(y, y_hat), 3))        # 1.0 1.5 1.225 0.7 0.175
+>
+> base = DummyRegressor(strategy="mean").fit(np.zeros((4, 1)), y)
+> print("baseline R2:", r2_score(y, base.predict(np.zeros((4, 1)))))  # 0.0
+> print("negative R2 example:", r2_score(y, [9, 7, 5, 3.0]))          # worse than the mean: -3.0
+>
+> skewed = np.array([1, 2, 3, 100.0])                                   # mean vs median as best constant
+> for c in [np.mean(skewed), np.median(skewed)]:
+>     print(c, "MSE", np.mean((skewed - c) ** 2).round(1), "MAE", np.mean(np.abs(skewed - c)).round(2))
+> ```
+> The mean (26.5) wins on MSE, the median (2.5) wins on MAE. Change the outlier to 1000 and watch only the mean move.
 
-base = DummyRegressor(strategy="mean").fit(np.zeros((4, 1)), y)
-print("baseline R2:", r2_score(y, base.predict(np.zeros((4, 1)))))  # 0.0
-print("negative R2 example:", r2_score(y, [9, 7, 5, 3.0]))          # worse than the mean: -3.0
-```
+> [!REMEMBER]
+> - MAE = typical miss (median-seeking, robust); RMSE ≥ MAE, punishes large misses (mean-seeking).
+> - \( R^2 = 1 - \text{MSE}/\operatorname{Var}(y) \): 0 means "no better than the mean", negative is possible on test data.
+> - Always report the metric next to a baseline, and pick the metric that matches the real cost of errors.
 
 ### Check yourself
-- Compute MAE and RMSE for residuals `[2, -2, 0, 4]`. :: MAE = 8/4 = 2; MSE = 24/4 = 6, RMSE ≈ 2.449.
+- Compute MAE and RMSE for residuals \( [2, -2, 0, 4] \). :: MAE = 8/4 = 2; MSE = 24/4 = 6, RMSE ≈ 2.449.
 - What does R² = 0 mean? :: The model is no better than always predicting the mean of the targets.
 - Can R² be negative? :: Yes, on held-out data when the model is worse than predicting the mean.
 - What does a large gap between RMSE and MAE indicate? :: A few large errors dominate (errors are spread out / outliers).
 - Why can MAPE be misleading? :: It explodes when true values are near zero and is asymmetric.
+- Which constant prediction minimises MAE, and which minimises MSE? :: The median minimises MAE; the mean minimises MSE.
 
 ### Flashcards
-- MAE :: Mean absolute error; average miss in target units; robust.
+- MAE :: Mean absolute error; average miss in target units; robust; minimised by the median.
 - RMSE :: Square root of MSE; target units; emphasises large errors; always ≥ MAE.
-- R² :: `1 - SS_res / SS_tot`: fraction of variance explained relative to the mean baseline.
+- R² :: \( 1 - SS_{\text{res}}/SS_{\text{tot}} \): fraction of variance explained relative to the mean baseline.
 - MAPE :: Mean absolute percentage error; unstable near zero targets.
 - Regression baseline :: Predict the training mean (`DummyRegressor`); compare every model to it.
 - Negative R² :: The model is worse than predicting the mean.
+- Pinball (quantile) loss :: \( \max(\tau r, (\tau - 1) r) \); minimised by the \( \tau \)-quantile; used for prediction intervals.
+- MASE :: MAE divided by the naive last-value forecast's MAE; below 1 beats naive.
 
 # k-nearest neighbours
-<!-- mins: 9 | tags: knn, distance, lazy-learning -->
+<!-- mins: 12 | tags: knn, distance, lazy-learning, curse-of-dimensionality -->
+
+> [!TLDR]
+> kNN predicts by looking up the k most similar training examples and letting them vote (or averaging their targets). It has no training step, one key knob (k, which trades variance for bias), needs scaled features, and breaks down in high dimensions where "nearest" stops meaning "similar". Its modern form, approximate nearest-neighbour search over embeddings, powers vector databases and RAG.
 
 ## Why this exists
 
-kNN is the simplest possible learning algorithm and a perfect lens on core ideas: distance, the role of `k` in the bias-variance trade-off, why scaling matters, and the curse of dimensionality. Its modern descendant, approximate nearest-neighbour search over embeddings, powers vector databases and retrieval-augmented generation (RAG).
+kNN is the simplest possible learning algorithm and a perfect lens on core ideas: distance, the role of \( k \) in the bias-variance trade-off, why scaling matters, and the curse of dimensionality. Its modern descendant, approximate nearest-neighbour search over embeddings, powers vector databases and retrieval-augmented generation (RAG).
 
 ## The idea
 
 "Tell me who your neighbours are and I will tell you who you are." To predict for a new point:
 
 1. Compute the distance from the new point to every training point.
-2. Take the `k` closest.
+2. Take the \( k \) closest.
 3. Classification: majority vote of their labels. Regression: average of their targets.
 
 There is no training step beyond storing the data. kNN is a **lazy** (instance-based, non-parametric) learner: all the work happens at prediction time.
 
+> [!ANALOGY]
+> Estimating a flat's rent by asking the five most similar flats nearby what they pay. No formula, no model: just "find the closest comparable cases and copy them". That is how estate agents work, and it is kNN.
+
 ## Worked example by hand
 
-Training points (2 features):
+Training points (2 features): red R1 (1, 1), R2 (2, 2), R3 (3, 1); blue B1 (4, 3), B2 (5, 5). Query Q = (3, 3).
 
-```text
-red:  R1 (1, 1)   R2 (2, 2)   R3 (3, 1)
-blue: B1 (4, 3)   B2 (5, 5)
-query Q = (3, 3)
+Euclidean distances from Q, \( d(a, b) = \sqrt{\sum_j (a_j - b_j)^2} \):
+
+| Point | Computation | Distance | Class |
+|---|---|---|---|
+| B1 | \( \sqrt{(4-3)^2 + (3-3)^2} \) | 1.00 | blue |
+| R2 | \( \sqrt{(2-3)^2 + (2-3)^2} \) | 1.41 | red |
+| R3 | \( \sqrt{(3-3)^2 + (1-3)^2} \) | 2.00 | red |
+| R1 | \( \sqrt{4 + 4} \) | 2.83 | red |
+| B2 | \( \sqrt{4 + 4} \) | 2.83 | blue |
+
+```diagram
+{"type":"plot","title":"kNN vote for the query Q = (3, 3)","x":[0,6],"y":[0,6],"xlabel":"feature 1","ylabel":"feature 2",
+ "series":[{"label":"red","points":[[1,1],[2,2],[3,1]]},{"label":"blue","points":[[4,3],[5,5]]},{"label":"query Q","points":[[3,3]]}],
+ "marks":[{"at":[3,3],"label":"Q"}],
+ "steps":[
+  {"note":"Five labelled points and an unlabelled query. Compute the distance to every point."},
+  {"series":[{"label":"red","points":[[1,1],[2,2],[3,1]]},{"label":"blue","points":[[4,3],[5,5]]},{"label":"query Q","points":[[3,3]]},{"label":"k = 1 neighbourhood","kind":"line","points":[[4,3],[3.866,3.5],[3.5,3.866],[3,4],[2.5,3.866],[2.134,3.5],[2,3],[2.134,2.5],[2.5,2.134],[3,2],[3.5,2.134],[3.866,2.5],[4,3]]}],"marks":[{"at":[4,3],"label":"B1, d = 1.00"}],"note":"k = 1: the single nearest point is B1 (blue). Predict blue."},
+  {"series":[{"label":"red","points":[[1,1],[2,2],[3,1]]},{"label":"blue","points":[[4,3],[5,5]]},{"label":"query Q","points":[[3,3]]},{"label":"k = 3 neighbourhood","kind":"line","points":[[5,3],[4.732,4],[4,4.732],[3,5],[2,4.732],[1.268,4],[1,3],[1.268,2],[2,1.268],[3,1],[4,1.268],[4.732,2],[5,3]]}],"marks":[{"at":[2,2],"label":"R2"},{"at":[3,1],"label":"R3"}],"note":"k = 3: B1, R2 and R3 (radius 2.00) vote 2 red to 1 blue. Predict red."}],
+ "caption":"Same data, same query, different k, different answer: k is the key hyperparameter. (Circles look oval because the axes are not to scale.)"}
 ```
 
-Euclidean distances from Q:
+- \( k = 1 \): nearest is B1, predict **blue**.
+- \( k = 3 \): B1, R2, R3 is 1 blue vs 2 red, predict **red**.
 
-```text
-B1: sqrt((4-3)^2 + (3-3)^2) = 1.00   blue
-R2: sqrt((2-3)^2 + (2-3)^2) = 1.41   red
-R3: sqrt((3-3)^2 + (1-3)^2) = 2.00   red
-R1: sqrt(4 + 4)             = 2.83   red
-B2: sqrt(4 + 4)             = 2.83   blue
-```
-
-- k = 1: nearest is B1, predict **blue**.
-- k = 3: B1, R2, R3 is 1 blue vs 2 red, predict **red**.
-
-The prediction depends on `k`, which is the key hyperparameter.
+The prediction depends on \( k \), which is the key hyperparameter.
 
 ## Choosing k: bias vs variance
 
-```text
-k = 1      jagged boundary that wraps around every noisy point   low bias, high variance (overfit)
-k large    very smooth boundary; k = n predicts the majority class everywhere   high bias (underfit)
+| k | Boundary | Bias / variance |
+|---|---|---|
+| \( k = 1 \) | jagged boundary that wraps around every noisy point | low bias, high variance (overfit) |
+| \( k \) large | very smooth boundary; \( k = n \) predicts the majority class everywhere | high bias (underfit) |
+
+Pick \( k \) by cross-validation. Use odd \( k \) for binary classification to avoid ties. A common refinement is **distance weighting** (`weights="distance"`), where closer neighbours get larger votes.
+
+```diagram
+{"type":"plot","title":"Error vs k (400 noisy two-moons points, 5x5-fold CV)","x":[1,151],"y":[0,0.2],"xlabel":"k (number of neighbours)","ylabel":"error rate",
+ "series":[{"label":"training error","kind":"line","points":[[1,0],[3,0.087],[5,0.096],[9,0.112],[15,0.113],[25,0.113],[35,0.114],[51,0.112],[75,0.126],[101,0.137],[151,0.171]]},
+ {"label":"cross-validated error","kind":"line","points":[[1,0.172],[3,0.138],[5,0.137],[9,0.125],[15,0.122],[25,0.118],[35,0.118],[51,0.115],[75,0.129],[101,0.139],[151,0.174]]}],
+ "marks":[{"x":51,"label":"best k ≈ 25–51"}],
+ "caption":"k = 1 has zero training error and the worst validation error; very large k underfits and both errors rise together."}
 ```
 
-Pick `k` by cross-validation. Use odd `k` for binary classification to avoid ties. A common refinement is **distance weighting** (`weights="distance"`), where closer neighbours get larger votes.
+> [!KEY]
+> \( k \) is a smoothing knob. Small \( k \) trusts individual points (variance); large \( k \) averages over a wide area (bias). The effective number of parameters of kNN is roughly \( n/k \).
 
 ## Distance metrics
 
 - **Euclidean** (L2): the default straight-line distance.
 - **Manhattan** (L1): sum of absolute differences; less dominated by one large difference.
-- **Cosine distance** (`1 - cosine similarity`): for text and embeddings, where direction matters more than length.
+- **Cosine distance** (\( 1 - \cos\theta \), with \( \cos\theta = \frac{a \cdot b}{\lVert a \rVert \lVert b \rVert} \)): for text and embeddings, where direction matters more than length.
 
 ## Scaling is mandatory
 
 Distances add up differences across features. If income ranges over 100,000s and age over tens, income completely dominates and age is ignored. Standardise features first.
 
+> [!EXAMPLE]
+> Two customers differ by 10 years of age and by ₹1,000 of income. Unscaled, the distance is \( \sqrt{10^2 + 1000^2} \approx 1000.05 \): age contributes 0.005%. After standardising (age std 12, income std 40,000) the differences become 0.83 and 0.025, and age now dominates, as it should here.
+
 ## The curse of dimensionality
 
-In high dimensions, distances stop being informative: the nearest and farthest points end up at almost the same distance, and you need exponentially more data to fill the space. Intuition: to capture 10% of uniformly spread data in a cube, in 1-D you need 10% of the range; in 10-D you need `0.1^(1/10) ≈ 80%` of the range along *each* axis. "Neighbours" are no longer local.
+In high dimensions, distances stop being informative: the nearest and farthest points end up at almost the same distance, and you need exponentially more data to fill the space. Intuition: to capture 10% of uniformly spread data in a cube, in 1-D you need 10% of the range; in 10-D you need \( 0.1^{1/10} \approx 80\% \) of the range along *each* axis. "Neighbours" are no longer local.
+
+```diagram
+{"type":"plot","title":"Edge length of a sub-cube holding 10% of uniform data","x":[1,50],"y":[0,1],"xlabel":"dimension d","ylabel":"fraction of each axis needed",
+ "series":[{"label":"0.1^(1/d)","fn":"0.1^(1/x)"}],
+ "marks":[{"at":[10,0.794],"label":"d = 10: 79% of every axis"},{"at":[2,0.316],"label":"d = 2: 32%"}],
+ "caption":"In high dimensions a neighbourhood that holds 10% of the data spans almost the whole range of every feature: it is not local any more."}
+```
 
 Practical consequence: kNN works on low to moderate dimensions, or on learned embeddings where distances are meaningful by design.
 
+> [!MATH] Distance concentration
+> For \( n \) points with i.i.d. uniform coordinates in \( [0, 1]^d \) and a random query, the relative contrast \( \frac{d_{\max} - d_{\min}}{d_{\min}} \) shrinks towards 0 as \( d \) grows (Beyer et al., 1999). A quick simulation with 1000 points: about 66 at \( d = 2 \), 2.1 at \( d = 10 \), 0.45 at \( d = 100 \), 0.14 at \( d = 1000 \). Reason: the squared distance is a sum of \( d \) independent terms, so its mean grows like \( d \) while its standard deviation grows like \( \sqrt{d} \); relative spread falls like \( 1/\sqrt{d} \).
+
 ## Cost
 
-Training: O(1) (store data). Prediction: O(n · d) per query by brute force, slow for large n. Speed-ups: KD-trees and ball trees for low dimensions; **approximate nearest neighbour** indexes (HNSW graphs, FAISS, ScaNN) for high-dimensional embeddings, trading a little accuracy for huge speed. These are what vector databases implement.
+Training: \( O(1) \) (store data). Prediction: \( O(n \cdot d) \) per query by brute force, slow for large \( n \). Speed-ups: KD-trees and ball trees for low dimensions; **approximate nearest neighbour** indexes (HNSW graphs, FAISS, ScaNN) for high-dimensional embeddings, trading a little accuracy for huge speed. These are what vector databases implement.
 
 ## Strengths and weaknesses
 
@@ -2564,41 +2665,70 @@ Strengths: no training, naturally multi-class, adapts to complex boundaries, eas
 
 Weaknesses: slow and memory-heavy at prediction, needs scaling, suffers in high dimensions, sensitive to irrelevant features, and has no model to inspect.
 
-## Try it
+> [!PITFALL]
+> - Forgetting to scale, or fitting the scaler on all data before the split (leakage).
+> - Even \( k \) in binary problems: ties get broken arbitrarily.
+> - Adding many irrelevant features: each one adds noise to every distance. Feature selection or metric learning helps.
+> - Using kNN as-is on raw high-dimensional data (pixels, bag-of-words) instead of on embeddings.
 
-```python
-import numpy as np
-from sklearn.neighbors import KNeighborsClassifier
-from sklearn.datasets import load_wine
-from sklearn.model_selection import cross_val_score
-from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import StandardScaler
+> [!INTERVIEW]
+> Common prompts: "walk through kNN on this small dataset", "how does k affect bias and variance?", "why must you scale?", "what is the curse of dimensionality?", and "how would you find nearest neighbours among 100 million embeddings?" (ANN index such as HNSW or IVF-PQ in FAISS; mention the recall/latency trade-off).
 
-# Hand example
-X = np.array([[1, 1], [2, 2], [3, 1], [4, 3], [5, 5]])
-y = np.array(["red", "red", "red", "blue", "blue"])
-q = np.array([3, 3])
-d = np.linalg.norm(X - q, axis=1)                  # distances to every point
-order = np.argsort(d)
-print(d.round(2), y[order[:1]], y[order[:3]])      # k=1 -> blue; k=3 -> blue, red, red (majority red)
+> [!DEEP] What experts know about nearest neighbours
+> **Cover–Hart bound (1967).** As \( n \to \infty \), the 1-NN error rate is at most twice the Bayes error \( R^* \) (more precisely \( R^* \le R_{1NN} \le 2R^*(1 - R^*) \) for two classes). With \( k \to \infty \) and \( k/n \to 0 \), kNN is **universally consistent**: it converges to the Bayes-optimal classifier for any distribution (Stone, 1977). No other algorithm in this course has a guarantee that simple, and none pays such a high price in data for it in high dimensions.
+>
+> **kNN as a density/probability estimator.** The fraction of the \( k \) neighbours with label \( c \) estimates \( P(y = c \mid x) \). The rate at which it converges depends on dimension: for smooth targets the mean squared error of kNN regression (Lipschitz target, best \( k \)) falls like \( n^{-2/(d + 2)} \). At \( d = 2 \) that is \( n^{-1/2} \); at \( d = 20 \) it is \( n^{-1/11} \), so halving the squared error needs about \( 2^{11} \approx 2000 \) times more data. This is the curse of dimensionality quantified.
+>
+> **Why it still works on real data.** Real data lies near low-dimensional manifolds (images of faces are not uniform in pixel space). The rate depends on this *intrinsic* dimension, not the ambient one. Learned embeddings are trained precisely so that Euclidean or cosine distance reflects semantic similarity, which is why kNN over embeddings (retrieval, recommendation, few-shot classification) works so well.
+>
+> **Metric learning.** Instead of fixing Euclidean distance, learn a Mahalanobis distance \( d_M(a, b) = \sqrt{(a - b)^\top M (a - b)} \) with \( M = L^\top L \), i.e. Euclidean distance after a learned linear map \( L \). NCA (Goldberger et al., 2004) and LMNN (Weinberger and Saul, 2009) optimise \( L \) for kNN accuracy; contrastive and triplet losses are the deep-learning version.
+>
+> **ANN in one paragraph.** HNSW (Malkov and Yashunin, 2016) builds a multi-layer proximity graph and does greedy search from a coarse layer down, giving roughly logarithmic query time with recall above 0.95. IVF partitions space with k-means and searches only the nearest few cells; product quantisation (PQ) compresses vectors into short codes so billions fit in RAM. You tune the recall/latency trade-off with parameters like `efSearch` or `nprobe`.
 
-# Scaling matters: wine features have very different ranges
-Xw, yw = load_wine(return_X_y=True)
-raw = cross_val_score(KNeighborsClassifier(5), Xw, yw, cv=5).mean()
-scaled = cross_val_score(make_pipeline(StandardScaler(), KNeighborsClassifier(5)), Xw, yw, cv=5).mean()
-print(f"unscaled {raw:.3f}  scaled {scaled:.3f}")  # scaling gives a large jump
+> [!TRY] The hand example, then scaling and k on real data
+> ```python
+> import numpy as np
+> from sklearn.neighbors import KNeighborsClassifier
+> from sklearn.datasets import load_wine
+> from sklearn.model_selection import cross_val_score
+> from sklearn.pipeline import make_pipeline
+> from sklearn.preprocessing import StandardScaler
+>
+> # Hand example
+> X = np.array([[1, 1], [2, 2], [3, 1], [4, 3], [5, 5]])
+> y = np.array(["red", "red", "red", "blue", "blue"])
+> q = np.array([3, 3])
+> d = np.linalg.norm(X - q, axis=1)                  # distances to every point
+> order = np.argsort(d)
+> print(d.round(2), y[order[:1]], y[order[:3]])      # k=1 -> blue; k=3 -> blue, red, red (majority red)
+>
+> # Scaling matters: wine features have very different ranges
+> Xw, yw = load_wine(return_X_y=True)
+> raw = cross_val_score(KNeighborsClassifier(5), Xw, yw, cv=5).mean()
+> scaled = cross_val_score(make_pipeline(StandardScaler(), KNeighborsClassifier(5)), Xw, yw, cv=5).mean()
+> print(f"unscaled {raw:.3f}  scaled {scaled:.3f}")  # scaling gives a large jump
+>
+> for k in [1, 5, 15, 51]:
+>     s = cross_val_score(make_pipeline(StandardScaler(), KNeighborsClassifier(k)), Xw, yw, cv=5).mean()
+>     print(k, round(s, 3))
+>
+> rng = np.random.default_rng(0)                     # distance concentration
+> for dim in [2, 10, 100, 1000]:
+>     P = rng.random((1000, dim)); dist = np.linalg.norm(P - rng.random(dim), axis=1)
+>     print(dim, "relative contrast", round((dist.max() - dist.min()) / dist.min(), 3))
+> ```
 
-for k in [1, 5, 15, 51]:
-    s = cross_val_score(make_pipeline(StandardScaler(), KNeighborsClassifier(k)), Xw, yw, cv=5).mean()
-    print(k, round(s, 3))
-```
+> [!REMEMBER]
+> - kNN = store the data; predict by vote/average of the k nearest. Small k overfits, large k underfits; choose k by CV.
+> - Always scale features: distances add up raw differences.
+> - In high dimensions distances concentrate; use kNN on low-dimensional data or learned embeddings, with ANN indexes at scale.
 
 ### Check yourself
 - In the worked example, why does k = 1 predict blue but k = 3 red? :: The single nearest point is blue, but two of the three nearest are red.
 - What happens with k = 1 and with very large k? :: k = 1 overfits (high variance); very large k underfits, approaching the majority class.
 - Why must features be scaled for kNN? :: Distances sum across features, so features with large ranges dominate.
 - What is the curse of dimensionality for kNN? :: In high dimensions all points become nearly equidistant, so nearest neighbours stop being meaningful.
-- What is the prediction cost of brute-force kNN? :: O(n · d) per query.
+- What is the prediction cost of brute-force kNN? :: \( O(n \cdot d) \) per query.
 
 ### Flashcards
 - kNN algorithm :: Find the k closest training points; vote (classification) or average (regression).
@@ -2607,9 +2737,14 @@ for k in [1, 5, 15, 51]:
 - Distance-weighted kNN :: Closer neighbours get larger votes.
 - Curse of dimensionality :: In high dimensions distances concentrate and data becomes sparse.
 - Approximate nearest neighbour :: Indexes like HNSW/FAISS trade slight accuracy for fast search over embeddings.
+- Cover–Hart bound :: Asymptotically, 1-NN error is at most twice the Bayes error.
+- Metric learning :: Learn a linear map (Mahalanobis distance) so that kNN distances reflect labels.
 
 # Decision trees
-<!-- mins: 13 | tags: decision-trees, gini, entropy, information-gain -->
+<!-- mins: 16 | tags: decision-trees, gini, entropy, information-gain, cart, pruning -->
+
+> [!TLDR]
+> A decision tree is a learned flowchart: each node asks "is feature j ≤ threshold?", each leaf predicts a class or a mean. It is grown greedily, at every node picking the split that most reduces **impurity** (Gini, entropy, or variance). Trees are readable and need no scaling, but a single deep tree memorises noise (high variance), which is exactly what random forests and boosting fix.
 
 ## Why this exists
 
@@ -2619,61 +2754,78 @@ Decision trees are the building block of the strongest methods for tabular data 
 
 A tree asks a sequence of yes/no questions about features, each narrowing down the answer.
 
-```text
-                 [income > 50k?]
-                 /            \
-               no              yes
-               /                  \
-     [age < 25?]               [debt ratio > 0.4?]
-      /       \                  /           \
-  reject    review           review        approve
+```diagram
+{"type":"tree","title":"A loan decision tree","root":{"id":"r","label":"income > 50k?","children":[
+  {"id":"a","label":"age < 25?","edge":"no","children":[{"id":"l1","label":"reject","edge":"yes"},{"id":"l2","label":"review","edge":"no"}]},
+  {"id":"d","label":"debt > 0.4?","edge":"yes","children":[{"id":"l3","label":"review","edge":"yes"},{"id":"l4","label":"approve","edge":"no","hl":true}]}]},
+ "caption":"Internal nodes test one feature against a threshold; leaves hold the prediction."}
 ```
 
 Each internal node tests one feature against a threshold. Each leaf holds a prediction: the majority class (classification) or the mean target (regression) of the training samples that reach it.
 
 The boundary this creates is made of axis-aligned rectangles:
 
-```text
-x2 |  B  B | A  A
-   |  B  B | A  A
-   |-------+------    split 2: x2 > 3 (only in the left region)
-   |  A  A | A  A
-   |_______|_______ x1
-        split 1: x1 > 5
+```diagram
+{"type":"plot","title":"A depth-2 tree carves the plane into rectangles","x":[0,10],"y":[0,6],"xlabel":"x1","ylabel":"x2",
+ "series":[{"label":"class A","points":[[1,1],[2,2],[3,1.5],[4,2.5],[1.5,2.8],[6,1],[7,4],[8,2],[9,5],[6.5,5.2],[8.5,3.5],[7.5,1.5]]},
+ {"label":"class B","points":[[1,4],[2,5],[3,4.5],[4,3.8],[1.5,5.5],[3.5,5.2]]},
+ {"label":"split 2: x2 > 3 (left region only)","kind":"line","points":[[0,3],[5,3]]}],
+ "marks":[{"x":5,"label":"split 1: x1 > 5"}],
+ "caption":"Every boundary is parallel to an axis; a diagonal boundary would need a staircase of many splits."}
 ```
+
+> [!ANALOGY]
+> A tree is the game of twenty questions played by a greedy player: at each turn they ask whichever single question splits the remaining possibilities most cleanly, without planning ahead.
 
 ## How to choose a split: impurity
 
-A good split produces children that are **purer** (more dominated by one class) than the parent. Two common impurity measures for a node with class proportions `p_k`:
+A good split produces children that are **purer** (more dominated by one class) than the parent. Two common impurity measures for a node with class proportions \( p_k \):
 
-```text
-Gini    = 1 - Σ p_k^2            0 = pure; 0.5 = 50/50 binary
-Entropy = -Σ p_k log2 p_k        0 = pure; 1 bit = 50/50 binary
+$$
+\text{Gini} = 1 - \sum_k p_k^2 \qquad\qquad \text{Entropy} = -\sum_k p_k \log_2 p_k
+$$
+
+| Measure | Pure node | 50/50 binary node |
+|---|---|---|
+| Gini | 0 | 0.5 |
+| Entropy | 0 | 1 bit |
+
+**Information gain** = parent impurity minus the weighted average impurity of the children (weighted by the fraction of samples in each child). The tree picks the split with the largest gain:
+
+$$
+\text{Gain} = I(\text{parent}) - \frac{n_L}{n} I(L) - \frac{n_R}{n} I(R)
+$$
+
+where \( I \) is the impurity, \( n_L, n_R \) the sample counts in the left and right child, and \( n = n_L + n_R \).
+
+```diagram
+{"type":"plot","title":"Impurity of a binary node vs class-1 proportion p","x":[0.001,0.999],"y":[0,1.05],"xlabel":"p","ylabel":"impurity",
+ "series":[{"label":"entropy (bits)","fn":"-(x*log2(x)+(1-x)*log2(1-x))"},{"label":"Gini 2p(1−p)","fn":"2*x*(1-x)"},{"label":"misclassification min(p, 1−p)","fn":"min(x,1-x)","style":"dashed"}],
+ "marks":[{"x":0.5,"label":"maximally mixed"}],
+ "caption":"Gini and entropy are strictly concave, so any split that changes the proportions gains something; misclassification error is flat-sided and often reports zero gain for useful splits."}
 ```
-
-**Information gain** = parent impurity minus the weighted average impurity of the children (weighted by the fraction of samples in each child). The tree picks the split with the largest gain.
 
 ## Worked example
 
-10 samples: 5 yes, 5 no. Parent Gini = `1 - (0.5^2 + 0.5^2) = 0.5`. Parent entropy = 1 bit.
+10 samples: 5 yes, 5 no. Parent Gini \( = 1 - (0.5^2 + 0.5^2) = 0.5 \). Parent entropy = 1 bit.
 
 **Split A** sends 5 samples left (4 yes, 1 no) and 5 right (1 yes, 4 no).
 
-```text
-Gini left  = 1 - (0.8^2 + 0.2^2) = 1 - 0.68 = 0.32;  Gini right = 0.32
-weighted   = 0.5 * 0.32 + 0.5 * 0.32 = 0.32           gain = 0.5 - 0.32 = 0.18
-entropy left = -(0.8 log2 0.8 + 0.2 log2 0.2) = 0.722;  right = 0.722
-weighted   = 0.722                                     gain = 1 - 0.722 = 0.278
-```
+- Gini left \( = 1 - (0.8^2 + 0.2^2) = 1 - 0.68 = 0.32 \); Gini right \( = 0.32 \).
+- Weighted \( = 0.5 \cdot 0.32 + 0.5 \cdot 0.32 = 0.32 \); gain \( = 0.5 - 0.32 = 0.18 \).
+- Entropy left \( = -(0.8 \log_2 0.8 + 0.2 \log_2 0.2) = 0.722 \); right \( = 0.722 \); weighted 0.722; gain \( = 1 - 0.722 = 0.278 \).
 
 **Split B** sends 3 left (3 yes, 0 no) and 7 right (2 yes, 5 no).
 
-```text
-Gini left  = 0 (pure)
-Gini right = 1 - ((2/7)^2 + (5/7)^2) = 1 - (4 + 25)/49 = 20/49 = 0.408
-weighted   = 0.3 * 0 + 0.7 * 0.408 = 0.286            gain = 0.5 - 0.286 = 0.214
-entropy right = -(2/7 log2 2/7 + 5/7 log2 5/7) = 0.863
-weighted   = 0.7 * 0.863 = 0.604                       gain = 1 - 0.604 = 0.396
+- Gini left \( = 0 \) (pure).
+- Gini right \( = 1 - ((2/7)^2 + (5/7)^2) = 1 - (4 + 25)/49 = 20/49 = 0.408 \).
+- Weighted \( = 0.3 \cdot 0 + 0.7 \cdot 0.408 = 0.286 \); gain \( = 0.5 - 0.286 = 0.214 \).
+- Entropy right \( = -(\tfrac{2}{7} \log_2 \tfrac{2}{7} + \tfrac{5}{7} \log_2 \tfrac{5}{7}) = 0.863 \); weighted \( = 0.7 \cdot 0.863 = 0.604 \); gain \( = 1 - 0.604 = 0.396 \).
+
+```diagram
+{"type":"matrix","title":"Gini calculation for both candidate splits","rows":["A: left","A: right","B: left","B: right"],"cols":["yes","no","share of n","Gini","weighted"],"digits":3,
+ "values":[[4,1,0.5,0.32,0.16],[1,4,0.5,0.32,0.16],[3,0,0.3,0,0],[2,5,0.7,0.408,0.286]],"hl":[[2,3],[3,4]],
+ "caption":"Split A: weighted Gini 0.32 (gain 0.18). Split B: 0 + 0.286 = 0.286 (gain 0.214). B wins because it creates a perfectly pure child."}
 ```
 
 Split B wins under both measures: a perfectly pure child is valuable. Gini and entropy almost always agree; Gini is slightly cheaper (no logarithm) and is scikit-learn's default.
@@ -2692,7 +2844,27 @@ build(node):
 
 Greedy means it picks the best split now, without lookahead, so it is not guaranteed to find the best overall tree (that problem is NP-hard).
 
+Here is the real tree scikit-learn grows on the iris flowers (105 training samples, 3 species) with `max_depth=2`:
+
+```diagram
+{"type":"tree","title":"Growing a tree on iris, one greedy split at a time","root":{"id":"root","label":"all 105 flowers","sub":"35/35/35, Gini 0.667","children":[
+  {"id":"set","label":"setosa","sub":"35/0/0, Gini 0","edge":"petal width ≤ 0.8"},
+  {"id":"mid","label":"70 flowers","sub":"0/35/35, Gini 0.5","edge":"> 0.8","children":[
+    {"id":"ver","label":"versicolor","sub":"0/34/3, Gini 0.149","edge":"≤ 1.75"},
+    {"id":"vir","label":"virginica","sub":"0/1/32, Gini 0.059","edge":"> 1.75"}]}]},
+ "steps":[
+  {"hl":["root"],"dim":["set","mid","ver","vir"],"note":"Root: three equal classes, Gini 1 − 3·(1/3)² = 0.667. Try every feature and threshold."},
+  {"hl":["set","mid"],"dim":["ver","vir"],"labels":{"root":"petal width ≤ 0.8?"},"note":"Best split isolates setosa perfectly: weighted Gini (35·0 + 70·0.5)/105 = 0.333, gain 0.333."},
+  {"hl":["ver","vir"],"ok":["set"],"labels":{"root":"petal width ≤ 0.8?","mid":"petal width ≤ 1.75?"},"note":"Recurse on the impure child: the best split leaves only 4 mistakes. Depth limit reached; leaves predict their majority."}],
+ "caption":"Counts are setosa/versicolor/virginica. The same greedy rule is applied at every node."}
+```
+
 **Regression trees** use the same procedure with variance (MSE) as impurity: choose the split that most reduces the squared error, and predict the mean in each leaf.
+
+> [!MATH] The regression split criterion
+> For a node with targets \( y_i \) and mean \( \bar{y} \), impurity is \( \frac{1}{n}\sum_i (y_i - \bar{y})^2 \). A split into \( L \) and \( R \) is scored by
+> $$ \Delta = \sum_{i \in \text{node}} (y_i - \bar{y})^2 - \sum_{i \in L} (y_i - \bar{y}_L)^2 - \sum_{i \in R} (y_i - \bar{y}_R)^2 = \frac{n_L n_R}{n} (\bar{y}_L - \bar{y}_R)^2 $$
+> The right-hand form shows what the tree is looking for: two big groups with very different means. Example: \( y = [1, 2, 9, 10] \) split as \( \{1, 2\}, \{9, 10\} \): \( \Delta = \frac{2 \cdot 2}{4}(1.5 - 9.5)^2 = 64 \), which is the total sum of squares 65 minus the 1 that remains.
 
 ## Overfitting and how to control it
 
@@ -2705,6 +2877,9 @@ An unrestricted tree keeps splitting until every leaf is pure, memorising the tr
 
 Single trees are **high-variance**: small changes in the data can produce a completely different tree. This instability is exactly what ensembles fix.
 
+> [!KEY]
+> Depth is the capacity knob. A depth-\( D \) tree has at most \( 2^D \) leaves and can model interactions of up to \( D \) features. Too shallow underfits; fully grown memorises.
+
 ## Strengths and weaknesses
 
 Strengths: interpretable; no feature scaling needed; handles mixed feature types and non-linear interactions; fast prediction; feature importance for free.
@@ -2713,57 +2888,88 @@ Weaknesses: high variance; axis-aligned boundaries approximate a diagonal line w
 
 ## Feature importance
 
-Impurity-based importance: total gain contributed by each feature across all splits, normalised to sum to 1. Caveat: biased towards high-cardinality features (many unique values offer many split points). Permutation importance (shuffle a feature and measure the drop in validation score) is more reliable.
+Impurity-based importance: total gain contributed by each feature across all splits, normalised to sum to 1. Caveat: biased towards high-cardinality features (many unique values offer many split points). Permutation importance (shuffle a feature and measure the drop in validation score) is more reliable. The lesson "Interpreting models: feature importance, SHAP, partial dependence" goes deeper.
 
-## Try it
+> [!PITFALL]
+> - Reading an unpruned tree's 100% training accuracy as skill.
+> - Trusting a single tree's structure as "the" explanation: resample the data and the top split may change.
+> - Expecting a tree to extrapolate: a regression tree trained on house sizes up to 200 m² predicts the same value for 300 m² as for 200 m².
+> - Using impurity importance to rank an ID-like feature: it offers many thresholds, so it looks important even when it is noise.
 
-```python
-import numpy as np
-from sklearn.datasets import load_iris
-from sklearn.tree import DecisionTreeClassifier, export_text
-from sklearn.model_selection import train_test_split
+> [!INTERVIEW]
+> Expect to compute Gini or entropy for a split by hand, and questions like "how does a tree decide where to split?", "why do trees overfit and how do you stop it?", and "do trees need feature scaling?" (no). A follow-up for strong candidates: "why Gini or entropy rather than misclassification rate for growing?" (they are strictly concave, so they reward any split that makes children purer; misclassification often shows zero gain).
 
-def gini(counts):
-    p = np.array(counts) / sum(counts)
-    return round(1 - np.sum(p ** 2), 3)
-print(gini([5, 5]), gini([4, 1]), gini([2, 5]), gini([3, 0]))   # 0.5 0.32 0.408 0.0
+> [!DEEP] What experts know about trees
+> **Cost-complexity pruning** (Breiman et al., 1984). For a subtree \( T \) with \( |T| \) leaves and training error \( R(T) \), minimise \( R_\alpha(T) = R(T) + \alpha |T| \). As \( \alpha \) rises from 0, the optimal subtree shrinks through a *nested* sequence that can be computed exactly by "weakest-link" pruning: repeatedly collapse the internal node with the smallest \( \frac{R(\text{node as leaf}) - R(\text{subtree})}{|\text{subtree}| - 1} \). Choose \( \alpha \) by cross-validation (`cost_complexity_pruning_path` in scikit-learn). Pruning a fully grown tree beats early stopping because a weak split can enable a strong one below it (XOR is the classic case: no single split helps, two together are perfect).
+>
+> **Why concave impurities.** Gini and entropy are strictly concave in \( p \), so the weighted average of children's impurity is strictly below the parent's whenever the children's proportions differ (Jensen). Misclassification error is piecewise linear and can show zero gain. Gini is the expected error of a classifier that guesses labels at random according to the node's proportions; entropy-based gain is the mutual information between the split and the label, and equals the drop in training log loss of the leaf-probability model.
+>
+> **Cost of finding splits.** Sorting each feature once lets every threshold be scanned with running counts: \( O(n d \log n) \) for the root. Histogram methods (LightGBM, `HistGradientBoosting`) bin features into ~256 buckets and scan bins instead: \( O(n d) \) and cache-friendly. A categorical feature with \( q \) levels has \( 2^{q-1} - 1 \) binary partitions, but for binary classification and regression, sorting levels by their mean target and scanning gives the optimal partition in \( O(q \log q) \) (Fisher, 1958; Breiman et al.).
+>
+> **Missing values.** CART uses *surrogate splits* (backup features that mimic the primary split); XGBoost and LightGBM learn a default direction per node by trying both; scikit-learn trees (1.3+) also send NaNs to the side that improves the criterion.
+>
+> **Instability, quantified.** Because each split depends on all splits above it, a small perturbation near the root changes the entire subtree. This high variance is not a bug to fix within one tree; it is the raw material bagging averages away. Oblique trees (splits on linear combinations of features) and model trees (linear models in leaves) trade interpretability for smoother boundaries.
+>
+> **Optimal trees.** Mixed-integer and branch-and-bound methods (Bertsimas and Dunn, 2017; GOSDT, 2020) now find provably optimal sparse trees for moderate data. They help most when you need a small interpretable tree; for accuracy, ensembles of greedy trees still win.
 
-X, y = load_iris(return_X_y=True)
-names = ["sepal_len", "sepal_wid", "petal_len", "petal_wid"]
-X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.3, random_state=0, stratify=y)
+> [!TRY] Gini by hand, then depth vs generalisation on iris
+> ```python
+> import numpy as np
+> from sklearn.datasets import load_iris
+> from sklearn.tree import DecisionTreeClassifier, export_text
+> from sklearn.model_selection import train_test_split
+>
+> def gini(counts):
+>     p = np.array(counts) / sum(counts)
+>     return round(1 - np.sum(p ** 2), 3)
+> print(gini([5, 5]), gini([4, 1]), gini([2, 5]), gini([3, 0]))   # 0.5 0.32 0.408 0.0
+>
+> X, y = load_iris(return_X_y=True)
+> names = ["sepal_len", "sepal_wid", "petal_len", "petal_wid"]
+> X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.3, random_state=0, stratify=y)
+>
+> for depth in [1, 2, 3, None]:                       # None = grow until pure
+>     t = DecisionTreeClassifier(max_depth=depth, random_state=0).fit(X_tr, y_tr)
+>     print(depth, "train", round(t.score(X_tr, y_tr), 3), "test", round(t.score(X_te, y_te), 3))
+>
+> tree = DecisionTreeClassifier(max_depth=2, random_state=0).fit(X_tr, y_tr)
+> print(export_text(tree, feature_names=names))       # the learned flowchart
+> print(dict(zip(names, tree.feature_importances_.round(3))))
+>
+> path = DecisionTreeClassifier(random_state=0).cost_complexity_pruning_path(X_tr, y_tr)
+> print("candidate ccp_alphas:", path.ccp_alphas.round(4))   # pick one by cross-validation
+> ```
+> The depth-2 tree is the one drawn above (both splits use petal width). Then try `DecisionTreeRegressor` on `y = [1, 2, 9, 10]` with `x = [1, 2, 3, 4]` and check that the first split is between 2 and 3.
 
-for depth in [1, 2, 3, None]:                       # None = grow until pure
-    t = DecisionTreeClassifier(max_depth=depth, random_state=0).fit(X_tr, y_tr)
-    print(depth, "train", round(t.score(X_tr, y_tr), 3), "test", round(t.score(X_te, y_te), 3))
-
-tree = DecisionTreeClassifier(max_depth=2, random_state=0).fit(X_tr, y_tr)
-print(export_text(tree, feature_names=names))       # the learned flowchart
-print(dict(zip(names, tree.feature_importances_.round(3))))
-```
-
-### Interview angle
-
-Expect to compute Gini or entropy for a split by hand, and questions like "how does a tree decide where to split?", "why do trees overfit and how do you stop it?", and "do trees need feature scaling?" (no).
+> [!REMEMBER]
+> - A split is chosen greedily to maximise impurity reduction: Gini \( 1 - \sum p_k^2 \), entropy \( -\sum p_k \log_2 p_k \), or variance for regression.
+> - Unrestricted trees memorise; control depth, leaf size, or prune with \( \alpha |T| \).
+> - Trees need no scaling and capture interactions, but are high-variance and cannot extrapolate.
 
 ### Check yourself
-- Compute the Gini impurity of a node with 6 of class A and 2 of class B. :: `1 - (0.75^2 + 0.25^2) = 1 - 0.625 = 0.375`.
+- Compute the Gini impurity of a node with 6 of class A and 2 of class B. :: \( 1 - (0.75^2 + 0.25^2) = 1 - 0.625 = 0.375 \).
 - What is information gain? :: Parent impurity minus the sample-weighted average impurity of the children.
 - Why is tree building called greedy? :: It chooses the best split at each node without looking ahead to future splits.
 - Name three hyperparameters that limit overfitting in a tree. :: `max_depth`, `min_samples_leaf`, `ccp_alpha` (also `max_leaf_nodes`, `min_samples_split`).
 - What impurity do regression trees use, and what does a leaf predict? :: Variance / MSE; the mean target of the samples in the leaf.
 
 ### Flashcards
-- Gini impurity :: `1 - Σ p_k²`; 0 for a pure node, 0.5 for a 50/50 binary node.
-- Entropy (trees) :: `-Σ p_k log2 p_k`; 0 pure, 1 bit for a 50/50 binary node.
+- Gini impurity :: \( 1 - \sum_k p_k^2 \); 0 for a pure node, 0.5 for a 50/50 binary node.
+- Entropy (trees) :: \( -\sum_k p_k \log_2 p_k \); 0 pure, 1 bit for a 50/50 binary node.
 - Information gain :: Impurity reduction from a split, weighting children by sample count.
 - CART :: Greedy, recursive binary splitting on feature thresholds.
 - Tree overfitting :: Unrestricted trees grow pure leaves and memorise; limit depth or leaf size, or prune.
 - Trees and scaling :: No scaling needed; splits depend only on the order of values.
 - Tree weakness :: High variance and unstable; cannot extrapolate beyond the training range.
 - Impurity importance caveat :: Biased towards high-cardinality features; prefer permutation importance.
+- Cost-complexity pruning :: Minimise \( R(T) + \alpha|T| \); choose \( \alpha \) by cross-validation.
+- Regression split gain :: \( \frac{n_L n_R}{n}(\bar{y}_L - \bar{y}_R)^2 \): big groups with very different means.
 
 # Ensembles 1: bagging and random forests
-<!-- mins: 11 | tags: ensembles, bagging, random-forest -->
+<!-- mins: 14 | tags: ensembles, bagging, random-forest, bootstrap, oob -->
+
+> [!TLDR]
+> Bagging trains many deep trees on bootstrap resamples of the data and averages them: each tree is noisy, the average is not. Averaging only helps as much as the trees disagree, so a **random forest** also shows each split a random subset of features, decorrelating the trees. The result is a strong, low-tuning default for tabular data, with a free out-of-bag validation score.
 
 ## Why this exists
 
@@ -2773,34 +2979,68 @@ A single deep decision tree has low bias but very high variance: retrain it on s
 
 Ask one person to guess the number of sweets in a jar and they may be far off. Average 500 independent guesses and the average is often remarkably close. Individual errors cancel, provided they are not all wrong in the same way.
 
-The maths: averaging `n` models, each with variance `σ^2` and pairwise correlation `ρ`:
+> [!ANALOGY]
+> Asking 500 strangers beats asking one, but asking 500 people who all read the same wrong newspaper article does not. Diversity of errors is what makes a crowd wise, and a random forest manufactures diversity on purpose.
 
-```text
-variance of the average = ρ σ^2 + (1 - ρ) σ^2 / n
+The maths: averaging \( n \) models, each with variance \( \sigma^2 \) and pairwise correlation \( \rho \):
+
+$$
+\operatorname{Var}\!\left(\frac{1}{n}\sum_{b=1}^n f_b\right) = \rho\,\sigma^2 + \frac{1 - \rho}{n}\,\sigma^2
+$$
+
+As \( n \) grows, the second term vanishes, but the first term \( \rho\sigma^2 \) remains. So **averaging helps only as much as the models are decorrelated**. Ten copies of the same tree (\( \rho = 1 \)) give no benefit.
+
+```diagram
+{"type":"plot","title":"Variance of an average of n models (σ² = 1)","x":[1,100],"y":[0,1],"xlabel":"number of trees n","ylabel":"variance of the average",
+ "series":[{"label":"ρ = 0.6 (bagged trees, strong feature)","fn":"0.6+0.4/x"},{"label":"ρ = 0.3","fn":"0.3+0.7/x"},{"label":"ρ = 0.1 (random forest)","fn":"0.1+0.9/x"},{"label":"ρ = 0 (independent)","fn":"1/x","style":"dashed"}],
+ "marks":[{"y":0.1,"label":"floor ρσ²"}],
+ "caption":"More trees only remove the (1 − ρ)/n term; the floor ρσ² is set by how correlated the trees are."}
 ```
 
-As `n` grows, the second term vanishes, but the first term `ρ σ^2` remains. So **averaging helps only as much as the models are decorrelated**. Ten copies of the same tree (ρ = 1) give no benefit.
+> [!MATH] Deriving the variance of an average
+> Let \( \bar{f} = \frac{1}{n}\sum_b f_b \) with \( \operatorname{Var}(f_b) = \sigma^2 \) and \( \operatorname{Cov}(f_b, f_c) = \rho\sigma^2 \) for \( b \ne c \). Then
+> $$ \operatorname{Var}(\bar{f}) = \frac{1}{n^2}\Big(\sum_b \operatorname{Var}(f_b) + \sum_{b \ne c} \operatorname{Cov}(f_b, f_c)\Big) = \frac{1}{n^2}\big(n\sigma^2 + n(n-1)\rho\sigma^2\big) = \rho\sigma^2 + \frac{1-\rho}{n}\sigma^2 $$
+> Averaging leaves the bias unchanged (the mean of identically distributed trees is the mean of one tree), so the whole gain is in variance.
 
 ## Bagging (bootstrap aggregating)
 
 To get different trees from one dataset:
 
-1. Draw a **bootstrap sample**: n samples drawn *with replacement* from the n training samples. Some appear multiple times, others not at all; on average about 63.2% of unique samples appear (`1 - 1/e`).
+1. Draw a **bootstrap sample**: \( n \) samples drawn *with replacement* from the \( n \) training samples. Some appear multiple times, others not at all; on average about 63.2% of unique samples appear (\( 1 - 1/e \)).
 2. Train a deep tree on it.
-3. Repeat B times (e.g. 100–500 trees).
+3. Repeat \( B \) times (e.g. 100–500 trees).
 4. Predict by majority vote (classification) or average (regression).
 
-```text
-data ──┬─ bootstrap 1 ─> tree 1 ─┐
-       ├─ bootstrap 2 ─> tree 2 ─┼─> vote / average ─> prediction
-       └─ bootstrap B ─> tree B ─┘
+```diagram
+{"type":"flow","title":"Bagging","gap":[180,80],"nodes":[
+ {"id":"d","label":"Training data","sub":"n rows","kind":"store","col":0,"row":1},
+ {"id":"b1","label":"Bootstrap 1 → tree 1","col":1,"row":0},
+ {"id":"b2","label":"Bootstrap 2 → tree 2","col":1,"row":1},
+ {"id":"bB","label":"Bootstrap B → tree B","col":1,"row":2},
+ {"id":"v","label":"Vote / average","sub":"prediction","col":2,"row":1,"hl":true}],
+ "edges":[{"from":"d","to":"b1","label":"resample"},{"from":"d","to":"b2"},{"from":"d","to":"bB","style":"dashed"},{"from":"b1","to":"v"},{"from":"b2","to":"v"},{"from":"bB","to":"v","style":"dashed"}],
+ "caption":"Trees are trained independently, so this parallelises perfectly across cores."}
 ```
+
+```diagram
+{"type":"array","title":"One bootstrap sample of 10 rows","rows":[{"label":"rows","cells":[0,1,2,3,4,5,6,7,8,9]},{"label":"drawn","cells":[3,7,3,0,9,5,7,1,3,8]}],
+ "steps":[
+  {"note":"Draw 10 row indices uniformly with replacement."},
+  {"rows":[{"label":"rows","cells":[0,1,2,3,4,5,6,7,8,9],"ok":[0,1,3,5,7,8,9]},{"label":"drawn","cells":[3,7,3,0,9,5,7,1,3,8],"hl":[0,2,8]}],"note":"Row 3 appears three times and row 7 twice: 7 unique rows (70%, close to the 63.2% average)."},
+  {"rows":[{"label":"rows","cells":[0,1,2,3,4,5,6,7,8,9],"ok":[0,1,3,5,7,8,9],"bad":[2,4,6]},{"label":"drawn","cells":[3,7,3,0,9,5,7,1,3,8]}],"note":"Rows 2, 4 and 6 were never drawn: they are out-of-bag for this tree and can validate it."}]}
+```
+
+> [!MATH] Why 63.2%
+> A given row is missed by one draw with probability \( 1 - 1/n \), and by all \( n \) draws with probability \( (1 - 1/n)^n \to e^{-1} \approx 0.368 \). So a bootstrap contains about \( 1 - e^{-1} \approx 63.2\% \) of the distinct rows, and the other 36.8% are out-of-bag.
 
 ## Random forest = bagging + feature randomness
 
-Plain bagged trees are still correlated: if one feature is very strong, every tree splits on it first and they all look alike. Random forests add: **at each split, consider only a random subset of features** (`max_features`, typically `sqrt(d)` for classification, a fraction like `1/3` or all for regression in some libraries).
+Plain bagged trees are still correlated: if one feature is very strong, every tree splits on it first and they all look alike. Random forests add: **at each split, consider only a random subset of features** (`max_features`, typically \( \sqrt{d} \) for classification, a fraction like \( 1/3 \) or all for regression in some libraries).
 
-This forces trees to explore different features, lowers their correlation ρ, and so lowers the variance of the average. Each individual tree gets slightly worse; the forest gets better.
+This forces trees to explore different features, lowers their correlation \( \rho \), and so lowers the variance of the average. Each individual tree gets slightly worse; the forest gets better.
+
+> [!KEY]
+> Random forests trade a little individual-tree accuracy for a lot of decorrelation. `max_features` is the dial: smaller means lower \( \rho \) but weaker trees.
 
 ## Out-of-bag (OOB) evaluation
 
@@ -2832,55 +3072,91 @@ Weaknesses: large models (hundreds of deep trees) with slower prediction; less i
 
 Any high-variance model can be bagged (`BaggingClassifier`). Bagging mostly reduces variance, so it helps unstable models (deep trees) and does little for stable ones (linear regression).
 
-## Try it
+> [!PITFALL]
+> - Expecting bagging to fix a high-bias model: averaging shallow stumps or linear models gives back roughly the same model.
+> - Reading impurity importances as truth when features are correlated or high-cardinality.
+> - Using OOB score after tuning on it heavily: it is then as optimistic as any reused validation set.
+> - Time-series data: bootstrapping rows ignores temporal order, so OOB estimates leak the future.
 
-```python
-import numpy as np
-from sklearn.datasets import load_breast_cancer
-from sklearn.tree import DecisionTreeClassifier
-from sklearn.ensemble import RandomForestClassifier, BaggingClassifier
-from sklearn.model_selection import cross_val_score
+> [!INTERVIEW]
+> "How does a random forest work and why does it beat a single tree?", "what is the role of `max_features`?", "bagging vs boosting?", and "can a random forest overfit by adding more trees?" (no, though individual trees can be too deep for noisy data). Writing \( \rho\sigma^2 + (1 - \rho)\sigma^2/n \) and explaining that random feature subsets attack \( \rho \) is the answer that stands out.
 
-X, y = load_breast_cancer(return_X_y=True)          # 569 samples, 30 features
-models = {
-    "single deep tree": DecisionTreeClassifier(random_state=0),
-    "bagged trees":     BaggingClassifier(DecisionTreeClassifier(), n_estimators=200, random_state=0),
-    "random forest":    RandomForestClassifier(n_estimators=200, random_state=0, n_jobs=-1),
-}
-for name, m in models.items():
-    s = cross_val_score(m, X, y, cv=5)
-    print(f"{name:17s} {s.mean():.3f} ± {s.std():.3f}")
+> [!DEEP] What experts know about random forests
+> **Bias-variance, precisely.** For squared loss, expected test error at \( x \) is \( \text{noise} + \text{bias}^2 + \text{variance} \) (derived in "Generalisation"). A forest's bias equals one randomised tree's bias (slightly higher than an unrandomised tree because each split sees fewer features). Its variance is \( \rho(x)\sigma^2(x) + (1-\rho(x))\sigma^2(x)/B \). Breiman (2001) also gave a margin bound for classification: generalisation error \( \le \bar{\rho}(1 - s^2)/s^2 \), with \( s \) the strength (expected margin) of individual trees: the same tension between strength and correlation.
+>
+> **Forests are adaptive nearest neighbours.** A forest prediction is a weighted average of training targets, \( \hat{f}(x) = \sum_i w_i(x)\,y_i \), where \( w_i(x) \) is the fraction of trees in which \( x_i \) shares a leaf with \( x \) (normalised by leaf size). Unlike kNN, the "neighbourhood" stretches along irrelevant features and shrinks along relevant ones (Lin and Jeon, 2006). This view gives **quantile regression forests** (Meinshausen, 2006): use the weights to form a full conditional distribution, not just a mean.
+>
+> **Extremely randomised trees** (Geurts et al., 2006) also draw the split *threshold* at random; more bias, less variance, faster. **Rotation forests** and **oblique forests** split on random projections, helping when the boundary is diagonal.
+>
+> **Importance biases.** Strobl et al. (2007) showed impurity importance favours continuous and high-cardinality features even when they are pure noise, because they offer more split points; it is also computed on training data, so it rewards overfitting. Permutation importance on held-out data fixes most of this, but with correlated features it measures the drop when a feature is broken *and* its partner still carries the signal, so both look unimportant. Conditional permutation, drop-column importance, or SHAP are the alternatives.
+>
+> **OOB caveats.** OOB error is nearly unbiased for a forest of about \( 0.37B \) trees, slightly pessimistic for the full forest when \( B \) is small. It is not a substitute for a test set when you tune on it.
+>
+> **Theory.** Consistency of the original algorithm resisted proof for a decade; Scornet, Biau and Vert (2015) proved it for additive models, and Wager and Athey (2018) built *honest* forests (separate samples to choose splits and to fill leaves) with asymptotic normality, the basis of causal forests for heterogeneous treatment effects.
 
-rf = RandomForestClassifier(n_estimators=300, oob_score=True, random_state=0, n_jobs=-1).fit(X, y)
-print("OOB accuracy:", round(rf.oob_score_, 3))
+> [!TRY] Single tree vs bagging vs forest, OOB, and the 63.2% rule
+> ```python
+> import numpy as np
+> from sklearn.datasets import load_breast_cancer
+> from sklearn.tree import DecisionTreeClassifier
+> from sklearn.ensemble import RandomForestClassifier, BaggingClassifier
+> from sklearn.model_selection import cross_val_score
+>
+> X, y = load_breast_cancer(return_X_y=True)          # 569 samples, 30 features
+> models = {
+>     "single deep tree": DecisionTreeClassifier(random_state=0),
+>     "bagged trees":     BaggingClassifier(DecisionTreeClassifier(), n_estimators=200, random_state=0),
+>     "random forest":    RandomForestClassifier(n_estimators=200, random_state=0, n_jobs=-1),
+> }
+> for name, m in models.items():
+>     s = cross_val_score(m, X, y, cv=5)
+>     print(f"{name:17s} {s.mean():.3f} ± {s.std():.3f}")
+>
+> rf = RandomForestClassifier(n_estimators=300, oob_score=True, random_state=0, n_jobs=-1).fit(X, y)
+> print("OOB accuracy:", round(rf.oob_score_, 3))
+>
+> rng = np.random.default_rng(0)
+> n = 10000
+> print("unique fraction in a bootstrap:", len(np.unique(rng.integers(0, n, n))) / n)  # ~0.632
+>
+> from sklearn.model_selection import train_test_split
+> X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.4, random_state=0)
+> for mf in ["sqrt", None]:                          # None = consider all features = plain bagging
+>     f = RandomForestClassifier(n_estimators=300, max_features=mf, random_state=0, n_jobs=-1).fit(X_tr, y_tr)
+>     preds = np.stack([t.predict_proba(X_te)[:, 1] for t in f.estimators_])   # (300 trees, 228 samples)
+>     c = np.corrcoef(preds)                                                  # (300, 300) tree-tree correlations
+>     print(mf, "mean pairwise tree correlation:", round((c.sum() - len(c)) / (len(c) * (len(c) - 1)), 3))
+> ```
+> With all features available at every split, trees grab the same strong features and their correlation rises (about 0.79 vs 0.80 here; the gap is larger when one feature dominates).
 
-rng = np.random.default_rng(0)
-n = 10000
-print("unique fraction in a bootstrap:", len(np.unique(rng.integers(0, n, n))) / n)  # ~0.632
-```
-
-### Interview angle
-
-"How does a random forest work and why does it beat a single tree?", "what is the role of `max_features`?", "bagging vs boosting?", and "can a random forest overfit by adding more trees?" (no, though individual trees can be too deep for noisy data).
+> [!REMEMBER]
+> - Variance of an average: \( \rho\sigma^2 + (1-\rho)\sigma^2/n \); more trees kill the second term, decorrelation lowers the first.
+> - Random forest = bootstrap rows + random feature subset per split; more trees never hurts, `max_features` is the key knob.
+> - About 63.2% of rows land in each bootstrap; the other 36.8% give a free out-of-bag estimate.
 
 ### Check yourself
 - What is a bootstrap sample? :: n samples drawn with replacement from the n training samples.
-- What fraction of unique samples does a bootstrap contain on average? :: About 63.2% (`1 - 1/e`).
+- What fraction of unique samples does a bootstrap contain on average? :: About 63.2% (\( 1 - 1/e \)).
 - What does a random forest add to bagging, and why? :: A random subset of features at each split, to decorrelate the trees and reduce the variance of their average.
 - What is the OOB score? :: Accuracy measured on each sample using only the trees that did not see it in their bootstrap.
 - Does bagging mainly reduce bias or variance? :: Variance.
+- With σ² = 1 and ρ = 0.2, what variance does an infinite forest approach? :: \( \rho\sigma^2 = 0.2 \).
 
 ### Flashcards
 - Bagging :: Train models on bootstrap samples and average or vote their predictions.
-- Variance of an average of correlated models :: `ρσ² + (1-ρ)σ²/n`; correlation limits the gain.
+- Variance of an average of correlated models :: \( \rho\sigma^2 + (1-\rho)\sigma^2/n \); correlation limits the gain.
 - Random forest :: Bagged deep trees with a random feature subset considered at each split.
 - `max_features` :: Number of features tried per split; smaller means more decorrelated trees.
 - Out-of-bag estimate :: Free validation using trees that did not train on each sample.
 - Adding more trees to a forest :: Reduces variance and does not cause overfitting; only costs compute.
 - Random forest extrapolation :: Cannot predict outside the range of training targets.
+- Forest as adaptive kNN :: Prediction = weighted average of training targets that share leaves with x.
 
 # Ensembles 2: boosting and gradient boosting
-<!-- mins: 13 | tags: ensembles, boosting, gradient-boosting, xgboost, lightgbm -->
+<!-- mins: 18 | tags: ensembles, boosting, gradient-boosting, xgboost, lightgbm, catboost -->
+
+> [!TLDR]
+> Boosting builds an ensemble **in sequence**: each small tree is fitted to what the current ensemble still gets wrong, then added with a small learning rate. For squared error "what we get wrong" is the residual; in general it is the **negative gradient of the loss**, so gradient boosting is gradient descent in function space. Tuned with a small learning rate and early stopping, gradient-boosted trees (XGBoost, LightGBM, CatBoost) are the default winners on tabular data.
 
 ## Why this exists
 
@@ -2888,16 +3164,21 @@ On tabular data (rows and columns, like spreadsheets and database tables), gradi
 
 ## Bagging vs boosting in one picture
 
-```text
-bagging:   many strong, independent models in PARALLEL, averaged        -> reduces variance
-boosting:  many weak models in SEQUENCE, each fixing the last's errors  -> reduces bias
+```diagram
+{"type":"compare","title":"Bagging vs boosting","cols":[
+ {"title":"Bagging / random forest","points":["Many strong (deep) trees","Trained in parallel, independently","Each sees a bootstrap sample","Averaged or voted","More trees never overfits"],"verdict":"Reduces variance"},
+ {"title":"Boosting","points":["Many weak (shallow) trees","Trained in sequence","Each fits the current errors","Summed with a learning rate","Too many rounds can overfit"],"verdict":"Reduces bias","hl":true}]}
 ```
 
-Analogy: bagging is asking 500 people independently and averaging. Boosting is a study group where each new student focuses on exactly the questions the group still gets wrong.
+> [!ANALOGY]
+> Bagging is asking 500 people independently and averaging. Boosting is a study group where each new student focuses on exactly the questions the group still gets wrong.
 
 ## AdaBoost (the original, briefly)
 
 Train a weak learner (e.g. a one-split "stump"). Increase the weights of the samples it misclassified. Train the next learner on the reweighted data. Combine all learners with weights based on their accuracy. Each round concentrates on the hard cases.
+
+> [!MATH] AdaBoost's weights
+> With labels \( y_i \in \{-1, +1\} \) and sample weights \( w_i \) summing to 1, learner \( h_m \) has weighted error \( \varepsilon_m = \sum_i w_i\,\mathbb{1}[h_m(x_i) \ne y_i] \). It gets vote \( \alpha_m = \tfrac{1}{2}\ln\frac{1 - \varepsilon_m}{\varepsilon_m} \), then weights update as \( w_i \leftarrow w_i\,e^{-\alpha_m y_i h_m(x_i)} \) and are renormalised: misclassified points are multiplied by \( e^{\alpha_m} \), correct ones by \( e^{-\alpha_m} \). The final classifier is \( \operatorname{sign}\big(\sum_m \alpha_m h_m(x)\big) \). Example: \( \varepsilon = 0.2 \) gives \( \alpha = \tfrac12 \ln 4 \approx 0.69 \); a learner at chance (\( \varepsilon = 0.5 \)) gets zero vote.
 
 ## Gradient boosting: fit the residuals
 
@@ -2911,9 +3192,21 @@ repeat for m = 1..M:
     F_m(x) = F_{m-1}(x) + η * h_m(x)      add a damped correction (η = learning rate)
 ```
 
+In symbols: \( F_m(x) = F_{m-1}(x) + \eta\,h_m(x) \), where \( h_m \) is a small tree fitted to the residuals \( r_i = y_i - F_{m-1}(x_i) \) and \( \eta \in (0, 1] \) is the learning rate (shrinkage).
+
+```diagram
+{"type":"flow","title":"One boosting round","gap":[180,84],"nodes":[
+ {"id":"f","label":"Current model F","sub":"F₀ = mean","col":0,"row":0},
+ {"id":"r","label":"Residuals","sub":"r = y − F(x)","col":1,"row":0},
+ {"id":"h","label":"Fit small tree h","sub":"to r","col":2,"row":0,"hl":true},
+ {"id":"u","label":"F ← F + η·h","sub":"damped step","col":1,"row":1}],
+ "edges":[{"from":"f","to":"r"},{"from":"r","to":"h"},{"from":"h","to":"u"},{"from":"u","to":"f","label":"next round","style":"dashed"}],
+ "caption":"Each round only fixes part of the remaining error; the learning rate stops any one tree from dominating."}
+```
+
 ## Worked example by hand
 
-Data: `x = [1, 2, 3]`, `y = [10, 20, 30]`. Trees are depth-1 stumps; learning rate `η = 0.5`.
+Data: \( x = [1, 2, 3] \), \( y = [10, 20, 30] \). Trees are depth-1 stumps; learning rate \( \eta = 0.5 \).
 
 ```text
 F0 = mean = 20                    predictions [20, 20, 20]
@@ -2928,19 +3221,41 @@ F2 = [17.5 - 3.75, 17.5 + 1.875, 25 + 1.875] = [13.75, 19.375, 26.875]
 residuals = [-3.75, 0.625, 3.125] MSE ≈ 8.1
 ```
 
+```diagram
+{"type":"plot","title":"Gradient boosting by hand: F after each round","x":[0.5,3.5],"y":[5,35],"xlabel":"x","ylabel":"y",
+ "series":[{"label":"data y","points":[[1,10],[2,20],[3,30]]},{"label":"F₀ = 20","kind":"line","points":[[0.5,20],[3.5,20]]}],
+ "steps":[
+  {"note":"Round 0: predict the mean, 20. Residuals [−10, 0, 10], MSE 66.7."},
+  {"series":[{"label":"data y","points":[[1,10],[2,20],[3,30]]},{"label":"F₁","kind":"line","points":[[0.5,17.5],[2.5,17.5],[2.5,25],[3.5,25]]}],"note":"Stump on residuals splits at x < 2.5 (leaves −5, +10); add half of it: F₁ = [17.5, 17.5, 25], MSE 29.2."},
+  {"series":[{"label":"data y","points":[[1,10],[2,20],[3,30]]},{"label":"F₂","kind":"line","points":[[0.5,13.75],[1.5,13.75],[1.5,19.375],[2.5,19.375],[2.5,26.875],[3.5,26.875]]}],"note":"Residuals [−7.5, 2.5, 5]; stump splits at x < 1.5 (leaves −7.5, +3.75): F₂ = [13.75, 19.375, 26.875], MSE 8.1."},
+  {"series":[{"label":"data y","points":[[1,10],[2,20],[3,30]]},{"label":"F₃","kind":"line","points":[[0.5,11.875],[1.5,11.875],[1.5,20.313],[2.5,20.313],[2.5,27.813],[3.5,27.813]]}],"note":"Residuals [−3.75, 0.625, 3.125]; split x < 1.5 again (−3.75, +1.875): F₃ = [11.88, 20.31, 27.81], MSE 2.8."}],
+ "caption":"Each weak stump nudges the staircase towards the data; the sum of many nudges fits it closely."}
+```
+
 Each tree is weak, but the sum steadily approaches the targets.
 
 ## Why "gradient"?
 
-For squared loss `L = 0.5 (y - F)^2`, the negative gradient with respect to the prediction F is exactly the residual `y - F`. So "fit a tree to the residuals" is really "fit a tree to the **negative gradient** of the loss", and adding it is a gradient descent step taken in the space of functions.
+For squared loss \( L = \tfrac{1}{2}(y - F)^2 \), the negative gradient with respect to the prediction \( F \) is exactly the residual \( y - F \). So "fit a tree to the residuals" is really "fit a tree to the **negative gradient** of the loss", and adding it is a gradient descent step taken in the space of functions.
 
 That generalises to any differentiable loss: log loss for classification, Huber for robust regression, ranking losses for search. Each round, compute the negative gradient for every sample ("pseudo-residuals"), fit a tree to them, add it with a small learning rate.
+
+> [!MATH] Boosting as functional gradient descent
+> Treat the vector of predictions \( \mathbf{F} = (F(x_1), \dots, F(x_n)) \) as the parameter. The training loss is \( \mathcal{L}(\mathbf{F}) = \sum_i L(y_i, F(x_i)) \). Plain gradient descent would update \( \mathbf{F} \leftarrow \mathbf{F} - \eta \nabla_{\mathbf{F}}\mathcal{L} \), with components
+> $$ g_i = \frac{\partial L(y_i, F(x_i))}{\partial F(x_i)} $$
+> But that only moves predictions at the training points. Boosting instead fits a tree \( h \) to the **pseudo-residuals** \( -g_i \) (least squares), so the step generalises to new \( x \), then sets \( F \leftarrow F + \eta h \) (Friedman, 2001).
+> - Squared loss \( \tfrac12 (y - F)^2 \): \( -g_i = y_i - F(x_i) \), the residual.
+> - Log loss with \( F \) the logit and \( p = \sigma(F) \): \( -g_i = y_i - p_i \), "label minus predicted probability".
+> - Absolute loss \( |y - F| \): \( -g_i = \operatorname{sign}(y_i - F(x_i)) \), robust to outliers.
+
+> [!KEY]
+> Gradient boosting = gradient descent where each "step direction" is a small tree that approximates the negative gradient. The learning rate is the step size; the number of trees is the number of steps.
 
 ## Key hyperparameters
 
 | Hyperparameter | Typical | Effect |
 |---|---|---|
-| `learning_rate` (η) | 0.01–0.1 | Smaller = more trees needed, usually better generalisation |
+| `learning_rate` (\( \eta \)) | 0.01–0.1 | Smaller = more trees needed, usually better generalisation |
 | `n_estimators` | 100–5000 | More rounds; unlike random forests, too many **can overfit**: use early stopping |
 | `max_depth` / `num_leaves` | 3–8 / 15–255 | Size of each tree; controls interaction order |
 | `subsample` | 0.5–1.0 | Row sampling per round (stochastic gradient boosting); reduces variance |
@@ -2950,6 +3265,13 @@ That generalises to any differentiable loss: log loss for classification, Huber 
 
 Practical recipe: set a small learning rate, a large `n_estimators`, and **early stopping** on a validation set to pick the number of rounds automatically.
 
+```diagram
+{"type":"plot","title":"Boosting rounds vs error (illustrative shape)","x":[0,1000],"y":[0,0.4],"xlabel":"boosting rounds","ylabel":"error",
+ "series":[{"label":"training error","fn":"0.35*exp(-x/120)"},{"label":"validation error","fn":"0.06+0.29*exp(-x/120)+0.00008*x"}],
+ "marks":[{"x":410,"label":"early stopping"}],
+ "caption":"Training error keeps falling; validation error bottoms out and creeps up. Early stopping keeps the model at the bottom."}
+```
+
 ## The big three libraries
 
 - **XGBoost**: uses second-order (gradient and curvature) information, regularised objective, handles missing values by learning a default direction at each split, highly optimised.
@@ -2957,6 +3279,11 @@ Practical recipe: set a small learning rate, a large `n_estimators`, and **early
 - **CatBoost**: native handling of categorical features with ordered target statistics (avoids target leakage), strong defaults.
 
 scikit-learn's `HistGradientBoostingClassifier/Regressor` implements the LightGBM-style histogram approach and is a fine choice without extra installs.
+
+> [!MATH] XGBoost's second-order split rule
+> Expand the loss to second order around the current prediction: per sample \( g_i = \partial L/\partial F \), \( h_i = \partial^2 L/\partial F^2 \). For a tree with leaf values \( w_j \), \( T \) leaves and penalty \( \gamma T + \tfrac{\lambda}{2}\sum_j w_j^2 \), the objective splits per leaf. With \( G_j = \sum_{i \in j} g_i \), \( H_j = \sum_{i \in j} h_i \):
+> $$ w_j^* = -\frac{G_j}{H_j + \lambda}, \qquad \text{Gain} = \frac{1}{2}\left[\frac{G_L^2}{H_L + \lambda} + \frac{G_R^2}{H_R + \lambda} - \frac{(G_L + G_R)^2}{H_L + H_R + \lambda}\right] - \gamma $$
+> For log loss, \( g_i = p_i - y_i \) and \( h_i = p_i(1 - p_i) \): a Newton step per leaf. Example leaf: two positives with \( p = 0.5 \), \( \lambda = 1 \): \( G = -1 \), \( H = 0.5 \), \( w^* = 1/1.5 \approx 0.67 \) added to the logit. `min_child_weight` is a lower bound on \( H_j \) (Chen and Guestrin, 2016).
 
 ## Why boosted trees win on tabular data
 
@@ -2968,65 +3295,90 @@ scikit-learn's `HistGradientBoostingClassifier/Regressor` implements the LightGB
 
 ## Pitfalls
 
-- Too high a learning rate or too many rounds without early stopping: overfitting.
-- Leaf-wise growth (LightGBM) with no `num_leaves`/`min_data_in_leaf` limits overfits small data.
-- Trees cannot extrapolate: predicting a target beyond its training range (e.g. a rising trend) needs care (detrend, or add a linear component).
-- Sequential training: rounds cannot be parallelised (though each tree's construction is).
+> [!PITFALL]
+> - Too high a learning rate or too many rounds without early stopping: overfitting.
+> - Leaf-wise growth (LightGBM) with no `num_leaves`/`min_data_in_leaf` limits overfits small data.
+> - Trees cannot extrapolate: predicting a target beyond its training range (e.g. a rising trend) needs care (detrend, or add a linear component).
+> - Sequential training: rounds cannot be parallelised (though each tree's construction is).
+> - Early stopping on the test set, or on a random split for time-ordered data: the stopping round itself leaks.
 
-## Try it
+> [!INTERVIEW]
+> "Bagging vs boosting", "how does gradient boosting work?", "why does gradient boosting dominate tabular data?", "XGBoost vs LightGBM?" and "can gradient boosting overfit with more trees?" (yes, unlike random forests) are all common. Saying "each tree fits the negative gradient of the loss with respect to the current predictions; for log loss that is y − p" shows real understanding.
 
-```python
-import numpy as np
-from sklearn.datasets import load_breast_cancer
-from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassifier
-from sklearn.model_selection import cross_val_score
-from sklearn.tree import DecisionTreeRegressor
+> [!DEEP] Boosting as functional gradient descent, and what experts know
+> **The function-space view** (Mason et al., 1999; Friedman, 2001). Gradient descent on parameters moves \( \theta \) against \( \nabla_\theta \mathcal{L} \). Boosting has no fixed parameter vector: the "parameter" is the function \( F \) itself. The steepest-descent direction in function space at the training points is \( -\nabla_{\mathbf{F}}\mathcal{L} \), but a raw vector cannot be evaluated at new points, so we *project* it onto the weak-learner class by least squares: the tree \( h \) that best matches the pseudo-residuals. Friedman then does a line search for the step and, for trees, a separate optimal value per leaf (e.g. the median residual per leaf for absolute loss, a Newton step per leaf for log loss). XGBoost replaces the least-squares projection with the second-order expansion above.
+>
+> **AdaBoost is boosting on exponential loss.** Friedman, Hastie and Tibshirani (2000) showed AdaBoost is forward stagewise additive modelling with \( L = e^{-yF} \); its population minimiser is \( F^*(x) = \tfrac12 \log\frac{P(y = 1 \mid x)}{P(y = -1 \mid x)} \), half the log-odds. That explains both its power and its weakness: exponential loss punishes misclassified points exponentially, so AdaBoost is sensitive to label noise. LogitBoost / log-loss boosting grows only linearly in the margin.
+>
+> **Shrinkage is regularisation.** Small \( \eta \) with many trees traces a regularisation path similar to the lasso (Efron et al., 2004, "incremental forward stagewise"): each step adds only a little of the best direction, so correlated useful features share credit and noise is fitted late. This is why \( \eta = 0.05 \) with early stopping usually beats \( \eta = 0.5 \) with the "right" number of trees.
+>
+> **Bias and variance.** Each round lowers bias; variance grows with the number of rounds and tree size. Row subsampling (Friedman's *stochastic* gradient boosting, 2002), column subsampling, leaf penalties \( \lambda, \gamma \), minimum leaf weight and DART (dropping trees during training, Rashmi and Gilad-Bachrach, 2015) all fight that variance.
+>
+> **Practical power tools.** Monotone constraints (force predictions to rise with income) give safer, more explainable credit models. Custom objectives only need \( g \) and \( h \). Quantile, Tweedie, Poisson and ranking (LambdaMART) objectives cover most business targets. NGBoost (Duan et al., 2020) boosts the parameters of a full predictive distribution.
+>
+> **Trees vs deep learning on tables.** Grinsztajn et al. (NeurIPS 2022) benchmarked 45 datasets: tree ensembles stayed ahead at medium size, because tabular targets are often irregular functions of individual features, many features are uninformative, and rotating the feature space (which a neural net's first layer implicitly does) destroys the meaning of individual columns. Recent tabular foundation models such as TabPFN (Hollmann et al., 2025) are competitive on small tables, but GBDTs remain the default baseline.
 
-# Gradient boosting by hand for regression
-x = np.array([[1.0], [2.0], [3.0]]); y = np.array([10.0, 20.0, 30.0])
-F = np.full(3, y.mean()); lr = 0.5
-for m in range(5):
-    r = y - F                                            # residuals = negative gradient of 0.5*(y-F)^2
-    stump = DecisionTreeRegressor(max_depth=1).fit(x, r) # weak learner fitted to residuals
-    F = F + lr * stump.predict(x)
-    print(m + 1, F.round(3), "MSE", round(np.mean((y - F) ** 2), 2))
-# Round 1 has two equally good splits (x < 1.5 and x < 2.5); scikit-learn may pick the
-# other one than the hand example, so intermediate numbers can differ. The trend is the same.
+> [!TRY] Boosting by hand, then a real comparison
+> ```python
+> import numpy as np
+> from sklearn.datasets import load_breast_cancer
+> from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassifier
+> from sklearn.model_selection import cross_val_score
+> from sklearn.tree import DecisionTreeRegressor
+>
+> # Gradient boosting by hand for regression
+> x = np.array([[1.0], [2.0], [3.0]]); y = np.array([10.0, 20.0, 30.0])
+> F = np.full(3, y.mean()); lr = 0.5
+> for m in range(5):
+>     r = y - F                                            # residuals = negative gradient of 0.5*(y-F)^2
+>     stump = DecisionTreeRegressor(max_depth=1).fit(x, r) # weak learner fitted to residuals
+>     F = F + lr * stump.predict(x)
+>     print(m + 1, F.round(3), "MSE", round(np.mean((y - F) ** 2), 2))
+> # Round 1 has two equally good splits (x < 1.5 and x < 2.5); scikit-learn may pick the
+> # other one than the hand example, so intermediate numbers can differ. The trend is the same.
+>
+> X, yb = load_breast_cancer(return_X_y=True)
+> gb = HistGradientBoostingClassifier(learning_rate=0.1, max_iter=500,
+>                                     early_stopping=True, validation_fraction=0.15, random_state=0)
+> rf = RandomForestClassifier(n_estimators=300, random_state=0, n_jobs=-1)
+> for name, m in [("grad boosting", gb), ("random forest", rf)]:
+>     print(name, round(cross_val_score(m, X, yb, cv=5).mean(), 4))
+> # With XGBoost (pip install xgboost):
+> # from xgboost import XGBClassifier
+> # XGBClassifier(n_estimators=1000, learning_rate=0.05, max_depth=4, early_stopping_rounds=50)
+> ```
+> Change `lr` to 1.0 and to 0.1 in the hand loop. After 5 rounds the MSE is about 0.07 with 1.0, 0.34 with 0.5, and still 30 with 0.1: big steps fit fast (and on real data would chase noise), small steps need many more rounds.
 
-X, yb = load_breast_cancer(return_X_y=True)
-gb = HistGradientBoostingClassifier(learning_rate=0.1, max_iter=500,
-                                    early_stopping=True, validation_fraction=0.15, random_state=0)
-rf = RandomForestClassifier(n_estimators=300, random_state=0, n_jobs=-1)
-for name, m in [("grad boosting", gb), ("random forest", rf)]:
-    print(name, round(cross_val_score(m, X, yb, cv=5).mean(), 4))
-# With XGBoost (pip install xgboost):
-# from xgboost import XGBClassifier
-# XGBClassifier(n_estimators=1000, learning_rate=0.05, max_depth=4, early_stopping_rounds=50)
-```
-
-### Interview angle
-
-"Bagging vs boosting", "how does gradient boosting work?", "why does gradient boosting dominate tabular data?", "XGBoost vs LightGBM?" and "can gradient boosting overfit with more trees?" (yes, unlike random forests) are all common.
+> [!REMEMBER]
+> - Boosting adds small trees sequentially: \( F_m = F_{m-1} + \eta h_m \), each \( h_m \) fitted to the negative gradient (residuals for squared loss, \( y - p \) for log loss).
+> - Boosting mainly reduces bias and can overfit with more rounds: small learning rate + early stopping.
+> - GBDTs win on tables: no scaling, native missing values, automatic interactions, data efficiency.
 
 ### Check yourself
-- In gradient boosting with squared loss, what does each new tree fit? :: The residuals `y - F(x)`, which equal the negative gradient of the loss.
-- Using the worked example, what is F1 for x = 3 if η = 1 instead of 0.5? :: `20 + 1 * 10 = 30`.
+- In gradient boosting with squared loss, what does each new tree fit? :: The residuals \( y - F(x) \), which equal the negative gradient of the loss.
+- Using the worked example, what is F1 for x = 3 if η = 1 instead of 0.5? :: \( 20 + 1 \cdot 10 = 30 \).
 - Does boosting mainly reduce bias or variance, and bagging? :: Boosting mainly reduces bias; bagging mainly reduces variance.
 - Why use a small learning rate with early stopping? :: Small steps generalise better; early stopping picks the number of rounds before overfitting.
 - What is leaf-wise growth in LightGBM? :: Splitting the leaf with the largest loss reduction next, rather than growing level by level.
+- For log-loss boosting, what are the pseudo-residuals? :: \( y_i - p_i \): the label minus the current predicted probability.
 
 ### Flashcards
 - Boosting :: Sequentially add weak learners, each correcting the errors of the current ensemble.
-- Gradient boosting update :: `F_m = F_{m-1} + η h_m`, with `h_m` fitted to the negative gradient (pseudo-residuals).
+- Gradient boosting update :: \( F_m = F_{m-1} + \eta h_m \), with \( h_m \) fitted to the negative gradient (pseudo-residuals).
 - Why "gradient" boosting :: Fitting residuals is gradient descent on the loss in function space.
 - Boosting and more trees :: Can overfit; use early stopping on validation data.
 - XGBoost hallmarks :: Second-order gradients, regularised objective, learned missing-value directions.
 - LightGBM hallmarks :: Histogram binning and leaf-wise tree growth; very fast.
 - CatBoost hallmark :: Native categorical handling with ordered target statistics.
 - Why GBDTs win on tables :: Heterogeneous features, no scaling, automatic interactions, missing-value handling, data efficiency.
+- XGBoost leaf value :: \( w^* = -G/(H + \lambda) \): a regularised Newton step.
+- AdaBoost loss :: Exponential loss \( e^{-yF} \); sensitive to label noise.
 
 # Support vector machines and the kernel trick
-<!-- mins: 12 | tags: svm, margin, kernel-trick, hinge-loss -->
+<!-- mins: 16 | tags: svm, margin, kernel-trick, hinge-loss, dual -->
+
+> [!TLDR]
+> Among all lines that separate two classes, an SVM picks the one with the **widest margin**; only the closest points (support vectors) decide it. The soft-margin SVM is just **hinge loss + L2 regularisation**, with C setting the trade-off. Because the solution depends on data only through dot products, a **kernel** can swap in a similarity function that acts like a dot product in a huge feature space, giving curved boundaries at the cost of a linear model.
 
 ## Why this exists
 
@@ -3034,144 +3386,386 @@ When two classes can be separated by a line, infinitely many lines do it. Which 
 
 ## Maximum margin intuition
 
-```text
-x2 |  o   o                      o = class -1, x = class +1
-   |     o    \  .   \
-   |  o     o  \   .  \   x
-   |      o  [o]\  .   \[x]  x       solid lines: margin edges
-   |             \   .  \    x  x    dotted: decision boundary
-   |              \    . \ x
-   |_______________\_____.\_______ x1
-          [ ] = support vectors (points on the margin)
+```diagram
+{"type":"plot","title":"The widest street between two classes","x":[0,6.5],"y":[0,6],"xlabel":"x1","ylabel":"x2",
+ "series":[{"label":"class −1","points":[[2,3],[1,4],[1,2],[0.5,3.5],[2,1],[0.5,1]]},{"label":"class +1","points":[[4,3],[3,4],[5,4],[4.5,5],[6,2],[5.5,3.5]]},
+ {"label":"decision boundary x1 + x2 = 6","fn":"6-x"},{"label":"margin edges (= 5 and = 7)","fn":"5-x","style":"dashed"},{"fn":"7-x","style":"dashed"}],
+ "marks":[{"at":[2,3],"label":"SV"},{"at":[1,4],"label":"SV"},{"at":[3,4],"label":"SV"},{"at":[4,3],"label":"SV"}],
+ "caption":"Only the points on the dashed edges (support vectors) fix the boundary; move any other point outside the street and nothing changes."}
 ```
 
 Think of fitting the widest possible street between two neighbourhoods. The decision boundary is the centre line of the street. Only the houses on the edge of the street (the **support vectors**) determine where it goes; moving any other point (without crossing the edge) changes nothing.
 
 A wide margin means small perturbations of new points are less likely to flip their classification: better generalisation.
 
+> [!ANALOGY]
+> Laying a plank between two rows of rocks so that it stays as far as possible from both rows. Only the rocks touching the plank's edges matter; the rocks further back could move freely without changing where the plank goes.
+
 ## The maths, plainly
 
-Linear classifier: predict `sign(w · x + b)`, with labels `y ∈ {-1, +1}`. Require every point to be on the correct side with a margin:
+Linear classifier: predict \( \operatorname{sign}(w \cdot x + b) \), with labels \( y \in \{-1, +1\} \), weight vector \( w \) and bias \( b \). Require every point to be on the correct side with a margin:
 
-```text
-y_i (w · x_i + b) ≥ 1     for all i
-```
+$$
+y_i (w \cdot x_i + b) \ge 1 \quad \text{for all } i
+$$
 
-The width of the street is `2 / ‖w‖`. Maximising it is equivalent to minimising `‖w‖^2 / 2`. That is the **hard-margin SVM**.
+The width of the street is \( 2/\lVert w \rVert \). Maximising it is equivalent to minimising \( \tfrac{1}{2}\lVert w \rVert^2 \). That is the **hard-margin SVM**.
+
+> [!MATH] Why the margin is 2 / ‖w‖
+> The distance from a point \( x_0 \) to the hyperplane \( w \cdot x + b = 0 \) is \( |w \cdot x_0 + b| / \lVert w \rVert \). The two margin edges are \( w \cdot x + b = +1 \) and \( = -1 \), each at distance \( 1/\lVert w \rVert \) from the boundary, so the street is \( 2/\lVert w \rVert \) wide. In the diagram, \( w = (1, 1) \), \( b = -6 \): width \( 2/\sqrt{2} \approx 1.41 \). The constraint "\( \ge 1 \)" just fixes the scale of \( w \) (otherwise doubling \( w \) and \( b \) describes the same line).
 
 ## Soft margin and C
 
 Real data overlaps, so allow violations with a penalty:
 
-```text
-minimise   (1/2) ‖w‖^2  +  C * Σ max(0, 1 - y_i (w · x_i + b))
-           wide margin       hinge loss: penalty for points inside the street or misclassified
+$$
+\min_{w, b}\; \underbrace{\tfrac{1}{2}\lVert w \rVert^2}_{\text{wide margin}} + C \sum_{i=1}^n \underbrace{\max\big(0,\, 1 - y_i (w \cdot x_i + b)\big)}_{\text{hinge loss}}
+$$
+
+The hinge loss is zero for points safely outside the street, and grows linearly for points inside the street or misclassified. This is just "L2 regularisation plus hinge loss", the same recipe as before with a different loss.
+
+```diagram
+{"type":"plot","title":"Hinge loss vs other classification losses","x":[-2,3],"y":[0,3.2],"xlabel":"margin y·f(x) (positive = correct side)","ylabel":"loss",
+ "series":[{"label":"0-1 loss","fn":"x<0 ? 1 : 0"},{"label":"hinge max(0, 1 − m)","fn":"max(0,1-x)"},{"label":"log loss (base 2)","fn":"log2(1+exp(-x))","style":"dashed"}],
+ "marks":[{"x":1,"label":"m = 1: no penalty beyond here"}],
+ "caption":"Hinge is exactly zero once a point is past the margin, which is why most points end up with no influence (sparsity); log loss never quite reaches zero."}
 ```
 
-This is just "L2 regularisation plus hinge loss", the same recipe as before with a different loss.
-
-`C` controls the trade-off:
+\( C \) controls the trade-off:
 
 - **Large C**: violations are expensive; narrow margin that fits the training data tightly (low bias, high variance).
 - **Small C**: violations are cheap; wide margin, more regularised (higher bias, lower variance).
+
+> [!KEY]
+> SVM = hinge loss + L2 penalty. \( C \) plays the role of \( 1/\lambda \): large C means weak regularisation.
 
 ## The kernel trick
 
 Some data cannot be separated by a line. 1-D example:
 
-```text
-x:      -3   -2   -1    0    1    2    3
-class:   -    -    +    +    +    -    -
+| x | −3 | −2 | −1 | 0 | 1 | 2 | 3 |
+|---|---|---|---|---|---|---|---|
+| class | − | − | + | + | + | − | − |
+
+No single threshold separates them. Map each point to 2-D with \( \varphi(x) = (x, x^2) \):
+
+```diagram
+{"type":"plot","title":"Lifting 1-D data with φ(x) = (x, x²)","x":[-3.5,3.5],"y":[-0.5,10],"xlabel":"x","ylabel":"x²",
+ "series":[{"label":"+ class","points":[[-1,1],[0,0],[1,1]]},{"label":"− class","points":[[-3,9],[-2,4],[2,4],[3,9]]},{"label":"x² curve","fn":"x*x","style":"dashed"}],
+ "marks":[{"y":2.5,"label":"x² = 2.5 separates them"}],
+ "caption":"A straight line in the lifted space is the pair of thresholds x = ±1.58 back in the original 1-D space."}
 ```
 
-No single threshold separates them. Map each point to 2-D with `φ(x) = (x, x^2)`:
+Now the + points have \( x^2 \le 1 \) and the − points \( x^2 \ge 4 \): a straight line in the new space, a pair of thresholds back in the original space.
 
-```text
-x^2
- 9 | -                    -
- 4 |     -            -
- . |  - - - - - - - - - - -   line x^2 = 2.5 separates them
- 1 |         +     +
- 0 |___________+__________ x
-```
+The trick: the SVM's optimisation and predictions depend on the data only through **dot products** \( x_i \cdot x_j \). So replace each dot product with a **kernel function** \( k(x, z) = \varphi(x) \cdot \varphi(z) \) that computes the dot product in the mapped space directly, without ever building \( \varphi(x) \). That allows enormous, even infinite-dimensional, feature spaces at the cost of evaluating \( k \).
 
-Now the `+` points have `x^2 ≤ 1` and the `-` points `x^2 ≥ 4`: a straight line in the new space, a pair of thresholds back in the original space.
-
-The trick: the SVM's optimisation and predictions depend on the data only through **dot products** `x_i · x_j`. So replace each dot product with a **kernel function** `k(x, z) = φ(x) · φ(z)` that computes the dot product in the mapped space directly, without ever building `φ(x)`. That allows enormous, even infinite-dimensional, feature spaces at the cost of evaluating `k`.
+> [!MATH] The dual problem, where the kernel appears
+> Using Lagrange multipliers \( \alpha_i \ge 0 \), the soft-margin SVM becomes
+> $$ \max_{\alpha}\; \sum_i \alpha_i - \frac{1}{2}\sum_{i,j} \alpha_i \alpha_j y_i y_j\, (x_i \cdot x_j) \quad \text{s.t. } 0 \le \alpha_i \le C,\; \sum_i \alpha_i y_i = 0 $$
+> with \( w = \sum_i \alpha_i y_i x_i \), so predictions are \( f(x) = \sum_i \alpha_i y_i\,(x_i \cdot x) + b \). Data appear only inside dot products: replace each with \( k(x_i, x_j) \). The KKT conditions give \( \alpha_i = 0 \) for points strictly outside the margin, \( 0 < \alpha_i < C \) on the margin, \( \alpha_i = C \) inside or misclassified. Only points with \( \alpha_i > 0 \) (support vectors) appear in \( f \).
 
 Common kernels:
 
-```text
-linear       k(x, z) = x · z
-polynomial   k(x, z) = (x · z + c)^d          all feature products up to degree d
-RBF / Gauss  k(x, z) = exp(-γ ‖x - z‖^2)        similarity decaying with distance
-```
+| Kernel | Formula | Feature space |
+|---|---|---|
+| linear | \( k(x, z) = x \cdot z \) | the original features |
+| polynomial | \( k(x, z) = (x \cdot z + c)^d \) | all feature products up to degree \( d \) |
+| RBF / Gaussian | \( k(x, z) = \exp(-\gamma \lVert x - z \rVert^2) \) | infinite-dimensional; similarity decaying with distance |
+
+> [!EXAMPLE] A polynomial kernel is a dot product in disguise
+> For \( x, z \in \mathbb{R}^2 \) and \( k(x, z) = (x \cdot z)^2 \): \( (x_1 z_1 + x_2 z_2)^2 = x_1^2 z_1^2 + 2 x_1 x_2 z_1 z_2 + x_2^2 z_2^2 = \varphi(x)\cdot\varphi(z) \) with \( \varphi(x) = (x_1^2, \sqrt{2}x_1 x_2, x_2^2) \). With \( x = (1, 2) \), \( z = (3, 1) \): kernel \( (3 + 2)^2 = 25 \); features \( (1, 2\sqrt2, 4)\cdot(9, 3\sqrt2, 1) = 9 + 12 + 4 = 25 \). In \( d \) dimensions with degree \( p \), \( \varphi \) has \( O(d^p) \) entries, while \( k \) costs \( O(d) \).
 
 The RBF kernel is the default. It behaves like a smooth, weighted nearest-neighbour vote around support vectors. **γ (gamma)** sets the reach of each point: large γ means each point influences only a tiny neighbourhood (wiggly boundary, overfitting); small γ gives smooth boundaries.
+
+```diagram
+{"type":"plot","title":"RBF similarity vs distance for three γ","x":[0,3],"y":[0,1.05],"xlabel":"distance ‖x − z‖","ylabel":"k(x, z)",
+ "series":[{"label":"γ = 0.3 (smooth, wide reach)","fn":"exp(-0.3*x*x)"},{"label":"γ = 2","fn":"exp(-2*x*x)"},{"label":"γ = 20 (wiggly, overfits)","fn":"exp(-20*x*x)"}],
+ "caption":"Large γ makes every training point an island of influence; the model starts to memorise."}
+```
 
 ## Practical notes
 
 - **Scale features**: the margin and RBF distances depend on units.
-- Tune `C` and `γ` together, on a log grid (e.g. `C` in 0.1..1000, `γ` in 0.001..1).
-- Training cost is between O(n^2) and O(n^3) for kernel SVMs: great up to tens of thousands of samples, impractical for millions. Linear SVMs (`LinearSVC`) scale much better.
+- Tune \( C \) and \( \gamma \) together, on a log grid (e.g. \( C \) in 0.1..1000, \( \gamma \) in 0.001..1).
+- Training cost is between \( O(n^2) \) and \( O(n^3) \) for kernel SVMs: great up to tens of thousands of samples, impractical for millions. Linear SVMs (`LinearSVC`) scale much better.
 - Outputs are scores, not probabilities (`probability=True` adds a slow calibration step).
 - For multi-class, libraries combine several binary SVMs (one-vs-one or one-vs-rest).
 
 ## Where SVMs stand today
 
-Strong on small and medium datasets with clear margins, high-dimensional sparse data (text classification with linear SVMs). Mostly replaced by gradient boosting for tabular data and by neural networks for images, audio and text. The concepts (margins, hinge loss, kernels as similarity) remain influential.
+Strong on small and medium datasets with clear margins, high-dimensional sparse data (text classification with linear SVMs). Mostly replaced by gradient boosting for tabular data and by neural networks for images, audio and text. The concepts (margins, hinge loss, kernels as similarity) remain influential; "Kernel methods beyond SVMs" shows how kernels power ridge regression, Gaussian processes and more.
 
-## Try it
+> [!PITFALL]
+> - Forgetting to scale features before an RBF SVM: one large-unit feature decides every distance.
+> - Tuning C and γ on a linear grid, or one at a time: they interact; search both on a log grid.
+> - Treating `decision_function` scores as probabilities.
+> - Running a kernel SVM on a million rows: use `LinearSVC`, `SGDClassifier(loss="hinge")`, or approximate kernels (Nyström, random features).
 
-```python
-import numpy as np
-from sklearn.datasets import make_moons
-from sklearn.svm import SVC
-from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import StandardScaler
-from sklearn.model_selection import train_test_split
+> [!INTERVIEW]
+> "What is the kernel trick?", "what are support vectors?", "what do C and gamma do?", and "why don't SVMs scale to large datasets?" are standard. Expressing the soft-margin SVM as "hinge loss plus L2 regularisation" shows depth, and knowing that only dot products appear in the dual (so kernels slot in) shows you understand *why* the trick works.
 
-X, y = make_moons(n_samples=400, noise=0.25, random_state=0)   # two interleaving half-circles
-X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.3, random_state=0)
+> [!DEEP] What experts know about SVMs
+> **Why the RBF space is infinite.** \( e^{-\gamma\lVert x - z\rVert^2} = e^{-\gamma\lVert x\rVert^2} e^{-\gamma\lVert z\rVert^2} e^{2\gamma\, x\cdot z} \), and expanding \( e^{2\gamma\, x\cdot z} = \sum_{k \ge 0} \frac{(2\gamma)^k (x \cdot z)^k}{k!} \) gives polynomial kernels of every degree with decaying weights: an infinite feature map. **Mercer's theorem** says any symmetric \( k \) whose Gram matrices \( K_{ij} = k(x_i, x_j) \) are always positive semi-definite is a dot product in *some* feature space, so you can design kernels directly as similarity functions (strings, graphs, sets) without ever writing \( \varphi \).
+>
+> **Hinge loss and probabilities.** Hinge loss is classification-calibrated: its population minimiser is \( \operatorname{sign}(2P(y = 1 \mid x) - 1) \), the Bayes classifier, but it carries no information about the probability itself (Bartlett, Jordan and McAuliffe, 2006). That is why SVM scores need Platt scaling to become probabilities, whereas logistic regression's log loss estimates \( P(y \mid x) \) directly. In practice the two linear models give very similar boundaries; the SVM is sparser in support vectors, logistic regression gives probabilities.
+>
+> **Margin theory.** Generalisation bounds for large-margin classifiers depend on \( R^2/\rho^2 \) (data radius over margin squared) rather than on the dimension of the feature space (Vapnik; Bartlett and Shawe-Taylor, 1999). That is the theoretical licence for working in infinite-dimensional RBF spaces without overfitting automatically. The number of support vectors also bounds leave-one-out error: \( \text{LOO error} \le \frac{\#\text{SV}}{n} \).
+>
+> **Solvers.** SMO (Platt, 1998) solves the dual two \( \alpha \)s at a time analytically; it is what LIBSVM implements. Linear SVMs are solved in the primal by coordinate descent (LIBLINEAR) or SGD (Pegasos), in time linear in \( n \).
+>
+> **Relatives.** Support vector regression uses the \( \varepsilon \)-insensitive loss \( \max(0, |y - f(x)| - \varepsilon) \): errors inside a tube of width \( \varepsilon \) are free, giving sparsity again. The one-class SVM (Schölkopf et al., 2001) separates the data from the origin in feature space for novelty detection (see "Anomaly detection"). The representer theorem, the reason every kernel method's solution is \( \sum_i \alpha_i k(x_i, \cdot) \), is covered in "Kernel methods beyond SVMs".
 
-for kernel, params in [("linear", {}), ("poly", {"degree": 3}), ("rbf", {"gamma": 1.0})]:
-    clf = make_pipeline(StandardScaler(), SVC(kernel=kernel, C=1.0, **params)).fit(X_tr, y_tr)
-    print(f"{kernel:6s} test acc {clf.score(X_te, y_te):.3f}")
+> [!TRY] Kernels, gamma and support vectors
+> ```python
+> import numpy as np
+> from sklearn.datasets import make_moons
+> from sklearn.svm import SVC
+> from sklearn.pipeline import make_pipeline
+> from sklearn.preprocessing import StandardScaler
+> from sklearn.model_selection import train_test_split
+>
+> X, y = make_moons(n_samples=400, noise=0.25, random_state=0)   # two interleaving half-circles
+> X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.3, random_state=0)
+>
+> for kernel, params in [("linear", {}), ("poly", {"degree": 3}), ("rbf", {"gamma": 1.0})]:
+>     clf = make_pipeline(StandardScaler(), SVC(kernel=kernel, C=1.0, **params)).fit(X_tr, y_tr)
+>     print(f"{kernel:6s} test acc {clf.score(X_te, y_te):.3f}")
+>
+> for gamma in [0.1, 1, 10, 100]:                                  # large gamma overfits
+>     clf = make_pipeline(StandardScaler(), SVC(kernel="rbf", C=1.0, gamma=gamma)).fit(X_tr, y_tr)
+>     print(f"gamma {gamma:5}: train {clf.score(X_tr, y_tr):.3f} test {clf.score(X_te, y_te):.3f}")
+>
+> svc = SVC(kernel="linear", C=1.0).fit(X_tr, y_tr)
+> print("support vectors per class:", svc.n_support_)
+>
+> x1 = np.array([-3, -2, -1, 0, 1, 2, 3.0]); lab = np.array([-1, -1, 1, 1, 1, -1, -1])
+> phi = np.column_stack([x1, x1 ** 2])                             # explicit feature map
+> print(SVC(kernel="linear").fit(phi, lab).score(phi, lab))        # 1.0: separable after mapping
+>
+> a, b = np.array([1.0, 2.0]), np.array([3.0, 1.0])                # kernel = dot product of features
+> f = lambda v: np.array([v[0] ** 2, np.sqrt(2) * v[0] * v[1], v[1] ** 2])
+> print((a @ b) ** 2, f(a) @ f(b))                                  # 25.0 25.0
+> ```
 
-for gamma in [0.1, 1, 10, 100]:                                  # large gamma overfits
-    clf = make_pipeline(StandardScaler(), SVC(kernel="rbf", C=1.0, gamma=gamma)).fit(X_tr, y_tr)
-    print(f"gamma {gamma:5}: train {clf.score(X_tr, y_tr):.3f} test {clf.score(X_te, y_te):.3f}")
-
-svc = SVC(kernel="linear", C=1.0).fit(X_tr, y_tr)
-print("support vectors per class:", svc.n_support_)
-
-x1 = np.array([-3, -2, -1, 0, 1, 2, 3.0]); lab = np.array([-1, -1, 1, 1, 1, -1, -1])
-phi = np.column_stack([x1, x1 ** 2])                             # explicit feature map
-print(SVC(kernel="linear").fit(phi, lab).score(phi, lab))        # 1.0: separable after mapping
-```
-
-### Interview angle
-
-"What is the kernel trick?", "what are support vectors?", "what do C and gamma do?", and "why don't SVMs scale to large datasets?" are standard. Expressing the soft-margin SVM as "hinge loss plus L2 regularisation" shows depth.
+> [!REMEMBER]
+> - SVM maximises the margin \( 2/\lVert w \rVert \); soft margin = \( \tfrac12\lVert w\rVert^2 + C\sum \text{hinge} \). Large C = tight fit.
+> - Support vectors (points on or inside the margin) alone determine the boundary.
+> - Kernel trick: the dual uses only dot products, so swap in \( k(x, z) = \varphi(x)\cdot\varphi(z) \); RBF γ sets each point's reach. Scale features first.
 
 ### Check yourself
 - What does an SVM maximise? :: The margin: the distance between the decision boundary and the nearest points of each class.
 - What are support vectors? :: Training points on or inside the margin; they alone determine the boundary.
 - What does a large C do? :: Penalises violations heavily: narrower margin, closer fit, higher variance.
-- What is the kernel trick? :: Replacing dot products with a kernel `k(x, z) = φ(x)·φ(z)` to work in a high-dimensional feature space without computing φ.
+- What is the kernel trick? :: Replacing dot products with a kernel \( k(x, z) = \varphi(x)\cdot\varphi(z) \) to work in a high-dimensional feature space without computing φ.
 - What happens with a very large RBF gamma? :: Each point's influence is tiny, the boundary becomes wiggly, and the model overfits.
+- For w = (1, 1), what is the margin width? :: \( 2/\lVert w \rVert = 2/\sqrt{2} \approx 1.41 \).
 
 ### Flashcards
-- SVM objective (soft margin) :: `(1/2)‖w‖² + C Σ max(0, 1 - y(w·x + b))`: L2 regularisation plus hinge loss.
-- Margin width :: `2 / ‖w‖`
+- SVM objective (soft margin) :: \( \tfrac12\lVert w\rVert^2 + C\sum_i \max(0, 1 - y_i(w\cdot x_i + b)) \): L2 regularisation plus hinge loss.
+- Margin width :: \( 2/\lVert w \rVert \)
 - Support vectors :: Points on or within the margin that define the boundary.
 - Kernel trick :: Compute dot products in a mapped space via a kernel function, never building the features.
-- RBF kernel :: `exp(-γ‖x - z‖²)`; γ controls each point's reach.
+- RBF kernel :: \( \exp(-\gamma\lVert x - z\rVert^2) \); γ controls each point's reach.
 - C in SVMs :: Large C fits training data tightly; small C gives a wider, more regularised margin.
-- SVM scaling limitation :: Kernel SVM training is roughly O(n²) to O(n³); impractical for millions of samples.
+- SVM scaling limitation :: Kernel SVM training is roughly \( O(n^2) \) to \( O(n^3) \); impractical for millions of samples.
+- Mercer condition :: A kernel is valid if every Gram matrix it produces is positive semi-definite.
+
+# Kernel methods beyond SVMs
+<!-- mins: 16 | tags: kernels, kernel-ridge, gaussian-process, rkhs, kernel-pca, random-features -->
+
+> [!TLDR]
+> A kernel \( k(x, z) \) is a similarity function that secretly equals a dot product in some (possibly infinite) feature space. Any linear method that touches data only through dot products can be **kernelised**: ridge regression, PCA, k-means, even Bayesian regression (Gaussian processes). The **representer theorem** says the answer is always a weighted sum of bumps centred on training points, \( f(x) = \sum_i \alpha_i k(x_i, x) \); the price is an \( n \times n \) matrix, which random features and Nyström approximations tame.
+
+## The problem
+
+Linear models are fast, convex and well understood, but they draw straight boundaries. The classic fix is to add features (\( x^2, x_1 x_2, \sin x, \dots \)), but the number of polynomial features of degree \( p \) in \( d \) dimensions grows like \( d^p \): degree 3 on 1000 features is about 170 million columns.
+
+The SVM lesson showed a way out for classification. This lesson shows that the trick is general: it turns *any* dot-product algorithm into a non-linear one, and it gives a clean mathematical picture (the RKHS) of what "smooth function" means.
+
+## The intuition
+
+> [!ANALOGY]
+> Predicting the temperature at your house from weather stations: take every station's reading, weight it by how similar (close) the station is to you, and add up. A kernel method does exactly that, except the weights \( \alpha_i \) are *learned* so the sum fits the training data, and "similar" is whatever the kernel says.
+
+```diagram
+{"type":"plot","title":"Kernel ridge regression = a sum of bumps on the training points","x":[-1,3],"y":[-0.6,1.3],"xlabel":"x","ylabel":"f(x)",
+ "series":[{"label":"training data","points":[[0,0],[1,1],[2,0]]}],
+ "steps":[
+  {"note":"Three training points. Each will own one Gaussian bump k(xᵢ, x) = exp(−(x − xᵢ)²)."},
+  {"series":[{"label":"training data","points":[[0,0],[1,1],[2,0]]},{"label":"α₁·k(1, x), α₁ = 1.166","fn":"1.166*exp(-((x-1)^2))"},{"label":"α₀·k(0, x), α₀ = −0.383","fn":"-0.383*exp(-x*x)","style":"dashed"},{"label":"α₂·k(2, x), α₂ = −0.383","fn":"-0.383*exp(-((x-2)^2))","style":"dashed"}],"note":"Solve (K + λI)α = y: the middle bump is positive, the outer two negative, to pull the ends down."},
+  {"series":[{"label":"training data","points":[[0,0],[1,1],[2,0]]},{"label":"f(x) = Σ αᵢ k(xᵢ, x)","fn":"1.166*exp(-((x-1)^2))-0.383*exp(-x*x)-0.383*exp(-((x-2)^2))"}],"note":"Their sum is the fitted function: 0.04, 0.88, 0.04 at the training points (λ = 0.1 shrinks it slightly)."}],
+ "caption":"Every kernel method's prediction has this form; only how the α's are chosen differs."}
+```
+
+## How it works
+
+**1. Kernels.** A function \( k(x, z) \) is a valid (positive semi-definite) kernel if, for any points \( x_1, \dots, x_n \), the **Gram matrix** \( K_{ij} = k(x_i, x_j) \) is symmetric positive semi-definite. Then there is a feature map \( \varphi \) with \( k(x, z) = \langle \varphi(x), \varphi(z) \rangle \) (Mercer / Moore–Aronszajn).
+
+```diagram
+{"type":"matrix","title":"Gram matrix K for x = [0, 1, 2], RBF γ = 1","rows":["x=0","x=1","x=2"],"cols":["x=0","x=1","x=2"],"scale":"heat","digits":3,
+ "values":[[1,0.368,0.018],[0.368,1,0.368],[0.018,0.368,1]],"hl":[[0,2]],
+ "caption":"Entry (i, j) = exp(−(xᵢ − xⱼ)²): 1 on the diagonal, decaying with distance. Points 2 apart are almost unrelated (0.018)."}
+```
+
+Building new kernels from old ones: if \( k_1, k_2 \) are kernels, so are \( k_1 + k_2 \), \( c\,k_1 \) (\( c > 0 \)), \( k_1 k_2 \), \( f(x) k_1(x, z) f(z) \), and \( \exp(k_1) \). This is how Gaussian-process practitioners compose "trend + seasonality + noise" kernels.
+
+**2. The representer theorem.** For any loss \( L \) and penalty that grows with the function's norm, the minimiser of
+$$
+\sum_{i=1}^n L\big(y_i, f(x_i)\big) + \lambda \lVert f \rVert_{\mathcal{H}}^2
+$$
+over the kernel's function space \( \mathcal{H} \) has the form \( f(x) = \sum_{i=1}^n \alpha_i k(x_i, x) \). An infinite-dimensional search collapses to \( n \) numbers \( \alpha_i \).
+
+**3. Kernel ridge regression (KRR).** Squared loss plus that penalty gives a closed form:
+
+$$
+\alpha = (K + \lambda I)^{-1} y, \qquad \hat{f}(x) = \sum_i \alpha_i\,k(x_i, x) = k_x^\top \alpha
+$$
+
+where \( K \) is the \( n \times n \) Gram matrix, \( \lambda > 0 \) the ridge strength, \( y \) the targets and \( k_x \) the vector of kernel values between \( x \) and each training point. Compare ordinary ridge, \( w = (X^\top X + \lambda I)^{-1} X^\top y \): KRR is the same model written in terms of \( XX^\top \) (replaced by \( K \)) instead of \( X^\top X \).
+
+> [!MATH] From ridge to kernel ridge in three lines
+> Ridge: \( w = (X^\top X + \lambda I_d)^{-1} X^\top y \). The push-through identity \( (X^\top X + \lambda I_d)^{-1} X^\top = X^\top (X X^\top + \lambda I_n)^{-1} \) gives
+> $$ w = X^\top \alpha, \quad \alpha = (X X^\top + \lambda I_n)^{-1} y, \quad \hat{f}(x) = w^\top x = \sum_i \alpha_i\, (x_i \cdot x) $$
+> Now \( (XX^\top)_{ij} = x_i \cdot x_j \): every appearance of the data is a dot product. Replace \( x_i \cdot x_j \) with \( k(x_i, x_j) \) and you have KRR. Cost moves from \( O(d^3) \) (invert \( d \times d \)) to \( O(n^3) \) (invert \( n \times n \)), which is a win when \( d \) is huge or infinite.
+
+## Worked example
+
+\( x = [0, 1, 2] \), \( y = [0, 1, 0] \), RBF kernel \( \gamma = 1 \), \( \lambda = 0.1 \).
+
+1. Gram matrix (above): \( K = \begin{pmatrix} 1 & 0.368 & 0.018 \\ 0.368 & 1 & 0.368 \\ 0.018 & 0.368 & 1 \end{pmatrix} \).
+2. Solve \( (K + 0.1 I)\alpha = y \): \( \alpha = (-0.383, 1.166, -0.383) \).
+3. Predict at \( x = 0.5 \): \( k_x = (e^{-0.25}, e^{-0.25}, e^{-2.25}) = (0.779, 0.779, 0.105) \), so \( \hat{f}(0.5) = 0.779(-0.383) + 0.779(1.166) + 0.105(-0.383) \approx 0.569 \).
+
+The fit at the training points is \( (0.04, 0.88, 0.04) \): \( \lambda \) trades exact interpolation for smoothness.
+
+## The kernel family
+
+```diagram
+{"type":"mindmap","width":520,"center":"Kernels","branches":[
+ {"label":"Supervised","items":["SVM / SVR","Kernel ridge","Kernel logistic regression"],"hl":true},
+ {"label":"Bayesian","items":["Gaussian processes","Bayesian optimisation"]},
+ {"label":"Unsupervised","items":["Kernel PCA","Spectral clustering","Kernel k-means"]},
+ {"label":"Testing","items":["MMD two-sample test","HSIC independence"]},
+ {"label":"Scaling","items":["Nyström","Random Fourier features"]}]}
+```
+
+**Gaussian processes (GPs).** Put a prior on functions: any finite set of values \( f(x_1), \dots, f(x_n) \) is jointly Gaussian with covariance \( K \). With Gaussian noise of variance \( \sigma^2 \), the posterior mean is *exactly* KRR with \( \lambda = \sigma^2 \), and you also get a variance:
+
+$$
+\mu(x) = k_x^\top (K + \sigma^2 I)^{-1} y, \qquad s^2(x) = k(x, x) - k_x^\top (K + \sigma^2 I)^{-1} k_x
+$$
+
+```diagram
+{"type":"plot","title":"Gaussian process posterior (same data, σ² = 0.1)","x":[-1,3],"y":[-2.2,2.2],"xlabel":"x","ylabel":"f(x)",
+ "series":[{"label":"data","points":[[0,0],[1,1],[2,0]]},
+ {"label":"posterior mean (= KRR)","kind":"line","points":[[-1,-0.12],[-0.75,-0.164],[-0.5,-0.176],[-0.25,-0.118],[0,0.038],[0.25,0.286],[0.5,0.569],[0.75,0.796],[1,0.883],[1.25,0.796],[1.5,0.569],[1.75,0.286],[2,0.038],[2.25,-0.118],[2.5,-0.176],[2.75,-0.164],[3,-0.12]]},
+ {"label":"mean ± 2 sd","kind":"line","style":"dashed","points":[[-1,1.74],[-0.75,1.487],[-0.5,1.122],[-0.25,0.743],[0,0.637],[0.25,0.998],[0.5,1.377],[0.75,1.502],[1,1.478],[1.25,1.502],[1.5,1.377],[1.75,0.998],[2,0.637],[2.25,0.743],[2.5,1.122],[2.75,1.487],[3,1.74]]},
+ {"kind":"line","style":"dashed","points":[[-1,-1.979],[-0.75,-1.815],[-0.5,-1.475],[-0.25,-0.98],[0,-0.56],[0.25,-0.426],[0.5,-0.24],[0.75,0.09],[1,0.289],[1.25,0.09],[1.5,-0.24],[1.75,-0.426],[2,-0.56],[2.25,-0.98],[2.5,-1.475],[2.75,-1.815],[3,-1.979]]}],
+ "caption":"The band is narrow near data and widens back to the prior far from it: the model knows where it is guessing. This is what Bayesian optimisation exploits."}
+```
+
+**Kernel PCA.** Centre the Gram matrix (\( \tilde{K} = HKH \), \( H = I - \tfrac{1}{n}\mathbf{1}\mathbf{1}^\top \)) and take its top eigenvectors: PCA in feature space, which can unroll curved structure that linear PCA cannot.
+
+**Nadaraya–Watson smoothing.** The simplest kernel predictor, \( \hat{f}(x) = \frac{\sum_i k(x_i, x)\,y_i}{\sum_i k(x_i, x)} \): a similarity-weighted average with no fitting at all. It is the "soft kNN", and the same formula as attention in transformers (query–key similarities weighting values).
+
+> [!KEY]
+> Kernel = similarity = dot product in feature space. Kernelising a method means rewriting it so data only appear in dot products, then swapping in \( k \). The answer is always \( \sum_i \alpha_i k(x_i, \cdot) \).
+
+## Scaling up
+
+Exact kernel methods need the \( n \times n \) Gram matrix: \( O(n^2) \) memory and \( O(n^3) \) time. At \( n = 100{,}000 \) that is 80 GB in float64. Two standard approximations:
+
+- **Nyström**: pick \( m \ll n \) landmark points, approximate \( K \approx K_{nm} K_{mm}^{-1} K_{mn} \). Cost \( O(nm^2) \).
+- **Random Fourier features** (Rahimi and Recht, 2007): for shift-invariant kernels like RBF, draw \( \omega_j \sim \mathcal{N}(0, 2\gamma I) \), \( b_j \sim U[0, 2\pi] \) and use \( z(x) = \sqrt{2/D}\,[\cos(\omega_j \cdot x + b_j)]_{j=1}^{D} \); then \( z(x)\cdot z(x') \approx k(x, x') \). Train a plain *linear* model on \( z(x) \).
+
+```diagram
+{"type":"compare","title":"Same model, two ways to compute it","cols":[
+ {"title":"Dual (exact kernel)","points":["n × n Gram matrix","O(n³) train, O(n) per prediction","Any valid kernel, even infinite features","Best below ~20k rows"],"verdict":"Small data"},
+ {"title":"Primal (approximate features)","points":["n × D feature matrix","O(nD²) train, O(D) per prediction","Nyström or random Fourier features","Scales to millions with SGD"],"verdict":"Big data","hl":true}]}
+```
+
+## Pitfalls
+
+> [!PITFALL]
+> - Unscaled features with RBF kernels: one feature dominates every distance.
+> - Choosing \( \gamma \) and \( \lambda \) separately or on a linear grid; tune both on a log grid by cross-validation (or by GP marginal likelihood).
+> - Running exact kernel methods on 10^6 rows: memory explodes before time does.
+> - Reading GP uncertainty as calibrated when the kernel is wrong (e.g. a smooth RBF on a function with jumps): the band is only as honest as the prior.
+> - Kernel PCA has no exact inverse map: reconstructing inputs (pre-images) needs an extra approximation.
+
+> [!INTERVIEW]
+> "What is a kernel?" (a PSD similarity = dot product in some feature space), "name kernel methods besides SVMs" (kernel ridge, GPs, kernel PCA, spectral clustering), "how does kernel ridge relate to Gaussian processes?" (same mean, GP adds variance), and "how would you scale an RBF model to 10 million rows?" (random Fourier features or Nyström plus a linear model, or switch to boosting / neural nets).
+
+> [!DEEP] RKHS intuition: what "smooth" means to a kernel
+> **The space.** Start with the functions \( k(x_i, \cdot) \), bumps centred on points. Take all finite combinations \( f = \sum_i \alpha_i k(x_i, \cdot) \) and define the inner product \( \langle k(x, \cdot), k(z, \cdot) \rangle_{\mathcal{H}} = k(x, z) \). Completing this space gives the **reproducing kernel Hilbert space** \( \mathcal{H} \). The name comes from the **reproducing property**: \( \langle f, k(x, \cdot) \rangle_{\mathcal{H}} = f(x) \). Evaluating a function is taking a dot product with a bump, so \( \varphi(x) = k(x, \cdot) \) is the canonical (possibly infinite) feature map.
+>
+> **The norm is a smoothness measure.** For \( f = \sum_i \alpha_i k(x_i, \cdot) \), \( \lVert f \rVert_{\mathcal{H}}^2 = \alpha^\top K \alpha \). For the RBF kernel, in Fourier terms \( \lVert f \rVert_{\mathcal{H}}^2 \propto \int |\hat{f}(\omega)|^2 e^{\lVert\omega\rVert^2/(4\gamma)}\,d\omega \): high frequencies are penalised *exponentially*. So "ridge in the RKHS" means "fit the data with the least wiggly function the kernel can express", and \( \gamma \) sets how expensive wiggles are. By Cauchy–Schwarz, \( |f(x) - f(z)| \le \lVert f \rVert_{\mathcal{H}}\,\lVert k(x,\cdot) - k(z,\cdot) \rVert_{\mathcal{H}} \): small norm means nearby points get nearby predictions.
+>
+> **Representer theorem, proof sketch** (Kimeldorf and Wahba, 1971; Schölkopf, Herbrich and Smola, 2001). Split any \( f \in \mathcal{H} \) as \( f = f_\parallel + f_\perp \), with \( f_\parallel \) in the span of \( \{k(x_i, \cdot)\} \) and \( f_\perp \) orthogonal to it. By the reproducing property \( f(x_i) = \langle f, k(x_i, \cdot)\rangle = f_\parallel(x_i) \): \( f_\perp \) does not change any training prediction, so the loss ignores it, but it adds \( \lVert f_\perp \rVert^2 \) to the penalty. The optimum therefore has \( f_\perp = 0 \).
+>
+> **Mercer view.** A continuous PSD kernel has an eigen-expansion \( k(x, z) = \sum_j \lambda_j e_j(x) e_j(z) \), so \( \varphi(x) = (\sqrt{\lambda_j} e_j(x))_j \). The RKHS norm is \( \sum_j c_j^2/\lambda_j \) for \( f = \sum_j c_j e_j \): components along small-eigenvalue (usually high-frequency) directions are expensive. Kernel ridge shrinks each eigen-direction by \( \lambda_j/(\lambda_j + \lambda) \), the same spectral filter as ridge regression in feature space.
+>
+> **Bochner and random features.** A shift-invariant kernel \( k(x - z) \) is PSD iff it is the Fourier transform of a non-negative measure \( p(\omega) \) (Bochner). So \( k(x - z) = E_{\omega \sim p}[\cos(\omega\cdot(x - z))] \), and Monte Carlo sampling of \( \omega \) gives random Fourier features; the error falls like \( 1/\sqrt{D} \). For RBF, \( p \) is Gaussian.
+>
+> **Connections that matter today.** (1) Infinitely wide neural networks trained by gradient descent behave like kernel regression with the *neural tangent kernel* (Jacot et al., 2018), and like GPs at initialisation (Neal, 1996); finite nets beat kernels because they *learn* features. (2) Attention is a Nadaraya–Watson smoother with a learned, exponentiated dot-product kernel; "linear attention" papers approximate it with random features (Performer, 2021). (3) The **maximum mean discrepancy** \( \text{MMD}^2 = \lVert \mu_P - \mu_Q \rVert_{\mathcal{H}}^2 \) compares two distributions by their mean embeddings; it is a standard drift and two-sample test.
+
+> [!TRY] Kernel ridge by hand, GP uncertainty, and random features
+> ```python
+> import numpy as np
+> from sklearn.kernel_ridge import KernelRidge
+> from sklearn.gaussian_process import GaussianProcessRegressor
+> from sklearn.gaussian_process.kernels import RBF
+> from sklearn.kernel_approximation import RBFSampler
+> from sklearn.linear_model import Ridge
+>
+> x = np.array([0.0, 1.0, 2.0]); y = np.array([0.0, 1.0, 0.0])
+> K = np.exp(-(x[:, None] - x[None, :]) ** 2)                # (3, 3) Gram matrix, gamma = 1
+> alpha = np.linalg.solve(K + 0.1 * np.eye(3), y)
+> kx = np.exp(-(0.5 - x) ** 2)                                # kernel between x = 0.5 and each training point
+> print(alpha.round(3), round(kx @ alpha, 3))                 # [-0.383 1.166 -0.383] 0.569
+>
+> krr = KernelRidge(kernel="rbf", gamma=1.0, alpha=0.1).fit(x[:, None], y)   # sklearn's alpha = our lambda
+> print(krr.predict([[0.5]]).round(3))                                    # [0.569]
+>
+> gp = GaussianProcessRegressor(RBF(length_scale=np.sqrt(0.5)), alpha=0.1, optimizer=None).fit(x[:, None], y)
+> mu, sd = gp.predict(np.array([[0.5], [3.0]]), return_std=True)          # length_scale²·2 = 1/gamma
+> print(mu.round(3), sd.round(3))                                         # same mean as KRR; sd larger far away
+>
+> rng = np.random.default_rng(0)                                          # random Fourier features at scale
+> X = rng.uniform(-3, 3, (20000, 1)); t = np.sin(2 * X[:, 0]) + 0.1 * rng.normal(size=20000)
+> Z = RBFSampler(gamma=1.0, n_components=300, random_state=0).fit_transform(X)   # (20000, 300)
+> lin = Ridge(alpha=1e-3).fit(Z, t)
+> print("R2 of a linear model on random features:", round(lin.score(Z, t), 3))
+> ```
+
+> [!REMEMBER]
+> - A kernel is a PSD similarity equal to a dot product in some feature space; any dot-product algorithm can be kernelised.
+> - Representer theorem: solutions are \( \sum_i \alpha_i k(x_i, \cdot) \); kernel ridge has \( \alpha = (K + \lambda I)^{-1} y \), and a GP gives the same mean plus uncertainty.
+> - Exact kernels cost \( O(n^3) \); scale with Nyström or random Fourier features plus a linear model.
+
+### Check yourself
+- What property makes a function a valid kernel? :: Every Gram matrix it produces is symmetric positive semi-definite.
+- State the representer theorem informally. :: The regularised minimiser over the RKHS is a weighted sum of kernel bumps on the training points, \( \sum_i \alpha_i k(x_i, \cdot) \).
+- Write the kernel ridge regression solution. :: \( \alpha = (K + \lambda I)^{-1} y \), prediction \( \hat{f}(x) = \sum_i \alpha_i k(x_i, x) \).
+- How does a Gaussian process relate to kernel ridge regression? :: Its posterior mean equals KRR with \( \lambda = \sigma^2 \); it also provides a predictive variance.
+- How do random Fourier features make RBF methods scale? :: They map inputs to D random cosine features whose dot products approximate the kernel, so a linear model in D dimensions replaces the n × n Gram matrix.
+
+### Flashcards
+- Kernel (formal) :: Symmetric function with PSD Gram matrices; equals \( \langle \varphi(x), \varphi(z) \rangle \) for some feature map.
+- Representer theorem :: Regularised RKHS solutions have the form \( \sum_i \alpha_i k(x_i, \cdot) \).
+- Kernel ridge regression :: \( \alpha = (K + \lambda I)^{-1} y \); \( O(n^3) \) training.
+- Reproducing property :: \( \langle f, k(x, \cdot) \rangle_{\mathcal{H}} = f(x) \).
+- RKHS norm :: \( \lVert f \rVert^2 = \alpha^\top K \alpha \); measures wiggliness as seen by the kernel.
+- Gaussian process :: Prior over functions with covariance k; posterior mean = KRR, plus predictive variance.
+- Random Fourier features :: \( \cos(\omega \cdot x + b) \) with \( \omega \) from the kernel's spectrum; dot products approximate a shift-invariant kernel.
+- Nadaraya–Watson :: \( \sum_i k(x_i, x) y_i / \sum_i k(x_i, x) \); soft kNN; same form as attention.
 
 # Naive Bayes
-<!-- mins: 9 | tags: naive-bayes, bayes, text-classification -->
+<!-- mins: 12 | tags: naive-bayes, bayes, text-classification, generative -->
+
+> [!TLDR]
+> Naive Bayes applies Bayes' theorem with one bold shortcut: features are assumed **independent given the class**, so the likelihood factorises into a product of per-feature terms that are estimated by counting. It trains in one pass, works with tiny data and huge vocabularies, and is a strong text baseline. Its probabilities are overconfident because correlated evidence gets counted twice, but its *ranking* of classes is often right.
 
 ## Why this exists
 
@@ -3179,60 +3773,86 @@ Naive Bayes is a fast, simple classifier that applies Bayes' theorem with one bo
 
 ## The model
 
-We want `P(class | features)`. Bayes' theorem:
+We want \( P(c \mid x_1, \dots, x_d) \) for class \( c \) and features \( x_j \). Bayes' theorem:
 
-```text
-P(c | x1, ..., xd) ∝ P(c) * P(x1, ..., xd | c)
-```
+$$
+P(c \mid x_1, \dots, x_d) \propto P(c)\,P(x_1, \dots, x_d \mid c)
+$$
 
-Estimating the joint `P(x1, ..., xd | c)` is hopeless with many features (too many combinations). The **naive assumption**: features are conditionally independent given the class. Then the joint factorises:
+Estimating the joint \( P(x_1, \dots, x_d \mid c) \) is hopeless with many features (too many combinations). The **naive assumption**: features are conditionally independent given the class. Then the joint factorises:
 
-```text
-P(c | x) ∝ P(c) * Π_j P(x_j | c)
-predict the class with the largest value
-```
+$$
+P(c \mid x) \propto P(c) \prod_{j=1}^d P(x_j \mid c), \qquad \hat{c} = \arg\max_c\; P(c) \prod_j P(x_j \mid c)
+$$
 
 "Naive" because it is almost never literally true (the words "machine" and "learning" are not independent). Yet the classifier often works well because it only needs the *ranking* of classes to be right, not the exact probabilities.
+
+```diagram
+{"type":"flow","title":"The naive Bayes assumption as a picture","gap":[150,90],"nodes":[
+ {"id":"c","label":"Class c","sub":"spam / ham","col":1,"row":0,"hl":true},
+ {"id":"x1","label":"\"free\"","col":0,"row":1},
+ {"id":"x2","label":"\"meeting\"","col":1,"row":1},
+ {"id":"x3","label":"\"prize\"","col":2,"row":1}],
+ "edges":[{"from":"c","to":"x1"},{"from":"c","to":"x2"},{"from":"c","to":"x3"}],
+ "caption":"The class generates each word independently; there are no arrows between words. Reality has them, the model ignores them."}
+```
+
+> [!ANALOGY]
+> A detective who treats every clue as independent: "the suspect was in town" and "the suspect's car was in town" each multiply the odds of guilt, even though the second mostly repeats the first. The detective still usually points at the right suspect, but is far too sure of it.
 
 ## Worked spam example
 
 From training data:
 
-```text
-P(spam) = 0.4                 P(ham) = 0.6
-P("free" | spam) = 0.5        P("free" | ham) = 0.05
-P("meeting" | spam) = 0.1     P("meeting" | ham) = 0.4
-```
+| Quantity | spam | ham |
+|---|---|---|
+| prior \( P(c) \) | 0.4 | 0.6 |
+| \( P(\text{"free"} \mid c) \) | 0.5 | 0.05 |
+| \( P(\text{"meeting"} \mid c) \) | 0.1 | 0.4 |
 
 A new email contains "free" and "meeting":
 
-```text
-spam score: 0.4 * 0.5  * 0.1 = 0.020
-ham score:  0.6 * 0.05 * 0.4 = 0.012
-normalise:  P(spam | email) = 0.020 / (0.020 + 0.012) = 0.625
-```
+- spam score: \( 0.4 \times 0.5 \times 0.1 = 0.020 \)
+- ham score: \( 0.6 \times 0.05 \times 0.4 = 0.012 \)
+- normalise: \( P(\text{spam} \mid \text{email}) = 0.020 / (0.020 + 0.012) = 0.625 \)
 
 Predict spam, with probability 0.625. "Free" pushed strongly towards spam (10x more likely in spam), "meeting" pushed back towards ham (4x), and the prior favoured ham.
+
+```diagram
+{"type":"bars","title":"Updating P(class | words) one word at a time","items":[{"label":"P(spam)","value":0.4,"hl":true},{"label":"P(ham)","value":0.6}],
+ "steps":[
+  {"note":"Prior only: 40% spam."},
+  {"items":[{"label":"P(spam)","value":0.87,"hl":true},{"label":"P(ham)","value":0.13}],"note":"After \"free\" (likelihood ratio 0.5 / 0.05 = 10): odds 0.67 → 6.7, so P(spam) = 0.87."},
+  {"items":[{"label":"P(spam)","value":0.625,"hl":true},{"label":"P(ham)","value":0.375}],"note":"After \"meeting\" (ratio 0.1 / 0.4 = 1/4): odds 6.7 → 1.67, so P(spam) = 0.625."}]}
+```
+
+> [!MATH] Naive Bayes is a linear model in log-odds
+> Divide the two class scores and take logs:
+> $$ \log\frac{P(\text{spam} \mid x)}{P(\text{ham} \mid x)} = \underbrace{\log\frac{P(\text{spam})}{P(\text{ham})}}_{\text{bias}} + \sum_j \underbrace{\log\frac{P(x_j \mid \text{spam})}{P(x_j \mid \text{ham})}}_{\text{weight of word } j} $$
+> Each word adds a fixed amount of evidence. Here: \( \log(0.4/0.6) = -0.405 \), \( \log 10 = 2.303 \), \( \log(1/4) = -1.386 \); total 0.511, and \( \sigma(0.511) = 0.625 \). So multinomial and Bernoulli NB have the same functional form as logistic regression; they just set the weights by counting instead of by optimising.
 
 ## Training is just counting
 
 For text (multinomial Naive Bayes):
 
-```text
-P(c)       = fraction of training documents in class c
-P(word | c) = (count of word in class c + α) / (total words in class c + α * V)
-V = vocabulary size, α = smoothing (α = 1: Laplace smoothing)
-```
+$$
+P(c) = \frac{\#\text{docs in } c}{\#\text{docs}}, \qquad P(w \mid c) = \frac{\text{count}(w, c) + \alpha}{\sum_{w'} \text{count}(w', c) + \alpha V}
+$$
 
-**Why smoothing**: if "unsubscribe" never appeared in ham during training, `P("unsubscribe" | ham) = 0`, and one word would zero out the whole product regardless of all other evidence. Adding α to every count prevents zeros. This is the same overconfidence issue as MLE with tiny data.
+where \( V \) is the vocabulary size and \( \alpha \) the smoothing constant (\( \alpha = 1 \): Laplace smoothing).
+
+**Why smoothing**: if "unsubscribe" never appeared in ham during training, \( P(\text{"unsubscribe"} \mid \text{ham}) = 0 \), and one word would zero out the whole product regardless of all other evidence. Adding \( \alpha \) to every count prevents zeros. This is the same overconfidence issue as MLE with tiny data.
+
+> [!EXAMPLE] Laplace smoothing by hand
+> Ham has 1,000 word tokens, vocabulary \( V = 5{,}000 \), "unsubscribe" appeared 0 times in ham. Unsmoothed: \( 0/1000 = 0 \). With \( \alpha = 1 \): \( (0 + 1)/(1000 + 5000) = 1/6000 \approx 0.00017 \). Small, but no longer able to veto all other evidence.
 
 ## Log space
 
 Multiplying hundreds of small probabilities underflows to 0.0 in floating point. Implementations sum logarithms instead:
 
-```text
-score(c) = log P(c) + Σ_j log P(x_j | c)
-```
+$$
+\text{score}(c) = \log P(c) + \sum_j \log P(x_j \mid c)
+$$
 
 The argmax is unchanged because log is increasing.
 
@@ -3245,65 +3865,109 @@ The argmax is unchanged because log is increasing.
 | Gaussian NB | continuous, modelled as Gaussian per class | numeric features |
 | Complement NB | counts | text with imbalanced classes |
 
+Gaussian NB uses \( P(x_j \mid c) = \frac{1}{\sqrt{2\pi\sigma_{jc}^2}} \exp\!\left(-\frac{(x_j - \mu_{jc})^2}{2\sigma_{jc}^2}\right) \), with a mean \( \mu_{jc} \) and variance \( \sigma_{jc}^2 \) per feature per class.
+
 ## Strengths and weaknesses
 
 Strengths: extremely fast training and prediction; works with small data; handles thousands of features; easy to update incrementally; good baseline for text.
 
 Weaknesses: the independence assumption makes predicted probabilities poorly calibrated (often pushed towards 0 or 1, because correlated evidence is counted multiple times); cannot learn feature interactions; usually beaten by logistic regression or modern models given enough data.
 
-Generative vs discriminative: Naive Bayes is generative (models `P(x | c)` and `P(c)`), logistic regression is discriminative (models `P(c | x)` directly). With little data the generative model often wins; with more data the discriminative one usually does.
+Generative vs discriminative: Naive Bayes is generative (models \( P(x \mid c) \) and \( P(c) \)), logistic regression is discriminative (models \( P(c \mid x) \) directly). With little data the generative model often wins; with more data the discriminative one usually does.
 
-## Try it
-
-```python
-import numpy as np
-from sklearn.feature_extraction.text import CountVectorizer
-from sklearn.naive_bayes import MultinomialNB
-from sklearn.pipeline import make_pipeline
-
-texts = ["win free money now", "free prize claim now", "cheap pills free offer",
-         "meeting at noon tomorrow", "project meeting notes attached", "lunch tomorrow with the team"]
-labels = ["spam", "spam", "spam", "ham", "ham", "ham"]
-
-model = make_pipeline(CountVectorizer(), MultinomialNB(alpha=1.0))   # counts -> NB with Laplace smoothing
-model.fit(texts, labels)
-tests = ["free money meeting", "team meeting tomorrow", "claim your free prize"]
-for t, p in zip(tests, model.predict_proba(tests)):
-    print(f"{t:25s} P(ham)={p[0]:.2f} P(spam)={p[1]:.2f}")          # classes sorted: ham, spam
-
-# The worked example by hand, in log space
-log_spam = np.log(0.4) + np.log(0.5) + np.log(0.1)
-log_ham = np.log(0.6) + np.log(0.05) + np.log(0.4)
-p_spam = np.exp(log_spam) / (np.exp(log_spam) + np.exp(log_ham))
-print(round(p_spam, 3))                                              # 0.625
+```diagram
+{"type":"plot","title":"Generative vs discriminative: typical learning curves (Ng and Jordan, 2001)","x":[10,1000],"y":[0,0.5],"xlabel":"training examples","ylabel":"test error",
+ "series":[{"label":"naive Bayes","fn":"0.17+0.3*exp(-x/40)"},{"label":"logistic regression","fn":"0.1+0.38*exp(-x/250)"}],
+ "marks":[{"x":420,"label":"curves cross"}],
+ "caption":"NB approaches its (higher) asymptotic error quickly; logistic regression starts worse but ends better. Shapes are illustrative."}
 ```
+
+> [!PITFALL]
+> - Forgetting smoothing: one unseen word zeroes a class.
+> - Using NB probabilities as real risks: they are overconfident; calibrate (isotonic or Platt) if you need probabilities.
+> - Feeding Gaussian NB heavily skewed features: transform (log) first or the per-class Gaussian is a poor fit.
+> - Duplicated or near-duplicate features: each copy multiplies the evidence again.
+
+> [!INTERVIEW]
+> Expect "derive Naive Bayes from Bayes' theorem", "why naive?", "why smoothing?", "why logs?", and "generative vs discriminative?". A strong extra: "NB's log-odds are a linear function of the features, the same form as logistic regression, but with weights set by counting rather than by minimising log loss."
+
+> [!DEEP] What experts know about Naive Bayes
+> **Why it classifies well despite the wrong assumption.** Domingos and Pazzani (1997) showed NB is optimal under 0-1 loss for many distributions where independence fails badly: the argmax only needs the *sign* of the log-odds right, and errors from double-counting often push in the correct direction. Probability estimates are a different story: \( k \) perfectly correlated copies of a feature multiply its log-likelihood ratio by \( k \), driving outputs towards 0 or 1.
+>
+> **Ng and Jordan (2001).** For the generative/discriminative pair NB and logistic regression, NB reaches its asymptotic error with \( O(\log d) \) examples, logistic regression needs \( O(d) \); but logistic regression's asymptotic error is lower or equal, because it does not commit to a wrong model of \( P(x \mid c) \). Hence the crossing learning curves.
+>
+> **Smoothing is a Bayesian prior.** Laplace's \( +\alpha \) is the posterior mean of the word distribution under a symmetric Dirichlet(\( \alpha \)) prior; \( \alpha = 1 \) is uniform. In practice tune \( \alpha \) by cross-validation; values like 0.1 often beat 1 on large vocabularies.
+>
+> **Gaussian NB and LDA.** If all classes share the same per-feature variances, the quadratic terms cancel and the Gaussian NB boundary is linear, a diagonal-covariance version of linear discriminant analysis. Class-specific variances give a quadratic boundary.
+>
+> **Better text variants.** Complement NB (Rennie et al., 2003) estimates each class's parameters from all *other* classes, fixing skew from unbalanced training sizes, and adds TF-IDF and length normalisation. NB-SVM (Wang and Manning, 2012) uses NB log-count ratios as feature scalings for a linear SVM or logistic regression and was a very strong sentiment baseline before transformers.
+>
+> **Streaming.** Because training is counting, NB updates online in \( O(\text{tokens}) \) per document (`partial_fit`), and counts can be summed across machines: an embarrassingly parallel, mergeable model.
+
+> [!TRY] Spam vs ham, by library and by hand
+> ```python
+> import numpy as np
+> from sklearn.feature_extraction.text import CountVectorizer
+> from sklearn.naive_bayes import MultinomialNB
+> from sklearn.pipeline import make_pipeline
+>
+> texts = ["win free money now", "free prize claim now", "cheap pills free offer",
+>          "meeting at noon tomorrow", "project meeting notes attached", "lunch tomorrow with the team"]
+> labels = ["spam", "spam", "spam", "ham", "ham", "ham"]
+>
+> model = make_pipeline(CountVectorizer(), MultinomialNB(alpha=1.0))   # counts -> NB with Laplace smoothing
+> model.fit(texts, labels)
+> tests = ["free money meeting", "team meeting tomorrow", "claim your free prize"]
+> for t, p in zip(tests, model.predict_proba(tests)):
+>     print(f"{t:25s} P(ham)={p[0]:.2f} P(spam)={p[1]:.2f}")          # classes sorted: ham, spam
+>
+> # The worked example by hand, in log space
+> log_spam = np.log(0.4) + np.log(0.5) + np.log(0.1)
+> log_ham = np.log(0.6) + np.log(0.05) + np.log(0.4)
+> p_spam = np.exp(log_spam) / (np.exp(log_spam) + np.exp(log_ham))
+> print(round(p_spam, 3))                                              # 0.625
+> print(round(1 / (1 + np.exp(-(log_spam - log_ham))), 3))             # same: sigmoid of the log-odds
+> ```
+> Then duplicate the word "free" in a test email ("free free money") and watch P(spam) jump: each copy counts as new evidence.
+
+> [!REMEMBER]
+> - \( P(c \mid x) \propto P(c)\prod_j P(x_j \mid c) \): independence given the class turns an impossible joint into counts.
+> - Smooth the counts (\( +\alpha \)) and work in log space.
+> - Good ranking, overconfident probabilities; generative NB wins with little data, discriminative logistic regression with more.
 
 ### Check yourself
 - What is the naive assumption? :: Features are conditionally independent given the class.
-- Write the Naive Bayes decision rule. :: Predict `argmax_c P(c) Π_j P(x_j | c)` (sum of logs in practice).
+- Write the Naive Bayes decision rule. :: Predict \( \arg\max_c P(c)\prod_j P(x_j \mid c) \) (sum of logs in practice).
 - Why is Laplace smoothing needed? :: A word unseen in a class would get probability 0 and zero out the whole product.
 - Why compute in log space? :: Products of many small probabilities underflow; sums of logs do not, and the argmax is unchanged.
 - Why are Naive Bayes probabilities poorly calibrated? :: Correlated features are treated as independent evidence and counted multiple times, pushing probabilities to extremes.
 
 ### Flashcards
-- Naive Bayes rule :: `P(c|x) ∝ P(c) Π P(x_j|c)`
+- Naive Bayes rule :: \( P(c \mid x) \propto P(c)\prod_j P(x_j \mid c) \)
 - Naive assumption :: Conditional independence of features given the class.
 - Laplace smoothing :: Add α (1) to every count so unseen features never get zero probability.
 - Multinomial NB :: Word-count features; the classic text classifier.
 - Gaussian NB :: Continuous features modelled as a Gaussian per class.
-- Generative vs discriminative :: Generative models `P(x|c)P(c)` (NB); discriminative models `P(c|x)` (logistic regression).
+- Generative vs discriminative :: Generative models \( P(x \mid c)P(c) \) (NB); discriminative models \( P(c \mid x) \) (logistic regression).
 - Naive Bayes strengths :: Very fast, works with little data and many features; strong text baseline.
+- NB as a linear model :: Log-odds = log prior ratio + sum of per-feature log-likelihood ratios.
 
 # Clustering: k-means, hierarchical, DBSCAN
-<!-- mins: 13 | tags: unsupervised, clustering, kmeans, dbscan -->
+<!-- mins: 17 | tags: unsupervised, clustering, kmeans, hierarchical, dbscan, gmm -->
+
+> [!TLDR]
+> Clustering groups unlabelled points so that points in a group are similar. **k-means** alternates "assign each point to the nearest centre" and "move each centre to the mean of its points"; it is fast but assumes round, similar-sized clusters and needs k. **Hierarchical** clustering builds a merge tree you can cut at any level; **DBSCAN** grows clusters through dense regions, finds arbitrary shapes, and labels outliers as noise.
 
 ## Why this exists
 
 Often you have data but no labels: customers, documents, sensor readings. Clustering groups similar items so you can discover segments, summarise data, detect anomalies, or create pseudo-labels. k-means is the workhorse and a classic "implement it by hand" exercise; hierarchical clustering and DBSCAN cover cases where k-means fails.
 
+> [!ANALOGY]
+> Placing k ice-cream vans on a beach. Each sunbather walks to the nearest van (assign). Each van then drives to the middle of its customers (update). Repeat until no one switches van. That is k-means, and like the vans it can get stuck in a merely decent arrangement.
+
 ## k-means: the algorithm
 
-Goal: split n points into k clusters so that each point is close to its cluster's centre (centroid).
+Goal: split \( n \) points into \( k \) clusters so that each point is close to its cluster's centre (centroid).
 
 ```text
 1. choose k initial centroids
@@ -3312,17 +3976,31 @@ Goal: split n points into k clusters so that each point is close to its cluster'
 4. repeat 2-3 until assignments stop changing
 ```
 
-Objective being minimised (inertia, within-cluster sum of squares):
+Objective being minimised (inertia, within-cluster sum of squares), with \( \mu_c \) the centroid of cluster \( c \):
 
-```text
-J = Σ_i ‖x_i - μ_{cluster(i)}‖^2
-```
+$$
+J = \sum_{i=1}^n \lVert x_i - \mu_{c(i)} \rVert^2
+$$
 
-Each step can only lower J, so the algorithm always converges, though possibly to a local optimum.
+Each step can only lower \( J \), so the algorithm always converges, though possibly to a local optimum.
+
+> [!MATH] Why each step lowers J
+> **Assign** (centroids fixed): each term \( \lVert x_i - \mu_{c(i)}\rVert^2 \) is minimised separately by choosing the nearest centroid, so \( J \) cannot rise. **Update** (assignments fixed): \( \sum_{i \in c}\lVert x_i - \mu\rVert^2 \) is a convex quadratic in \( \mu \) with gradient \( -2\sum_{i \in c}(x_i - \mu) = 0 \Rightarrow \mu = \) the mean. So k-means is **coordinate descent** on \( J \). There are finitely many assignments and \( J \) never increases, so it terminates.
 
 ## Worked by hand
 
-1-D points: `1, 2, 3, 10, 11, 12`, k = 2. Deliberately poor initial centroids: `c1 = 1`, `c2 = 2`.
+1-D points: \( 1, 2, 3, 10, 11, 12 \), \( k = 2 \). Deliberately poor initial centroids: \( c_1 = 1 \), \( c_2 = 2 \).
+
+```diagram
+{"type":"plot","title":"k-means on 1, 2, 3, 10, 11, 12 (k = 2)","x":[0,13],"y":[-1,1],"xlabel":"x","series":[{"label":"unassigned","points":[[1,0],[2,0],[3,0],[10,0],[11,0],[12,0]]}],
+ "marks":[{"x":1,"label":"c₁ = 1"},{"x":2,"label":"c₂ = 2"}],
+ "steps":[
+  {"note":"Start: deliberately poor centroids c₁ = 1 and c₂ = 2."},
+  {"series":[{"label":"cluster 1","points":[[1,0]]},{"label":"cluster 2","points":[[2,0],[3,0],[10,0],[11,0],[12,0]]}],"note":"Iteration 1, assign: only 1 is closer to c₁; everything else joins c₂."},
+  {"series":[{"label":"cluster 1","points":[[1,0]]},{"label":"cluster 2","points":[[2,0],[3,0],[10,0],[11,0],[12,0]]}],"marks":[{"x":1,"label":"c₁ = 1"},{"x":7.6,"label":"c₂ = 7.6"}],"note":"Update: c₂ = (2 + 3 + 10 + 11 + 12)/5 = 7.6."},
+  {"series":[{"label":"cluster 1","points":[[1,0],[2,0],[3,0]]},{"label":"cluster 2","points":[[10,0],[11,0],[12,0]]}],"marks":[{"x":1,"label":"c₁ = 1"},{"x":7.6,"label":"c₂ = 7.6"}],"note":"Iteration 2, assign: 2 (1 vs 5.6) and 3 (2 vs 4.6) switch to c₁."},
+  {"series":[{"label":"cluster 1","points":[[1,0],[2,0],[3,0]]},{"label":"cluster 2","points":[[10,0],[11,0],[12,0]]}],"marks":[{"x":2,"label":"c₁ = 2"},{"x":11,"label":"c₂ = 11"}],"note":"Update: c₁ = 2, c₂ = 11. Iteration 3 changes nothing: converged with inertia 4."}]}
+```
 
 ```text
 iteration 1
@@ -3348,20 +4026,29 @@ Bad starts can lead to bad local optima (e.g. two centroids inside one true clus
 
 ## Choosing k
 
-- **Elbow method**: plot inertia against k. Inertia always falls as k grows; look for the "elbow" where improvement slows sharply.
-- **Silhouette score**: for each point, compare the mean distance to its own cluster (a) with the mean distance to the nearest other cluster (b): `s = (b - a) / max(a, b)`, from -1 to 1. Pick the k with the highest average.
-- **Domain needs**: often k is a business choice ("we can run 5 marketing campaigns").
+- **Elbow method**: plot inertia against \( k \). Inertia always falls as \( k \) grows; look for the "elbow" where improvement slows sharply.
+- **Silhouette score**: for each point, compare the mean distance to its own cluster (\( a \)) with the mean distance to the nearest other cluster (\( b \)): \( s = \frac{b - a}{\max(a, b)} \), from −1 to 1. Pick the \( k \) with the highest average.
+- **Domain needs**: often \( k \) is a business choice ("we can run 5 marketing campaigns").
+
+```diagram
+{"type":"plot","title":"Elbow and silhouette on 4 well-separated blobs (500 points)","x":[1,8],"y":[0,5200],"xlabel":"k","ylabel":"inertia",
+ "series":[{"label":"inertia","kind":"line","points":[[1,5035],[2,2231],[3,1158],[4,603],[5,539],[6,484],[7,424],[8,377]]}],
+ "marks":[{"at":[4,603],"label":"elbow at k = 4 (silhouette peaks: 0.583)"}],
+ "caption":"Inertia keeps falling with k, so look for the bend; silhouette scores were 0.51, 0.53, 0.58, 0.51, 0.43 for k = 2…6."}
+```
 
 ## k-means assumptions and failure modes
 
-k-means implicitly assumes clusters are roughly spherical, similar in size, and similar in density, because it uses distance to a mean.
+k-means implicitly assumes clusters are roughly spherical, similar in size, and similar in density, because it uses distance to a mean. It fails on two concentric rings, two crescent moons, or one huge cluster next to a tiny one.
 
-```text
-fails on:  two concentric rings      two crescent moons      one huge + one tiny cluster
-              .-""-.                    .--.                  ......   .
-             / .--. \                  /    \  .--.           .......  .
-             | |  | |                       '-'    \          ......
-             \ '--' /                               '
+```diagram
+{"type":"plot","title":"Two moons: k-means vs DBSCAN (50 of 400 points shown)","x":[-1.2,2.2],"y":[-0.8,1.3],"xlabel":"x1","ylabel":"x2",
+ "series":[{"label":"k-means cluster A","points":[[0.55,-0.42],[0.36,-0.35],[1.66,-0.15],[1.48,-0.37],[1.1,-0.51],[0.35,-0.21],[0.84,0.48],[1.21,-0.42],[0.83,0.59],[1.35,-0.48],[0.93,-0.56],[1.96,0.11],[1.38,-0.46],[1.09,-0.48],[0.95,-0.4],[0.91,0.45],[1.87,-0.08],[0.49,-0.38],[1.76,-0.11],[1.24,-0.45],[1.54,-0.31],[2.0,0.28],[1.94,0.01],[1.03,0.14]]},
+ {"label":"k-means cluster B","points":[[0.05,0.2],[0.18,0.0],[0.72,0.72],[0.08,0.19],[-0.65,0.76],[0.29,-0.08],[0.01,0.33],[0.16,0.97],[-0.77,0.61],[0.77,0.79],[0.03,0.15],[0.03,0.07],[0.1,1.0],[-0.99,0.48],[0.22,-0.11],[-1.0,0.12],[0.75,0.75],[-0.29,0.98],[0.13,1.01],[-0.28,0.94],[-0.07,1.12],[0.56,0.81],[-1.03,0.38],[0.1,0.03],[-0.5,0.91],[-0.24,0.96]]}],
+ "steps":[
+  {"note":"k-means (k = 2) cuts the moons with a straight line: 76% agreement with the true moons."},
+  {"series":[{"label":"DBSCAN cluster 1","points":[[0.72,0.72],[-0.65,0.76],[0.84,0.48],[0.83,0.59],[0.16,0.97],[-0.77,0.61],[0.77,0.79],[0.1,1.0],[-0.99,0.48],[0.91,0.45],[-1.0,0.12],[0.75,0.75],[-0.29,0.98],[0.13,1.01],[-0.28,0.94],[-0.07,1.12],[0.56,0.81],[-1.03,0.38],[1.03,0.14],[-0.5,0.91],[-0.24,0.96]]},
+   {"label":"DBSCAN cluster 2","points":[[0.55,-0.42],[0.05,0.2],[0.36,-0.35],[0.18,0.0],[1.66,-0.15],[1.48,-0.37],[1.1,-0.51],[0.08,0.19],[0.35,-0.21],[1.21,-0.42],[0.29,-0.08],[1.35,-0.48],[0.01,0.33],[0.93,-0.56],[1.96,0.11],[1.38,-0.46],[0.03,0.15],[1.09,-0.48],[0.95,-0.4],[0.03,0.07],[0.22,-0.11],[1.87,-0.08],[0.49,-0.38],[1.76,-0.11],[1.24,-0.45],[1.54,-0.31],[2.0,0.28],[1.94,0.01],[0.1,0.03]]}],"note":"DBSCAN (eps 0.2, min_samples 5) follows the density along each moon: 100% agreement."}]}
 ```
 
 Also: scale features first (distances), and it is sensitive to outliers (means get pulled).
@@ -3370,17 +4057,17 @@ Also: scale features first (distances), and it is sensitive to outliers (means g
 
 Start with every point as its own cluster. Repeatedly merge the two closest clusters until one remains. The merge history is a tree called a **dendrogram**; cut it at a chosen height to get clusters.
 
-```text
-height
-  |        ______________
-  |       |              |
-  |    ___|___        ___|___
-  |   |       |      |       |
-  |  _|_     _|_    _|_      |
-  |  a b     c d    e f      g
+```diagram
+{"type":"tree","title":"A dendrogram, built bottom-up","root":{"id":"all","label":"all","children":[
+  {"id":"abcd","label":"abcd","children":[{"id":"ab","label":"ab","children":[{"label":"a"},{"label":"b"}]},{"id":"cd","label":"cd","children":[{"label":"c"},{"label":"d"}]}]},
+  {"id":"efg","label":"efg","children":[{"id":"ef","label":"ef","children":[{"label":"e"},{"label":"f"}]},{"label":"g"}]}]},
+ "steps":[
+  {"hl":["ab","cd","ef"],"dim":["abcd","efg","all"],"note":"First merges: the closest pairs a–b, c–d, e–f."},
+  {"hl":["abcd","efg"],"dim":["all"],"note":"Next level: {ab, cd} merge, and g joins ef. Cutting here gives 2 clusters."},
+  {"hl":["all"],"note":"Finally everything merges. Cut lower in the tree for more, smaller clusters."}]}
 ```
 
-The **linkage** defines the distance between clusters: single (closest pair; finds chains), complete (farthest pair; compact clusters), average, and Ward (merge that least increases variance; similar to k-means). No need to choose k up front, but O(n^2) memory or worse, so it suits thousands of points, not millions.
+The **linkage** defines the distance between clusters: single (closest pair; finds chains), complete (farthest pair; compact clusters), average, and Ward (merge that least increases variance; similar to k-means). No need to choose \( k \) up front, but \( O(n^2) \) memory or worse, so it suits thousands of points, not millions.
 
 ## DBSCAN, briefly
 
@@ -3388,49 +4075,84 @@ Density-based clustering. Two parameters: radius `eps` and `min_samples`.
 
 - **Core point**: has at least `min_samples` points within `eps`.
 - **Border point**: within `eps` of a core point but not itself core.
-- **Noise**: neither. Labelled `-1`.
+- **Noise**: neither. Labelled −1.
 
-Clusters grow by connecting core points that are within `eps` of each other. Advantages: finds arbitrarily shaped clusters (rings, moons), detects outliers, no k. Disadvantages: sensitive to `eps`, struggles when clusters have very different densities, and needs scaled features.
+Clusters grow by connecting core points that are within `eps` of each other. Advantages: finds arbitrarily shaped clusters (rings, moons), detects outliers, no \( k \). Disadvantages: sensitive to `eps`, struggles when clusters have very different densities, and needs scaled features.
+
+```diagram
+{"type":"compare","title":"Which clustering method?","cols":[
+ {"title":"k-means","points":["Need k","Round, similar-size clusters","O(nkd) per iteration: millions of points","Every point gets a cluster"],"verdict":"Fast default","hl":true},
+ {"title":"Agglomerative","points":["No k up front: cut the tree","Linkage sets cluster shape","O(n²) memory","Gives a hierarchy"],"verdict":"Small data, hierarchy"},
+ {"title":"DBSCAN","points":["Needs eps, min_samples","Arbitrary shapes","Marks noise as −1","Struggles with mixed densities"],"verdict":"Shapes and outliers"}]}
+```
 
 ## Evaluating clustering
 
 Without labels, use internal measures (silhouette, inertia) and, above all, domain inspection: look at cluster members and summary statistics. If labels exist for a subset, external measures like the adjusted Rand index compare clusterings.
 
-## Try it
+> [!PITFALL]
+> - Not scaling features: the largest-unit feature decides every cluster.
+> - Trusting a single k-means run: use k-means++ and `n_init` > 1.
+> - Treating cluster ids as meaningful across runs: labels are arbitrary and can permute.
+> - Picking k purely by silhouette when the business needs a specific granularity.
+> - Running DBSCAN with one `eps` on data whose clusters have very different densities (use HDBSCAN).
 
-```python
-import numpy as np
-from sklearn.cluster import KMeans, DBSCAN, AgglomerativeClustering
-from sklearn.datasets import make_blobs, make_moons
-from sklearn.metrics import silhouette_score
+> [!INTERVIEW]
+> "Implement k-means" or "walk through k-means" is very common, along with "how do you choose k?", "when does k-means fail?", and "k-means vs DBSCAN?". Strong extras: k-means is coordinate descent on inertia (so it converges but to a local optimum), and it is a hard-assignment special case of a Gaussian mixture model.
 
-def kmeans_1d(x, c, iters=10):                       # tiny from-scratch k-means
-    for _ in range(iters):
-        assign = np.argmin(np.abs(x[:, None] - c[None, :]), axis=1)   # nearest centroid
-        new_c = np.array([x[assign == k].mean() for k in range(len(c))])
-        if np.allclose(new_c, c):
-            break
-        c = new_c
-    return c, assign
-print(kmeans_1d(np.array([1, 2, 3, 10, 11, 12.0]), np.array([1.0, 2.0])))  # centroids [2, 11]
+> [!DEEP] What experts know about clustering
+> **k-means as a special case of a GMM.** A Gaussian mixture model fits \( p(x) = \sum_c \pi_c\,\mathcal{N}(x \mid \mu_c, \Sigma_c) \) by EM: the E-step computes *soft* responsibilities \( r_{ic} \propto \pi_c \mathcal{N}(x_i \mid \mu_c, \Sigma_c) \), the M-step re-estimates weighted means, covariances and weights. With equal weights, shared spherical covariance \( \sigma^2 I \) and \( \sigma \to 0 \), responsibilities become 0/1 and EM *is* k-means. GMMs therefore handle elliptical, differently sized clusters, give probabilities, and can choose \( k \) by BIC.
+>
+> **Hardness and guarantees.** Minimising inertia exactly is NP-hard even for \( k = 2 \) in general dimension. Lloyd's algorithm can take exponentially many iterations in the worst case but is fast in practice (smoothed polynomial). k-means++ seeding alone is \( O(\log k) \)-competitive with the optimal inertia in expectation (Arthur and Vassilvitskii, 2007). Mini-batch k-means updates centroids from small batches for massive data; k-medoids (PAM) uses actual data points as centres and any distance, robust to outliers.
+>
+> **Linkage choices.** Single linkage equals the minimum spanning tree cut (fast, \( O(n^2) \), but "chains" through noise); Ward's criterion merges the pair that increases total within-cluster variance least, \( \Delta = \frac{n_A n_B}{n_A + n_B}\lVert \mu_A - \mu_B\rVert^2 \), the same quantity k-means minimises.
+>
+> **Density methods.** DBSCAN (Ester et al., 1996) costs \( O(n \log n) \) with a spatial index in low dimensions. Choose `eps` from the "knee" of the sorted distance-to-k-th-neighbour plot. **HDBSCAN** (Campello et al., 2013) runs DBSCAN over all `eps` values, builds a hierarchy of density levels, and keeps the most stable clusters: it handles varying densities and needs only a minimum cluster size; it is the default choice for embedding clustering.
+>
+> **Spectral clustering.** Build a similarity graph, take the bottom eigenvectors of its Laplacian \( L = D - W \), and run k-means in that embedding. It finds non-convex clusters (rings) by cutting the graph where few edges cross (a relaxation of normalised cut, Shi and Malik, 2000).
+>
+> **Validation.** Silhouette is \( O(n^2) \). The gap statistic compares inertia to that of uniform reference data. With partial labels, adjusted Rand index and normalised mutual information correct for chance. Most important: stability. Recluster bootstrap samples; clusters that do not reappear are artefacts. Kleinberg (2002) proved no clustering function can satisfy three natural axioms (scale invariance, richness, consistency) at once, a formal reason there is no universally "right" clustering.
 
-X, _ = make_blobs(n_samples=500, centers=4, cluster_std=0.8, random_state=0)
-for k in range(2, 7):
-    km = KMeans(n_clusters=k, n_init=10, random_state=0).fit(X)
-    print(k, "inertia", round(km.inertia_), "silhouette", round(silhouette_score(X, km.labels_), 3))
+> [!TRY] k-means from scratch, k selection, and the moons
+> ```python
+> import numpy as np
+> from sklearn.cluster import KMeans, DBSCAN, AgglomerativeClustering
+> from sklearn.datasets import make_blobs, make_moons
+> from sklearn.metrics import silhouette_score
+> from sklearn.mixture import GaussianMixture
+>
+> def kmeans_1d(x, c, iters=10):                       # tiny from-scratch k-means
+>     for _ in range(iters):
+>         assign = np.argmin(np.abs(x[:, None] - c[None, :]), axis=1)   # nearest centroid
+>         new_c = np.array([x[assign == k].mean() for k in range(len(c))])
+>         if np.allclose(new_c, c):
+>             break
+>         c = new_c
+>     return c, assign
+> print(kmeans_1d(np.array([1, 2, 3, 10, 11, 12.0]), np.array([1.0, 2.0])))  # centroids [2, 11]
+>
+> X, _ = make_blobs(n_samples=500, centers=4, cluster_std=0.8, random_state=0)
+> for k in range(2, 7):
+>     km = KMeans(n_clusters=k, n_init=10, random_state=0).fit(X)
+>     print(k, "inertia", round(km.inertia_), "silhouette", round(silhouette_score(X, km.labels_), 3))
+>
+> Xm, ym = make_moons(n_samples=400, noise=0.05, random_state=0)
+> km_labels = KMeans(n_clusters=2, n_init=10, random_state=0).fit_predict(Xm)
+> db_labels = DBSCAN(eps=0.2, min_samples=5).fit_predict(Xm)
+> agree = lambda a, b: max(np.mean(a == b), np.mean(a != b))   # label ids are arbitrary
+> print("k-means on moons:", round(agree(km_labels, ym), 3))    # mediocre: cuts moons with a line
+> print("DBSCAN on moons: ", round(agree(db_labels, ym), 3), "clusters:", set(db_labels))
+> print("Ward:", AgglomerativeClustering(n_clusters=4).fit_predict(X)[:10])
+>
+> gmm = GaussianMixture(n_components=4, random_state=0).fit(X)   # soft k-means with covariances
+> print("GMM BIC for k = 2..6:", [round(GaussianMixture(k, random_state=0).fit(X).bic(X)) for k in range(2, 7)])
+> print("soft assignments of first point:", gmm.predict_proba(X[:1]).round(3))
+> ```
 
-Xm, ym = make_moons(n_samples=400, noise=0.05, random_state=0)
-km_labels = KMeans(n_clusters=2, n_init=10, random_state=0).fit_predict(Xm)
-db_labels = DBSCAN(eps=0.2, min_samples=5).fit_predict(Xm)
-agree = lambda a, b: max(np.mean(a == b), np.mean(a != b))   # label ids are arbitrary
-print("k-means on moons:", round(agree(km_labels, ym), 3))    # mediocre: cuts moons with a line
-print("DBSCAN on moons: ", round(agree(db_labels, ym), 3), "clusters:", set(db_labels))
-print("Ward:", AgglomerativeClustering(n_clusters=4).fit_predict(X)[:10])
-```
-
-### Interview angle
-
-"Implement k-means" or "walk through k-means" is very common, along with "how do you choose k?", "when does k-means fail?", and "k-means vs DBSCAN?".
+> [!REMEMBER]
+> - k-means = coordinate descent on inertia: assign to nearest centroid, move centroid to mean; use k-means++ and several restarts.
+> - Choose k with elbow, silhouette, BIC (for GMMs) or business needs; scale features first.
+> - k-means wants round, similar clusters; use DBSCAN/HDBSCAN for shapes and noise, agglomerative for hierarchies.
 
 ### Check yourself
 - What are the two alternating steps of k-means? :: Assign each point to the nearest centroid; move each centroid to the mean of its points.
@@ -3438,19 +4160,25 @@ print("Ward:", AgglomerativeClustering(n_clusters=4).fit_predict(X)[:10])
 - What does k-means++ do? :: Chooses spread-out initial centroids, sampling proportional to squared distance from existing ones.
 - Give two shapes of data where k-means fails. :: Non-spherical clusters such as concentric rings or crescent moons (also very different sizes/densities).
 - What are DBSCAN's parameters and what does it label -1? :: `eps` and `min_samples`; -1 marks noise points.
+- How is k-means related to a Gaussian mixture model? :: It is EM for a GMM with equal spherical covariances in the limit of hard (0/1) assignments.
 
 ### Flashcards
 - k-means objective :: Minimise within-cluster sum of squared distances to centroids (inertia).
 - k-means steps :: Assign to nearest centroid, recompute centroids as means, repeat until stable.
 - k-means++ :: Initialisation that spreads starting centroids apart for better optima.
 - Elbow method :: Plot inertia vs k and pick where improvements flatten.
-- Silhouette score :: `(b - a) / max(a, b)` per point; higher means better-separated clusters.
+- Silhouette score :: \( (b - a)/\max(a, b) \) per point; higher means better-separated clusters.
 - Agglomerative clustering :: Repeatedly merge the closest clusters; dendrogram; linkage defines closeness.
 - DBSCAN :: Density-based: core points within eps chain into clusters; finds arbitrary shapes and noise.
 - k-means assumptions :: Spherical, similar-size, similar-density clusters; scaled features.
+- Gaussian mixture model :: Soft clustering by EM with per-cluster means and covariances; choose k by BIC.
+- HDBSCAN :: DBSCAN across all densities; keeps the most stable clusters; handles varying density.
 
 # Dimensionality reduction: PCA, t-SNE, UMAP
-<!-- mins: 12 | tags: unsupervised, pca, tsne, umap -->
+<!-- mins: 16 | tags: unsupervised, pca, svd, tsne, umap -->
+
+> [!TLDR]
+> Most high-dimensional data varies along far fewer directions than it has columns. **PCA** finds the orthogonal directions of greatest variance (eigenvectors of the covariance matrix, or the SVD of the centred data) and projects onto the top k: linear, fast, invertible, and the right tool for compression and denoising. **t-SNE** and **UMAP** are non-linear maps built for 2-D visualisation of neighbourhoods; their cluster sizes and gaps are not to be read literally.
 
 ## Why this exists
 
@@ -3460,13 +4188,17 @@ Data often has many features: hundreds of sensor readings, 784 pixels, 768-dimen
 
 Imagine a cloud of points shaped like a flattened rugby ball in 3-D. Most of the spread is along its long axis, some along the second axis, almost none along the thin third. PCA finds these axes in order of how much variance they capture, then lets you keep just the first few.
 
-```text
-    x2                         PC1 = direction of most spread
-     |     . .' '             PC2 = perpendicular, next most spread
-     |   .' .' . '            projecting onto PC1 keeps most information
-     |  . .' . '              in 1 number instead of 2
-     | . .' .
-     |_____________ x1
+> [!ANALOGY]
+> Photographing a long, thin fish. Shot from the side, the photo shows almost everything about it; shot head-on, you see a small blob. PCA chooses the camera angle that shows the most spread, then the next-best angle at right angles to it, and so on.
+
+```diagram
+{"type":"plot","title":"PCA on 12 correlated points","x":[-5,5],"y":[-4,3.94],"height":420,"xlabel":"x1","ylabel":"x2",
+ "series":[{"label":"data","points":[[-2.69,-3.76],[-0.54,-0.79],[0.84,0.53],[3.51,2.66],[0.45,2.46],[-0.28,-0.44],[0.69,0.12],[1.92,1.28],[-0.75,-0.75],[-1.57,-1.38],[-0.52,0.56],[-0.77,-0.94]]}],
+ "steps":[
+  {"note":"A 2-D cloud stretched along a diagonal. Step 1: centre it (the mean is about (0.02, −0.04))."},
+  {"series":[{"label":"data","points":[[-2.69,-3.76],[-0.54,-0.79],[0.84,0.53],[3.51,2.66],[0.45,2.46],[-0.28,-0.44],[0.69,0.12],[1.92,1.28],[-0.75,-0.75],[-1.57,-1.38],[-0.52,0.56],[-0.77,-0.94]]},{"label":"PC1 (93.8% of variance)","fn":"-0.037+1.0902*(x-0.024)"},{"label":"PC2 (6.2%)","fn":"-0.037-0.9172*(x-0.024)","style":"dashed"}],"note":"PC1 = (0.676, 0.737) points along the stretch; PC2 is perpendicular and carries little spread."},
+  {"series":[{"label":"data","points":[[-2.69,-3.76],[-0.54,-0.79],[0.84,0.53],[3.51,2.66],[0.45,2.46],[-0.28,-0.44],[0.69,0.12],[1.92,1.28],[-0.75,-0.75],[-1.57,-1.38],[-0.52,0.56],[-0.77,-0.94]]},{"label":"PC1","fn":"-0.037+1.0902*(x-0.024)"},{"label":"projections onto PC1","points":[[-3.07,-3.41],[-0.61,-0.73],[0.68,0.68],[2.96,3.16],[1.46,1.53],[-0.32,-0.41],[0.41,0.38],[1.55,1.62],[-0.68,-0.81],[-1.37,-1.56],[0.07,0.02],[-0.79,-0.92]]}],"note":"Project each point onto PC1: one number per point (scores from −4.58 to 4.34) keeps 93.8% of the variance."}],
+ "caption":"The thrown-away part is each point's perpendicular distance to the PC1 line: PCA chooses the line that makes those distances smallest."}
 ```
 
 ## PCA steps
@@ -3480,13 +4212,24 @@ Imagine a cloud of points shaped like a flattened rugby ball in 3-D. Most of the
 5. project: Z = X_centred @ V_k   -> shape (n, k)
 ```
 
-The **explained variance ratio** of each component is its variance divided by the total. Choose k to keep, say, 95% of the variance, or 2–3 components for plotting.
+In symbols, with centred data \( X_c \) (\( n \times d \)), covariance \( \Sigma = \frac{1}{n-1}X_c^\top X_c \), eigen-decomposition \( \Sigma v_j = \lambda_j v_j \) with \( \lambda_1 \ge \lambda_2 \ge \dots \), and \( V_k = [v_1, \dots, v_k] \):
 
-Reconstruction: `X_approx = Z @ V_kᵀ + mean`. The reconstruction error is what was thrown away.
+$$
+Z = X_c V_k \quad (n \times k), \qquad \text{explained variance ratio}_j = \frac{\lambda_j}{\sum_{i=1}^d \lambda_i}
+$$
+
+The **explained variance ratio** of each component is its variance divided by the total. Choose \( k \) to keep, say, 95% of the variance, or 2–3 components for plotting.
+
+Reconstruction: \( \hat{X} = Z V_k^\top + \bar{x} \). The reconstruction error is what was thrown away.
+
+> [!MATH] Why the top eigenvector maximises variance
+> The variance of the data projected onto a unit vector \( v \) is \( v^\top \Sigma v \). Maximise it subject to \( v^\top v = 1 \) with a Lagrange multiplier:
+> $$ \mathcal{L} = v^\top \Sigma v - \lambda(v^\top v - 1), \qquad \nabla_v \mathcal{L} = 2\Sigma v - 2\lambda v = 0 \;\Rightarrow\; \Sigma v = \lambda v $$
+> So \( v \) must be an eigenvector, and the projected variance is then \( v^\top\Sigma v = \lambda \): pick the largest eigenvalue. The next component maximises the same thing subject to being orthogonal to the first, giving the second eigenvector, and so on. With the SVD \( X_c = U S V^\top \), \( \Sigma = V \frac{S^2}{n-1} V^\top \): the right singular vectors are the principal directions and \( \lambda_j = s_j^2/(n-1) \). The total squared reconstruction error when keeping \( k \) components is \( (n-1)\sum_{j > k}\lambda_j \).
 
 ## Worked mini example
 
-Points on the line y = x, `(-2,-2), (-1,-1), (1,1), (2,2)` (see the math track): PC1 is `[1, 1]/√2` with 100% of the variance, PC2 `[1, -1]/√2` with 0%. Projecting onto PC1 gives `[-2.83, -1.41, 1.41, 2.83]`: one number per point, no information lost.
+Points on the line \( y = x \): \( (-2,-2), (-1,-1), (1,1), (2,2) \) (see the math track). PC1 is \( [1, 1]/\sqrt{2} \) with 100% of the variance, PC2 \( [1, -1]/\sqrt{2} \) with 0%. Projecting onto PC1 gives \( [-2.83, -1.41, 1.41, 2.83] \): one number per point, no information lost.
 
 ## PCA from scratch vs scikit-learn
 
@@ -3509,6 +4252,17 @@ Z_sk = pca.transform(X)
 print(np.allclose(np.abs(Z_np), np.abs(Z_sk)))         # True (signs may flip)
 ```
 
+On standardised iris the four ratios are 0.730, 0.229, 0.037, 0.005: two components keep 96% of the variance.
+
+## How many components?
+
+```diagram
+{"type":"plot","title":"Cumulative explained variance, digits (64 pixel features)","x":[0,64],"y":[0,1],"xlabel":"number of components k","ylabel":"cumulative variance",
+ "series":[{"label":"cumulative ratio","kind":"line","points":[[0,0],[1,0.149],[2,0.285],[5,0.545],[10,0.738],[20,0.894],[30,0.959],[40,0.988],[64,1]]}],
+ "marks":[{"y":0.9,"label":"90%"},{"at":[21,0.9],"label":"k = 21"}],
+ "caption":"21 of 64 directions hold 90% of the variance. Downstream accuracy (logistic regression, 3-fold CV): 0.77 at k = 5, 0.84 at 10, 0.90 at 20, 0.93 at 64."}
+```
+
 ## What PCA is and is not
 
 - **Linear**: it can only find flat subspaces. A curled "Swiss roll" cannot be unrolled by PCA.
@@ -3516,6 +4270,9 @@ print(np.allclose(np.abs(Z_np), np.abs(Z_sk)))         # True (signs may flip)
 - **Deterministic and invertible** (approximately): it has a `transform` for new data and an `inverse_transform`.
 - Components are mixtures of original features, so they are harder to interpret.
 - Fit PCA on training data only (it is a preprocessing step; leakage rules apply).
+
+> [!KEY]
+> PCA answers "which k-dimensional flat subspace loses the least information (squared error) about my data?". Everything else (variance maximisation, eigenvectors, SVD) is the same answer written three ways.
 
 ## t-SNE, briefly
 
@@ -3534,43 +4291,79 @@ UMAP is another non-linear method based on neighbourhood graphs. Compared with t
 
 ## Choosing
 
-```text
-compress or speed up a model, need transform for new data   -> PCA
-visualise clusters in 2-D (exploration only)                -> t-SNE or UMAP
-very large data, need speed or a transform                  -> UMAP
-denoise, decorrelate features                               -> PCA
+```diagram
+{"type":"compare","title":"PCA vs t-SNE vs UMAP","cols":[
+ {"title":"PCA","points":["Linear projection","Keeps global variance","transform + inverse_transform","Seconds on millions of rows"],"verdict":"Compress, denoise, features","hl":true},
+ {"title":"t-SNE","points":["Non-linear, local neighbourhoods","Perplexity and seed matter","No transform for new points","Slow beyond ~100k points"],"verdict":"2-D exploration"},
+ {"title":"UMAP","points":["Graph-based, non-linear","More global structure than t-SNE","Can transform new points","Scales to millions"],"verdict":"Fast exploration"}]}
 ```
+
+| Goal | Method |
+|---|---|
+| Compress or speed up a model, need transform for new data | PCA |
+| Visualise clusters in 2-D (exploration only) | t-SNE or UMAP |
+| Very large data, need speed or a transform | UMAP |
+| Denoise, decorrelate features | PCA |
 
 Modern deep learning also learns compact representations (autoencoders, embeddings), which you will meet later.
 
-## Try it
+> [!PITFALL]
+> - Running PCA on unstandardised features: the feature with the largest units becomes PC1.
+> - Fitting PCA on the full dataset before splitting (leakage).
+> - Assuming high-variance directions are the predictive ones; sometimes the signal lives in a small component.
+> - Reading t-SNE cluster gaps, sizes or a single run's shapes as facts; vary perplexity and seed.
+> - Feeding t-SNE coordinates into a model.
 
-```python
-import numpy as np
-from sklearn.datasets import load_digits
-from sklearn.decomposition import PCA
-from sklearn.manifold import TSNE
-from sklearn.linear_model import LogisticRegression
-from sklearn.model_selection import cross_val_score
-from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import StandardScaler
+> [!INTERVIEW]
+> "Explain PCA", "how do you choose the number of components?", "PCA vs t-SNE?", and "should you standardise before PCA?" are common. Mention that t-SNE cluster distances are not meaningful. Strong extras: PCA via SVD (why it is numerically preferable to forming \( X^\top X \)), and that PCA is the best rank-k reconstruction (Eckart–Young).
 
-X, y = load_digits(return_X_y=True)              # 1797 images of 8x8 = 64 features
-pca = PCA().fit(X)
-cum = np.cumsum(pca.explained_variance_ratio_)
-print("components for 90% variance:", np.argmax(cum >= 0.90) + 1, "of", X.shape[1])
+> [!DEEP] What experts know about dimensionality reduction
+> **Two equivalent definitions.** Maximising projected variance and minimising squared reconstruction error give the same subspace, because for an orthonormal \( V_k \), \( \lVert X_c\rVert_F^2 = \lVert X_c V_k\rVert_F^2 + \lVert X_c - X_c V_k V_k^\top\rVert_F^2 \) (Pythagoras). The **Eckart–Young theorem** adds that the truncated SVD \( U_k S_k V_k^\top \) is the best rank-k approximation of \( X_c \) in Frobenius and spectral norm.
+>
+> **Numerics.** Compute PCA by SVD of \( X_c \), not by eigendecomposing \( X_c^\top X_c \): forming the product squares the condition number. For large \( n, d \) and small \( k \), randomized SVD (Halko, Martinsson and Tropp, 2011) costs about \( O(ndk) \); scikit-learn uses it automatically when \( k \) is small. Signs of components are arbitrary (\( v \) and \( -v \) are both eigenvectors), so never compare loadings across runs without aligning signs.
+>
+> **Probabilistic PCA** (Tipping and Bishop, 1999) models \( x = Wz + \mu + \varepsilon \), \( z \sim \mathcal{N}(0, I) \), \( \varepsilon \sim \mathcal{N}(0, \sigma^2 I) \); its maximum-likelihood \( W \) spans the PCA subspace, \( \sigma^2 \) is the average discarded eigenvalue, and it handles missing data via EM. Factor analysis allows per-feature noise. **Whitening** (\( Z \Lambda_k^{-1/2} \)) makes components unit-variance, useful before ICA or some neural nets.
+>
+> **Choosing k carefully.** Beyond "95% variance": scree plots, parallel analysis (keep components whose eigenvalues beat those of shuffled data), cross-validated reconstruction, or simply the downstream validation score. Random-matrix theory (Marchenko–Pastur) gives the eigenvalue range expected from pure noise when \( d/n \) is not small.
+>
+> **t-SNE mechanics** (van der Maaten and Hinton, 2008). High-dimensional affinities use Gaussians whose width per point is set so the perplexity \( 2^{H(P_i)} \) matches the user's value; low-dimensional affinities use a heavy-tailed Student-t, which lets moderately distant points sit far apart and fixes the "crowding problem". The loss \( \mathrm{KL}(P \Vert Q) \) heavily penalises putting true neighbours far apart but barely penalises putting non-neighbours close, which is why local structure is trustworthy and global layout is not. Barnes–Hut and FFT accelerations give \( O(n \log n) \). Practitioners reduce to ~50 dimensions with PCA first and use PCA initialisation for more stable global layout (Kobak and Berens, 2019).
+>
+> **UMAP** (McInnes et al., 2018) builds a weighted k-nearest-neighbour graph (fuzzy simplicial set), then optimises a low-dimensional layout with a cross-entropy objective that includes a repulsive term, using negative sampling. Much of its "better global structure" reputation comes from its spectral initialisation; with matched initialisation t-SNE and UMAP look more alike. Neither preserves density: UMAP's `densMAP` variant tries to.
+>
+> **Non-linear relatives.** Kernel PCA (see "Kernel methods beyond SVMs"), Isomap (geodesic distances on a kNN graph), locally linear embedding, and autoencoders, whose linear version with squared loss recovers the PCA subspace exactly.
 
-for k in [5, 10, 20, 64]:
-    pipe = make_pipeline(StandardScaler(), PCA(n_components=k), LogisticRegression(max_iter=2000))
-    print(k, "components -> CV acc", round(cross_val_score(pipe, X, y, cv=3).mean(), 3))
+> [!TRY] How many components do digits need?
+> ```python
+> import numpy as np
+> from sklearn.datasets import load_digits
+> from sklearn.decomposition import PCA
+> from sklearn.manifold import TSNE
+> from sklearn.linear_model import LogisticRegression
+> from sklearn.model_selection import cross_val_score
+> from sklearn.pipeline import make_pipeline
+> from sklearn.preprocessing import StandardScaler
+>
+> X, y = load_digits(return_X_y=True)              # 1797 images of 8x8 = 64 features
+> pca = PCA().fit(X)
+> cum = np.cumsum(pca.explained_variance_ratio_)
+> print("components for 90% variance:", np.argmax(cum >= 0.90) + 1, "of", X.shape[1])   # 21 of 64
+>
+> for k in [5, 10, 20, 64]:
+>     pipe = make_pipeline(StandardScaler(), PCA(n_components=k), LogisticRegression(max_iter=2000))
+>     print(k, "components -> CV acc", round(cross_val_score(pipe, X, y, cv=3).mean(), 3))
+>
+> Z = TSNE(n_components=2, perplexity=30, random_state=0).fit_transform(X[:500])
+> print("t-SNE output shape:", Z.shape)            # (500, 2): plot with plt.scatter(Z[:,0], Z[:,1], c=y[:500])
+>
+> p10 = PCA(n_components=10).fit(X)                # reconstruction error = discarded variance
+> err = np.mean(np.sum((X - p10.inverse_transform(p10.transform(X))) ** 2, axis=1))
+> print(round(err, 1), round(pca.explained_variance_[10:].sum() * (len(X) - 1) / len(X), 1))   # equal
+> ```
 
-Z = TSNE(n_components=2, perplexity=30, random_state=0).fit_transform(X[:500])
-print("t-SNE output shape:", Z.shape)            # (500, 2): plot with plt.scatter(Z[:,0], Z[:,1], c=y[:500])
-```
-
-### Interview angle
-
-"Explain PCA", "how do you choose the number of components?", "PCA vs t-SNE?", and "should you standardise before PCA?" are common. Mention that t-SNE cluster distances are not meaningful.
+> [!REMEMBER]
+> - PCA = project centred (usually standardised) data onto the top-k eigenvectors of the covariance (right singular vectors of \( X_c \)); eigenvalues are the variances.
+> - Choose k by cumulative explained variance or downstream validation; fit PCA on training data only.
+> - t-SNE/UMAP are for looking, not for features; their gaps and cluster sizes are not measurements.
 
 ### Check yourself
 - What do the principal components represent? :: Orthogonal directions of maximum variance in the data, in decreasing order of variance.
@@ -3578,15 +4371,221 @@ print("t-SNE output shape:", Z.shape)            # (500, 2): plot with plt.scatt
 - Why standardise before PCA? :: Otherwise features with large units dominate the variance.
 - What can you not conclude from a t-SNE plot? :: Distances between clusters and relative cluster sizes.
 - Name two advantages of UMAP over t-SNE. :: Faster and more scalable; preserves more global structure; can transform new data.
+- Why does maximising variance lead to an eigenvector? :: Maximising \( v^\top\Sigma v \) subject to \( \lVert v\rVert = 1 \) gives \( \Sigma v = \lambda v \), and the variance equals λ.
 
 ### Flashcards
 - PCA in one line :: Project centred data onto the top-k directions of maximum variance.
-- PCA via SVD :: Rows of `Vt` from `svd(X_centred)` are the principal directions; `S²/(n-1)` the variances.
+- PCA via SVD :: Rows of `Vt` from `svd(X_centred)` are the principal directions; \( s^2/(n-1) \) the variances.
 - Explained variance ratio :: Fraction of total variance captured by each component.
 - PCA limitation :: Linear only; ignores labels; components are hard to interpret.
 - t-SNE :: Non-linear visualisation preserving local neighbourhoods; perplexity parameter; no transform.
 - t-SNE caveat :: Inter-cluster distances and cluster sizes are not meaningful.
 - UMAP :: Graph-based non-linear reduction; faster than t-SNE, keeps more global structure, can transform new points.
+- Eckart–Young :: Truncated SVD is the best rank-k approximation; PCA minimises reconstruction error.
+
+# Anomaly detection
+<!-- mins: 16 | tags: anomaly-detection, outliers, isolation-forest, lof, mahalanobis, one-class-svm -->
+
+> [!TLDR]
+> Anomaly detection scores how unusual each point is, usually without labels, and flags the most unusual for review. The main families: **statistical** (robust z-scores, Mahalanobis distance), **distance/density** (kNN distance, LOF), **isolation** (Isolation Forest: anomalies are separated by few random splits), and **reconstruction** (PCA or autoencoder error). The hard parts are not the algorithms but choosing what "normal" means, setting a threshold from an alert budget, and evaluating with very few labels.
+
+## The problem
+
+A card network sees 10,000 transactions per second; a handful are fraud. A factory has 300 sensors; a bearing is about to fail. A server farm logs millions of requests; a few are an attack. In each case:
+
+- Anomalies are **rare** (often < 0.1%) and **diverse**: tomorrow's fraud may look nothing like yesterday's.
+- Labels are scarce, late or missing, so plain supervised classification is often impossible.
+- Each alert costs human time, so the output is really a **ranked list** with a budget ("investigate the top 200 per day").
+
+> [!KEY]
+> If you have enough labelled anomalies, treat it as imbalanced classification (see "Imbalanced data and probability calibration"); it will usually win. Anomaly detection is for when you do not: model *normal* and flag what does not fit.
+
+## The intuition
+
+> [!ANALOGY]
+> A bouncer who has never seen a troublemaker but has seen ten thousand ordinary guests. He does not know what trouble looks like; he knows what normal looks like, and he notices whoever does not fit: the person alone at 4am, the one wearing a ski mask in July. Every detector is a different definition of "does not fit".
+
+```diagram
+{"type":"mindmap","width":520,"center":"Scores","branches":[
+ {"label":"Statistical","items":["Robust z / MAD","Mahalanobis","Forecast residuals"]},
+ {"label":"Isolation","items":["Isolation Forest","Extended IF"],"hl":true},
+ {"label":"Distance / density","items":["kNN distance","LOF","DBSCAN noise"]},
+ {"label":"Reconstruction","items":["PCA error","Autoencoder error"]},
+ {"label":"Boundary","items":["One-class SVM","Deep SVDD"]}]}
+```
+
+Three kinds of anomaly:
+
+- **Point**: one value is extreme on its own (a ₹9 lakh grocery bill).
+- **Contextual**: normal in one context, abnormal in another (30 °C is fine in May, alarming in January).
+- **Collective**: each point looks fine, but the sequence does not (many small transfers just under a reporting limit).
+
+And three settings: **supervised** (labels for both: it is classification), **novelty detection** (train only on clean normal data, flag new points that differ), and **outlier detection** (the training data itself is contaminated and you score it in place).
+
+## How it works
+
+### 1. Robust statistics for one feature
+
+The z-score \( z = (x - \bar{x})/s \) uses the mean \( \bar{x} \) and standard deviation \( s \), which the outliers themselves inflate (**masking**). Use the median and the **median absolute deviation** instead:
+
+$$
+\text{MAD} = \operatorname{median}_i\,|x_i - \operatorname{median}(x)|, \qquad z_{\text{robust}} = \frac{0.6745\,(x - \operatorname{median}(x))}{\text{MAD}}
+$$
+
+The constant 0.6745 makes \( z_{\text{robust}} \) comparable to an ordinary z-score for Gaussian data; flag \( |z_{\text{robust}}| > 3.5 \) (Iglewicz and Hoaglin).
+
+> [!EXAMPLE] Masking, by hand
+> Values \( 10, 11, 12, 12, 12, 13, 13, 14, 15, 102 \). Mean 22.4, standard deviation about 28.4 (dragged up by 102), so 102 has \( z \approx 2.84 \): **below** the usual cut-off of 3. Median 12.5; absolute deviations \( 2.5, 1.5, 0.5, 0.5, 0.5, 0.5, 0.5, 1.5, 2.5, 89.5 \) have median MAD = 1.0. Robust \( z = 0.6745 \times 89.5 / 1.0 \approx 60 \): unmistakable.
+
+### 2. Mahalanobis distance for correlated features
+
+Per-feature checks miss points that are normal on every axis but break a correlation (tall *and* light). With mean \( \mu \) and covariance \( \Sigma \):
+
+$$
+d_M^2(x) = (x - \mu)^\top \Sigma^{-1} (x - \mu)
+$$
+
+For Gaussian data \( d_M^2 \) follows a chi-squared distribution with \( d \) degrees of freedom, so a 1% false-alarm threshold in 2-D is \( \chi^2_{2,\,0.99} = 9.21 \).
+
+```diagram
+{"type":"plot","title":"Same Euclidean distance, very different Mahalanobis distance","x":[-3.5,3.5],"y":[-3.5,3.5],"xlabel":"x1 (standardised)","ylabel":"x2 (standardised)",
+ "series":[{"label":"normal data (correlation 0.8)","points":[[-0.01,-0.34],[1.16,-0.38],[-2.07,-1.35],[0.06,0.55],[-0.09,-0.44],[-0.83,-1.03],[0.56,0.06],[-0.4,-0.46],[-0.33,-0.71],[0.16,-0.4],[-0.86,-0.74],[-0.44,-0.18],[0.71,1.21],[-1.43,-2.47],[2.12,1.16],[-0.84,-0.76],[-1.25,-0.79],[-0.29,-0.11],[-0.11,0.44],[1.21,0.94],[-0.8,0.34],[1.07,0.38],[0.23,0.84],[-0.2,0.64],[1.42,2.13],[-0.53,-1.43],[-0.53,0.24],[-0.4,0.23],[-2.34,-2.17],[0.51,0.02]]},
+ {"label":"d² = 9.21 boundary (1% false alarms)","kind":"line","points":[[2.88,2.88],[3.03,2.53],[2.97,2.01],[2.71,1.36],[2.27,0.61],[1.67,-0.18],[0.96,-0.96],[0.18,-1.67],[-0.61,-2.27],[-1.36,-2.71],[-2.01,-2.97],[-2.53,-3.03],[-2.88,-2.88],[-3.03,-2.53],[-2.97,-2.01],[-2.71,-1.36],[-2.27,-0.61],[-1.67,0.18],[-0.96,0.96],[-0.18,1.67],[0.61,2.27],[1.36,2.71],[2.01,2.97],[2.53,3.03],[2.88,2.88]]}],
+ "marks":[{"at":[1,1],"label":"(1, 1): d² = 1.1"},{"at":[1,-1],"label":"(1, −1): d² = 10"}],
+ "caption":"Both marked points are √2 from the centre, but (1, −1) breaks the correlation and falls outside the ellipse."}
+```
+
+Worked: \( \Sigma = \begin{pmatrix} 1 & 0.8 \\ 0.8 & 1 \end{pmatrix} \), \( \Sigma^{-1} = \frac{1}{0.36}\begin{pmatrix} 1 & -0.8 \\ -0.8 & 1 \end{pmatrix} \). For \( (1, 1) \): \( (1 - 0.8 - 0.8 + 1)/0.36 = 1.11 \). For \( (1, -1) \): \( (1 + 0.8 + 0.8 + 1)/0.36 = 10 > 9.21 \): flagged.
+
+### 3. Isolation Forest
+
+Build many random trees: at each node pick a random feature and a random threshold between its min and max, until every point is alone. Anomalies are few and different, so they get **isolated in few splits**; normal points sit in dense regions and need many.
+
+```diagram
+{"type":"plot","title":"Isolating an anomaly vs a normal point with random splits","x":[2,10],"y":[1,7],"xlabel":"x1","ylabel":"x2",
+ "series":[{"label":"normal","points":[[5.0,5.3],[4.8,4.2],[4.6,4.1],[5.1,6.2],[4.6,4.4],[5.4,5.3],[5.1,4.2],[5.0,5.6],[3.8,4.6],[3.3,3.8],[3.3,4.8],[3.9,5.2],[5.1,4.8],[2.7,4.5],[5.0,5.1],[3.6,4.6],[4.1,4.3],[6.0,4.3],[5.0,5.8],[4.5,4.9]]},{"label":"anomaly","points":[[9,1.5]]}],
+ "steps":[
+  {"note":"20 normal points and one anomaly at (9, 1.5)."},
+  {"marks":[{"y":4,"label":"split 1: x2 < 4"}],"note":"Random split x2 < 4: the anomaly shares its side with only one normal point."},
+  {"marks":[{"y":4,"label":"split 1"},{"x":6.8,"label":"split 2"}],"note":"Random split x1 > 6.8: the anomaly is alone. Path length 2."},
+  {"marks":[{"x":4.7},{"x":5.25},{"y":4.95},{"y":5.45},{"y":5.2,"label":"5 splits"},{"at":[5.0,5.1],"label":"(5.0, 5.1)"}],"note":"Isolating the normal point (5.0, 5.1) takes 5 splits here and usually more: it sits among neighbours."}],
+ "caption":"Averaged over many random trees, short paths mean anomalous. Lines are drawn full-width for simplicity; real splits only cut the current cell."}
+```
+
+The score normalises the average path length \( E[h(x)] \) by \( c(n) \), the average path length of an unsuccessful search in a binary search tree on \( n \) points:
+
+$$
+s(x) = 2^{-E[h(x)]/c(n)}, \qquad c(n) = 2H(n - 1) - \frac{2(n - 1)}{n}, \quad H(i) \approx \ln i + 0.5772
+$$
+
+\( s \to 1 \): anomaly; \( s \approx 0.5 \) everywhere: no clear anomalies; \( s \ll 0.5 \): normal. Trees are built on small subsamples (256 points by default), which makes it fast (\( O(n) \)) and avoids the masking that big samples cause (Liu, Ting and Zhou, 2008).
+
+### 4. Distance, density and reconstruction
+
+- **kNN distance**: score = distance to the k-th nearest neighbour. Simple and strong.
+- **Local Outlier Factor (LOF)**: compares a point's local density to its neighbours' densities; LOF ≈ 1 is normal, ≫ 1 is an outlier. Handles clusters of different densities, where a global distance threshold fails.
+- **Reconstruction error**: fit PCA (or an autoencoder) on normal data; a point the low-dimensional model cannot reconstruct, \( \lVert x - \hat{x} \rVert^2 \), is anomalous. Natural for high-dimensional sensors and images.
+- **One-class SVM**: learns a boundary around the bulk of the data in an RBF feature space; \( \nu \) sets the expected outlier fraction.
+- **Time series**: forecast the next value (seasonal model, gradient boosting, or a simple rolling median) and flag large residuals. This turns contextual anomalies into point anomalies.
+
+## Worked example: from scores to alerts
+
+```diagram
+{"type":"flow","title":"An anomaly detection pipeline in production","gap":[180,84],"nodes":[
+ {"id":"f","label":"Features","sub":"scaled, contextual","col":0,"row":0},
+ {"id":"s","label":"Detector","sub":"anomaly score","col":1,"row":0},
+ {"id":"t","label":"Threshold","sub":"top-k per day / FPR","col":2,"row":0,"hl":true},
+ {"id":"r","label":"Analyst review","kind":"actor","col":2,"row":1},
+ {"id":"l","label":"Labels","kind":"store","col":1,"row":1},
+ {"id":"m","label":"Supervised model","sub":"once labels accumulate","col":0,"row":1}],
+ "edges":[{"from":"f","to":"s"},{"from":"s","to":"t"},{"from":"t","to":"r","label":"alerts"},{"from":"r","to":"l","label":"confirmed / benign"},{"from":"l","to":"m"},{"from":"m","to":"s","style":"dashed","label":"combine"}],
+ "caption":"Unsupervised scores bootstrap the labels that later train a supervised model; keep both, since new attack types appear unlabelled."}
+```
+
+Analysts can review 200 alerts per day out of 2 million events. Then the threshold is simply the 200th-highest score each day (an alert rate of 0.01%), not a magic constant. If 120 of the 200 are confirmed, precision@200 = 0.6; track it weekly.
+
+## Pitfalls
+
+> [!PITFALL]
+> - Using mean and standard deviation on contaminated data: outliers mask themselves. Use median/MAD or robust covariance.
+> - Forgetting to scale features for distance-based methods (kNN, LOF, one-class SVM).
+> - Treating `contamination` in scikit-learn as harmless: it only sets the threshold, and guessing it wrong silently changes how many alerts you raise.
+> - Evaluating on a test set with injected synthetic anomalies only: real anomalies are rarely that obvious.
+> - Ignoring context (time of day, user history): many anomalies are only anomalous relative to the entity's own normal.
+> - Never retraining: "normal" drifts (new products, seasons), and yesterday's normal model flags today's ordinary behaviour.
+
+> [!INTERVIEW]
+> Typical prompts: "detect fraud with almost no labels", "monitor 1,000 servers for failures", "how does Isolation Forest work?", "how would you evaluate an anomaly detector?". Strong answers separate the settings (supervised vs novelty vs outlier detection), start with simple robust baselines, explain path length in Isolation Forest, set thresholds from alert budgets, and close the loop with analyst feedback into a supervised model.
+
+> [!DEEP] What experts know about anomaly detection
+> **Robust covariance.** A Mahalanobis detector using the sample covariance is itself masked: outliers stretch \( \Sigma \). The Minimum Covariance Determinant estimator (Rousseeuw, 1984; fast algorithm 1999) fits \( \mu, \Sigma \) on the subset of \( h \approx (n + d + 1)/2 \) points with the smallest covariance determinant, tolerating up to ~50% contamination (`EllipticEnvelope` in scikit-learn).
+>
+> **A bound on z-scores.** With the sample standard deviation, no point can ever have \( |z| > (n - 1)/\sqrt{n} \) (Shiffler, 1988). For \( n = 10 \) that is 2.85, so the rule "\( |z| > 3 \)" can *never* fire on 10 points, whatever the data. The example above hit 2.84, almost the maximum.
+>
+> **LOF definition** (Breunig et al., 2000). Reachability distance \( \text{reach}_k(a, b) = \max(k\text{-dist}(b), d(a, b)) \); local reachability density \( \text{lrd}(a) = 1/\text{mean}_{b \in N_k(a)} \text{reach}_k(a, b) \); \( \text{LOF}(a) = \text{mean}_{b \in N_k(a)} \text{lrd}(b)/\text{lrd}(a) \). It is a ratio of densities, so it is scale-free across clusters.
+>
+> **Isolation Forest details.** \( c(n) \) is the expected path length of an unsuccessful BST search, used so scores are comparable across sample sizes; leaves that stop at a height limit add \( c(\text{leaf size}) \) as an estimate of the remaining depth. Axis-parallel cuts create artefacts (ghost regions of low score along axes); Extended Isolation Forest (Hariri et al., 2019) uses random hyperplanes.
+>
+> **One-class SVM's ν-property** (Schölkopf et al., 2001): \( \nu \) is an upper bound on the fraction of training points treated as outliers and a lower bound on the fraction of support vectors. SVDD (Tax and Duin, 2004) finds the smallest enclosing ball in feature space instead; with an RBF kernel the two are equivalent. Deep SVDD learns the feature map with a neural net.
+>
+> **Calibrated alarms with conformal prediction.** Turn any score into a p-value using a clean calibration set: \( p(x) = \frac{1 + \#\{i : s_i \ge s(x)\}}{1 + n_{\text{cal}}} \). Flagging \( p \le \alpha \) gives a guaranteed false-alarm rate of at most \( \alpha \) on exchangeable normal data, and Benjamini–Hochberg on these p-values controls the false discovery rate across many tests (Bates et al., 2023).
+>
+> **What works in benchmarks.** ADBench (Han et al., NeurIPS 2022, 57 datasets) found no unsupervised method dominates; Isolation Forest, kNN distance and simple ensembles are strong defaults, and *even a few labelled anomalies* (semi-supervised methods) beat the best unsupervised method. In time series, many published "breakthroughs" are matched by simple baselines once evaluation flaws (point-adjusted F1, trivial anomalies) are removed (Wu and Keogh, 2021). Lesson: start simple, and evaluate on realistic anomalies.
+
+> [!TRY] Robust z, Mahalanobis, Isolation Forest and LOF side by side
+> ```python
+> import numpy as np
+> from sklearn.ensemble import IsolationForest
+> from sklearn.neighbors import LocalOutlierFactor
+> from sklearn.covariance import EllipticEnvelope
+> from sklearn.metrics import average_precision_score
+>
+> v = np.array([10, 11, 12, 12, 12, 13, 13, 14, 15, 102.0])
+> z = (v - v.mean()) / v.std(ddof=1)
+> med = np.median(v); mad = np.median(np.abs(v - med))
+> print("plain z of 102:", round(z[-1], 2), " robust z:", round(0.6745 * (v[-1] - med) / mad, 1))  # 2.84 vs 60.4
+>
+> Sinv = np.linalg.inv([[1, 0.8], [0.8, 1]])
+> for p in [np.array([1, 1]), np.array([1, -1])]:
+>     print(p, "Mahalanobis d2 =", round(p @ Sinv @ p, 2))                    # 1.11 and 10.0
+>
+> rng = np.random.default_rng(0)                                              # 2000 normal + 20 anomalies
+> normal = rng.multivariate_normal([0, 0], [[1, 0.8], [0.8, 1]], 2000)
+> anomalies = rng.uniform(-4, 4, (20, 2))
+> X = np.vstack([normal, anomalies]); y = np.r_[np.zeros(2000), np.ones(20)]
+>
+> scores = {
+>     "IsolationForest": -IsolationForest(random_state=0).fit(X).score_samples(X),
+>     "LOF (k=20)": -LocalOutlierFactor(n_neighbors=20).fit(X).negative_outlier_factor_,
+>     "Robust Mahalanobis": -EllipticEnvelope(random_state=0).fit(X).score_samples(X),
+> }
+> for name, s in scores.items():                                              # higher = more anomalous
+>     top = np.argsort(-s)[:20]
+>     print(f"{name:19s} AP {average_precision_score(y, s):.3f}  precision@20 {y[top].mean():.2f}")
+> ```
+> Some uniform "anomalies" land inside the normal cloud and are genuinely undetectable: no method reaches precision 1.0, a realistic lesson in itself.
+
+> [!REMEMBER]
+> - Model normal, score deviation; with enough labels, switch to supervised imbalanced classification.
+> - Use robust statistics (median/MAD, robust covariance) so outliers cannot hide themselves; Mahalanobis catches broken correlations.
+> - Isolation Forest: anomalies have short average path lengths in random trees. Set thresholds from alert budgets; evaluate with precision@k on real labels.
+
+### Check yourself
+- Why can an ordinary z-score miss an outlier? :: The outlier inflates the mean and standard deviation it is measured against (masking).
+- Compute the Mahalanobis \( d^2 \) of (1, −1) when \( \Sigma \) has unit variances and correlation 0.8. :: \( (1 + 0.8 + 0.8 + 1)/0.36 = 10 \).
+- Why does Isolation Forest isolate anomalies in fewer splits? :: They are few and far from dense regions, so a random cut is likely to separate them early.
+- What is the difference between novelty detection and outlier detection? :: Novelty detection trains on clean normal data and scores new points; outlier detection scores a contaminated dataset in place.
+- How should you set an alerting threshold in practice? :: From the review budget or target false-alarm rate (e.g. top-k per day), validated with precision@k.
+
+### Flashcards
+- MAD :: Median absolute deviation; robust spread; robust z = 0.6745 (x − median)/MAD.
+- Masking :: Outliers inflate mean/std (or covariance) so they no longer look extreme.
+- Mahalanobis distance :: \( (x - \mu)^\top\Sigma^{-1}(x - \mu) \); χ² with d degrees of freedom for Gaussian data.
+- Isolation Forest score :: \( 2^{-E[h(x)]/c(n)} \); near 1 = anomaly, short paths in random trees.
+- LOF :: Ratio of neighbours' local density to the point's own; ≫ 1 means outlier.
+- One-class SVM ν :: Upper bound on the outlier fraction, lower bound on the support-vector fraction.
+- Reconstruction-error detector :: Fit PCA/autoencoder on normal data; large \( \lVert x - \hat{x}\rVert \) = anomaly.
+- Anomaly threshold :: Set by alert budget or false-alarm rate, not a fixed constant.
 
 # Feature engineering: encoding, missing values, outliers
 <!-- mins: 13 | tags: feature-engineering, encoding, imputation, outliers -->

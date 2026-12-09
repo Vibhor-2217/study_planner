@@ -4379,15 +4379,20 @@ answer true  ([11] and [1,5,5])
 # 28. DP 3: subsequences and strings
 <!-- mins: 16 | tags: dsa, patterns, dynamic-programming, strings -->
 
+> [!TLDR]
+> Signal: "longest/shortest subsequence", "edit/transform one string into another", "palindromic", "segment into words", "increasing subsequence". Pattern: prefix DP, `dp[i]` for one sequence or `dp[i][j]` for two.
+> Key insight: only ask what happens to the **last characters** (match them, or drop one), so an exponential choice of subsequences collapses into an O(n·m) table of prefix pairs.
+
 String and sequence DPs look intimidating but follow two templates. One-sequence problems use `dp[i]` over prefixes or `dp[i][j]` over substrings. Two-sequence problems use `dp[i][j]` over a prefix of each. The transition always asks: what happens to the **last characters**?
 
 ## When to reach for it
 
-- "Longest **increasing** subsequence", "number of LIS", "Russian doll envelopes".
-- Two strings: "longest **common** subsequence", "**edit distance**", "interleaving", "distinct subsequences", "minimum deletions to make equal".
-- One string: "longest **palindromic** substring/subsequence", "count palindromic substrings", "minimum cuts for palindrome partitioning".
-- "Can the string be **segmented** into dictionary words" (word break).
-- Lengths up to ~1000–5000 suggest O(n·m) or O(n^2).
+> [!KEY] Signals for sequence and string DP
+> - "Longest **increasing** subsequence", "number of LIS", "Russian doll envelopes".
+> - Two strings: "longest **common** subsequence", "**edit distance**", "interleaving", "distinct subsequences", "minimum deletions to make equal".
+> - One string: "longest **palindromic** substring/subsequence", "count palindromic substrings", "minimum cuts for palindrome partitioning".
+> - "Can the string be **segmented** into dictionary words" (word break).
+> - Lengths up to ~1000–5000 suggest O(n·m) or O(n^2).
 
 ## Core idea
 
@@ -4404,6 +4409,19 @@ The extra row/column for empty prefixes makes base cases trivial.
 
 - O(n^2): `dp[i]` = LIS ending at i = 1 + max `dp[j]` over `j < i` with `a[j] < a[i]`.
 - O(n log n) patience sorting: `tails[k]` = smallest possible tail of an increasing subsequence of length k+1. For each x, replace the first tail ≥ x (lower_bound), or append. Tails stay sorted, so binary search works. Its length is the LIS length (the array itself is not necessarily an actual LIS).
+
+```diagram
+{"type":"array","title":"LIS by patience sorting: nums = [10,9,2,5,3,7,101,18]","rows":[{"label":"nums","cells":[10,9,2,5,3,7,101,18]},{"label":"tails","cells":["·","·","·","·"]}],
+ "steps":[
+  {"rows":[{"label":"nums","cells":[10,9,2,5,3,7,101,18]},{"label":"tails","cells":[10,"·","·","·"],"hl":[0]}],"pointers":[{"row":0,"at":0,"label":"x"}],"note":"x = 10: tails is empty, so 10 starts an increasing subsequence of length 1."},
+  {"rows":[{"label":"nums","cells":[10,9,2,5,3,7,101,18]},{"label":"tails","cells":[9,"·","·","·"],"hl":[0]}],"pointers":[{"row":0,"at":1,"label":"x"},{"row":1,"at":0,"label":"lb"}],"note":"x = 9: lower_bound finds 10. Replace it: a length-1 run ending in 9 is easier to extend than one ending in 10."},
+  {"rows":[{"label":"nums","cells":[10,9,2,5,3,7,101,18]},{"label":"tails","cells":[2,"·","·","·"],"hl":[0]}],"pointers":[{"row":0,"at":2,"label":"x"},{"row":1,"at":0,"label":"lb"}],"note":"x = 2: same story, the best length-1 tail is now 2."},
+  {"rows":[{"label":"nums","cells":[10,9,2,5,3,7,101,18]},{"label":"tails","cells":[2,5,"·","·"],"hl":[1]}],"pointers":[{"row":0,"at":3,"label":"x"}],"note":"x = 5 is bigger than every tail: it extends the longest run, so append. Length 2."},
+  {"rows":[{"label":"nums","cells":[10,9,2,5,3,7,101,18]},{"label":"tails","cells":[2,3,"·","·"],"hl":[1]}],"pointers":[{"row":0,"at":4,"label":"x"},{"row":1,"at":1,"label":"lb"}],"note":"x = 3: first tail ≥ 3 is 5. [2,3] is a better length-2 run than [2,5]; the length did not change, only the potential."},
+  {"rows":[{"label":"nums","cells":[10,9,2,5,3,7,101,18]},{"label":"tails","cells":[2,3,7,"·"],"hl":[2]}],"pointers":[{"row":0,"at":5,"label":"x"}],"note":"x = 7 beats every tail: append. Length 3."},
+  {"rows":[{"label":"nums","cells":[10,9,2,5,3,7,101,18]},{"label":"tails","cells":[2,3,7,101],"hl":[3]}],"pointers":[{"row":0,"at":6,"label":"x"}],"note":"x = 101: append. Length 4."},
+  {"rows":[{"label":"nums","cells":[10,9,2,5,3,7,101,18]},{"label":"tails","cells":[2,3,7,18],"ok":[0,1,2,3]}],"pointers":[{"row":0,"at":7,"label":"x"},{"row":1,"at":3,"label":"lb"}],"note":"x = 18 replaces 101. Answer = tails.size() = 4, found with one binary search per element: O(n log n)."}]}
+```
 
 ## Template
 
@@ -4470,6 +4488,19 @@ word1 = "horse", word2 = "ros"
 answer dp[5][3] = 3  (horse -> rorse -> rose -> ros)
 ```
 
+```diagram
+{"type":"matrix","title":"Edit distance horse → ros, filled row by row","rows":["∅","h","o","r","s","e"],"cols":["∅","r","o","s"],
+ "values":[[null,null,null,null],[null,null,null,null],[null,null,null,null],[null,null,null,null],[null,null,null,null],[null,null,null,null]],
+ "steps":[
+  {"values":[[0,1,2,3],[1,null,null,null],[2,null,null,null],[3,null,null,null],[4,null,null,null],[5,null,null,null]],"hl":[[0,0]],"note":"Base cases: turning i letters into the empty string costs i deletions; building j letters from nothing costs j insertions."},
+  {"values":[[0,1,2,3],[1,1,2,3],[2,null,null,null],[3,null,null,null],[4,null,null,null],[5,null,null,null]],"hl":[[1,1]],"note":"h vs r mismatch: 1 + min(replace 0, delete 1, insert 1) = 1. Replacing h with r is the cheapest last move."},
+  {"values":[[0,1,2,3],[1,1,2,3],[2,2,1,2],[3,null,null,null],[4,null,null,null],[5,null,null,null]],"hl":[[2,2]],"note":"o == o: the last letters already agree, so copy the diagonal dp[1][1] = 1 for free."},
+  {"values":[[0,1,2,3],[1,1,2,3],[2,2,1,2],[3,2,2,2],[4,null,null,null],[5,null,null,null]],"hl":[[3,2]],"note":"\"hor\" → \"ro\": r ≠ o, so 1 + min(2, 1, 2) = 2. The 1 comes from above: delete the r."},
+  {"values":[[0,1,2,3],[1,1,2,3],[2,2,1,2],[3,2,2,2],[4,3,3,2],[5,null,null,null]],"hl":[[4,3]],"note":"s == s: copy the diagonal dp[3][2] = 2. \"hors\" → \"ros\" costs 2."},
+  {"values":[[0,1,2,3],[1,1,2,3],[2,2,1,2],[3,2,2,2],[4,3,3,2],[5,4,4,3]],"hl":[[5,3]],"note":"e ≠ s: 1 + min(replace 3, delete 2, insert 4) = 3. Answer dp[5][3] = 3."},
+  {"values":[[0,1,2,3],[1,1,2,3],[2,2,1,2],[3,2,2,2],[4,3,3,2],[5,4,4,3]],"hl":[[0,0],[1,1],[2,2],[3,2],[4,3],[5,3]],"note":"Walk back along the cells that produced each minimum: replace h→r, keep o, delete r, keep s, delete e."}]}
+```
+
 Only the previous row is used, so space can drop to O(m).
 
 ## Variations & traps
@@ -4493,8 +4524,22 @@ bool wordBreak(string s, vector<string>& words) {
 
 - **Non-decreasing LIS:** use `upper_bound` instead of `lower_bound`.
 - **Russian Doll Envelopes:** sort by width ascending and height **descending** for equal widths, then LIS on heights.
-- **Distinct Subsequences:** counts can overflow; use `unsigned long long` or the problem's guarantee.
-- **Index shift:** with the empty-prefix row, character for row i is `a[i-1]`. Most bugs are here.
+
+> [!PITFALL] Traps
+> - **Index shift:** with the empty-prefix row, character for row i is `a[i-1]`. Most bugs are here.
+> - **Distinct Subsequences:** counts can overflow; use `unsigned long long` or the problem's guarantee.
+> - **Strict vs non-strict LIS:** `lower_bound` gives strictly increasing; `upper_bound` allows equal values. Mixing them up is off by the duplicates.
+> - **Russian dolls:** sorting equal widths by height *ascending* lets two envelopes of the same width nest, which is illegal.
+> - **Substring vs subsequence:** a "skip" transition is only legal for subsequences; substring problems need contiguity.
+> - **Reading `tails` as the answer:** it is not necessarily a real increasing subsequence; only its length is meaningful.
+
+> [!DEEP] Why the recurrences are correct, and the expert variants
+> - **Last-character argument (LCS / edit distance):** in any optimal alignment of `a[0..i)` and `b[0..j)`, the last column is either (a[i-1], b[j-1]) matched/replaced, a[i-1] deleted, or b[j-1] inserted. Removing that column leaves an optimal alignment of smaller prefixes (optimal substructure), so the min over the three cases is exact.
+> - **LCS match is safe to take greedily:** if `a[i-1] == b[j-1]`, some optimal LCS uses that pair, so `dp[i-1][j-1] + 1` never loses to the skip options.
+> - **Patience sorting invariant:** `tails` is strictly increasing and `tails[k]` is the minimum tail over all increasing subsequences of length k+1 seen so far. Replacing keeps the invariant; appending happens exactly when x extends the longest run. To reconstruct the LIS, store for each element the index of its predecessor (the element at `tails[k-1]` when it was placed).
+> - **Space:** two rows suffice for LCS / edit distance. Hirschberg's algorithm (1975) recovers the actual alignment in O(n·m) time and O(min(n, m)) space by divide and conquer on the middle row.
+> - **Faster special cases:** Manacher's algorithm finds the longest palindromic substring in O(n); Myers' O((n+m)·D) diff (1986), used by `git diff`, is fast when the edit distance D is small.
+> - **LCS of two permutations** reduces to LIS (map b's values to positions in a), dropping O(n^2) to O(n log n).
 
 ### Practice
 
@@ -4508,6 +4553,11 @@ bool wordBreak(string s, vector<string>& words) {
 - [Interleaving String](https://leetcode.com/problems/interleaving-string/) — Medium
 - [Distinct Subsequences](https://leetcode.com/problems/distinct-subsequences/) — Hard
 - [Russian Doll Envelopes](https://leetcode.com/problems/russian-doll-envelopes/) — Hard
+
+> [!REMEMBER]
+> - Two sequences → `dp[i][j]` over prefixes, with an empty-prefix row and column; decide by the last characters.
+> - Edit distance mismatch = 1 + min(replace ↖, delete ↑, insert ←); LCS mismatch = max(↑, ←).
+> - LIS in O(n log n): keep the smallest tail per length and `lower_bound` each value.
 
 ### Check yourself
 - What does dp[i][j] mean in two-string DPs, and why the extra row/column? :: Answer for prefixes a[0..i) and b[0..j); index 0 represents the empty prefix so base cases are simple.
@@ -4527,15 +4577,30 @@ bool wordBreak(string s, vector<string>& words) {
 # 29. DP 4: grid, interval, tree, bitmask and state-machine DP
 <!-- mins: 17 | tags: dsa, patterns, dynamic-programming -->
 
+> [!TLDR]
+> Signal: right/down grid moves, "burst/merge/cut" a sequence, parent–child choices in a tree, n ≤ 20 with "which items are used", or a process with modes (holding, cooldown). Pattern: grid, interval, tree, bitmask or state-machine DP.
+> Key insight: name the **shape of the state** (cell, interval, node, subset, mode) and the order in which states become ready; the recurrence then writes itself.
+
 Beyond 1D, knapsack and string DPs, five more shapes cover almost every remaining interview DP. Each is defined by what the **state** looks like: a cell, an interval, a tree node, a subset, or a mode you are in.
 
 ## When to reach for it
 
-- **Grid DP:** move only right/down (or similar), count paths or min path cost, largest square.
-- **Interval DP:** the answer for `[l, r]` depends on splitting it at some k; "burst", "merge", "cut", "multiply a chain"; n ≤ ~500.
-- **Tree DP:** choose nodes with parent/child constraints (rob, cover with cameras, independent set).
-- **Bitmask DP:** n ≤ ~20 items, state must remember **which** items are used (assignment, TSP-like, partition into k groups).
-- **State machine DP:** a process with modes (holding stock / not / cooldown, number of transactions used).
+> [!KEY] Signals for the five DP shapes
+> - **Grid DP:** move only right/down (or similar), count paths or min path cost, largest square.
+> - **Interval DP:** the answer for `[l, r]` depends on splitting it at some k; "burst", "merge", "cut", "multiply a chain"; n ≤ ~500.
+> - **Tree DP:** choose nodes with parent/child constraints (rob, cover with cameras, independent set).
+> - **Bitmask DP:** n ≤ ~20 items, state must remember **which** items are used (assignment, TSP-like, partition into k groups).
+> - **State machine DP:** a process with modes (holding stock / not / cooldown, number of transactions used).
+
+```diagram
+{"type":"mindmap","center":"What is the state?","branches":[
+ {"label":"A cell (r, c)","items":["Paths right/down","Min path sum","Maximal square"]},
+ {"label":"An interval [l, r]","items":["Burst / merge / cut","By increasing length","k = last action"],"hl":true},
+ {"label":"A tree node","items":["Post-order DFS","Return {take, skip}"]},
+ {"label":"A subset mask","items":["n ≤ 20","dp[mask][last]"]},
+ {"label":"A mode","items":["hold / sold / rest","k transactions left"]}],
+ "caption":"Pick the branch by asking what you must remember about the past to decide the future."}
+```
 
 ## Core idea
 
@@ -4609,6 +4674,16 @@ Insight: what matters at the end of a day is only your **mode**:
     +-------------- (cooldown: next day) ------------+
 ```
 
+```diagram
+{"type":"flow","title":"Cooldown stock: three modes","nodes":[
+ {"id":"r","label":"REST","sub":"free to buy; may idle","col":0,"row":0},
+ {"id":"h","label":"HOLD","sub":"own a share; may keep","col":1,"row":0,"hl":true},
+ {"id":"s","label":"SOLD","sub":"sold today","col":2,"row":0}],
+ "edges":[{"from":"r","to":"h","label":"buy: −p"},{"from":"h","to":"s","label":"sell: +p"},
+ {"from":"s","to":"r","label":"cooldown day","style":"dashed","bend":60}],
+ "caption":"No edge goes SOLD → HOLD: that missing edge is the cooldown rule."}
+```
+
 - `hold` = best profit while holding a share: keep holding, or buy today from `rest`.
 - `sold` = best profit having sold today: previous `hold` + price.
 - `rest` = best profit not holding and free to buy: previous `rest` or previous `sold` (cooldown passed).
@@ -4635,6 +4710,18 @@ p=3: sold=2       hold=max(-1, 0-3)=-1   rest=max(0,1)=1   -> (-1, 2, 1)
 p=0: sold=-1      hold=max(-1, 1-0)=1    rest=max(1,2)=2   -> (1, -1, 2)
 p=2: sold=1+2=3   hold=max(1, 2-2)=1     rest=max(2,-1)=2  -> (1, 3, 2)
 answer max(3, 2) = 3   (buy 1, sell 2, cooldown, buy 0, sell 2)
+```
+
+```diagram
+{"type":"matrix","title":"Cooldown DP, prices [1,2,3,0,2]: one column per day","rows":["hold","sold","rest"],"cols":["start","p=1","p=2","p=3","p=0","p=2"],
+ "values":[["−∞",null,null,null,null,null],["−∞",null,null,null,null,null],[0,null,null,null,null,null]],
+ "steps":[
+  {"values":[["−∞",null,null,null,null,null],["−∞",null,null,null,null,null],[0,null,null,null,null,null]],"hl":[[2,0]],"note":"Before day 1 you hold nothing and sold nothing: only REST is possible, with profit 0. −∞ marks impossible modes."},
+  {"values":[["−∞",-1,null,null,null,null],["−∞","−∞",null,null,null,null],[0,0,null,null,null,null]],"hl":[[0,1]],"note":"p = 1: selling needs a share (impossible). Buying from rest gives hold = 0 − 1 = −1."},
+  {"values":[["−∞",-1,-1,null,null,null],["−∞","−∞",1,null,null,null],[0,0,0,null,null,null]],"hl":[[1,2]],"note":"p = 2: sold = old hold + 2 = 1. Hold stays −1: buying at 2 (rest − 2 = −2) is worse than keeping the share bought at 1."},
+  {"values":[["−∞",-1,-1,-1,null,null],["−∞","−∞",1,2,null,null],[0,0,0,1,null,null]],"hl":[[1,3],[2,3]],"note":"p = 3: sold = −1 + 3 = 2. Rest takes yesterday's sold (1): that sale has now cooled down."},
+  {"values":[["−∞",-1,-1,-1,1,null],["−∞","−∞",1,2,-1,null],[0,0,0,1,2,null]],"hl":[[0,4]],"note":"p = 0: hold = max(−1, old rest 1 − 0) = 1. We buy using profit from a sale two days ago, never yesterday's."},
+  {"values":[["−∞",-1,-1,-1,1,1],["−∞","−∞",1,2,-1,3],[0,0,0,1,2,2]],"hl":[[1,5]],"note":"p = 2: sold = 1 + 2 = 3. Answer max(sold, rest) = 3: buy 1, sell 2, cool down, buy 0, sell 2."}]}
 ```
 
 Note that `hold` uses the old `rest` (updated after), which enforces the cooldown.
@@ -4666,8 +4753,22 @@ int maxCoins(vector<int>& nums) {
 - **Stock problems family:** with fee (subtract on sell), at most k transactions (`dp[k][hold]`), stock III (k = 2).
 - **Partition to K Equal Sum Subsets / Shortest Path Visiting All Nodes:** bitmask states (the latter with BFS over `(node, mask)`).
 - **Longest Increasing Path in a Matrix:** memoised DFS on cells (a DAG, so no cycles).
-- **Interval DP order:** iterating l from 0 and r upward without length ordering reads uncomputed states.
-- **Bitmask limits:** 2^20 ≈ 10^6 states is fine; 2^30 is not.
+
+> [!PITFALL] Traps
+> - **Interval DP order:** iterating l from 0 and r upward without length ordering reads uncomputed states.
+> - **Bitmask limits:** 2^20 ≈ 10^6 states is fine; 2^30 is not.
+> - **"First" instead of "last" action in interval DP:** choosing the first balloon leaves neighbours that change, so the subproblems are not independent.
+> - **Updating state-machine variables in place:** `rest` must read yesterday's `sold`; save it before overwriting, or the cooldown silently disappears.
+> - **Impossible states as 0:** use a large negative sentinel (`INT_MIN / 2`) so "sell without holding" can never win, and adding a price cannot overflow.
+> - **Dungeon Game forwards:** the needed health depends on the future, so a forward fill gives wrong answers; fill from the end.
+
+> [!DEEP] Why these orders work, and the expert extensions
+> - **Topological order is the real rule:** every DP is a DAG of states. Row-major works for grids because edges only go down/right; increasing length works for intervals because `[l, k]` and `[k, r]` are strictly shorter than `[l, r]`; post-order works for trees because children finish first. When no simple order exists, memoised recursion finds it for you.
+> - **Interval DP correctness (Burst Balloons):** fix k as the last balloon burst in `(l, r)`. Until then, l and r are present, and k separates the two sides, so the bursts in `(l, k)` never see anything in `(k, r)`. The coin for k is exactly `a[l]·a[k]·a[r]`; maximising over k covers every order.
+> - **Knuth optimisation:** when the cost satisfies the quadrangle inequality (optimal binary search tree, some merge problems), the best split is monotone, `opt[l][r-1] ≤ opt[l][r] ≤ opt[l+1][r]`, cutting O(n^3) to O(n^2).
+> - **Bitmask tricks:** iterate submasks with `for (s = m; s; s = (s - 1) & m)`, total O(3^n) over all masks. Held–Karp TSP is `dp[mask][last]` in O(2^n · n^2).
+> - **Stock with at most k transactions:** `dp[t][hold]`; if k ≥ n/2 the limit never binds, so fall back to the unlimited greedy (sum of all positive day-to-day gains).
+> - **Rerooting tree DP:** compute answers for every root in O(n) with one down pass and one up pass (Sum of Distances in Tree).
 
 ### Practice
 
@@ -4681,6 +4782,11 @@ int maxCoins(vector<int>& nums) {
 - [Burst Balloons](https://leetcode.com/problems/burst-balloons/) — Hard
 - [Minimum Cost to Cut a Stick](https://leetcode.com/problems/minimum-cost-to-cut-a-stick/) — Hard
 - [Shortest Path Visiting All Nodes](https://leetcode.com/problems/shortest-path-visiting-all-nodes/) — Hard
+
+> [!REMEMBER]
+> - Name the state's shape first: cell, interval, node, subset or mode.
+> - Interval DP: increasing length, and let k be the **last** action so both sides become independent.
+> - State machine DP: draw modes and actions; each day is one pass over the edges using yesterday's values.
 
 ### Check yourself
 - In what order must interval DP be computed? :: By increasing interval length, so all sub-intervals are ready.
@@ -4700,16 +4806,21 @@ int maxCoins(vector<int>& nums) {
 # 30. Tries and string algorithms
 <!-- mins: 15 | tags: dsa, patterns, trie, strings, kmp, rolling-hash -->
 
+> [!TLDR]
+> Signal: many words with prefix queries, "find all dictionary words in a grid", wildcard search, pattern-in-text in O(n + m), repeated substrings. Pattern: trie for prefixes; KMP prefix function or rolling hash for substrings.
+> Key insight: never redo matched work. A trie shares prefixes across words so one failing prefix prunes a whole family; KMP's border array lets a mismatch fall back instead of restarting.
+
 Hash sets answer "is this exact word present?". They cannot answer "which words start with `ca`?" without scanning everything. A trie stores words by shared prefixes, so prefix questions cost O(length of the prefix). For substring search inside text, KMP and rolling hashes beat the naive O(n·m) scan.
 
 ## When to reach for it
 
-- Many words and **prefix** queries: autocomplete, "starts with", search suggestions, replace words with roots.
-- Searching **many words at once** in a grid or text (Word Search II): share work between words with common prefixes.
-- Wildcard search (`.` matches any letter): DFS over trie children.
-- XOR maximisation over numbers: a binary trie of bits.
-- Find a pattern in a text in O(n + m), periodicity, longest prefix that is also a suffix: **KMP prefix function**.
-- Compare many substrings for equality quickly, repeated substrings of length L: **rolling hash (Rabin-Karp)**.
+> [!KEY] Signals for tries and string algorithms
+> - Many words and **prefix** queries: autocomplete, "starts with", search suggestions, replace words with roots.
+> - Searching **many words at once** in a grid or text (Word Search II): share work between words with common prefixes.
+> - Wildcard search (`.` matches any letter): DFS over trie children.
+> - XOR maximisation over numbers: a binary trie of bits.
+> - Find a pattern in a text in O(n + m), periodicity, longest prefix that is also a suffix: **KMP prefix function**.
+> - Compare many substrings for equality quickly, repeated substrings of length L: **rolling hash (Rabin-Karp)**.
 
 ## Core idea
 
@@ -4718,6 +4829,17 @@ Hash sets answer "is this exact word present?". They cannot answer "which words 
 **Why Word Search II needs a trie.** Running Word Search once per word costs O(words × cells × 4^L). With a trie, one DFS from each cell follows the board and the trie together, and stops the moment the current path is not a prefix of *any* word.
 
 **KMP prefix function.** `pi[i]` = length of the longest proper prefix of `s[0..i]` that is also a suffix of it. When a mismatch happens, instead of restarting, fall back to the next shorter border `pi[j-1]`. Total O(n) because `j` increases at most n times overall. To find pattern p in text t, compute pi on `p + '#' + t`; every position where `pi == |p|` is a match.
+
+```diagram
+{"type":"array","title":"KMP prefix function for s = \"aabaaab\"","rows":[{"label":"s","cells":["a","a","b","a","a","a","b"]},{"label":"pi","cells":[0,"·","·","·","·","·","·"]}],
+ "steps":[
+  {"rows":[{"label":"s","cells":["a","a","b","a","a","a","b"]},{"label":"pi","cells":[0,1,"·","·","·","·","·"],"hl":[1]}],"pointers":[{"row":0,"at":1,"label":"i"},{"row":0,"at":0,"label":"j"}],"note":"pi[0] = 0 (a border must be proper). i = 1: s[1] = s[0] = a, so the border grows to 1."},
+  {"rows":[{"label":"s","cells":["a","a","b","a","a","a","b"]},{"label":"pi","cells":[0,1,0,"·","·","·","·"],"hl":[2]}],"pointers":[{"row":0,"at":2,"label":"i"},{"row":0,"at":0,"label":"j"}],"note":"i = 2: s[2] = b ≠ s[1]. Fall back j = pi[0] = 0; still b ≠ a, so pi[2] = 0."},
+  {"rows":[{"label":"s","cells":["a","a","b","a","a","a","b"]},{"label":"pi","cells":[0,1,0,1,"·","·","·"],"hl":[3]}],"pointers":[{"row":0,"at":3,"label":"i"},{"row":0,"at":0,"label":"j"}],"note":"i = 3: s[3] = a = s[0]. pi[3] = 1."},
+  {"rows":[{"label":"s","cells":["a","a","b","a","a","a","b"]},{"label":"pi","cells":[0,1,0,1,2,"·","·"],"hl":[4]}],"pointers":[{"row":0,"at":4,"label":"i"},{"row":0,"at":1,"label":"j"}],"note":"i = 4: s[4] = a = s[1]. \"aa\" is both a prefix and a suffix of \"aabaa\": pi[4] = 2."},
+  {"rows":[{"label":"s","cells":["a","a","b","a","a","a","b"]},{"label":"pi","cells":[0,1,0,1,2,2,"·"],"hl":[5],"dim":[2]}],"pointers":[{"row":0,"at":5,"label":"i"},{"row":0,"at":1,"label":"j"}],"note":"i = 5: s[5] = a ≠ s[2] = b. Instead of restarting, fall back to the next border j = pi[1] = 1; s[1] = a matches, so pi[5] = 2."},
+  {"rows":[{"label":"s","cells":["a","a","b","a","a","a","b"]},{"label":"pi","cells":[0,1,0,1,2,2,3],"ok":[6]}],"pointers":[{"row":0,"at":6,"label":"i"},{"row":0,"at":2,"label":"j"}],"note":"i = 6: s[6] = b = s[2]. \"aab\" is a border of the whole string: pi[6] = 3. j only climbs by 1 per step, so all fall-backs total O(n)."}]}
+```
 
 **Rolling hash.** Treat a string as a number in base B modulo M. Sliding the window by one: remove the leading char's contribution, multiply by B, add the new char. Equal hashes suggest equal strings (verify, or use two moduli to make collisions negligible).
 
@@ -4819,6 +4941,22 @@ i f l v          from (1,3) 'e': trie e -> a (1,2) -> t (1,1)             => "ea
 answer [oath, eat]
 ```
 
+```diagram
+{"type":"tree","title":"Word Search II: walking the trie of {oath, pea, eat, rain}","root":{"id":"root","label":"root","children":[
+  {"id":"o","label":"o","children":[{"id":"oa","label":"a","children":[{"id":"oat","label":"t","children":[{"id":"oath","label":"h","sub":"oath"}]}]}]},
+  {"id":"p","label":"p","children":[{"id":"pe","label":"e","children":[{"id":"pea","label":"a","sub":"pea"}]}]},
+  {"id":"e","label":"e","children":[{"id":"ea","label":"a","children":[{"id":"eat","label":"t","sub":"eat"}]}]},
+  {"id":"r","label":"r","children":[{"id":"ra","label":"a","children":[{"id":"rai","label":"i","children":[{"id":"rain","label":"n","sub":"rain"}]}]}]}]},
+ "steps":[
+  {"hl":["root"],"note":"All four words live in one trie. From every board cell we run ONE DFS that moves on the board and in the trie together."},
+  {"hl":["root","o"],"note":"Cell (0,0) is 'o' and root has child o: enter. Any cell whose letter is not a root child dies after one check."},
+  {"hl":["root","o","oa","oat"],"note":"Neighbours (0,1) 'a' and then (1,1) 't' are children of the current trie node, so the walk continues."},
+  {"hl":["root","o","oa","oat","oath"],"ok":["oath"],"note":"(2,1) 'h' reaches a node that stores \"oath\": record it and clear the word so it is not reported twice."},
+  {"hl":["root","e","ea","eat"],"ok":["oath","eat"],"note":"'e' at (1,0) has no neighbour 'a' and stops at once. 'e' at (1,3) → 'a' (1,2) → 't' (1,1) completes \"eat\"."},
+  {"hl":["root","r"],"ok":["oath","eat"],"dim":["ra","rai","rain"],"note":"'r' at (2,3): its neighbours are e, k, v, none of them the trie child 'a'. The whole \"rain\" branch is pruned in one step."},
+  {"ok":["oath","eat"],"dim":["p","pe","pea","ra","rai","rain"],"note":"No cell is 'p', so the \"pea\" subtree is never entered. Answer [oath, eat]; work was shared across all words."}]}
+```
+
 A further optimisation: remove leaf trie nodes after their word is found, so exhausted branches are never explored again.
 
 ## Variations & traps
@@ -4830,8 +4968,22 @@ A further optimisation: remove leaf trie nodes after their word is found, so exh
 - **Find the Index of the First Occurrence (strStr):** KMP on `needle + '#' + haystack`; or simple O(n·m) is accepted, but know KMP.
 - **Repeated Substring Pattern:** with `p = pi[n-1]`, the string is periodic iff `p > 0 && n % (n - p) == 0`.
 - **Longest Duplicate Substring:** binary search the length + rolling hash set.
-- **Hash collisions:** compare actual substrings on a hash match, or double hashing.
-- **Memory:** 26 pointers per node is heavy; arrays of indices in a vector (template) are cache-friendly and leak-free.
+
+> [!PITFALL] Traps
+> - **Hash collisions:** compare actual substrings on a hash match, or double hashing.
+> - **Memory:** 26 pointers per node is heavy; arrays of indices in a vector (template) are cache-friendly and leak-free.
+> - **`search` vs `startsWith`:** reaching the node is not enough for `search`; the node must also be marked `end`.
+> - **Word Search II duplicates:** the same word can be found from several starting cells; clear the stored word after the first hit.
+> - **Forgetting to restore the board cell** after backtracking makes later searches miss valid paths.
+> - **KMP separator:** in `p + '#' + t`, the separator must not occur in either string, or a border can straddle it.
+
+> [!DEEP] Why KMP is linear, and the bigger string toolbox
+> - **Amortised proof:** `j` increases by at most 1 per character, and every fall-back strictly decreases it while it stays ≥ 0. Total decreases ≤ total increases ≤ n, so the whole loop is O(n).
+> - **Why the fall-back is correct:** the borders of `s[0..i]` are exactly the longest border, then the border of that border, and so on (`pi[j-1]` chain). Trying them longest first finds the longest extendable one.
+> - **Aho–Corasick (1975):** a trie of all patterns plus KMP-style failure links; finds every occurrence of every pattern in O(text + total pattern length + matches). It is "KMP on a trie".
+> - **Z-function:** `z[i]` = longest common prefix of s and s[i..]; an equivalent linear tool, often simpler for "pattern + separator + text".
+> - **Rolling hash collision odds:** with a random base and a prime modulus p, two different length-L strings collide with probability ≤ L/p. If hashes behave like random values, n windows give about n^2/(2p) expected colliding pairs (birthday effect), so 10^5 windows mod 10^9+7 is risky; use mod 2^61 − 1 or two moduli. Plain mod 2^64 with a fixed base can be broken by Thue–Morse strings.
+> - **Beyond interviews:** suffix arrays (with LCP) and suffix automata answer "number of distinct substrings" and "longest repeated substring" in O(n log n) or O(n).
 
 ### Practice
 
@@ -4845,6 +4997,11 @@ A further optimisation: remove leaf trie nodes after their word is found, so exh
 - [Word Search II](https://leetcode.com/problems/word-search-ii/) — Hard
 - [Longest Happy Prefix](https://leetcode.com/problems/longest-happy-prefix/) — Hard
 - [Longest Duplicate Substring](https://leetcode.com/problems/longest-duplicate-substring/) — Hard
+
+> [!REMEMBER]
+> - Trie: one node per prefix; lookups cost O(word length) and a failed prefix prunes every word below it.
+> - Word Search II = build a trie of the words, then backtrack on the board while walking the trie.
+> - KMP: `pi[i]` = longest proper border; on mismatch fall back to `pi[j-1]`, never restart.
 
 ### Check yourself
 - What can a trie do that a hash set cannot? :: Answer prefix queries (startsWith, all words with a prefix) in O(prefix length) and prune searches by prefix.
@@ -4864,15 +5021,20 @@ A further optimisation: remove leaf trie nodes after their word is found, so exh
 # 31. Design-type DSA: LRU, LFU, min stack and friends
 <!-- mins: 15 | tags: dsa, patterns, design, hashmap, linked-list -->
 
+> [!TLDR]
+> Signal: "design a class whose methods all run in O(1)", caches with eviction (LRU, LFU), stacks/queues with an extra query, "value at time t". Pattern: combine containers, one per need, linked by iterators or indices.
+> Key insight: no single container does everything, so let a hashmap find the element and a list/vector keep the order, and update both on every call.
+
 "Design a data structure" questions give you an API and complexity targets (usually O(1) per call). No single container meets them. The pattern is to **combine** two structures so each covers the other's weakness, and to keep them consistent on every operation.
 
 ## When to reach for it
 
-- "Implement a class with methods ... each in **O(1)** (average)".
-- Caches with eviction rules: least recently used (LRU), least frequently used (LFU).
-- A stack/queue with an extra query: get min, get max, built from other containers.
-- Versioned or time-stamped lookups: "value of key at time t".
-- O(1) insert, delete **and random element**.
+> [!KEY] Signals for design-type DSA
+> - "Implement a class with methods ... each in **O(1)** (average)".
+> - Caches with eviction rules: least recently used (LRU), least frequently used (LFU).
+> - A stack/queue with an extra query: get min, get max, built from other containers.
+> - Versioned or time-stamped lookups: "value of key at time t".
+> - O(1) insert, delete **and random element**.
 
 ## Core idea
 
@@ -4985,6 +5147,29 @@ put(4,4) full, evict 1       [4,3]
 get(1) -> -1;  get(3) -> 3   [3,4];  get(4) -> 4   [4,3]
 ```
 
+```diagram
+{"type":"flow","title":"LRU cache, capacity 2: map + recency list","gap":[170,110],
+ "nodes":[{"id":"m","label":"unordered_map","sub":"keys {1}","kind":"cache","col":1,"row":0},{"id":"n1","label":"1 : 1","sub":"MRU = LRU","col":0,"row":1,"hl":true}],
+ "edges":[{"from":"m","to":"n1","label":"iter","style":"dashed"}],
+ "steps":[
+  {"nodes":[{"id":"m","label":"unordered_map","sub":"keys {1}","kind":"cache","col":1,"row":0},{"id":"n1","label":"1 : 1","sub":"MRU = LRU","col":0,"row":1,"hl":true}],
+   "edges":[{"from":"m","to":"n1","label":"iter","style":"dashed"}],"note":"put(1,1): key missing and cache not full, so emplace_front and store the node's iterator in the map."},
+  {"nodes":[{"id":"m","label":"unordered_map","sub":"keys {1, 2}","kind":"cache","col":1,"row":0},{"id":"n2","label":"2 : 2","sub":"MRU","col":0,"row":1,"hl":true},{"id":"n1","label":"1 : 1","sub":"LRU","col":1,"row":1}],
+   "edges":[{"from":"m","to":"n2","style":"dashed"},{"from":"m","to":"n1","style":"dashed"},{"from":"n2","to":"n1","dir":"both"}],"note":"put(2,2): new keys always enter at the front. The back of the list is always the eviction victim."},
+  {"nodes":[{"id":"m","label":"unordered_map","sub":"keys {1, 2}","kind":"cache","col":1,"row":0},{"id":"n1","label":"1 : 1","sub":"MRU","col":0,"row":1,"hl":true},{"id":"n2","label":"2 : 2","sub":"LRU","col":1,"row":1}],
+   "edges":[{"from":"m","to":"n1","style":"dashed","hl":true},{"from":"m","to":"n2","style":"dashed"},{"from":"n1","to":"n2","dir":"both"}],"note":"get(1) → 1: the map jumps straight to node 1, and splice moves it to the front in O(1). The stored iterator stays valid."},
+  {"nodes":[{"id":"m","label":"unordered_map","sub":"keys {1, 3}","kind":"cache","col":1,"row":0},{"id":"n3","label":"3 : 3","sub":"MRU","col":0,"row":1,"hl":true},{"id":"n1","label":"1 : 1","sub":"LRU","col":1,"row":1},{"id":"n2","label":"2 : 2","sub":"evicted","kind":"external","col":2,"row":1}],
+   "edges":[{"from":"m","to":"n3","style":"dashed"},{"from":"m","to":"n1","style":"dashed"},{"from":"n3","to":"n1","dir":"both"}],"note":"put(3,3) on a full cache: read the victim key from items.back(), erase it from the map FIRST, pop_back, then insert 3 at the front."},
+  {"nodes":[{"id":"m","label":"unordered_map","sub":"2 not found","kind":"cache","col":1,"row":0,"hl":true},{"id":"n3","label":"3 : 3","sub":"MRU","col":0,"row":1},{"id":"n1","label":"1 : 1","sub":"LRU","col":1,"row":1}],
+   "edges":[{"from":"m","to":"n3","style":"dashed"},{"from":"m","to":"n1","style":"dashed"},{"from":"n3","to":"n1","dir":"both"}],"note":"get(2) → −1: a map miss. A miss does not touch the list, so recency is unchanged."},
+  {"nodes":[{"id":"m","label":"unordered_map","sub":"keys {3, 4}","kind":"cache","col":1,"row":0},{"id":"n4","label":"4 : 4","sub":"MRU","col":0,"row":1,"hl":true},{"id":"n3","label":"3 : 3","sub":"LRU","col":1,"row":1},{"id":"n1","label":"1 : 1","sub":"evicted","kind":"external","col":2,"row":1}],
+   "edges":[{"from":"m","to":"n4","style":"dashed"},{"from":"m","to":"n3","style":"dashed"},{"from":"n4","to":"n3","dir":"both"}],"note":"put(4,4): full again. Key 1 was used before key 3, so 1 sits at the back and is evicted."},
+  {"nodes":[{"id":"m","label":"unordered_map","sub":"keys {3, 4}","kind":"cache","col":1,"row":0},{"id":"n3","label":"3 : 3","sub":"MRU","col":0,"row":1,"hl":true},{"id":"n4","label":"4 : 4","sub":"LRU","col":1,"row":1}],
+   "edges":[{"from":"m","to":"n3","style":"dashed","hl":true},{"from":"m","to":"n4","style":"dashed"},{"from":"n3","to":"n4","dir":"both"}],"note":"get(1) → −1 (miss). get(3) → 3: splice 3 to the front; 4 becomes least recent."},
+  {"nodes":[{"id":"m","label":"unordered_map","sub":"keys {3, 4}","kind":"cache","col":1,"row":0},{"id":"n4","label":"4 : 4","sub":"MRU","col":0,"row":1,"hl":true},{"id":"n3","label":"3 : 3","sub":"LRU","col":1,"row":1}],
+   "edges":[{"from":"m","to":"n4","style":"dashed","hl":true},{"from":"m","to":"n3","style":"dashed"},{"from":"n4","to":"n3","dir":"both"}],"note":"get(4) → 4: every call was one hash lookup plus at most one splice/pop: O(1) each."}]}
+```
+
 Writing your own doubly linked list with head/tail sentinels is also fine and is what some interviewers expect; the logic is identical.
 
 ## Variations & traps
@@ -5035,10 +5220,23 @@ public:
 
 - **Insert Delete GetRandom O(1):** vector of values + map value → index. To delete, swap the element with the last, update the moved element's index, pop back.
 - **Max Stack / Min Queue:** min stack trick, or monotonic deque for a queue.
-- **Iterator invalidation:** `vector` iterators die on reallocation; `list` iterators survive splices and other erasures. Store list iterators, vector indices.
-- **Update path:** `put` on an existing key must refresh recency (LRU) or frequency (LFU); a common bug is treating it as a new insert.
-- **Capacity 0:** handle explicitly.
-- **Interview angle:** say the required complexities, list the needs, map needs to structures, *then* code. Interviewers often stop you once the design is right.
+
+> [!PITFALL] Traps
+> - **Iterator invalidation:** `vector` iterators die on reallocation; `list` iterators survive splices and other erasures. Store list iterators, vector indices.
+> - **Update path:** `put` on an existing key must refresh recency (LRU) or frequency (LFU); a common bug is treating it as a new insert.
+> - **Capacity 0:** handle explicitly.
+> - **Eviction order:** read `items.back().first` and erase it from the map *before* `pop_back`, or you lose the key you need to erase.
+> - **LFU `minFreq`:** only an insert resets it to 1; a touch increments it only when the old bucket empties and was the minimum.
+
+> [!INTERVIEW]
+> Say the required complexities, list the needs, map needs to structures, *then* code. Interviewers often stop you once the design is right.
+
+> [!DEEP] Why it is O(1), and what real systems do
+> - **Cost accounting for LRU:** `get` = one hash lookup + one `splice` (pointer relinking); `put` adds at most one `pop_back` and one map erase. All are O(1); hashing is O(1) on average, O(n) worst case under adversarial keys (use `reserve`, or a randomised hash).
+> - **LFU in O(1)** follows Shah, Mitra and Matani (2010): frequency buckets in a list, each holding a recency list; `minFreq` works because frequencies only grow by 1 and new keys start at 1.
+> - **Production caches approximate LRU:** Redis samples a few keys and evicts the oldest of the sample; the Linux page cache keeps active and inactive lists (a CLOCK-like second-chance scheme); ARC (Megiddo and Modha, 2003) balances recency and frequency adaptively.
+> - **Concurrency:** a single mutex around map + list is correct but serialises everything; sharding by key hash into N independent LRUs is the usual fix.
+> - **RandomizedCollection (duplicates allowed):** map value → set of indices; delete swaps any one index with the last slot and fixes both index sets.
 
 ### Practice
 
@@ -5052,6 +5250,11 @@ public:
 - [Design Twitter](https://leetcode.com/problems/design-twitter/) — Medium
 - [LFU Cache](https://leetcode.com/problems/lfu-cache/) — Hard
 - [All O'one Data Structure](https://leetcode.com/problems/all-oone-data-structure/) — Hard
+
+> [!REMEMBER]
+> - One structure per need: hashmap to find, linked list to order, vector for random access.
+> - LRU = `unordered_map<key, list::iterator>` + `list`; splice to front on access, evict from the back.
+> - Keep every structure consistent on every operation, including updates of existing keys.
 
 ### Check yourself
 - Which two structures make an O(1) LRU cache and how are they linked? :: A doubly linked list ordered by recency and a hashmap from key to list iterator.
@@ -5071,21 +5274,47 @@ public:
 # 32. Segment trees and Fenwick trees
 <!-- mins: 13 | tags: dsa, patterns, segment-tree, fenwick-tree, advanced -->
 
+> [!TLDR]
+> Signal: range sum/min/max queries **interleaved** with updates, or "count smaller elements to the right". Pattern: Fenwick tree (sums, counts) or segment tree (min/max, lazy range updates), O(log n) per operation.
+> Key insight: precompute sums over O(n) blocks of power-of-two sizes so any prefix or range is a union of O(log n) blocks, and any point lies in only O(log n) blocks to update.
+
 Prefix sums answer range sums in O(1) but an update costs O(n) to rebuild. A plain array updates in O(1) but sums in O(n). When **both** updates and range queries are frequent, Fenwick trees and segment trees do each in O(log n). They are uncommon in SDE-1/SDE-2 interviews, but recognising when they are needed (and when they are not) matters.
 
 ## When to reach for it
 
-- "**Range sum/min/max query**" **interleaved with point updates** (Range Sum Query - Mutable).
-- "For each element, count elements to its right that are smaller/larger" (inversion-style counting): Fenwick over value ranks.
-- Range updates + range queries (segment tree with lazy propagation, rarely asked).
-- Interval booking counts at scale (My Calendar III) or skyline-type problems: often solvable with a sweep + ordered map instead.
-- If there are **no updates**, use prefix sums. If queries come only at the end, use a difference array. Reach for these trees only when updates and queries interleave.
+> [!KEY] Signals for Fenwick and segment trees
+> - "**Range sum/min/max query**" **interleaved with point updates** (Range Sum Query - Mutable).
+> - "For each element, count elements to its right that are smaller/larger" (inversion-style counting): Fenwick over value ranks.
+> - Range updates + range queries (segment tree with lazy propagation, rarely asked).
+> - Interval booking counts at scale (My Calendar III) or skyline-type problems: often solvable with a sweep + ordered map instead.
+> - If there are **no updates**, use prefix sums. If queries come only at the end, use a difference array. Reach for these trees only when updates and queries interleave.
 
 ## Core idea
 
 **Fenwick tree (Binary Indexed Tree).** `t[i]` stores the sum of a block of length `lowbit(i) = i & -i` ending at i (1-indexed). A prefix query jumps down by removing the lowest set bit: O(log n) blocks. An update jumps up by adding the lowest set bit, touching every block that covers the index: O(log n). It supports any **invertible** operation (sums, counts, XOR). Tiny code, tiny constant.
 
+```diagram
+{"type":"array","title":"Fenwick blocks: prefix(7) over a[1..8]","rows":[{"label":"i","cells":[1,2,3,4,5,6,7,8],"indices":false,"dim":[0,1,2,3,4,5,6,7]},{"label":"a","cells":[3,2,-1,6,5,4,-3,3],"indices":false}],
+ "steps":[
+  {"window":{"row":1,"from":6,"to":6,"label":"t[7] = −3"},"note":"i = 7 = 0b111, lowest set bit 1: t[7] covers just a[7]. Add −3, then strip that bit."},
+  {"window":{"row":1,"from":4,"to":5,"label":"t[6] = 9"},"note":"i = 6 = 0b110, lowest set bit 2: t[6] covers a[5..6]. Running sum −3 + 9 = 6."},
+  {"window":{"row":1,"from":0,"to":3,"label":"t[4] = 10"},"note":"i = 4 = 0b100, lowest set bit 4: t[4] covers a[1..4]. Running sum 6 + 10 = 16."},
+  {"rows":[{"label":"i","cells":[1,2,3,4,5,6,7,8],"indices":false,"dim":[0,1,2,3,4,5,6,7]},{"label":"a","cells":[3,2,-1,6,5,4,-3,3],"indices":false,"ok":[0,1,2,3,4,5,6]}],"note":"i = 0: stop. prefix(7) = 16 from 3 blocks, one per set bit of 7, so at most log2(n) blocks."},
+  {"rows":[{"label":"i","cells":[1,2,3,4,5,6,7,8],"indices":false,"dim":[0,1,2,3,4,5,6,7]},{"label":"a","cells":[3,2,-1,6,5,4,-3,3],"indices":false,"hl":[2,3,7]}],"note":"Update at position 3 climbs the other way: i = 3 → 3 + 1 = 4 → 4 + 4 = 8. Exactly t[3], t[4], t[8] contain a[3]."}]}
+```
+
 **Segment tree.** A binary tree over the array; each node stores the aggregate (sum, min, max, gcd) of a segment, children split it in half. A query decomposes `[l, r]` into O(log n) fully covered nodes. An update changes one leaf and its O(log n) ancestors. Works for non-invertible operations like min/max, and extends to lazy range updates.
+
+```diagram
+{"type":"tree","title":"Segment tree over [2,1,5,3]: query sum[1..3]","root":{"id":"r","label":"11","sub":"[0..3]","children":[
+  {"id":"L","label":"3","sub":"[0..1]","children":[{"id":"L0","label":"2","sub":"[0]"},{"id":"L1","label":"1","sub":"[1]"}]},
+  {"id":"R","label":"8","sub":"[2..3]","children":[{"id":"R2","label":"5","sub":"[2]"},{"id":"R3","label":"3","sub":"[3]"}]}]},
+ "steps":[
+  {"hl":["r"],"note":"[0..3] only partly overlaps the query [1..3], so we cannot use 11; recurse into both children."},
+  {"hl":["r","L"],"dim":["L0"],"ok":["L1"],"note":"[0..1] is partial too. Leaf [0] has no overlap (return 0); leaf [1] is fully covered (return 1)."},
+  {"hl":["r","R"],"ok":["L1","R"],"dim":["L0","R2","R3"],"note":"[2..3] lies fully inside the query: return its stored 8 without descending."},
+  {"ok":["L1","R"],"dim":["L0","R2","R3"],"note":"Answer 1 + 8 = 9. Any range splits into O(log n) fully covered nodes, at most two per level."}]}
+```
 
 Rule of thumb: sums and counts → Fenwick. Min/max or anything fancy → segment tree.
 
@@ -5163,6 +5392,18 @@ update(1,2): delta -1 -> i=2: t2=3 (i=4 > n stop)
 sumRange(0,2): t3 + t2 = 5 + 3 = 8
 ```
 
+```diagram
+{"type":"array","title":"NumArray on [1,3,5]: Fenwick t[1..3]","rows":[{"label":"nums","cells":[1,3,5]},{"label":"t[1..3]","cells":[0,0,0],"indices":false}],
+ "steps":[
+  {"note":"Empty tree. Coverage by lowbit: t1 = nums[0], t2 = nums[0..1], t3 = nums[2]."},
+  {"rows":[{"label":"nums","cells":[1,3,5]},{"label":"t[1..3]","cells":[1,1,0],"indices":false,"hl":[0,1]}],"pointers":[{"row":0,"at":0,"label":"add"}],"note":"add(0, 1): i = 1 → t1 = 1; i = 1 + 1 = 2 → t2 = 1; i = 4 > n, stop."},
+  {"rows":[{"label":"nums","cells":[1,3,5]},{"label":"t[1..3]","cells":[1,4,0],"indices":false,"hl":[1]}],"pointers":[{"row":0,"at":1,"label":"add"}],"note":"add(1, 3): i = 2 → t2 = 4; i = 2 + 2 = 4 > n, stop. t1 is untouched because it does not cover index 1."},
+  {"rows":[{"label":"nums","cells":[1,3,5]},{"label":"t[1..3]","cells":[1,4,5],"indices":false,"hl":[2]}],"pointers":[{"row":0,"at":2,"label":"add"}],"note":"add(2, 5): i = 3 → t3 = 5; i = 3 + 1 = 4 > n, stop. Build done."},
+  {"rows":[{"label":"nums","cells":[1,3,5]},{"label":"t[1..3]","cells":[1,4,5],"indices":false,"ok":[1,2]}],"note":"sumRange(0, 2) = prefix(2): i = 3 → +t3 = 5; i = 3 − 1 = 2 → +t2 = 4; i = 0 stop. Total 9."},
+  {"rows":[{"label":"nums","cells":[1,2,5],"hl":[1]},{"label":"t[1..3]","cells":[1,3,5],"indices":false,"hl":[1]}],"pointers":[{"row":0,"at":1,"label":"set"}],"note":"update(1, 2): an assignment becomes add(1, 2 − 3 = −1). i = 2 → t2 = 3; i = 4, stop. Keep nums to know the old value."},
+  {"rows":[{"label":"nums","cells":[1,2,5]},{"label":"t[1..3]","cells":[1,3,5],"indices":false,"ok":[1,2]}],"note":"sumRange(0, 2) = t3 + t2 = 5 + 3 = 8. Both update and query touched O(log n) cells."}]}
+```
+
 ## Variations & traps
 
 - **Count of Smaller Numbers After Self:** coordinate-compress values to ranks; scan right to left; answer for i is `prefix(rank - 1)`, then `add(rank, 1)`. Merge sort counting also works.
@@ -5170,9 +5411,24 @@ sumRange(0,2): t3 + t2 = 5 + 3 = 8
 - **Range min with updates:** segment tree (min is not invertible, so plain Fenwick does not work).
 - **Range update + point query:** Fenwick over the difference array.
 - **Coordinate compression:** sort unique values, map with `lower_bound`. Needed whenever values are large but few.
-- **Off-by-one:** Fenwick is 1-indexed internally; the template shifts by one.
-- **Segment tree size:** allocate 4n nodes for the recursive version.
-- **Interview reality:** first mention simpler options (prefix sums, sorting + two pointers, ordered map). Bring out these trees when updates and queries truly interleave.
+
+> [!PITFALL] Traps
+> - **Off-by-one:** Fenwick is 1-indexed internally; the template shifts by one. Index 0 in a raw BIT loops forever (`0 & -0 == 0`).
+> - **Segment tree size:** allocate 4n nodes for the recursive version.
+> - **Assignment vs add:** a Fenwick tree only adds; "set a[i] = v" must add `v - old`, so keep the old values.
+> - **Min/max in a Fenwick tree:** prefix min works only if values only decrease; a general range min needs a segment tree.
+> - **Overflow:** sums of 10^5 values up to 10^9 need `long long`.
+
+> [!INTERVIEW]
+> First mention simpler options (prefix sums, sorting + two pointers, ordered map). Bring out these trees when updates and queries truly interleave.
+
+> [!DEEP] Why O(log n), and the advanced variants
+> - **Fenwick correctness:** t[i] covers `(i − lowbit(i), i]`. Stripping the lowest set bit moves to the block just left of the current one, so prefix(i) is a disjoint union of one block per set bit of i: ≤ ⌊log2 n⌋ + 1 blocks. Adding lowbit climbs to the next block whose range contains i; each step raises the lowest set bit, so ≤ log2 n steps.
+> - **O(n) build:** for i = 1..n, `t[i] += a[i]`, then push `t[i]` into `t[i + lowbit(i)]` if it exists, instead of n separate adds.
+> - **Segment tree query bound:** at each level, at most two nodes are partially covered (the ones containing the query's ends), so a query visits O(4 log n) nodes.
+> - **Lazy propagation:** for range updates, store a pending tag at a fully covered node and push it to the children only when a later call descends there; both range update and range query stay O(log n).
+> - **Range update + range query with two BITs:** maintain B1 and B2 so that prefix(i) = B1(i)·i − B2(i); a classic trick that avoids a segment tree.
+> - **Other relatives:** iterative bottom-up segment tree (2n array, faster), persistent segment trees (versions), sparse tables for static range min in O(1) per query after O(n log n) build.
 
 ### Practice
 
@@ -5185,6 +5441,11 @@ sumRange(0,2): t3 + t2 = 5 + 3 = 8
 - [Create Sorted Array through Instructions](https://leetcode.com/problems/create-sorted-array-through-instructions/) — Hard
 - [My Calendar III](https://leetcode.com/problems/my-calendar-iii/) — Hard
 - [The Skyline Problem](https://leetcode.com/problems/the-skyline-problem/) — Hard
+
+> [!REMEMBER]
+> - Updates and range queries interleaved → Fenwick (sums/counts) or segment tree (min/max/lazy); otherwise prefix sums.
+> - Fenwick: query strips the lowest set bit (`i -= i & -i`), update adds it (`i += i & -i`).
+> - "Count smaller to the right" = compress to ranks, scan right to left, query then add.
 
 ### Check yourself
 - When do you need a Fenwick/segment tree instead of prefix sums? :: When point updates and range queries are interleaved; prefix sums need O(n) per update.
@@ -5204,16 +5465,45 @@ sumRange(0,2): t3 + t2 = 5 + 3 = 8
 # 33. Pattern recognition drill
 <!-- mins: 20 | tags: dsa, patterns, drill, recognition -->
 
+> [!TLDR]
+> Signal: any unseen problem. Pattern: read signal words and constraints, map them to a pattern, and check that pattern's precondition.
+> Key insight: recognition is a lookup you can train. Each pattern exists to remove one specific waste in the brute force, so name the waste and the pattern follows.
+
 This lesson is practice in the one skill that matters on interview day: reading a statement and naming the pattern, with a one-line reason. For each problem, cover the answer, say the pattern and the key insight out loud, then reveal.
 
 Aim for under 30 seconds each. If you hesitate, reread the matching lesson's "When to reach for it" section. Repeat the drill until every answer is instant.
 
 ## How to answer each one
 
-1. Underline the signal words (contiguous, sorted, k-th, all, minimum steps, dependencies).
-2. Check the constraints: what complexity do they allow?
-3. Name the pattern **and** the precondition that makes it valid.
-4. State the one-line insight that removes the brute force's waste.
+> [!KEY] The four-step read
+> 1. Underline the signal words (contiguous, sorted, k-th, all, minimum steps, dependencies).
+> 2. Check the constraints: what complexity do they allow?
+> 3. Name the pattern **and** the precondition that makes it valid.
+> 4. State the one-line insight that removes the brute force's waste.
+
+## The signal map
+
+```diagram
+{"type":"mindmap","center":"Signals → patterns: arrays and strings","branches":[
+ {"label":"Sorted / pair or triple sums","items":["Two pointers","Binary search","Min max / max min → BS on answer"]},
+ {"label":"Contiguous subarray","items":["Monotone → sliding window","Negatives → prefix sum + map","Window max → monotonic deque"],"hl":true},
+ {"label":"Next greater / span","items":["Monotonic stack"]},
+ {"label":"Top k / stream / median","items":["Heap of size k","Two heaps","Quickselect / buckets"]},
+ {"label":"Values in [1, n], O(1) space","items":["Cyclic sort","Index as hash","Fast/slow on indices"]},
+ {"label":"Prefixes / words / text","items":["Trie","KMP prefix function","Rolling hash"]}],
+ "caption":"Read the statement for these phrases first; each branch is one lesson's 'When to reach for it'."}
+```
+
+```diagram
+{"type":"mindmap","center":"Signals → patterns: graphs, trees, search, DP","branches":[
+ {"label":"Fewest steps / nearest","items":["Unweighted → BFS","Many sources → multi-BFS","Weights → Dijkstra","≤ k edges → Bellman-Ford"],"hl":true},
+ {"label":"Dependencies / ordering","items":["Topological sort (Kahn)","Cycle check → DFS colours"]},
+ {"label":"Connectivity, edges arrive","items":["Union-Find","Kruskal MST"]},
+ {"label":"Tree paths / levels","items":["Bottom-up DFS","Level-order BFS","BST → in-order"]},
+ {"label":"All / every arrangement","items":["Backtracking","Prune early"]},
+ {"label":"Count ways / best choice","items":["Greedy if exchange works","Else DP: 1D, knapsack","Strings, interval, bitmask"]}],
+ "caption":"'All solutions' means backtracking; 'how many' or 'best' with overlapping choices means DP."}
+```
 
 ## The drill
 
@@ -5305,6 +5595,24 @@ Aim for under 30 seconds each. If you hesitate, reread the matching lesson's "Wh
 | Binary search on index | Binary search on answer | Are you searching positions or candidate values? |
 | Union-Find | DFS components | Do edges arrive over time with queries in between? |
 
+> [!PITFALL] How recognition goes wrong
+> - **Matching on topic words, not structure:** "array" does not mean two pointers; look for sorted, contiguous, monotone.
+> - **Skipping the precondition:** sliding window needs monotonicity (no negatives for sums); greedy needs an exchange argument; binary search needs a monotone predicate.
+> - **Ignoring constraints:** n ≤ 20 is a loud hint for bitmask/backtracking; n = 10^5 rules out O(n^2).
+> - **Stopping at the first pattern:** many hards are two patterns stacked (binary search + greedy check, trie + backtracking, sort + heap).
+
+> [!DEEP] Constraints → target complexity (about 10^8 simple operations per second)
+> | n up to | Allowed time | Typical patterns |
+> |---|---|---|
+> | 10–12 | O(n!) | permutations, backtracking |
+> | 20–25 | O(2^n · n) | bitmask DP, subsets, meet in the middle at 40 |
+> | 100–500 | O(n^3) | interval DP, Floyd–Warshall |
+> | 1,000–5,000 | O(n^2) | two-sequence DP, O(n^2) LIS |
+> | 10^5–10^6 | O(n log n) or O(n) | sorting, heaps, binary search, two pointers, prefix sums, Fenwick |
+> | ≥ 10^9 (a value, not a length) | O(log V) or O(√V) | binary search on the answer, math |
+>
+> Experts run this table *before* reading the story of the problem: it removes most candidate patterns in seconds. A value bound (like "sum ≤ 10^4") rather than a length bound often signals pseudo-polynomial DP such as knapsack.
+
 ### Practice
 
 - [Daily Temperatures](https://leetcode.com/problems/daily-temperatures/) — Medium
@@ -5315,6 +5623,11 @@ Aim for under 30 seconds each. If you hesitate, reread the matching lesson's "Wh
 - [Split Array Largest Sum](https://leetcode.com/problems/split-array-largest-sum/) — Hard
 - [Word Search II](https://leetcode.com/problems/word-search-ii/) — Hard
 - [Trapping Rain Water](https://leetcode.com/problems/trapping-rain-water/) — Hard
+
+> [!REMEMBER]
+> - Signals + constraints first, pattern second, precondition third, insight fourth.
+> - Every pattern removes one waste of the brute force; name the waste to find the pattern.
+> - When two patterns look alike, ask the deciding question from the confusion table.
 
 ### Check yourself
 - What single question decides between sliding window and prefix sum + hashmap for subarray sums? :: Whether values can be negative; negatives break window monotonicity.

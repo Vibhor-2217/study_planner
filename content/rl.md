@@ -1615,3 +1615,1473 @@ The target network's 7.0 for \( a_3 \) is not confirmed by the online network, s
 - Rainbow's six components :: Double Q, prioritised replay, dueling, n-step returns, distributional (C51), noisy nets.
 - Why stack 4 Atari frames :: A single frame lacks velocity; stacking makes the observation approximately Markov.
 - Distributional RL :: Learn the distribution of returns (C51 atoms, QR-DQN quantiles) instead of only its mean.
+
+# Policy gradients and REINFORCE: the log-derivative trick
+<!-- mins: 20 | tags: rl, policy-gradient, reinforce, score-function -->
+
+> [!TLDR]
+> Instead of learning values and acting greedily, **policy-gradient** methods parameterise the policy \( \pi_\theta(a \mid s) \) directly and do gradient ascent on expected return. The **log-derivative trick** turns "gradient of an expectation over trajectories I sample" into "average of \( \nabla_\theta \log \pi_\theta(a_t \mid s_t) \) times the return", which needs no model and no differentiable reward. **REINFORCE** (Williams, 1992) is exactly that estimator, and it is the ancestor of PPO, GRPO and every LLM RL method.
+
+## The problem
+
+Value-based methods (Q-learning, DQN) act by \( \arg\max_a Q(s,a) \). That breaks in three common situations:
+
+1. **Continuous or huge action spaces**: the max over a robot's joint torques is itself an optimisation problem.
+2. **Stochastic optimal policies**: in rock-paper-scissors, or under partial observability, the best policy is random; argmax policies are deterministic.
+3. **Instability**: a tiny change in Q can flip the argmax and change behaviour discontinuously.
+
+So we want to optimise the policy itself: pick parameters \( \theta \) and climb \( J(\theta) = \mathbb{E}_{\tau \sim \pi_\theta}[R(\tau)] \). The catch: \( \theta \) changes **which trajectories get sampled**, and the reward is a black box we cannot differentiate.
+
+## The intuition
+
+> [!ANALOGY]
+> A comedian trying new jokes. After each show she does not know the gradient of laughter with respect to her words. She just tells good-scoring jokes more often and bad-scoring ones less often. Over many shows, that reweighting climbs the laughter landscape.
+
+```diagram
+{"type":"cycle","title":"REINFORCE in one loop","center":"gradient ascent on J(θ)","items":["Sample trajectories with π_θ","Score each: return G",{"label":"Push up log π_θ(a|s) in proportion to G","hl":true},"Step θ, discard the data"]}
+```
+
+The update raises the log-probability of every action taken, weighted by how good the outcome was. Good outcomes get pushed up more than bad ones, so probability mass flows toward good behaviour. Here is one update on a three-armed problem with a softmax policy:
+
+```diagram
+{"type":"bars","title":"One REINFORCE step on softmax probabilities","items":[{"label":"action 0","value":0.333},{"label":"action 1","value":0.333,"hl":true},{"label":"action 2","value":0.333}],
+ "steps":[
+  {"items":[{"label":"action 0","value":0.333},{"label":"action 1","value":0.333,"hl":true},{"label":"action 2","value":0.333}],"note":"θ = 0, so π is uniform. We sample action 1."},
+  {"items":[{"label":"action 0","value":0.310},{"label":"action 1","value":0.379,"hl":true},{"label":"action 2","value":0.310}],"note":"Return G = +2, step size 0.1: action 1 becomes more likely, the others less."},
+  {"items":[{"label":"action 0","value":0.355},{"label":"action 1","value":0.290,"hl":true},{"label":"action 2","value":0.355}],"note":"Had G been −2 instead, the same step would make action 1 less likely."}],
+ "caption":"The sampled action moves in the direction of its return; unsampled actions move the opposite way because probabilities sum to 1."}
+```
+
+## How it works
+
+### The log-derivative trick
+
+Write the objective as an integral over trajectories, where \( p_\theta(\tau) \) is the probability that running \( \pi_\theta \) produces trajectory \( \tau \) and \( R(\tau) \) is its return:
+
+$$
+J(\theta) = \int p_\theta(\tau)\, R(\tau)\, d\tau
+\quad\Rightarrow\quad
+\nabla_\theta J = \int \nabla_\theta p_\theta(\tau)\, R(\tau)\, d\tau
+$$
+
+The identity \( \nabla_\theta p = p\, \nabla_\theta \log p \) (just the chain rule for \( \log \)) turns this back into an expectation we can **sample**:
+
+$$
+\nabla_\theta J(\theta) = \mathbb{E}_{\tau \sim p_\theta}\big[\nabla_\theta \log p_\theta(\tau)\; R(\tau)\big]
+$$
+
+### The dynamics drop out
+
+The trajectory probability factorises into start-state, policy and dynamics terms:
+
+$$
+\log p_\theta(\tau) = \log \rho_0(s_0) + \sum_{t=0}^{T-1}\Big[\log \pi_\theta(a_t \mid s_t) + \log p(s_{t+1} \mid s_t, a_t)\Big]
+$$
+
+Only the policy terms depend on \( \theta \), so their gradients are all that remain. **We never need the model** \( p(s' \mid s, a) \):
+
+$$
+\nabla_\theta J = \mathbb{E}_{\tau}\Big[\sum_{t=0}^{T-1} \nabla_\theta \log \pi_\theta(a_t \mid s_t)\; R(\tau)\Big]
+$$
+
+### Reward-to-go: causality cuts variance
+
+An action at time \( t \) cannot affect rewards that arrived before \( t \). Those terms have zero expected gradient but add noise, so replace \( R(\tau) \) with the **reward-to-go** \( \hat G_t \), the return from step \( t \) onward:
+
+$$
+\nabla_\theta J \approx \frac{1}{N}\sum_{i=1}^{N}\sum_{t=0}^{T-1} \nabla_\theta \log \pi_\theta(a_t^i \mid s_t^i)\; \hat G_t^i,
+\qquad \hat G_t = \sum_{t'=t}^{T-1} \gamma^{t'-t}\, r_{t'+1}
+$$
+
+\( N \) is the number of sampled episodes and \( i \) indexes them. This is **REINFORCE**. Its expectation is the **policy gradient theorem** (Sutton, McAllester, Singh and Mansour, 2000):
+
+$$
+\nabla_\theta J \propto \mathbb{E}_{s \sim d^{\pi},\, a \sim \pi_\theta}\big[Q^{\pi}(s,a)\, \nabla_\theta \log \pi_\theta(a \mid s)\big]
+$$
+
+\( d^\pi \) is the distribution of states visited by \( \pi \). \( \hat G_t \) is simply a one-sample, unbiased estimate of \( Q^\pi(s_t, a_t) \).
+
+> [!KEY] Score times return
+> \( \nabla_\theta \log \pi_\theta(a \mid s) \) (the **score**) is the direction in parameter space that makes action \( a \) more likely. REINFORCE moves along it by an amount proportional to how good the outcome was. Everything else in policy optimisation is about making that weight less noisy (baselines, critics, GAE) or the step safer (TRPO, PPO).
+
+### Two scores you should know by heart
+
+- **Softmax over logits** \( z \) (discrete actions): \( \nabla_z \log \pi(a) = \mathbf{e}_a - \pi \), the one-hot vector of the taken action minus the probability vector.
+- **Gaussian** \( a \sim \mathcal{N}(\mu_\theta(s), \sigma^2) \) (continuous actions): \( \nabla_\mu \log \pi(a) = (a - \mu)/\sigma^2 \). If an action above the mean scored well, the mean moves up.
+
+### The algorithm
+
+```diagram
+{"type":"flow","title":"REINFORCE, step by step","gap":[175,90],"nodes":[
+ {"id":"roll","label":"1. Roll out N episodes","sub":"with current π_θ","col":0,"row":0},
+ {"id":"ret","label":"2. Reward-to-go Ĝ_t","sub":"backwards pass","col":1,"row":0},
+ {"id":"loss","label":"3. Pseudo-loss","sub":"−mean log π(a_t|s_t) · Ĝ_t","col":2,"row":0},
+ {"id":"step","label":"4. Gradient step on θ","sub":"Adam / SGD","col":1,"row":1},
+ {"id":"drop","label":"5. Throw data away","sub":"it was from the old π","kind":"note","col":0,"row":1}],
+ "edges":[{"from":"roll","to":"ret"},{"from":"ret","to":"loss"},{"from":"loss","to":"step","label":"autograd"},{"from":"step","to":"drop"},{"from":"drop","to":"roll","style":"dashed","label":"repeat"}],
+ "steps":[
+  {"note":"Collect complete episodes with the current policy. REINFORCE is on-policy and Monte Carlo.","nodes":[{"id":"roll","label":"1. Roll out N episodes","sub":"with current π_θ","col":0,"row":0,"hl":true},{"id":"ret","label":"2. Reward-to-go Ĝ_t","sub":"backwards pass","col":1,"row":0},{"id":"loss","label":"3. Pseudo-loss","sub":"−mean log π(a_t|s_t) · Ĝ_t","col":2,"row":0},{"id":"step","label":"4. Gradient step on θ","sub":"Adam / SGD","col":1,"row":1},{"id":"drop","label":"5. Throw data away","sub":"it was from the old π","kind":"note","col":0,"row":1}]},
+  {"note":"Compute each step's return-to-go in one backwards sweep: G = r + γG.","nodes":[{"id":"roll","label":"1. Roll out N episodes","sub":"with current π_θ","col":0,"row":0},{"id":"ret","label":"2. Reward-to-go Ĝ_t","sub":"backwards pass","col":1,"row":0,"hl":true},{"id":"loss","label":"3. Pseudo-loss","sub":"−mean log π(a_t|s_t) · Ĝ_t","col":2,"row":0},{"id":"step","label":"4. Gradient step on θ","sub":"Adam / SGD","col":1,"row":1},{"id":"drop","label":"5. Throw data away","sub":"it was from the old π","kind":"note","col":0,"row":1}]},
+  {"note":"Build a loss whose gradient is the REINFORCE estimator; Ĝ is a constant (no gradient flows into it).","nodes":[{"id":"roll","label":"1. Roll out N episodes","sub":"with current π_θ","col":0,"row":0},{"id":"ret","label":"2. Reward-to-go Ĝ_t","sub":"backwards pass","col":1,"row":0},{"id":"loss","label":"3. Pseudo-loss","sub":"−mean log π(a_t|s_t) · Ĝ_t","col":2,"row":0,"hl":true},{"id":"step","label":"4. Gradient step on θ","sub":"Adam / SGD","col":1,"row":1},{"id":"drop","label":"5. Throw data away","sub":"it was from the old π","kind":"note","col":0,"row":1}]},
+  {"note":"One optimiser step. The next batch must be sampled from the new policy, so the old data is discarded.","nodes":[{"id":"roll","label":"1. Roll out N episodes","sub":"with current π_θ","col":0,"row":0},{"id":"ret","label":"2. Reward-to-go Ĝ_t","sub":"backwards pass","col":1,"row":0},{"id":"loss","label":"3. Pseudo-loss","sub":"−mean log π(a_t|s_t) · Ĝ_t","col":2,"row":0},{"id":"step","label":"4. Gradient step on θ","sub":"Adam / SGD","col":1,"row":1,"hl":true},{"id":"drop","label":"5. Throw data away","sub":"it was from the old π","kind":"note","col":0,"row":1,"hl":true}]}]}
+```
+
+## Worked example: one softmax update by hand
+
+Three actions, logits \( \theta = (0, 0, 0) \), so \( \pi = (1/3, 1/3, 1/3) \). We sample action 1 and observe \( G = 2 \). Step size \( \alpha = 0.1 \).
+
+1. Score: \( \mathbf{e}_1 - \pi = (-\tfrac13, \tfrac23, -\tfrac13) \).
+2. Update: \( \Delta\theta = \alpha\, G\,(\mathbf{e}_1 - \pi) = 0.2 \cdot (-\tfrac13, \tfrac23, -\tfrac13) = (-0.067, 0.133, -0.067) \).
+3. New probabilities: \( e^{0.133} = 1.143 \), \( e^{-0.067} = 0.936 \), sum \( = 3.014 \), so \( \pi = (0.310, 0.379, 0.310) \).
+
+With \( G = -2 \) the step reverses and action 1 drops to 0.290. Note what happens if **every** return is positive (say all rewards are +10): every sampled action is pushed up, and only the **relative** sizes of the pushes carry information. That is noisy, and it is the motivation for baselines in the next lesson.
+
+> [!TRY] REINFORCE on a corridor (NumPy only)
+> Six cells, start at 0, goal at 5, reward −1 per step, so shorter episodes have higher return. The optimum is 5 steps.
+> ```python
+> import numpy as np
+>
+> rng = np.random.default_rng(0)
+> N, GOAL, MAXT = 6, 5, 60           # corridor cells 0..5, goal at 5
+> theta = np.zeros((N, 2))           # tabular softmax policy: logits per (state, action)
+>
+> def policy(s):
+>     z = theta[s] - theta[s].max()  # subtract max for numerical stability
+>     p = np.exp(z); return p / p.sum()
+>
+> def run_episode():
+>     s, traj = 0, []
+>     for t in range(MAXT):
+>         p = policy(s); a = rng.choice(2, p=p)       # 0 = left, 1 = right
+>         s2 = min(max(s + (1 if a else -1), 0), N - 1)
+>         traj.append((s, a, -1.0))                   # -1 per step: shorter is better
+>         s = s2
+>         if s == GOAL: break
+>     return traj
+>
+> alpha, gamma = 0.1, 1.0
+> for ep in range(1, 501):
+>     traj = run_episode()
+>     G = 0.0
+>     for s, a, r in reversed(traj):                  # reward-to-go, computed backwards
+>         G = r + gamma * G
+>         grad_logp = -policy(s); grad_logp[a] += 1   # d log softmax / d logits = onehot(a) - pi
+>         theta[s] += alpha * G * grad_logp / MAXT    # scale keeps steps small
+>     if ep in (1, 50, 100, 200, 500):
+>         lens = [len(run_episode()) for _ in range(200)]
+>         print(f"episode {ep:3d}: mean length {np.mean(lens):5.1f}, P(right | s=0) = {policy(0)[1]:.2f}")
+> ```
+> Mean length falls from about 28 toward 7. Every return here is negative, so every taken action gets pushed **down**; learning works only because long episodes push harder. Add a baseline (subtract the average return) and watch it learn faster: that is the next lesson.
+
+> [!PITFALL] The pseudo-loss is not a loss
+> In PyTorch you write `loss = -(logp * G.detach()).mean()`. Its gradient is the policy gradient, but its **value** says nothing about performance: it depends on which samples you drew and can go up while the policy improves. Monitor episode return, never this number. And forgetting `.detach()` on a learned baseline or return leaks gradients into the wrong place.
+
+> [!PITFALL] On-policy means on-policy
+> The estimator assumes the trajectories came from the current \( \pi_\theta \). Reusing a batch for many gradient steps, or using replay-buffer data, silently biases it. PPO exists precisely to reuse a batch for several steps safely.
+
+> [!DEEP] Score-function estimators, the discount bug, and convergence theory
+> **Two ways to differentiate an expectation.** The log-derivative (score-function, likelihood-ratio) estimator works for any black-box \( f \): \( \nabla_\theta \mathbb{E}_{x\sim p_\theta}[f(x)] = \mathbb{E}[f(x)\nabla_\theta \log p_\theta(x)] \). The **pathwise** (reparameterisation) estimator writes \( x = g_\theta(\epsilon) \) with fixed noise \( \epsilon \) and differentiates \( f(g_\theta(\epsilon)) \); it has far lower variance but needs \( f \) differentiable. RL rewards and environment dynamics usually are not, hence the score function; VAEs and SAC's actor update use pathwise gradients (Mohamed et al., "Monte Carlo Gradient Estimation in Machine Learning", JMLR 2020, is the reference survey).
+>
+> **The missing \( \gamma^t \).** The exact gradient of the discounted objective from the start state weights step \( t \) by \( \gamma^t \): \( \sum_t \gamma^t \nabla\log\pi(a_t\mid s_t)\,\hat G_t \). Almost every implementation drops that factor (treating every visited state equally). Thomas (2014) showed the result is biased, and Nota and Thomas ("Is the Policy Gradient a Gradient?", AAMAS 2020) proved the common update is not the gradient of **any** function. It works in practice because it effectively optimises an undiscounted, state-averaged objective, with \( \gamma \) acting as a variance-reducing horizon.
+>
+> **Variance.** The estimator's variance grows with the horizon and with the scale of rewards, and it does not shrink when the policy is already good. A constant offset added to every reward leaves the expected gradient unchanged but can make the variance enormous, which is the theorem behind baselines.
+>
+> **Convergence.** \( J(\theta) \) is non-concave even for tabular softmax policies, yet Agarwal, Kakade, Lee and Mahajan (JMLR 2021) proved exact-gradient softmax policy gradient converges to a global optimum, and Mei et al. (ICML 2020) gave an \( O(1/t) \) rate; the catch is long plateaus near deterministic suboptimal policies, where \( \pi(a)(1-\pi(a)) \) is tiny. **Natural policy gradient** (Kakade, 2001) preconditions with the Fisher information \( F = \mathbb{E}[\nabla\log\pi\,\nabla\log\pi^\top] \), making the step invariant to how \( \pi \) is parameterised and escaping such plateaus; that idea becomes TRPO.
+>
+> **LLMs.** For a response \( y = (y_1,\dots,y_T) \) to prompt \( x \), \( \log \pi_\theta(y \mid x) = \sum_t \log \pi_\theta(y_t \mid x, y_{<t}) \), so REINFORCE with a sequence-level reward is \( R(x,y)\sum_t \nabla_\theta \log\pi_\theta(y_t\mid x, y_{<t}) \): exactly next-token cross-entropy on the model's own sample, weighted by its reward. Ahmadian et al. ("Back to Basics", Cohere, 2024) showed REINFORCE with a leave-one-out baseline (RLOO, from Kool et al., 2019) matches or beats PPO for RLHF, and GRPO is a close cousin.
+
+> [!REMEMBER]
+> - \( \nabla_\theta J = \mathbb{E}[\sum_t \nabla_\theta \log\pi_\theta(a_t\mid s_t)\,\hat G_t] \): no model, no differentiable reward needed.
+> - Softmax score \( = \mathbf{e}_a - \pi \); Gaussian score \( = (a-\mu)/\sigma^2 \).
+> - REINFORCE is on-policy Monte Carlo: unbiased, high variance; everything after it fights the variance.
+
+### Check yourself
+- Why do the environment dynamics disappear from the policy gradient? :: \( \log p_\theta(\tau) \) is a sum of policy terms and dynamics terms; only the policy terms depend on \( \theta \), so the dynamics' gradient is zero.
+- Why is reward-to-go allowed instead of the full return? :: Rewards before time t cannot depend on \( a_t \), so their product with \( \nabla\log\pi(a_t\mid s_t) \) has zero expectation; dropping them keeps the estimate unbiased and lowers variance.
+- Softmax policy, \( \pi = (0.5, 0.5) \), took action 0 with G = 4, α = 0.1. What is the logit update? :: \( 0.1 \cdot 4 \cdot ((1,0) - (0.5,0.5)) = (0.2, -0.2) \).
+- Why can't vanilla REINFORCE reuse old episodes? :: The estimator is an expectation under the current policy; samples from an older policy give a biased gradient unless reweighted by importance ratios.
+- What does the REINFORCE update look like for an LLM? :: Cross-entropy on the model's own sampled tokens, each token's log-prob gradient weighted by the response's reward.
+
+### Flashcards
+- Log-derivative trick :: \( \nabla_\theta p_\theta(x) = p_\theta(x)\nabla_\theta \log p_\theta(x) \), so \( \nabla \mathbb{E}_{p_\theta}[f] = \mathbb{E}_{p_\theta}[f \nabla \log p_\theta] \).
+- REINFORCE estimator :: \( \frac1N\sum_i\sum_t \nabla_\theta\log\pi_\theta(a_t^i\mid s_t^i)\,\hat G_t^i \) with reward-to-go \( \hat G_t \).
+- Policy gradient theorem :: \( \nabla J \propto \mathbb{E}_{s\sim d^\pi, a\sim\pi}[Q^\pi(s,a)\nabla\log\pi_\theta(a\mid s)] \) (Sutton et al., 2000).
+- Score of a softmax policy :: \( \nabla_z \log\pi(a) = \mathbf{e}_a - \pi \).
+- Score of a Gaussian policy w.r.t. its mean :: \( (a-\mu)/\sigma^2 \).
+- Score-function vs pathwise gradient :: Score-function works for black-box rewards but is high-variance; pathwise (reparameterisation) needs a differentiable path and has low variance.
+- Natural policy gradient :: \( F^{-1}\nabla J \) with Fisher matrix \( F = \mathbb{E}[\nabla\log\pi\nabla\log\pi^\top] \); parameterisation-invariant steps (Kakade, 2001).
+
+# Baselines, advantage, actor-critic and GAE
+<!-- mins: 20 | tags: rl, actor-critic, advantage, baseline, gae, a2c -->
+
+> [!TLDR]
+> REINFORCE is unbiased but so noisy that it barely learns. Subtracting a **baseline** \( b(s) \) from the return keeps the gradient unbiased and slashes variance; the best practical baseline is the value \( V(s) \), which turns the weight into the **advantage** \( A(s,a) = Q(s,a) - V(s) \). Learn \( V \) with a **critic** and you have **actor-critic**. **GAE** (Schulman et al., 2016) blends one-step and Monte Carlo advantage estimates with a single knob \( \lambda \), and it is what PPO uses.
+
+## The problem
+
+In the corridor from the previous lesson every return was negative, so REINFORCE pushed **every** action down and learned only from the differences in how hard it pushed. If all rewards are shifted by +100, the expected gradient is identical but each sample now pushes every action up by a huge amount. The signal is the small difference; the noise is the large common part.
+
+## The intuition
+
+> [!ANALOGY]
+> Grading on a curve. A score of 72 tells you little; "8 points above what students like you usually get" tells you exactly how much better than expected you did. The baseline is "what you usually get from here"; the advantage is the surprise.
+
+```diagram
+{"type":"flow","title":"Actor-critic: the critic grades the actor","gap":[180,92],"nodes":[
+ {"id":"env","label":"Environment","kind":"external","col":0,"row":0},
+ {"id":"actor","label":"Actor π_θ(a|s)","sub":"chooses actions","col":1,"row":0},
+ {"id":"critic","label":"Critic V_φ(s)","sub":"predicts return","col":1,"row":1},
+ {"id":"td","label":"δ = r + γV(s') − V(s)","sub":"advantage estimate","kind":"op","col":2,"row":0.5,"hl":true}],
+ "edges":[{"from":"actor","to":"env","label":"a"},{"from":"env","to":"td","label":"r, s'","bend":-30},{"from":"critic","to":"td","label":"V(s), V(s')"},{"from":"td","to":"actor","label":"θ += α δ ∇log π","style":"dashed"},{"from":"td","to":"critic","label":"φ: shrink δ²","style":"dashed","bend":30}],
+ "caption":"One TD error does double duty: it is the critic's regression error and the actor's advantage signal."}
+```
+
+## How it works
+
+### Baselines are free
+
+For any function \( b(s) \) that does not depend on the action:
+
+$$
+\mathbb{E}_{a\sim\pi_\theta}\big[\nabla_\theta\log\pi_\theta(a\mid s)\, b(s)\big]
+= b(s)\sum_a \pi_\theta(a\mid s)\,\nabla_\theta \log\pi_\theta(a\mid s)
+= b(s)\,\nabla_\theta \sum_a \pi_\theta(a\mid s) = b(s)\,\nabla_\theta 1 = 0
+$$
+
+So \( \sum_t \nabla\log\pi(a_t\mid s_t)\,(\hat G_t - b(s_t)) \) has the same expectation as REINFORCE but, with a good \( b \), far smaller variance. The natural choice is \( b(s) = V^\pi(s) \), the expected return from \( s \).
+
+### The advantage
+
+With \( b = V^\pi \) the expected weight becomes the **advantage**:
+
+$$
+A^\pi(s,a) = Q^\pi(s,a) - V^\pi(s)
+$$
+
+It is positive for actions better than the policy's average in that state and negative for worse ones, so the update raises better-than-usual actions and lowers worse ones, regardless of the reward's overall scale.
+
+### Estimating the advantage: a bias-variance dial
+
+We never know \( A^\pi \) exactly. With a learned critic \( V_\phi \) and the **TD error** \( \delta_t = r_{t+1} + \gamma V_\phi(s_{t+1}) - V_\phi(s_t) \), there is a family of estimators:
+
+| Estimator | Formula | Bias | Variance |
+|---|---|---|---|
+| Monte Carlo | \( \hat G_t - V_\phi(s_t) \) | none | high |
+| one-step TD | \( \delta_t \) | high if \( V_\phi \) is wrong | low |
+| n-step | \( \sum_{l=0}^{n-1}\gamma^l r_{t+l+1} + \gamma^n V_\phi(s_{t+n}) - V_\phi(s_t) \) | in between | in between |
+
+### Generalised Advantage Estimation
+
+GAE takes an exponentially weighted average of all n-step estimators, which collapses to a discounted sum of TD errors:
+
+$$
+\hat A_t^{\text{GAE}(\gamma,\lambda)} = \sum_{l=0}^{\infty} (\gamma\lambda)^l\, \delta_{t+l}
+\qquad\Longleftrightarrow\qquad
+\hat A_t = \delta_t + \gamma\lambda\, \hat A_{t+1}
+$$
+
+\( \lambda \in [0,1] \) is the dial: \( \lambda = 0 \) gives the one-step TD error; \( \lambda = 1 \) gives the Monte Carlo advantage \( \hat G_t - V(s_t) \). The recursion on the right is computed backwards in one pass, exactly like returns. The critic's regression target is \( \hat A_t + V_\phi(s_t) \), the **λ-return** from the TD lesson.
+
+```diagram
+{"type":"array","title":"GAE computed backwards (γ = 0.9, λ = 0.8, γλ = 0.72)","rows":[
+ {"label":"δ_t","cells":[0.04,0.12,0.2]},
+ {"label":"A_t","cells":["?","?","?"]}],
+ "steps":[
+  {"rows":[{"label":"δ_t","cells":[0.04,0.12,0.2]},{"label":"A_t","cells":["?","?","?"]}],"note":"TD errors come from rewards (0, 0, 1) and critic values (0.5, 0.6, 0.8); the episode then terminates."},
+  {"rows":[{"label":"δ_t","cells":[0.04,0.12,0.2],"hl":[2]},{"label":"A_t","cells":["?","?",0.2],"ok":[2]}],"note":"Last step: nothing after it, so A_2 = δ_2 = 0.2."},
+  {"rows":[{"label":"δ_t","cells":[0.04,0.12,0.2],"hl":[1]},{"label":"A_t","cells":["?",0.264,0.2],"ok":[1]}],"note":"A_1 = δ_1 + 0.72 · A_2 = 0.12 + 0.144 = 0.264."},
+  {"rows":[{"label":"δ_t","cells":[0.04,0.12,0.2],"hl":[0]},{"label":"A_t","cells":[0.2301,0.264,0.2],"ok":[0]}],"note":"A_0 = 0.04 + 0.72 · 0.264 = 0.230. With λ = 0 it would be 0.04; with λ = 1 it would be 0.31."}]}
+```
+
+### Actor-critic algorithms
+
+- **One-step actor-critic**: after every transition, update the critic toward \( r + \gamma V(s') \) and the actor along \( \delta\,\nabla\log\pi(a\mid s) \). Online, low variance, biased by critic error.
+- **A2C / A3C** (Mnih et al., 2016): many parallel environments, n-step or GAE advantages, one shared network with a policy head and a value head. A3C ran workers asynchronously; the synchronous A2C turned out just as good and simpler.
+
+The A2C loss, minimised on each batch:
+
+$$
+\mathcal{L} = \underbrace{-\,\mathbb{E}\big[\log\pi_\theta(a_t\mid s_t)\,\hat A_t\big]}_{\text{actor}} + c_v\,\underbrace{\mathbb{E}\big[(V_\phi(s_t) - \hat R_t)^2\big]}_{\text{critic}} - c_e\,\underbrace{\mathbb{E}\big[\mathcal{H}(\pi_\theta(\cdot\mid s_t))\big]}_{\text{entropy bonus}}
+$$
+
+\( \hat R_t \) is the critic target, \( \mathcal{H} \) is the policy's entropy (kept up to slow premature collapse), and \( c_v \approx 0.5 \), \( c_e \approx 0.01 \) are typical weights.
+
+> [!KEY] Advantage, not reward, drives the policy
+> Every modern policy-optimisation method, PPO and GRPO included, multiplies \( \nabla\log\pi \) by an **advantage estimate**. They differ in where the baseline comes from: a learned critic (A2C, PPO), a group of samples for the same prompt (GRPO, RLOO), or nothing (REINFORCE).
+
+## Worked example
+
+Three-step episode, \( \gamma = 0.9 \), rewards \( (0, 0, 1) \), then termination. Critic values \( V(s_0), V(s_1), V(s_2) = 0.5, 0.6, 0.8 \).
+
+1. TD errors: \( \delta_2 = 1 + 0 - 0.8 = 0.2 \); \( \delta_1 = 0 + 0.9\cdot0.8 - 0.6 = 0.12 \); \( \delta_0 = 0 + 0.9\cdot0.6 - 0.5 = 0.04 \).
+2. \( \lambda = 0 \): \( \hat A_0 = 0.04 \). Trusts the critic completely.
+3. \( \lambda = 1 \): \( \hat G_0 = 0.81 \), so \( \hat A_0 = 0.81 - 0.5 = 0.31 \). Ignores the critic beyond the baseline.
+4. \( \lambda = 0.8 \): \( 0.230 \), as in the stepper. Critic target for \( s_0 \): \( 0.230 + 0.5 = 0.730 \).
+
+If the critic is accurate, the small \( \lambda = 0 \) estimate is right and far less noisy. If the critic is wrong (early training), \( \lambda \) near 1 protects you from its bias.
+
+> [!TRY] Baseline variance, GAE, and actor-critic in NumPy
+> ```python
+> import numpy as np
+>
+> # 1) Baselines cut variance without bias: 2-armed bandit, softmax pi = (0.5, 0.5)
+> rng = np.random.default_rng(0)
+> pi = np.array([0.5, 0.5]); means = np.array([10.0, 11.0])
+> a = rng.choice(2, size=100_000, p=pi)
+> R = means[a] + rng.normal(0, 1, size=a.size)      # rewards around 10, noise sd 1
+> score = np.eye(2)[a] - pi                          # (n, 2) grad of log pi w.r.t. logits
+> for name, b in [("no baseline", 0.0), ("baseline = mean reward", R.mean())]:
+>     g = score[:, 1] * (R - b)                      # gradient w.r.t. logit of arm 1
+>     print(f"{name:24s} mean {g.mean():.3f}  std {g.std():.2f}")
+> # both means ~0.25 (the true gradient); std drops ~10x with the baseline
+>
+> # 2) GAE, backwards in one pass
+> def gae(rewards, values, last_value, gamma, lam, terminated):
+>     T = len(rewards); adv = np.zeros(T); A = 0.0
+>     v_next = 0.0 if terminated else last_value     # bootstrap only if the episode did not truly end
+>     for t in reversed(range(T)):
+>         delta = rewards[t] + gamma * v_next - values[t]   # TD error
+>         A = delta + gamma * lam * A                        # A_t = delta_t + gamma*lam*A_{t+1}
+>         adv[t] = A; v_next = values[t]
+>     return adv, adv + np.asarray(values)           # advantages, critic targets (lambda-returns)
+>
+> r, V = [0.0, 0.0, 1.0], [0.5, 0.6, 0.8]
+> for lam in (0.0, 0.8, 1.0):
+>     adv, ret = gae(r, V, 0.0, gamma=0.9, lam=lam, terminated=True)
+>     print(f"lambda={lam}: advantages {adv.round(4)}  targets {ret.round(4)}")
+>
+> # 3) One-step actor-critic on the 6-cell corridor (reward -1 per step, optimum 5 steps)
+> N, GOAL, MAXT = 6, 5, 60
+> theta, Vt = np.zeros((N, 2)), np.zeros(N)
+> def pol(s):
+>     p = np.exp(theta[s] - theta[s].max()); return p / p.sum()
+> for ep in range(300):
+>     s = 0
+>     for t in range(MAXT):
+>         p = pol(s); act = rng.choice(2, p=p)
+>         s2 = min(max(s + (1 if act else -1), 0), N - 1); done = s2 == GOAL
+>         delta = -1.0 + (0.0 if done else Vt[s2]) - Vt[s]   # TD error = advantage estimate
+>         Vt[s] += 0.2 * delta                                # critic step
+>         g = -p; g[act] += 1                                 # softmax score
+>         theta[s] += 0.2 * delta * g                         # actor step
+>         s = s2
+>         if done: break
+> print("P(right) per cell:", np.array([pol(s)[1] for s in range(N - 1)]).round(2))
+> print("learned V:", Vt.round(1))   # should approach -(distance to goal): -5 -4 -3 -2 -1 0
+> ```
+> The actor-critic reaches the 5-step optimum within 300 episodes, where plain REINFORCE was still at about 7 steps after 500.
+
+> [!PITFALL] Terminated vs truncated, again
+> In GAE, bootstrap with \( V(s_T) \) when a rollout is cut by a time limit or by the end of the rollout buffer, and with 0 only on true termination. Getting this wrong is one of the most common PPO bugs; it quietly teaches the critic that the last steps of every rollout are worthless.
+
+> [!PITFALL] Baselines that depend on the action
+> A baseline that depends on \( a_t \) (or on the noise used to sample it) is no longer free: the zero-expectation proof fails and the gradient becomes biased. Several "action-dependent baseline" papers' gains turned out to come from implementation details (Tucker et al., "The Mirage of Action-Dependent Baselines", ICML 2018).
+
+> [!DEEP] Optimal baselines, compatible critics, and critics for LLMs
+> **The variance-minimising baseline** is not exactly \( V \). For each gradient component \( k \), \( b_k^* = \mathbb{E}[g_k^2 R]/\mathbb{E}[g_k^2] \) where \( g_k \) is that component of the score (Weaver and Tao, 2001; Greensmith, Bartlett and Baxter, JMLR 2004): a return average weighted by squared score magnitude. \( V(s) \) is the convenient, near-optimal approximation everyone uses.
+>
+> **Compatible function approximation** (Sutton et al., 2000): if the critic is linear in the score features, \( Q_w(s,a) = w^\top\nabla_\theta\log\pi_\theta(a\mid s) \), and fit by least squares, then using it in the policy gradient introduces **no bias**. Moreover \( w \) then equals the natural gradient \( F^{-1}\nabla J \) (Kakade, 2001; Peters and Schaal's Natural Actor-Critic, 2008). In deep RL critics are not compatible, so the critic does bias the gradient; actor-critic methods therefore update the critic faster or more often than the actor (a two-timescale argument, Konda and Tsitsiklis, 2000).
+>
+> **GAE details** (Schulman, Moritz, Levine, Jordan and Abbeel, ICLR 2016): \( \gamma \) and \( \lambda \) both trade bias for variance, but \( \gamma \) changes the objective (it discounts the true return) while \( \lambda \) only changes the estimator given a critic. Typical values: \( \gamma = 0.99 \), \( \lambda = 0.95 \). GAE is TD(λ) applied to advantages, and the λ-return target is TD(λ) for the critic. Per-batch **advantage normalisation** (subtract the mean, divide by the std) is standard; it is not unbiased but acts as an adaptive baseline and step-size control.
+>
+> **Critics for LLMs.** PPO-based RLHF needs a value model as large as the policy, initialised from the reward model, and it must predict the final reward from every partial response: hard, and noisy early in a long chain of thought. That cost motivated critic-free methods: RLOO and GRPO use the other samples for the same prompt as the baseline, and VinePPO (Kazemnejad et al., 2024) replaces the critic with Monte Carlo rollouts from intermediate states. The other camp fixes the critic: VC-PPO and VAPO (ByteDance Seed, 2025) pretrain the value model and use \( \lambda = 1 \) for the critic with a smaller, length-adaptive \( \lambda \) for the policy, reporting stable long-CoT training. Which wins depends on the budget: a critic gives per-token credit assignment; a group baseline is cheap and unbiased but assigns the same advantage to every token of a response.
+
+> [!REMEMBER]
+> - Any action-independent baseline leaves the policy gradient unbiased; \( V(s) \) is the standard choice.
+> - Advantage \( A = Q - V \): how much better than usual this action was. TD error \( \delta \) is a one-sample estimate of it.
+> - GAE: \( \hat A_t = \delta_t + \gamma\lambda\hat A_{t+1} \); \( \lambda = 0 \) is TD (biased, low variance), \( \lambda = 1 \) is Monte Carlo (unbiased, high variance).
+
+### Check yourself
+- Prove in one line that a state-dependent baseline adds no bias :: \( \mathbb{E}_a[\nabla\log\pi(a\mid s)\,b(s)] = b(s)\nabla\sum_a\pi(a\mid s) = b(s)\nabla 1 = 0 \).
+- Rewards (0, 1), γ = 1, V(s0) = 0.4, V(s1) = 0.7, then terminal. What are δ0 and δ1? :: δ1 = 1 − 0.7 = 0.3; δ0 = 0 + 0.7 − 0.4 = 0.3.
+- Same episode: GAE advantage at t = 0 with λ = 0.5? :: \( 0.3 + 1\cdot0.5\cdot0.3 = 0.45 \).
+- When should you prefer λ close to 1? :: When the critic is inaccurate (early training, hard-to-predict returns), because λ = 1 relies on actual returns rather than the critic.
+- What does the entropy bonus in A2C do? :: It rewards keeping the policy stochastic, slowing premature collapse onto one action so exploration continues.
+
+### Flashcards
+- Baseline condition :: Must not depend on the action; then \( \mathbb{E}[\nabla\log\pi\cdot b] = 0 \) and the gradient stays unbiased.
+- Advantage :: \( A^\pi(s,a) = Q^\pi(s,a) - V^\pi(s) \).
+- TD error as advantage :: \( \delta_t = r_{t+1} + \gamma V(s_{t+1}) - V(s_t) \); unbiased estimate of \( A^\pi \) if \( V = V^\pi \).
+- GAE recursion :: \( \hat A_t = \delta_t + \gamma\lambda\hat A_{t+1} \), i.e. \( \sum_l (\gamma\lambda)^l\delta_{t+l} \).
+- GAE λ = 0 and λ = 1 :: λ = 0: one-step TD error (low variance, biased); λ = 1: MC return minus V (unbiased, high variance).
+- A2C loss :: Policy loss \( -\log\pi\cdot\hat A \) + \( c_v \) × value MSE − \( c_e \) × entropy, on one shared network.
+- Critic target in PPO :: The λ-return \( \hat A_t^{\text{GAE}} + V(s_t) \).
+- Why GRPO has no critic :: It uses the mean reward of other samples for the same prompt as the baseline, avoiding a policy-sized value model.
+
+# TRPO and PPO: trust regions and the clipped objective
+<!-- mins: 22 | tags: rl, ppo, trpo, trust-region, importance-sampling, natural-gradient -->
+
+> [!TLDR]
+> Policy gradients tell you a direction, not how far to go, and one oversized step can wreck a policy that then generates only bad data. **TRPO** (Schulman et al., 2015) maximises an importance-weighted surrogate subject to a KL-divergence limit. **PPO** (Schulman et al., 2017) gets most of the benefit with a one-line trick: clip the probability ratio \( r_t = \pi_\theta/\pi_{\text{old}} \) to \( [1-\epsilon, 1+\epsilon] \) and take the pessimistic minimum. That lets you safely run several epochs of minibatch SGD on each batch. PPO became deep RL's default and the engine of classic RLHF.
+
+## The problem
+
+Two weaknesses of vanilla policy gradient:
+
+1. **Step size is treacherous.** Parameter distance is not behaviour distance: a small change to the last-layer logits can turn a 50/50 policy into a deterministic one. In supervised learning a bad step is corrected by the next batch; in RL the bad policy **collects the next batch**, so it may never see the good actions again.
+2. **Sample waste.** Each batch of on-policy data supports one gradient step, then is thrown away. Environment interaction (or LLM generation) is the expensive part.
+
+We want to reuse a batch for many updates while keeping the new policy close to the one that collected it.
+
+## The intuition
+
+> [!ANALOGY]
+> Hiking in fog with a map that is only accurate near where you are standing. You plan a move with the map, but only within the radius where you trust it; then you walk, look around, and redraw the map. TRPO makes the radius a hard constraint; PPO just stops rewarding you for walking past it.
+
+```diagram
+{"type":"plot","title":"PPO clipped objective for one sample (ε = 0.2)","x":[0,2],"y":[-2.2,1.6],"xlabel":"probability ratio r = π_θ(a|s) / π_old(a|s)","series":[
+ {"label":"A = +1: min(r, clip(r))","fn":"min(x, min(max(x,0.8),1.2))"},
+ {"label":"A = −1: min(−r, −clip(r))","fn":"min(-x, -min(max(x,0.8),1.2))"},
+ {"label":"unclipped r·A (A = +1)","fn":"x","style":"dashed"}],
+ "marks":[{"x":1,"label":"r = 1 (old policy)"},{"x":0.8},{"x":1.2},{"y":0}],
+ "caption":"Good action (A > 0): no extra credit for raising its probability beyond 1.2×. Bad action (A < 0): no extra credit for lowering it below 0.8×. Flat = zero gradient."}
+```
+
+## How it works
+
+### The surrogate objective
+
+How much better is a new policy \( \pi' \) than \( \pi \)? The **performance difference lemma** (Kakade and Langford, 2002) answers exactly:
+
+$$
+J(\pi') - J(\pi) = \frac{1}{1-\gamma}\,\mathbb{E}_{s\sim d^{\pi'},\, a\sim\pi'}\big[A^{\pi}(s,a)\big]
+$$
+
+The new policy gains whatever advantage (measured by the old policy's critic) its own actions have, in the states it visits. We cannot sample \( d^{\pi'} \) before deploying \( \pi' \), so we approximate it with the old states and reweight actions by **importance sampling**:
+
+$$
+L_{\theta_{\text{old}}}(\theta) = \mathbb{E}_{s,a\sim\pi_{\text{old}}}\Big[\, r_t(\theta)\, \hat A_t \Big],
+\qquad r_t(\theta) = \frac{\pi_\theta(a_t\mid s_t)}{\pi_{\theta_{\text{old}}}(a_t\mid s_t)}
+$$
+
+\( r_t \) is the probability ratio; \( \hat A_t \) is a GAE advantage computed under the old policy. At \( \theta = \theta_{\text{old}} \) the surrogate's gradient equals the policy gradient exactly. Away from it, the state-distribution mismatch grows, so the surrogate is only trustworthy nearby.
+
+### TRPO: a hard trust region
+
+Schulman, Levine, Abbeel, Jordan and Moritz (2015) proved \( J(\pi') \ge L(\pi') - C\,\max_s D_{\mathrm{KL}}(\pi\,\|\,\pi') \), with \( C \) growing like \( \gamma/(1-\gamma)^2 \). Maximising that lower bound guarantees monotonic improvement. In practice TRPO solves
+
+$$
+\max_\theta\; L_{\theta_{\text{old}}}(\theta)
+\quad\text{s.t.}\quad
+\mathbb{E}_{s}\big[D_{\mathrm{KL}}\big(\pi_{\theta_{\text{old}}}(\cdot\mid s)\,\|\,\pi_\theta(\cdot\mid s)\big)\big] \le \delta
+$$
+
+with \( \delta \approx 0.01 \). Linearising the objective and taking the KL to second order (its Hessian is the Fisher matrix \( F \)) gives the **natural gradient** step \( \Delta\theta = \sqrt{2\delta / (g^\top F^{-1} g)}\; F^{-1} g \), computed with conjugate gradient (never forming \( F \)) plus a backtracking line search that checks the real KL and surrogate. Correct, but complex, second-order, and awkward with shared actor-critic networks or dropout.
+
+### PPO: clip instead of constrain
+
+PPO replaces the constraint with a clipped objective that removes the incentive to move the ratio outside \( [1-\epsilon, 1+\epsilon] \):
+
+$$
+L^{\text{CLIP}}(\theta) = \mathbb{E}_t\Big[\min\big(r_t(\theta)\hat A_t,\; \operatorname{clip}(r_t(\theta), 1-\epsilon, 1+\epsilon)\,\hat A_t\big)\Big]
+$$
+
+\( \epsilon \approx 0.2 \). Taking the **min** makes it a pessimistic bound: clipping only ever removes improvement you were about to claim, never hides a loss. Concretely, a sample stops contributing gradient once its ratio has moved "far enough" in the direction the advantage wanted; if a step accidentally moved it the wrong way, the unclipped term keeps pulling it back.
+
+The full PPO loss with a shared network (minimised):
+
+$$
+\mathcal{L}(\theta) = -L^{\text{CLIP}}(\theta) + c_v\,\mathbb{E}_t\big[(V_\theta(s_t) - \hat R_t)^2\big] - c_e\,\mathbb{E}_t\big[\mathcal{H}(\pi_\theta(\cdot\mid s_t))\big]
+$$
+
+```diagram
+{"type":"cycle","title":"One PPO iteration","center":"repeat until done","items":[{"label":"Roll out N envs × T steps with π_old","hl":true},"Compute GAE advantages and returns","Normalise advantages","K epochs × minibatches of L_CLIP","π_old ← π_θ"],
+ "steps":[
+  {"items":[{"label":"Roll out N envs × T steps with π_old","hl":true},"Compute GAE advantages and returns","Normalise advantages","K epochs × minibatches of L_CLIP","π_old ← π_θ"],"note":"Collect e.g. 8 envs × 128 steps = 1024 transitions; store each action's log π_old(a|s)."},
+  {"items":["Roll out N envs × T steps with π_old",{"label":"Compute GAE advantages and returns","hl":true},"Normalise advantages","K epochs × minibatches of L_CLIP","π_old ← π_θ"],"note":"One backwards pass with γ = 0.99, λ = 0.95; returns = advantages + values are the critic targets."},
+  {"items":["Roll out N envs × T steps with π_old","Compute GAE advantages and returns",{"label":"Normalise advantages","hl":true},"K epochs × minibatches of L_CLIP","π_old ← π_θ"],"note":"Subtract the batch mean and divide by the std: scale-free updates."},
+  {"items":["Roll out N envs × T steps with π_old","Compute GAE advantages and returns","Normalise advantages",{"label":"K epochs × minibatches of L_CLIP","hl":true},"π_old ← π_θ"],"note":"Reuse the same batch for K = 4 to 10 epochs. The ratio starts at 1 and drifts; clipping stops the drift from paying off."},
+  {"items":["Roll out N envs × T steps with π_old","Compute GAE advantages and returns","Normalise advantages","K epochs × minibatches of L_CLIP",{"label":"π_old ← π_θ","hl":true}],"note":"The improved policy becomes the data collector for the next iteration."}]}
+```
+
+| PPO hyperparameter (Atari / MuJoCo defaults) | Typical value |
+|---|---|
+| clip ε | 0.1 to 0.2 |
+| epochs K per batch | 3 to 10 |
+| γ, λ | 0.99, 0.95 |
+| learning rate (Adam) | 2.5e-4 to 3e-4, often annealed |
+| value coef \( c_v \), entropy coef \( c_e \) | 0.5, 0.0 to 0.01 |
+| gradient-norm clip | 0.5 |
+
+> [!KEY] Why PPO won
+> First-order, a few lines on top of A2C, works with shared networks and any optimiser, and reuses each batch for several epochs. It is rarely the most sample-efficient method, but it is the one that most reliably works with little tuning, which is why OpenAI Five (Dota 2), InstructGPT, and most LLM RL stacks built on it.
+
+## Worked example: when does a sample get gradient?
+
+\( \epsilon = 0.2 \). Each row is one sample during the K epochs:
+
+| \( \hat A \) | ratio \( r \) | \( rA \) | \( \text{clip}(r)A \) | min | gradient? |
+|---|---|---|---|---|---|
+| +2 | 1.1 | 2.2 | 2.2 | 2.2 | yes: keep raising π(a) |
+| +2 | 1.3 | 2.6 | 2.4 | 2.4 | **no**: already 1.3×, enough |
+| +2 | 0.7 | 1.4 | 1.6 | 1.4 | yes: moved the wrong way, pull back |
+| −1 | 0.7 | −0.7 | −0.8 | −0.8 | **no**: already lowered enough |
+| −1 | 1.5 | −1.5 | −1.2 | −1.5 | yes: bad action got likelier, push down |
+
+The clip is one-sided per sign of the advantage. Rows 3 and 5 are why the min matters: without it, clipping would also block the correction of mistakes.
+
+> [!TRY] Reusing a batch: with and without clipping
+> A contextual bandit (8 contexts × 4 actions, noisy rewards). Each iteration collects only 64 samples, then takes 10 epochs of large steps on them. Compare the plain importance-sampled surrogate with PPO's clipped one.
+> ```python
+> import numpy as np
+>
+> S, A_N = 8, 4
+> def softmax(z):
+>     e = np.exp(z - z.max(-1, keepdims=True)); return e / e.sum(-1, keepdims=True)
+>
+> def run(eps, seed, iters=30, epochs=10, lr=1.0, n=64, noise=2.0):
+>     rng = np.random.default_rng(seed)
+>     R_true = rng.normal(0, 1, size=(S, A_N))          # mean reward per (context, action)
+>     z, kls = np.zeros((S, A_N)), []                   # policy logits
+>     for it in range(iters):
+>         pi_old = softmax(z)                           # (S, A) behaviour policy, frozen for this batch
+>         s = rng.integers(S, size=n)
+>         a = np.array([rng.choice(A_N, p=pi_old[k]) for k in s])
+>         r = R_true[s, a] + rng.normal(0, noise, size=n)
+>         adv = r - (pi_old * R_true).sum(-1)[s]        # baseline = V(s) (exact here, for clarity)
+>         adv = (adv - adv.mean()) / (adv.std() + 1e-8)
+>         for _ in range(epochs):                       # the SAME batch, many times
+>             pi = softmax(z); ratio = pi[s, a] / pi_old[s, a]
+>             if eps is None: active = np.ones(n, bool)
+>             else:                                     # samples whose clipped term is the min get no gradient
+>                 active = ~(((adv > 0) & (ratio > 1 + eps)) | ((adv < 0) & (ratio < 1 - eps)))
+>             coef = np.where(active, ratio * adv, 0.0)
+>             grad = np.zeros_like(z)                   # d(r*A)/dz = r*A*(onehot(a) - pi)
+>             np.add.at(grad, s, coef[:, None] * (np.eye(A_N)[a] - pi[s]))
+>             z += lr * grad / n * S
+>         pi = softmax(z)
+>         kls.append((pi_old * (np.log(pi_old + 1e-12) - np.log(pi + 1e-12))).sum(-1).mean())
+>     frac_opt = (softmax(z) * R_true).sum(-1).mean() / R_true.max(-1).mean()
+>     return frac_opt, np.mean(kls)
+>
+> for name, eps in [("no clipping ", None), ("PPO eps=0.2", 0.2)]:
+>     res = np.array([run(eps, seed) for seed in range(30)])
+>     print(f"{name}: final reward = {res[:, 0].mean():.0%} of optimal, mean KL per iteration = {res[:, 1].mean():.3f}")
+> ```
+> Expect roughly 70% vs 89% of optimal, with the unclipped version moving about 10× further (in KL) per batch: it overfits each noisy batch and collapses onto actions that got lucky.
+
+> [!PITFALL] Clipping does not bound the KL
+> Samples outside the clip range get zero gradient, but other samples, shared parameters and many epochs can still drag the policy far away. Wang et al. ("Truly Proximal Policy Optimization", 2019) showed ratios routinely leave \( [1-\epsilon, 1+\epsilon] \). Practical PPO monitors an approximate KL between old and new policy and **stops the epochs early** when it exceeds a target (e.g. 0.01 to 0.02).
+
+> [!PITFALL] Stale or recomputed old log-probs
+> \( \log\pi_{\text{old}} \) must be stored at rollout time (or recomputed once before the first epoch) and then frozen. Recomputing it every minibatch makes every ratio 1 and turns PPO into plain on-policy PG with many steps. In LLM systems, log-probs from the fast inference engine (vLLM, SGLang) and from the trainer can differ numerically, which silently makes training off-policy; recompute them with the trainer or correct for the mismatch.
+
+> [!DEEP] What really makes PPO work, and PPO for language models
+> **Code-level details matter as much as the clip.** Engstrom et al. ("Implementation Matters in Deep Policy Gradients", ICLR 2020) found that PPO's edge over TRPO came largely from optimisations such as value-function clipping, reward scaling, orthogonal initialisation, learning-rate annealing and gradient clipping; with them removed, PPO's clip alone did not keep ratios in range. Andrychowicz et al. ("What Matters in On-Policy RL?", ICLR 2021) ran 250,000 agents and recommend: PPO clip loss, GAE with \( \lambda \approx 0.9 \), observation normalisation, separate policy and value networks for continuous control, and a small initial action std. Huang et al.'s "The 37 Implementation Details of PPO" (ICLR blog track, 2022) is the practical checklist; CleanRL's single-file implementations follow it.
+>
+> **KL estimators.** With \( k = \pi_\theta/\pi_{\text{old}} \) evaluated on samples from \( \pi_{\text{old}} \): \( k_1 = -\log k \) is unbiased for \( D_{\mathrm{KL}}(\pi_{\text{old}}\|\pi_\theta) \) but noisy and can be negative; \( k_3 = (k - 1) - \log k \) is unbiased, always non-negative and low-variance (Schulman, "Approximating KL Divergence", 2020). \( k_3 \) is what PPO's early stopping and GRPO's KL penalty use.
+>
+> **Variants.** PPO-penalty replaces the clip with \( L - \beta\,D_{\mathrm{KL}} \) and adapts \( \beta \) to hit a KL target (the original paper found clipping better; RLHF uses a KL penalty to a **reference** model in addition to clipping against the **old** policy). Dual-clip PPO (Ye et al., 2020) also bounds \( r\hat A \) for very negative advantages with large ratios. Mirror-descent views (MDPO, Tomar et al., 2020) show PPO approximates a KL-regularised proximal step.
+>
+> **PPO for LLMs.** Each token is an action: ratios and clipping are per token, the advantage comes from GAE over the response with a value model, and the reward is the reward-model score at the last token minus a per-token KL penalty to the reference model. Reasoning-model training then modified the clip: DAPO (ByteDance Seed and Tsinghua, 2025) uses asymmetric **clip-higher** (\( \epsilon_{\text{low}} = 0.2, \epsilon_{\text{high}} = 0.28 \)) so low-probability tokens can still grow, which slows entropy collapse; GSPO (Qwen, 2025) clips a **sequence-level** ratio (geometric mean of token ratios), which stabilised mixture-of-experts RL; CISPO (MiniMax-M1, 2025) clips the importance **weight** but keeps every token's gradient. Meta's ScaleRL study (Khatri et al., "The Art of Scaling RL Compute for LLMs", 2025) found the loss choice (CISPO/GSPO over DAPO) and computing the LM-head logits in FP32 raised the asymptotic performance most.
+
+> [!REMEMBER]
+> - Surrogate \( \mathbb{E}[r_t\hat A_t] \), ratio \( r_t = \pi_\theta/\pi_{\text{old}} \): exact gradient at the old policy, trustworthy only nearby.
+> - TRPO: maximise it under a KL limit with natural gradients; PPO: \( \min(r\hat A, \text{clip}(r, 1\pm\epsilon)\hat A) \) and K epochs of SGD.
+> - Monitor approximate KL and clip fraction; clipping alone does not keep you close.
+
+### Check yourself
+- Why can a bad policy-gradient step be catastrophic in RL but not in supervised learning? :: In RL the updated policy collects the next data, so a bad policy may stop visiting the states and actions needed to recover.
+- A = −2, ε = 0.2, ratio 0.75. Does this sample produce gradient? :: No: min(−1.5, −1.6) = −1.6 is the clipped term, so the gradient is zero; the action is already de-emphasised enough.
+- A = +1, ratio 0.9. Gradient? :: Yes: min(0.9, 0.9) is unclipped; the action's probability is still pushed up.
+- What does TRPO constrain and how does it solve the problem? :: Average KL between old and new policy ≤ δ; natural-gradient step via conjugate gradient plus a backtracking line search.
+- Why does PPO store log π_old at rollout time? :: The ratio must compare against the frozen policy that generated the data; recomputing it each minibatch makes every ratio 1 and disables clipping.
+
+### Flashcards
+- PPO clipped objective :: \( \mathbb{E}[\min(r_t\hat A_t, \text{clip}(r_t, 1-\epsilon, 1+\epsilon)\hat A_t)] \), \( r_t = \pi_\theta(a_t\mid s_t)/\pi_{\text{old}}(a_t\mid s_t) \).
+- Performance difference lemma :: \( J(\pi') - J(\pi) = \frac{1}{1-\gamma}\mathbb{E}_{s\sim d^{\pi'}, a\sim\pi'}[A^\pi(s,a)] \).
+- TRPO problem :: Maximise \( \mathbb{E}[r_t\hat A_t] \) subject to \( \mathbb{E}_s[D_{\mathrm{KL}}(\pi_{\text{old}}\|\pi_\theta)] \le \delta \), δ ≈ 0.01.
+- Natural gradient step :: \( \sqrt{2\delta/(g^\top F^{-1}g)}\,F^{-1}g \), with Fisher matrix F, computed by conjugate gradient.
+- Why the min in PPO :: Makes the objective a pessimistic bound: clipping removes only gains, so moves in the wrong direction are still corrected.
+- k3 KL estimator :: \( (k-1) - \log k \) with \( k = \pi_\theta/\pi_{\text{old}} \); unbiased, non-negative, low variance.
+- Clip-higher (DAPO) :: Asymmetric clip, e.g. \( [1-0.2, 1+0.28] \), letting low-probability tokens grow to slow entropy collapse.
+- GSPO :: PPO-style clipping on a sequence-level importance ratio (length-normalised), used for Qwen3 MoE RL.
+
+# DDPG, TD3 and SAC: continuous control and maximum-entropy RL
+<!-- mins: 22 | tags: rl, ddpg, td3, sac, continuous-control, max-entropy, off-policy -->
+
+> [!TLDR]
+> For continuous actions, \( \max_a Q(s,a) \) is an optimisation problem of its own, so these methods **learn an actor that does the maximising**. **DDPG** (2015) trains a deterministic actor by following \( \nabla_a Q \); **TD3** (2018) fixes its overestimation with twin critics, delayed actor updates and target smoothing; **SAC** (2018) adds an entropy bonus so the agent maximises reward **and** randomness, giving robust exploration and the best off-the-shelf sample efficiency. All three are off-policy actor-critics with replay buffers, so they reuse data far more than PPO.
+
+## The problem
+
+A robot arm's action is a vector of joint torques in \( [-1, 1]^d \). DQN needs \( \max_{a'} Q(s',a') \) for every target and \( \arg\max_a Q(s,a) \) for every action, which is trivial for 18 Atari buttons and intractable for a continuous \( d = 7 \) torque vector. PPO handles continuous actions with a Gaussian policy, but it is on-policy and needs millions of samples; on a real robot every sample costs wall-clock time and wear.
+
+We want DQN's data reuse (replay buffer, off-policy) with continuous actions.
+
+## The intuition
+
+> [!ANALOGY]
+> The critic is a terrain map of how good each action is; the actor is a hiker who, in each state, walks uphill on that map. DDPG's hiker always stands on the single highest point it believes in, and a faulty map lures it onto phantom peaks. TD3 trusts the more pessimistic of two maps. SAC's hiker deliberately spreads out over all high ground, which hedges against map errors and keeps exploring.
+
+```diagram
+{"type":"compare","title":"Three off-policy actor-critics","cols":[
+ {"title":"DDPG (Lillicrap et al., 2015)","points":["Deterministic actor a = μ(s)","Exploration: add noise to actions","One critic, target networks","Brittle: actor exploits critic errors"],"verdict":"Historical baseline"},
+ {"title":"TD3 (Fujimoto et al., 2018)","points":["Twin critics, take the min","Actor updated every 2nd step","Noise on target actions","Same deterministic actor"],"verdict":"Strong, simple"},
+ {"title":"SAC (Haarnoja et al., 2018)","points":["Stochastic tanh-Gaussian actor","Reward + α · entropy","Twin critics, min","Auto-tuned temperature α"],"verdict":"Default choice","hl":true}]}
+```
+
+## How it works
+
+### DDPG: the deterministic policy gradient
+
+With a deterministic actor \( a = \mu_\theta(s) \), Silver et al. (2014) showed the policy gradient is just the chain rule through the critic:
+
+$$
+\nabla_\theta J \approx \mathbb{E}_{s\sim\mathcal{D}}\Big[\nabla_a Q_\phi(s,a)\big|_{a=\mu_\theta(s)}\; \nabla_\theta \mu_\theta(s)\Big]
+$$
+
+\( \mathcal{D} \) is the replay buffer, \( Q_\phi \) the critic. In code: `actor_loss = -Q(s, actor(s)).mean()` and backpropagate into the actor only. The critic is trained like DQN with the actor standing in for the max: \( y = r + \gamma(1-d)\,Q_{\phi^-}(s', \mu_{\theta^-}(s')) \), with Polyak-averaged target networks (\( \tau = 0.005 \)) for both. Exploration comes from adding Gaussian (originally Ornstein-Uhlenbeck) noise to actions.
+
+### TD3: three fixes for overestimation
+
+The actor climbs whatever peaks the critic has, including those created by estimation noise, so DDPG systematically overestimates and then diverges. Fujimoto, van Hoof and Meger (2018) add:
+
+1. **Clipped double Q**: learn two critics and use the smaller target, \( y = r + \gamma(1-d)\min_{i=1,2} Q_{\phi_i^-}(s', \tilde a') \). Slight underestimation is far less harmful than overestimation, because the actor does not seek out underestimated actions.
+2. **Delayed policy updates**: update the actor (and targets) once per 2 critic updates, so the actor follows a less noisy critic.
+3. **Target policy smoothing**: \( \tilde a' = \text{clip}\big(\mu_{\theta^-}(s') + \text{clip}(\epsilon, -c, c), a_{\text{low}}, a_{\text{high}}\big) \), \( \epsilon \sim \mathcal{N}(0, 0.2^2) \), \( c = 0.5 \). Averaging the target over nearby actions stops the critic from building sharp, exploitable spikes.
+
+### SAC: maximise reward and entropy
+
+Soft Actor-Critic changes the objective itself:
+
+$$
+J(\pi) = \sum_t \mathbb{E}_{(s_t,a_t)\sim\pi}\Big[r(s_t,a_t) + \alpha\,\mathcal{H}\big(\pi(\cdot\mid s_t)\big)\Big],
+\qquad \mathcal{H}(\pi(\cdot\mid s)) = \mathbb{E}_{a\sim\pi}[-\log\pi(a\mid s)]
+$$
+
+\( \alpha > 0 \) is the **temperature**: how many units of reward one nat of entropy is worth. The Bellman equations become "soft":
+
+$$
+Q(s,a) = r(s,a) + \gamma\,\mathbb{E}_{s'}\big[V(s')\big],
+\qquad
+V(s) = \mathbb{E}_{a\sim\pi}\big[Q(s,a) - \alpha\log\pi(a\mid s)\big]
+$$
+
+and for a fixed \( Q \) the best policy is a Boltzmann distribution over it:
+
+$$
+\pi^*(a\mid s) = \frac{\exp\big(Q(s,a)/\alpha\big)}{\sum_{a'}\exp\big(Q(s,a')/\alpha\big)},
+\qquad
+V(s) = \alpha\log\sum_a \exp\big(Q(s,a)/\alpha\big)
+$$
+
+As \( \alpha \to 0 \) this is the greedy argmax and the hard max; larger \( \alpha \) spreads probability over all good actions. The soft value is a "soft max" of Q, which is where the name comes from.
+
+**The SAC updates** (Haarnoja, Zhou, Abbeel and Levine, 2018; with twin critics and automatic temperature in the follow-up "SAC: Algorithms and Applications", 2018):
+
+- **Critics**: \( y = r + \gamma(1-d)\big(\min_i Q_{\phi_i^-}(s', a') - \alpha\log\pi_\theta(a'\mid s')\big) \), with \( a' \sim \pi_\theta(\cdot\mid s') \) sampled fresh.
+- **Actor** (reparameterised): \( a = \tanh(\mu_\theta(s) + \sigma_\theta(s)\odot\xi) \), \( \xi\sim\mathcal{N}(0,I) \); minimise \( \mathbb{E}\big[\alpha\log\pi_\theta(a\mid s) - \min_i Q_{\phi_i}(s,a)\big] \), backpropagating through \( a \).
+- **Temperature**: minimise \( \mathbb{E}\big[-\alpha(\log\pi_\theta(a\mid s) + \bar{\mathcal{H}})\big] \) with target entropy \( \bar{\mathcal{H}} = -\dim(\mathcal{A}) \): \( \alpha \) rises when the policy is less random than the target and falls when it is more.
+
+```diagram
+{"type":"cycle","title":"One SAC gradient step","center":"per environment step","items":[{"label":"Sample minibatch from replay","hl":true},"Soft target with min of twin target critics","Update both critics","Update actor (reparameterised)","Update temperature α","Polyak-average targets"],
+ "steps":[
+  {"note":"Off-policy: any past transition (s, a, r, s', d) is valid training data for the soft Bellman equation."},
+  {"items":["Sample minibatch from replay",{"label":"Soft target with min of twin target critics","hl":true},"Update both critics","Update actor (reparameterised)","Update temperature α","Polyak-average targets"],"note":"y = r + γ(1−d)(min Q⁻(s',a') − α log π(a'|s')), with a' freshly sampled from the current policy."},
+  {"items":["Sample minibatch from replay","Soft target with min of twin target critics",{"label":"Update both critics","hl":true},"Update actor (reparameterised)","Update temperature α","Polyak-average targets"],"note":"Both critics regress to the same target y with MSE."},
+  {"items":["Sample minibatch from replay","Soft target with min of twin target critics","Update both critics",{"label":"Update actor (reparameterised)","hl":true},"Update temperature α","Polyak-average targets"],"note":"a = tanh(μ + σξ) is differentiable in θ, so the actor gets the pathwise gradient of min Q − α log π."},
+  {"items":["Sample minibatch from replay","Soft target with min of twin target critics","Update both critics","Update actor (reparameterised)",{"label":"Update temperature α","hl":true},"Polyak-average targets"],"note":"α moves so the policy's entropy tracks the target −dim(A)."},
+  {"items":["Sample minibatch from replay","Soft target with min of twin target critics","Update both critics","Update actor (reparameterised)","Update temperature α",{"label":"Polyak-average targets","hl":true}],"note":"φ⁻ ← 0.995 φ⁻ + 0.005 φ: slowly moving targets, as in DQN."}]}
+```
+
+> [!KEY] Entropy is exploration you never have to schedule
+> DQN anneals ε by hand; DDPG adds hand-tuned noise. SAC makes randomness part of the objective and tunes its amount automatically, so exploration shrinks only where the agent is confident. That is why SAC works across tasks with almost no per-task tuning.
+
+## Worked example: three targets for the same transition
+
+Transition with \( r = 1 \), \( \gamma = 0.99 \), \( s' \) not terminal. Target critics at the next action give \( Q_1^- = 10.2 \), \( Q_2^- = 9.5 \).
+
+- **DDPG** (one critic, say \( Q_1^- \)): \( y = 1 + 0.99\cdot10.2 = 11.098 \).
+- **TD3** (min of two): \( y = 1 + 0.99\cdot9.5 = 10.405 \).
+- **SAC** with \( \alpha = 0.2 \) and sampled \( \log\pi(a'\mid s') = -1.2 \): \( y = 1 + 0.99\,(9.5 + 0.2\cdot1.2) = 1 + 0.99\cdot9.74 = 10.643 \). The \( +0.24 \) is the entropy bonus for the next state's randomness.
+
+And the soft-optimal policy over two actions with \( Q = (1, 2) \): with \( \alpha = 0.5 \), \( \pi \propto (e^{2}, e^{4}) = (0.119, 0.881) \); with \( \alpha = 2 \), \( \pi \propto (e^{0.5}, e^{1}) = (0.378, 0.622) \). Temperature sets how strongly a 1-point advantage concentrates the policy.
+
+> [!TRY] Overestimation, soft values, and the tanh correction
+> ```python
+> import numpy as np
+> rng = np.random.default_rng(0)
+>
+> # 1) Overestimation: 10 actions, all truly worth 0, critics have N(0,1) errors
+> n, A = 100_000, 10
+> Q1 = rng.normal(0, 1, (n, A)); Q2 = rng.normal(0, 1, (n, A))
+> a_star = Q1.argmax(1)                                 # the actor chases critic 1's maximum
+> idx = np.arange(n)
+> print("single critic   Q1 at its argmax:", Q1[idx, a_star].mean().round(3))   # about +1.54
+> print("clipped double  min(Q1, Q2)     :", np.minimum(Q1[idx, a_star], Q2[idx, a_star]).mean().round(3))
+>
+> # 2) Max-entropy: soft-optimal policy and soft value for 2 actions with Q = (1, 2)
+> Q = np.array([1.0, 2.0])
+> for alpha in (0.1, 0.5, 2.0):
+>     pi = np.exp(Q / alpha - (Q / alpha).max()); pi /= pi.sum()   # pi(a) proportional to exp(Q/alpha)
+>     V = alpha * np.log(np.exp(Q / alpha).sum())                  # soft value = alpha * logsumexp(Q/alpha)
+>     check = (pi * (Q - alpha * np.log(pi))).sum()                # E_pi[Q - alpha log pi] must equal V
+>     print(f"alpha={alpha}: pi={pi.round(3)}  soft V={V:.3f}  E[Q - alpha log pi]={check:.3f}")
+>
+> # 3) tanh-squashed Gaussian: the log-prob needs a change-of-variables term
+> mu, sigma = 0.5, 0.8
+> u = rng.normal(mu, sigma, 1_000_000); a = np.tanh(u)  # SAC's actions live in (-1, 1)
+> def log_prob(a):
+>     u = np.arctanh(a)
+>     log_n = -0.5 * ((u - mu) / sigma) ** 2 - np.log(sigma * np.sqrt(2 * np.pi))
+>     return log_n - np.log(1 - a ** 2)                 # |da/du| = 1 - tanh(u)^2
+> hist, edges = np.histogram(a, bins=40, range=(-0.9, 0.9))
+> centers = (edges[:-1] + edges[1:]) / 2
+> empirical = hist / (len(a) * (edges[1] - edges[0]))
+> rel_err = np.abs(empirical / np.exp(log_prob(centers)) - 1).max()
+> print(f"max relative error of the corrected density: {rel_err:.1%}")   # small; drop the correction and it is large
+> ```
+> Remove the `- np.log(1 - a ** 2)` term and rerun part 3: the "density" is badly wrong near ±1, which in SAC means a wrong entropy and a mis-tuned α.
+
+> [!PITFALL] Common continuous-control bugs
+> - Forgetting the tanh log-det correction (or computing it as `log(1 - tanh(u)**2)` without a small epsilon or the numerically stable `2*(log 2 - u - softplus(-2u))` form).
+> - Not rescaling actions from \( (-1, 1) \) to the environment's bounds, or clipping actions outside the policy so the stored action differs from the one whose log-prob was used.
+> - Updating the actor through the critic's target network, or letting actor gradients change the critic.
+> - Starting gradient updates before the buffer holds a few thousand random-action transitions (SB3 and Spinning Up use 1k to 10k "learning starts").
+
+> [!DEEP] RL as inference, the KL-regularised view, and the modern off-policy frontier
+> **Why entropy?** Levine's tutorial "Reinforcement Learning and Control as Probabilistic Inference" (2018) shows max-entropy RL is exact inference in a graphical model where "optimality" variables have likelihood \( \exp(r/\alpha) \); the soft Bellman backup is message passing, and \( \pi^* \propto \exp(Q/\alpha) \) is the posterior over actions. Soft Q-learning (Haarnoja et al., 2017) learned such energy-based policies directly; SAC made it practical with an actor. Ziebart's maximum-entropy inverse RL (2008) is the same mathematics applied to inferring rewards from demonstrations.
+>
+> **The same formula runs RLHF.** Replace the uniform prior implicit in entropy with a reference policy: maximising \( \mathbb{E}[r] - \beta D_{\mathrm{KL}}(\pi\,\|\,\pi_{\text{ref}}) \) per state has the solution \( \pi^*(a\mid s) \propto \pi_{\text{ref}}(a\mid s)\exp(r(s,a)/\beta) \). Entropy regularisation is the special case \( \pi_{\text{ref}} = \) uniform. DPO is derived by inverting exactly this equation.
+>
+> **Sample-efficient off-policy RL since SAC.** The bottleneck became how many gradient steps per environment step (the **update-to-data ratio**, UTD) you can take before the critic overfits. REDQ (Chen et al., ICLR 2021) used an ensemble of 10 critics with a min over a random subset to run UTD 20; DroQ replaced the ensemble with dropout and layer norm. Nikishin et al. (2022) found deep RL nets suffer a **primacy bias**: they overfit early data and lose plasticity, and periodically resetting the last layers fixes much of it. CrossQ (Bhatt et al., ICLR 2024) removed target networks entirely using batch renormalisation; BRO (Nauman et al., 2024) and SimBa (Lee et al., ICLR 2025) showed that bigger critics with strong normalisation finally **scale** in continuous control, reaching sample efficiency that previously needed model-based methods.
+>
+> **Deterministic vs stochastic.** The deterministic policy gradient is the \( \sigma\to0 \) limit of the stochastic one (Silver et al., 2014), and it is lower-variance because it integrates only over states. Its weakness is that it trusts \( \nabla_a Q \), which is exactly where a learned critic is least reliable, hence TD3's smoothing and SAC's entropy. On pixels, add data augmentation (DrQ, Kostrikov et al., 2020: random shifts) and SAC-style agents become competitive with model-based ones.
+
+> [!REMEMBER]
+> - Continuous actions: learn an actor that maximises Q (DDPG/TD3) or a soft Q (SAC); critics trained off-policy from replay.
+> - TD3 = twin critics with min, delayed actor, target action noise. SAC = twin critics + entropy bonus + auto-tuned α.
+> - Soft optimal policy \( \pi \propto \exp(Q/\alpha) \); with a reference policy this becomes \( \pi \propto \pi_{\text{ref}}\exp(r/\beta) \), the RLHF/DPO formula.
+
+### Check yourself
+- Why can't DQN be applied directly to continuous actions? :: Both the target and action selection need \( \max_a Q(s,a) \), which over a continuous space is an optimisation problem at every step.
+- Why does TD3 take the minimum of two critics? :: The actor seeks out overestimated actions, so overestimation compounds; the min biases slightly low, which the actor does not exploit.
+- SAC target with r = 0, γ = 0.9, min Q⁻ = 5, α = 0.1, log π(a'|s') = −2? :: \( y = 0 + 0.9(5 + 0.1\cdot2) = 4.68 \).
+- What does SAC's automatic temperature do when the policy becomes too deterministic? :: Its entropy falls below the target −dim(A), so the α loss increases α, rewarding randomness more.
+- Why does a tanh-squashed Gaussian need a log-prob correction? :: Squashing changes densities; by change of variables \( \log\pi(a) = \log\mathcal{N}(u) - \sum\log(1-\tanh^2 u) \).
+
+### Flashcards
+- Deterministic policy gradient :: \( \nabla_\theta J = \mathbb{E}_s[\nabla_a Q(s,a)|_{a=\mu_\theta(s)}\nabla_\theta\mu_\theta(s)] \) (Silver et al., 2014).
+- TD3's three tricks :: Clipped double Q (min of two critics), delayed policy updates, target policy smoothing noise.
+- Max-entropy objective :: \( \sum_t \mathbb{E}[r_t + \alpha\mathcal{H}(\pi(\cdot\mid s_t))] \).
+- Soft value :: \( V(s) = \mathbb{E}_{a\sim\pi}[Q(s,a) - \alpha\log\pi(a\mid s)] = \alpha\log\sum_a e^{Q(s,a)/\alpha} \) at the optimum.
+- Soft-optimal policy :: \( \pi(a\mid s) \propto \exp(Q(s,a)/\alpha) \).
+- SAC target entropy :: \( -\dim(\mathcal{A}) \) for continuous actions; α is learned to match it.
+- KL-regularised optimum :: \( \pi^* \propto \pi_{\text{ref}}\exp(r/\beta) \) for maximising \( \mathbb{E}[r] - \beta\,\mathrm{KL}(\pi\|\pi_{\text{ref}}) \).
+- Update-to-data (UTD) ratio :: Gradient steps per environment step; raising it improves sample efficiency until critics overfit (REDQ, resets, normalisation).
+
+# Model-based RL: Dyna, world models, AlphaZero and MuZero
+<!-- mins: 24 | tags: rl, model-based, dyna, world-models, mcts, alphazero, muzero, planning -->
+
+> [!TLDR]
+> Model-free agents learn only from real experience, which is slow and expensive. **Model-based** agents also learn (or are given) a model of how the world responds and **plan** with it: **Dyna** replays imagined transitions to update values; **world models** such as Dreamer train the policy entirely inside a learned simulator; **AlphaZero** runs Monte Carlo tree search with the known rules at every move, and **MuZero** does the same search inside a model it learned itself. Planning buys sample efficiency and stronger decisions, at the cost of model errors that the agent may exploit.
+
+## The problem
+
+Nature DQN used 200 million frames per Atari game, about 38 days of play; a human learns a game in minutes. Part of the gap is that humans **think ahead**: they imagine what happens if they move here, without paying for real experience. A model-free agent cannot reuse its knowledge of "what follows what" except through slow value propagation.
+
+Two questions define the field: where does the model come from (given rules, or learned from data), and how is it used (to generate extra training data, or to search at decision time)?
+
+## The intuition
+
+> [!ANALOGY]
+> A chess player does two kinds of thinking. Between games she replays positions in her head and refines her judgement (Dyna, world models: planning to **learn**). During a game she looks a few moves ahead from the current position before moving (MCTS: planning to **act**). Both need a mental model of the rules; MuZero has to invent its own.
+
+```diagram
+{"type":"flow","title":"Dyna: learning, model learning and planning share one value function","gap":[175,92],"nodes":[
+ {"id":"env","label":"Real environment","kind":"external","col":0,"row":0},
+ {"id":"exp","label":"Real transition","sub":"(s, a, r, s')","kind":"tensor","col":1,"row":0},
+ {"id":"q","label":"Value / policy","sub":"Q(s, a)","col":2,"row":0.5,"hl":true},
+ {"id":"model","label":"Learned model","sub":"p̂(s', r | s, a)","kind":"store","col":1,"row":1},
+ {"id":"sim","label":"Simulated transitions","sub":"n per real step","kind":"queue","col":2,"row":1.5}],
+ "edges":[{"from":"env","to":"exp"},{"from":"exp","to":"q","label":"direct RL"},{"from":"exp","to":"model","label":"model learning"},{"from":"model","to":"sim","label":"sample"},{"from":"sim","to":"q","label":"planning updates"},{"from":"q","to":"env","label":"act","style":"dashed","bend":-40}],
+ "caption":"The same Q-learning update is applied to real and imagined transitions; planning is just learning from simulated experience."}
+```
+
+## How it works
+
+### 1. Dyna (Sutton, 1990)
+
+After each real step: (1) update \( Q \) from the real transition, (2) record it in the model, (3) do \( n \) **planning** updates on transitions sampled from the model. With a deterministic tabular model, step 3 is just Q-learning on remembered experience, which is why Dyna is the ancestor of experience replay. With \( n = 50 \), values propagate back from the goal after a single successful episode instead of one cell per episode.
+
+### 2. Learned world models
+
+For large or continuous problems the model is a neural network \( \hat p_\psi(s', r \mid s, a) \) fitted by supervised learning on the agent's data. Three hard-won lessons:
+
+- **Compounding error**: a one-step error of 1% becomes large after 50 imagined steps, because each prediction feeds the next. **MBPO** (Janner et al., 2019) uses only short branched rollouts (1 to 5 steps) started from real states.
+- **Epistemic uncertainty**: an ensemble of models disagrees where data is scarce. **PETS** (Chua et al., 2018) plans over the ensemble so the planner cannot exploit one model's hallucination.
+- **Model in a latent space**: predicting pixels wastes capacity on irrelevant detail. **World Models** (Ha and Schmidhuber, 2018), **PlaNet** and **Dreamer** (Hafner et al., 2019 to 2023) encode observations into a compact recurrent state, learn dynamics there, and train an actor-critic purely on imagined latent trajectories. **DreamerV3** (published in Nature, 2025) used one set of hyperparameters across 150+ tasks and was the first to collect diamonds in Minecraft from scratch without human data.
+
+### 3. Decision-time planning: Monte Carlo tree search
+
+At each real move, build a search tree from the current state using the model, then act on what the search found. AlphaZero's MCTS (Silver et al., Science 2018) repeats a **simulation** hundreds of times per move:
+
+1. **Select**: from the root, descend by picking the child maximising the PUCT score until reaching a leaf.
+2. **Expand and evaluate**: call the network \( (p, v) = f_\theta(s) \) at the leaf: priors \( p \) for its children and a value estimate \( v \). No random rollout to the end of the game.
+3. **Backup**: add \( v \) to every node on the path (flipping sign at each level in two-player games) and increment visit counts.
+
+$$
+a^* = \arg\max_a\; \underbrace{Q(s,a)}_{\text{exploit}} + \underbrace{c_{\text{puct}}\; P(s,a)\,\frac{\sqrt{\sum_b N(s,b)}}{1 + N(s,a)}}_{\text{explore, guided by the prior}}
+$$
+
+\( Q(s,a) \) is the mean backed-up value through that edge, \( N(s,a) \) its visit count, \( P(s,a) \) the network's prior, and \( c_{\text{puct}} \) a constant around 1 to 2.5. It is UCB from the bandit lesson, with the network's policy deciding which arms deserve exploration.
+
+```diagram
+{"type":"tree","title":"One MCTS simulation (c_puct = 1.5, single-player values)","root":{"id":"r","label":"root N10","children":[
+  {"id":"a","label":"a N6 Q.55","edge":"P .5","children":[{"id":"a1","label":"a1 N5 Q.60","edge":"P .6"},{"id":"a2","label":"a2 unvisited","edge":"P .4","dim":true}]},
+  {"id":"b","label":"b N3 Q.40","edge":"P .3"},
+  {"id":"c","label":"c N1 Q.20","edge":"P .2"}]},
+ "steps":[
+  {"hl":["r"],"note":"Select at the root: scores a = 0.55 + 0.34 = 0.89, b = 0.40 + 0.36 = 0.76, c = 0.20 + 0.47 = 0.67. Go to a."},
+  {"hl":["r","a"],"note":"At a: a1 = 0.60 + 0.34 = 0.94; unvisited a2 = 0 + 1.34 = 1.34. The prior's exploration term wins: go to a2."},
+  {"hl":["r","a","a2"],"labels":{"a2":"a2 v = 0.90"},"note":"a2 is a leaf: expand it and let the network evaluate it, v = 0.90, plus priors for its children."},
+  {"ok":["r","a","a2"],"labels":{"a2":"a2 N1 Q.90","a":"a N7 Q.60","r":"root N11"},"note":"Backup: a's mean becomes (6 × 0.55 + 0.90) / 7 = 0.60. After ~800 simulations, play the most-visited root action."}]}
+```
+
+### 4. AlphaZero: search as a policy-improvement operator
+
+Self-play games generate training data. The search's root visit distribution \( \pi_{\text{MCTS}} \propto N(s,\cdot)^{1/\tau} \) is a **better policy** than the raw network, and the final game result \( z \in \{-1, 0, +1\} \) is a better value target than \( v \). Train the network toward both:
+
+$$
+\mathcal{L}(\theta) = \big(z - v_\theta(s)\big)^2 - \pi_{\text{MCTS}}^\top \log p_\theta(s) + c\,\lVert\theta\rVert^2
+$$
+
+That is generalised policy iteration again: MCTS is the improvement step, supervised learning on its output is the evaluation step. AlphaGo Zero (2017) and AlphaZero (2018) reached superhuman Go, chess and shogi from the rules alone.
+
+### 5. MuZero: plan without knowing the rules
+
+MuZero (Schrittwieser et al., Nature 2020) learns three functions and runs the same MCTS inside them:
+
+```diagram
+{"type":"flow","title":"MuZero's learned model, unrolled for planning","gap":[132,88],"nodes":[
+ {"id":"o","label":"Observations","kind":"tensor","col":0,"row":0},
+ {"id":"h","label":"h: represent","sub":"s⁰ = h(o)","col":1,"row":0},
+ {"id":"g1","label":"g: dynamics","sub":"r¹, s¹ = g(s⁰, a¹)","col":2,"row":0,"hl":true},
+ {"id":"g2","label":"g: dynamics","sub":"r², s² = g(s¹, a²)","col":3,"row":0},
+ {"id":"f0","label":"f: predict","sub":"p⁰, v⁰","col":1,"row":1},
+ {"id":"f1","label":"f: predict","sub":"p¹, v¹","col":2,"row":1},
+ {"id":"f2","label":"f: predict","sub":"p², v²","col":3,"row":1}],
+ "edges":[{"from":"o","to":"h"},{"from":"h","to":"g1"},{"from":"g1","to":"g2"},{"from":"h","to":"f0"},{"from":"g1","to":"f1"},{"from":"g2","to":"f2"}],
+ "caption":"Hidden states need not reconstruct the screen; they are trained only to predict rewards, values and search policies along real action sequences."}
+```
+
+Training unrolls the model \( K = 5 \) steps along real trajectories and matches predicted rewards to observed rewards, values to n-step returns, and policies to MCTS visit distributions. MuZero matched AlphaZero in Go, chess and shogi and set a new state of the art on Atari, without being told any rules.
+
+> [!KEY] Plan to learn, or plan to act
+> Background planning (Dyna, Dreamer, MBPO) turns a model into extra training data and still acts with a fast policy. Decision-time planning (MCTS, MPC) spends compute at every step for a better action right now. Test-time compute in reasoning LLMs is the decision-time kind.
+
+## Worked example: PUCT scores at the root
+
+Root children with visit counts \( N = (6, 3, 1) \), mean values \( Q = (0.55, 0.40, 0.20) \), priors \( P = (0.5, 0.3, 0.2) \), \( c_{\text{puct}} = 1.5 \), \( \sqrt{\sum N} = \sqrt{10} = 3.162 \).
+
+| child | \( Q \) | exploration \( 1.5\cdot P\cdot3.162/(1+N) \) | score |
+|---|---|---|---|
+| a | 0.55 | \( 1.5\cdot0.5\cdot3.162/7 = 0.339 \) | **0.889** |
+| b | 0.40 | \( 1.5\cdot0.3\cdot3.162/4 = 0.356 \) | 0.756 |
+| c | 0.20 | \( 1.5\cdot0.2\cdot3.162/2 = 0.474 \) | 0.674 |
+
+Child c has the biggest exploration bonus (few visits) but too low a value; a wins. Each extra visit to a shrinks its bonus by the \( 1/(1+N) \) factor, so b and c get their turn unless a keeps proving itself.
+
+> [!TRY] Dyna-Q on Sutton and Barto's maze
+> ```python
+> import numpy as np
+>
+> MAZE = ["........G",          # S = start, G = goal (+1, episode ends), # = wall
+>         "..#....#.",
+>         "S.#....#.",
+>         "..#....#.",
+>         ".....#...",
+>         "........."]
+> H, W = len(MAZE), len(MAZE[0])
+> start = next((r, c) for r in range(H) for c in range(W) if MAZE[r][c] == "S")
+> MOVES = [(-1, 0), (1, 0), (0, -1), (0, 1)]
+>
+> def step(s, a):
+>     r, c = s[0] + MOVES[a][0], s[1] + MOVES[a][1]
+>     if not (0 <= r < H and 0 <= c < W) or MAZE[r][c] == "#": r, c = s     # walls block
+>     return (r, c), (1.0 if MAZE[r][c] == "G" else 0.0), MAZE[r][c] == "G"
+>
+> def dyna_q(n_planning, episodes=30, seed=0, alpha=0.1, gamma=0.95, eps=0.1):
+>     rng = np.random.default_rng(seed)
+>     Q = np.zeros((H, W, 4)); model = {}                   # model[(s, a)] = (r, s', done), deterministic
+>     lengths = []
+>     for ep in range(episodes):
+>         s, t, done = start, 0, False
+>         while not done:
+>             q = Q[s]
+>             a = rng.integers(4) if rng.random() < eps else rng.choice(np.flatnonzero(q == q.max()))
+>             s2, r, done = step(s, a)
+>             Q[s][a] += alpha * (r + gamma * (0 if done else Q[s2].max()) - Q[s][a])   # (1) direct RL
+>             model[(s, a)] = (r, s2, done)                                             # (2) model learning
+>             keys = list(model)
+>             for _ in range(n_planning):                                               # (3) planning
+>                 ps, pa = keys[rng.integers(len(keys))]                                # a previously seen (s, a)
+>                 pr, ps2, pd = model[(ps, pa)]
+>                 Q[ps][pa] += alpha * (pr + gamma * (0 if pd else Q[ps2].max()) - Q[ps][pa])
+>             s, t = s2, t + 1
+>         lengths.append(t)
+>     return lengths
+>
+> for n in (0, 5, 50):
+>     L = np.mean([dyna_q(n, seed=k) for k in range(10)], axis=0)
+>     print(f"n={n:2d} planning steps: episode 2 took {L[1]:6.1f} steps, episodes 5-30 average {L[4:].mean():5.1f}")
+> ```
+> Expect episode 2 to take about 270 steps without planning, about 30 with \( n = 50 \); the shortest path is 14. Then try a "changing maze": move the wall after 15 episodes and see that a stale model hurts until it is relearned (Sutton and Barto's Dyna-Q+ adds an exploration bonus for long-untried actions to fix exactly that).
+
+> [!PITFALL] The planner exploits the model's mistakes
+> An optimiser pointed at a learned model finds the states where the model is wrong in its favour, exactly as an actor exploits critic errors. Symptoms: imagined returns soar while real returns stall. Remedies: short rollouts from real states, ensembles with pessimism, retraining the model on data from the current policy, and regularising the policy to stay where data exists.
+
+> [!PITFALL] Accurate is not the same as useful
+> A model that predicts every pixel of the background perfectly but misses the small ball is useless for control. MuZero's insight is to train the model only on quantities that matter for planning (rewards, values, policies), not on reconstruction.
+
+> [!DEEP] Value equivalence, search with few simulations, and planning in the LLM era
+> **Value-equivalence principle** (Grimm et al., NeurIPS 2020): two models are equivalent for planning if they induce the same Bellman updates on the value functions you care about. MuZero's model is value-equivalent, not a simulator, which is why its latent states can ignore most of the observation. The cost is that such a model cannot be reused for a different reward.
+>
+> **The AlphaZero family's refinements.** Gumbel MuZero (Danihelka et al., ICLR 2022) samples root actions without replacement with Gumbel noise and uses sequential halving, guaranteeing policy improvement even with 2 to 16 simulations, where PUCT can fail. Sampled MuZero handles continuous and huge action spaces by searching over sampled actions; Stochastic MuZero handles chance nodes (2048, backgammon); EfficientZero (Ye et al., 2021) added self-supervised consistency and reached super-human mean score on Atari 100k. The same search-plus-learning loop discovered faster matrix multiplication algorithms (AlphaTensor, 2022) and sorting routines merged into LLVM's libc++ (AlphaDev, 2023), and AlphaProof combined it with a language model and the Lean prover for IMO silver-medal performance in 2024 (published in Nature, 2025).
+>
+> **Why not MCTS over tokens?** DeepSeek-R1's report (2025) lists token-level MCTS among unsuccessful attempts: the branching factor is enormous, values of partial texts are hard to learn, and search did not scale. What worked for reasoning models was RL that teaches the model to search **in its own chain of thought** (backtracking, verifying), plus cheap decision-time methods such as best-of-N with a verifier or self-consistency voting. Planning survives in agents through explicit tree search over tool calls and in learned world models for robotics and video games (DeepMind's Genie line of interactive world models, for example), where Dreamer-style imagination training is again active research.
+>
+> **Theory snapshot.** With a known model, planning costs no samples; with a learned model, error bounds of the "simulation lemma" type say a model with per-step total-variation error \( \epsilon \) gives value error \( O(\epsilon\,\gamma\,R_{\max}/(1-\gamma)^2) \), so long horizons punish model error quadratically. That is the formal reason for short rollouts and value bootstrapping at the rollout's end.
+
+> [!REMEMBER]
+> - Dyna = Q-learning on real transitions plus n imagined ones from a learned model; planning is learning from simulated experience.
+> - Learned models suffer compounding error and exploitation: short rollouts, ensembles, latent models (MBPO, PETS, Dreamer).
+> - AlphaZero: MCTS with PUCT + policy/value net; train p toward visit counts and v toward outcomes. MuZero learns the model (h, g, f) and searches inside it.
+
+### Check yourself
+- What are Dyna's three steps after each real transition? :: Direct RL update, model update, and n planning updates on transitions sampled from the model.
+- Why does MBPO use only short model rollouts? :: Model errors compound with each predicted step; short rollouts from real states limit that error while still adding data.
+- In PUCT, what happens to an action's exploration bonus as it is visited more? :: It shrinks like \( 1/(1+N(s,a)) \), so attention moves to less-visited actions with good priors.
+- What are AlphaZero's training targets? :: The MCTS visit-count distribution for the policy head and the final game outcome z for the value head.
+- What does MuZero's model predict, and what does it not? :: It predicts rewards, values and policies in a latent space; it does not reconstruct observations.
+
+### Flashcards
+- Dyna-Q :: Q-learning plus a learned model; after each real step, do n extra Q updates on remembered (simulated) transitions.
+- Compounding model error :: Errors in one-step predictions feed into later predictions, growing with rollout length.
+- PUCT rule :: \( \arg\max_a Q(s,a) + c\,P(s,a)\sqrt{\sum_b N(s,b)}/(1+N(s,a)) \).
+- MCTS simulation phases (AlphaZero) :: Select by PUCT, expand and evaluate the leaf with the network, back up the value.
+- AlphaZero loss :: \( (z - v)^2 - \pi_{\text{MCTS}}^\top\log p + c\|\theta\|^2 \).
+- MuZero's three functions :: Representation h (obs → state), dynamics g (state, action → reward, next state), prediction f (state → policy, value).
+- Value-equivalence principle :: A model only needs to reproduce the Bellman updates for the values you plan with, not the full observation dynamics.
+- DreamerV3 :: Latent world model + actor-critic trained in imagination; fixed hyperparameters across domains; first Minecraft diamonds from scratch (Nature, 2025).
+
+# Exploration: from ε-greedy to curiosity and Go-Explore
+<!-- mins: 20 | tags: rl, exploration, intrinsic-motivation, rnd, count-based, optimism -->
+
+> [!TLDR]
+> An agent only learns about what it tries. Random **dithering** (ε-greedy, action noise) is fine when rewards are dense but needs exponentially many episodes when reward hides behind a long specific sequence. Better strategies are **optimism** (treat the unknown as good: optimistic values, UCB, count bonuses), **intrinsic motivation** (reward novelty: pseudo-counts, curiosity, RND), **posterior sampling** (commit to a plausible hypothesis for a whole episode), and **return-then-explore** (Go-Explore). In LLM RL the same problem shows up as entropy collapse and as the base model's coverage limiting what RL can find.
+
+## The problem
+
+In Montezuma's Revenge the first reward needs about a hundred precise actions: climb down ladders, jump a rope, avoid a skull, grab a key. Nature DQN scored 0. The bandit lesson solved exploration for one decision; with states, the difficulty is that informative experience lies **many steps away**, and only a coordinated sequence of exploratory actions reaches it.
+
+```diagram
+{"type":"bars","title":"Episodes until a random walk first sees the reward at the end of an N-state chain","log":true,"unit":"episodes","items":[
+ {"label":"N = 5","value":32},{"label":"N = 10","value":1024},{"label":"N = 20","value":1048576,"hl":true},{"label":"N = 40","value":1099511627776}],
+ "caption":"If every step must be 'right' and a dithering agent picks it with probability 1/2, success takes about 2^N episodes."}
+```
+
+## The intuition
+
+> [!ANALOGY]
+> Exploring a new city. Dithering is taking a random turn now and then on your usual route home: you will never find the restaurant across town. Optimism is assuming every unvisited district has a great restaurant until proven otherwise, so you deliberately go there. Go-Explore is pinning promising spots on a map, taking the subway straight back to the best one, and wandering from there.
+
+```diagram
+{"type":"mindmap","center":"Exploration strategies","branches":[
+ {"label":"Dithering","items":["ε-greedy","Boltzmann","Gaussian action noise","Entropy bonus"]},
+ {"label":"Optimism","items":["Optimistic init","UCB / UCRL","Count bonuses","Pseudo-counts"],"hl":true},
+ {"label":"Intrinsic reward","items":["Curiosity (ICM)","RND","Episodic novelty (NGU)"]},
+ {"label":"Posterior sampling","items":["Thompson sampling","PSRL","Bootstrapped DQN"]},
+ {"label":"Memory","items":["Go-Explore","Return, then explore"]},
+ {"label":"LLM RL","items":["Temperature","Entropy collapse","pass@k coverage"]}]}
+```
+
+## How it works
+
+### Optimism in the face of uncertainty
+
+The principle behind UCB extends to MDPs: act as if each poorly known state-action pair is as good as it could plausibly be. If it is, you win; if not, you learn that quickly and stop going there. Two practical forms:
+
+- **Optimistic initial values**: start \( Q(s,a) \) at an upper bound such as \( R_{\max}/(1-\gamma) \). Every untried action looks better than tried ones, and the optimism propagates backward through bootstrapping to states that **lead to** unexplored regions.
+- **Count-based bonuses**: add an exploration reward that shrinks with experience,
+
+$$
+r^{+}(s,a) = r(s,a) + \frac{\beta}{\sqrt{N(s,a)}}
+$$
+
+\( N(s,a) \) counts visits and \( \beta \) scales the bonus. The \( 1/\sqrt{N} \) shape matches the shrinking width of a confidence interval, as in UCB; MBIE-EB (Strehl and Littman, 2008) proved this form gives polynomial sample complexity in tabular MDPs.
+
+### Counting when states never repeat
+
+In Atari no frame repeats exactly, so every count is 0 or 1. Solutions:
+
+- **Pseudo-counts** (Bellemare et al., 2016): a density model \( \rho \) over states; if one more observation of \( s \) raises its density from \( \rho \) to \( \rho' \), the implied count is \( \hat N(s) = \rho(1-\rho')/(\rho'-\rho) \). First real progress on Montezuma.
+- **Curiosity / ICM** (Pathak et al., 2017): reward the error of a forward model predicting the next state's features, \( r^i = \lVert \hat\phi(s_{t+1}) - \phi(s_{t+1})\rVert^2 \), with features \( \phi \) learned by predicting actions (so they ignore what the agent cannot affect).
+- **Random Network Distillation** (Burda et al., 2018): a fixed, randomly initialised network \( f \) maps states to vectors; a predictor \( \hat f \) is trained to imitate it on visited states. Its error \( r^i = \lVert \hat f(s) - f(s)\rVert^2 \) is low on familiar states and high on novel ones: a learned, generalising visit count. RND was the first method to beat average human performance on Montezuma's Revenge without demonstrations.
+
+```diagram
+{"type":"flow","title":"Random Network Distillation","gap":[170,90],"nodes":[
+ {"id":"s","label":"Next state s'","kind":"tensor","col":0,"row":0.5},
+ {"id":"f","label":"Target net f","sub":"random, frozen","col":1,"row":0},
+ {"id":"p","label":"Predictor f̂","sub":"trained on visited s'","col":1,"row":1},
+ {"id":"err","label":"‖f̂(s') − f(s')‖²","sub":"intrinsic reward","kind":"op","col":2,"row":0.5,"hl":true}],
+ "edges":[{"from":"s","to":"f"},{"from":"s","to":"p"},{"from":"f","to":"err"},{"from":"p","to":"err"},{"from":"err","to":"p","label":"train","style":"dashed","bend":40}],
+ "steps":[
+  {"note":"A new state goes through both networks. The target is random and never trained, so its output is an arbitrary but deterministic fingerprint of s'."},
+  {"note":"On a novel state the predictor has never seen anything similar, so its error is large: a big exploration bonus.","nodes":[{"id":"s","label":"Next state s'","sub":"never seen","kind":"tensor","col":0,"row":0.5,"hl":true},{"id":"f","label":"Target net f","sub":"random, frozen","col":1,"row":0},{"id":"p","label":"Predictor f̂","sub":"trained on visited s'","col":1,"row":1},{"id":"err","label":"error large","sub":"bonus ↑","kind":"op","col":2,"row":0.5,"hl":true}]},
+  {"note":"After many visits the predictor has learned the fingerprint there, the error falls, and the bonus fades: novelty is used up.","nodes":[{"id":"s","label":"Next state s'","sub":"visited often","kind":"tensor","col":0,"row":0.5},{"id":"f","label":"Target net f","sub":"random, frozen","col":1,"row":0},{"id":"p","label":"Predictor f̂","sub":"fitted here","col":1,"row":1,"hl":true},{"id":"err","label":"error small","sub":"bonus ↓","kind":"op","col":2,"row":0.5}]}]}
+```
+
+### Deep exploration: commit for a whole episode
+
+ε-greedy decides to explore independently at every step, so it rarely strings together the many consistent exploratory steps a chain needs. **Posterior sampling** (Thompson sampling for MDPs, PSRL: Osband, Russo and Van Roy, 2013) samples one plausible MDP or Q-function at the start of each episode and acts greedily on it throughout, which explores **consistently**. **Bootstrapped DQN** (Osband et al., 2016) approximates the posterior with K Q-heads trained on different bootstrap masks, picking one head per episode.
+
+### Go-Explore: return, then explore
+
+Ecoffet et al. (Nature, 2021) diagnosed two failures of intrinsic-reward agents: **detachment** (the agent consumes the novelty near a frontier, wanders off, and forgets how to get back) and **derailment** (exploratory noise ruins the long sequence needed to reach the frontier). Go-Explore keeps an archive of distinct "cells" (downsampled frames), **returns** to a promising cell deterministically (restoring the simulator state, or with a goal-conditioned policy), **then explores** from it, and finally robustifies the best trajectories by imitation. It solved Montezuma's Revenge and Pitfall at superhuman level.
+
+> [!KEY] Exploration needs direction and persistence
+> Dithering has neither. Optimism and novelty bonuses give **direction** (go where you know least); posterior sampling and Go-Explore give **persistence** (keep heading there for many steps).
+
+## Worked example
+
+**Chain arithmetic.** In a 20-state chain where every step must be "right", ε-greedy with a zero-initialised Q behaves like a random walk at first: about \( 2^{20} \approx 10^6 \) episodes. With optimistic initialisation, each untried "right" action looks maximal, so the greedy agent walks right on its own and reaches the end within a few episodes; the effort grows polynomially in \( N \) instead of like \( 2^N \).
+
+**Bonus decay.** With \( \beta = 0.1 \): first visit \( 0.1/\sqrt1 = 0.1 \), fourth \( 0.05 \), hundredth \( 0.01 \). A state visited 100 times is worth 10× less as exploration than a brand-new one, but never exactly zero.
+
+> [!TRY] Dithering vs optimism, and an RND bonus
+> ```python
+> import numpy as np
+>
+> # 1) A 15-state chain: a small easy reward at the left wall, a big one at the far right
+> N, H, gamma = 15, 30, 0.99
+> def step(s, a):                                        # a = 0 left, 1 right
+>     if a == 1 and s == N - 1: return s, 1.0, True      # goal at the far right end
+>     if a == 0 and s == 0: return 0, 0.001, False       # tempting little reward at the left wall
+>     return (s + 1 if a == 1 else max(s - 1, 0)), 0.0, False
+>
+> def run(q0, episodes=300, seed=0, eps=0.1, alpha=0.5):
+>     rng = np.random.default_rng(seed)
+>     Q = np.full((N, 2), q0); first, wins = None, 0      # q0 = 1.0 is optimistic (max achievable value)
+>     for ep in range(episodes):
+>         s = 0
+>         for t in range(H):
+>             a = rng.integers(2) if rng.random() < eps else rng.choice(np.flatnonzero(Q[s] == Q[s].max()))
+>             s2, r, done = step(s, a)
+>             Q[s, a] += alpha * (r + (0 if done else gamma * Q[s2].max()) - Q[s, a])
+>             s = s2
+>             if done:
+>                 first = ep if first is None else first
+>                 wins += ep >= episodes - 100
+>                 break
+>     return first, wins
+>
+> for name, q0 in [("epsilon-greedy, Q0 = 0", 0.0), ("optimistic,     Q0 = 1", 1.0)]:
+>     res = [run(q0, seed=k) for k in range(10)]
+>     print(f"{name}: first success {[f for f, _ in res]}, success in last 100 episodes {np.mean([w for _, w in res]):.0f}%")
+>
+> # 2) RND: prediction error of a predictor fitted on familiar states is a novelty detector
+> rng = np.random.default_rng(0)
+> W1, W2 = rng.normal(0, 1, (2, 64)), rng.normal(0, 1, (64, 4)) / 8
+> target = lambda x: np.tanh(np.tanh(x @ W1) @ W2)       # fixed random network: never trained
+> P, b = rng.normal(0, 1, (2, 300)), rng.uniform(0, 2 * np.pi, 300)
+> feats = lambda x: np.cos(x @ P + b)                    # predictor = linear model on random features
+> seen = rng.normal(0, 0.5, (2000, 2))                   # states visited a lot, around (0, 0)
+> F = feats(seen)
+> Wp = np.linalg.solve(F.T @ F + 1e-2 * np.eye(300), F.T @ target(seen))
+> bonus = lambda x: ((feats(x) @ Wp - target(x)) ** 2).sum(1)
+> print("RND bonus, familiar states:", bonus(rng.normal(0, 0.5, (500, 2))).mean().round(4))
+> print("RND bonus, novel states   :", bonus(rng.normal(3, 0.5, (500, 2))).mean().round(4))
+> ```
+> ε-greedy never finds the goal in 300 episodes: it quickly learns the 0.001 at the left wall and keeps returning there. Optimistic initialisation reaches the goal within a handful of episodes and keeps it. The RND bonus is thousands of times larger on unvisited states.
+
+> [!PITFALL] Bonuses without optimism can discourage exploration
+> If unvisited actions start at \( Q = 0 \) and a positive bonus is paid only **after** an action is tried, tried actions look better than untried ones: the bonus rewards revisiting. Count bonuses work when paired with optimistic values for unknown pairs (as UCB does with "untried arms first").
+
+> [!PITFALL] The noisy-TV problem
+> Prediction-error curiosity loves inherently unpredictable things: a screen of random static is endlessly "novel". Burda et al.'s "Large-Scale Study of Curiosity-Driven Learning" (2018) showed agents glued to a noisy TV. Learned features that ignore uncontrollable parts (ICM), a deterministic target (RND), or episodic novelty measures (NGU, Badia et al., 2020) mitigate it.
+
+> [!DEEP] Regret theory, the bsuite deep-sea test, and exploration in LLM RL
+> **Theory.** For episodic tabular MDPs with \( S \) states, \( A \) actions, horizon \( H \) and \( T \) total steps, regret lower bounds are \( \Omega(\sqrt{HSAT}) \). Optimism-based algorithms (UCRL2, Jaksch, Ortner and Auer, 2010; UCBVI, Azar, Osband and Munos, 2017, which matches the bound up to logs) and posterior sampling (PSRL) achieve near-optimal regret; ε-greedy can need exponentially many episodes. R-max (Brafman and Tennenholtz, 2002) and E3 (Kearns and Singh, 2002) gave the first polynomial PAC guarantees by treating under-visited states as maximally rewarding. With function approximation, guarantees exist only under structural assumptions (linear MDPs, low Bellman rank, Eluder dimension).
+>
+> **Deep sea** (bsuite, Osband et al., 2020) is the diagnostic: an \( N\times N \) grid where reaching the single rewarding corner requires choosing "right" at every row while each "right" costs a small penalty. Dithering agents fail at \( N \approx 20 \); bootstrapped DQN with randomised prior functions (Osband et al., 2018) scales roughly linearly in \( N \).
+>
+> **Atari milestones.** RND (2018) then Agent57 (2020: episodic novelty plus life-long RND novelty, a family of policies with different exploration rates, and a bandit meta-controller choosing among them) beat the human baseline on all 57 games. Go-Explore showed a simpler memory-based approach was enough for the hardest exploration games once simulator resets are allowed.
+>
+> **LLM RL.** A pretrained LLM explores by **sampling** (temperature, top-p), and its prior already concentrates mass on sensible text, which is why RL on language works at all. Two exploration failures dominate. (1) **Entropy collapse**: in RLVR, policy entropy falls quickly and performance plateaus; Cui et al. ("The Entropy Mechanism of RL for Reasoning Language Models", 2025) showed entropy drops when high-probability tokens receive positive advantage, and proposed limiting updates on high-covariance tokens; DAPO's clip-higher and entropy bonuses target the same effect. (2) **Coverage**: if no sample in a group is correct, GRPO's advantages are all zero, so problems far beyond the base model provide no signal. Yue et al. (NeurIPS 2025) found RLVR models beat their base model at pass@1 but lose at large-\( k \) pass@k, arguing RL sharpens rather than expands the base distribution; NVIDIA's ProRL (2025) countered that long, stable RL with KL control and reference resets can expand the solvable set. Curricula, hint-conditioned rollouts, and objectives that directly optimise pass@k are current responses.
+
+> [!REMEMBER]
+> - Dithering (ε-greedy) costs \( \sim 2^N \) episodes for an N-step specific sequence; optimism makes it polynomial.
+> - Count bonus \( \beta/\sqrt{N(s,a)} \); without counts, use pseudo-counts, curiosity (ICM) or RND prediction error.
+> - Deep exploration needs persistence: posterior sampling commits per episode; Go-Explore returns to the frontier, then explores.
+
+### Check yourself
+- Why does ε-greedy fail on long chains? :: It explores independently each step, so a specific N-step sequence has probability about \( (1/2)^N \): exponential in N.
+- How does optimistic initialisation cause deep exploration? :: Untried actions look maximal, and bootstrapping propagates that optimism back to states leading toward unexplored regions, so the greedy agent heads there deliberately.
+- What does RND's intrinsic reward measure? :: How badly a trained predictor imitates a fixed random network on a state: high for states unlike those seen before.
+- What is the noisy-TV problem? :: Curiosity based on prediction error is attracted to inherently unpredictable stimuli, which stay "novel" forever.
+- Why is a GRPO group where all samples fail useless for learning? :: All rewards equal the group mean, so every advantage is zero and no gradient flows.
+
+### Flashcards
+- Optimism in the face of uncertainty :: Treat poorly known actions as if they were as good as plausibly possible; either you gain or you learn fast.
+- Count-based bonus :: \( r^+ = r + \beta/\sqrt{N(s,a)} \) (MBIE-EB form).
+- Pseudo-count :: \( \hat N = \rho(1-\rho')/(\rho'-\rho) \) from a density model's probability before (ρ) and after (ρ') seeing s once more (Bellemare et al., 2016).
+- RND :: Intrinsic reward = error of a predictor trained to imitate a fixed random network on visited states (Burda et al., 2018).
+- ICM curiosity :: Intrinsic reward = forward-model error in features learned by an inverse-dynamics model (Pathak et al., 2017).
+- Bootstrapped DQN :: K Q-heads on bootstrapped data; sample one head per episode for temporally consistent (deep) exploration.
+- Go-Explore :: Archive of cells; return to a promising cell, then explore; robustify by imitation; fixes detachment and derailment.
+- Entropy collapse in RLVR :: Policy entropy drops early, exploration stops, and reward plateaus; countered by clip-higher, entropy control, curricula.
+
+# Offline RL and imitation learning: BC, DAgger, CQL
+<!-- mins: 22 | tags: rl, offline-rl, imitation-learning, behaviour-cloning, dagger, cql, iql -->
+
+> [!TLDR]
+> Often you cannot explore (a hospital, a car, a production system), but you have **logged data** or **expert demonstrations**. **Behaviour cloning** (BC) is supervised learning of the expert's actions; its errors compound because the learner drifts into states the expert never showed it, and **DAgger** fixes that by having the expert label the learner's own states. **Offline RL** learns a better-than-data policy from a fixed dataset without interaction; its central enemy is overestimating actions the data never tried, which **CQL**, **IQL** and **TD3+BC** counter by staying pessimistic or close to the data. SFT of an LLM is behaviour cloning; DPO is offline RL.
+
+## The problem
+
+Online RL learns by trial and error. In many domains, errors are unaffordable and interaction is slow, but large logs exist: years of driving data, clinical records, recommendation logs, robot teleoperation, human-written text. Two questions follow:
+
+1. Given **expert demonstrations**, can we just copy them? (Imitation learning.)
+2. Given **mixed-quality logged transitions** with rewards, can we learn a policy **better** than the one that collected them, without ever acting? (Offline RL.)
+
+```diagram
+{"type":"compare","title":"Where the data comes from (after Levine et al., 2020)","cols":[
+ {"title":"On-policy RL","points":["Collect with current π","Update, then discard","PPO, REINFORCE, GRPO"],"verdict":"Needs fresh interaction"},
+ {"title":"Off-policy RL","points":["Replay buffer of past π's","Keeps interacting too","DQN, SAC"],"verdict":"Reuses data, still explores"},
+ {"title":"Offline RL","points":["Fixed dataset D, no interaction","Must not trust unseen actions","CQL, IQL, DPO"],"verdict":"Zero exploration","hl":true}]}
+```
+
+## The intuition
+
+> [!ANALOGY]
+> Learning to drive only from dashcam footage of a perfect driver. The footage never shows how to recover from drifting toward the kerb, because the expert never drifted. Your first small mistake takes you somewhere the footage never went, you do not know what to do, and the next mistake is bigger. DAgger is a driving instructor in the passenger seat who says what they would do in every situation **you** get into.
+
+```diagram
+{"type":"plot","title":"Worst-case extra cost of imitation over horizon T (per-step error ε = 0.01)","x":[0,100],"y":[0,100],"xlabel":"horizon T","ylabel":"extra mistakes","series":[
+ {"label":"Behaviour cloning ∝ εT²","fn":"0.01*x^2"},
+ {"label":"DAgger ∝ εT","fn":"0.01*x","style":"dashed"}],
+ "marks":[{"at":[100,100],"label":"BC: up to εT² = 100"},{"at":[100,1],"label":"DAgger: εT = 1"}],
+ "caption":"Once off the expert's distribution, a cloned policy can keep failing for the rest of the episode, so errors grow quadratically with the horizon (Ross and Bagnell, 2010)."}
+```
+
+## How it works
+
+### Behaviour cloning
+
+Fit the policy to expert state-action pairs by maximum likelihood:
+
+$$
+\max_\theta\; \mathbb{E}_{(s,a)\sim\mathcal{D}_{\text{expert}}}\big[\log\pi_\theta(a\mid s)\big]
+$$
+
+Training minimises error on the **expert's** state distribution \( d^{\pi^*} \), but at test time the learner visits its **own** distribution \( d^{\pi_\theta} \). If the learner errs with probability \( \epsilon \) per step on expert states, the total extra cost can be \( O(\epsilon T^2) \) over horizon \( T \) (Ross and Bagnell, 2010): each early error can put it in unfamiliar territory for all remaining steps.
+
+### DAgger (Ross, Gordon and Bagnell, 2011)
+
+Make the training distribution match the test distribution by collecting states **with the learner**:
+
+```diagram
+{"type":"cycle","title":"DAgger: Dataset Aggregation","center":"iterate","items":[{"label":"Train π on all data D","hl":true},"Run π, record visited states","Expert labels those states","D ← D ∪ new labels"],
+ "steps":[
+  {"note":"Iteration 0 is plain behaviour cloning on expert demonstrations."},
+  {"items":["Train π on all data D",{"label":"Run π, record visited states","hl":true},"Expert labels those states","D ← D ∪ new labels"],"note":"The learner drives, mistakes included, so we see the states it actually reaches."},
+  {"items":["Train π on all data D","Run π, record visited states",{"label":"Expert labels those states","hl":true},"D ← D ∪ new labels"],"note":"The expert says what it would do there: exactly the recovery behaviour missing from the demos."},
+  {"items":["Train π on all data D","Run π, record visited states","Expert labels those states",{"label":"D ← D ∪ new labels","hl":true}],"note":"Aggregate and retrain. The bound drops to O(εT): errors no longer compound."}]}
+```
+
+The catch is needing an expert who can be queried on arbitrary states (a human, a planner with privileged information, or a stronger model). In LLMs, on-policy distillation (student generates, teacher scores each token) is DAgger in disguise.
+
+### Offline RL and the out-of-distribution action problem
+
+With rewards in the data we can run off-policy Q-learning on the fixed dataset. It fails surprisingly badly. The target \( r + \gamma\max_{a'} Q(s',a') \) queries actions the dataset never contains; function approximation assigns them arbitrary values; the max picks the most overestimated; and with no interaction, nothing ever corrects it. Errors propagate through bootstrapping and the learned policy heads for exactly the actions the data knows least about.
+
+Three families of fixes, all forms of **pessimism**:
+
+1. **Policy constraints**: keep the learned policy near the behaviour policy \( \pi_\beta \). TD3+BC (Fujimoto and Gu, 2021) just adds a BC term to TD3's actor loss: maximise \( \lambda Q(s,\pi(s)) - (\pi(s) - a)^2 \). Also BCQ and BEAR.
+2. **Conservative values**: CQL (Kumar, Zhou, Tucker and Levine, 2020) adds a regulariser that pushes Q down on all actions (weighted toward high-Q ones) and up on dataset actions:
+
+$$
+\min_Q\; \alpha\,\mathbb{E}_{s\sim\mathcal{D}}\Big[\log\sum_a \exp Q(s,a) - \mathbb{E}_{a\sim\mathcal{D}(\cdot\mid s)}\big[Q(s,a)\big]\Big] + \tfrac12\,\mathbb{E}_{\mathcal{D}}\Big[\big(Q(s,a) - \hat{\mathcal{B}}Q(s,a)\big)^2\Big]
+$$
+
+\( \hat{\mathcal{B}}Q \) is the usual sampled Bellman target and \( \alpha \) the conservatism strength. The learned Q lower-bounds the true value of the policy, so unseen actions are no longer attractive.
+
+3. **In-sample learning**: never query unseen actions at all. IQL (Kostrikov, Nair and Levine, 2021) fits \( V(s) \) as an upper **expectile** of \( Q(s,a) \) over dataset actions only, then extracts a policy by advantage-weighted regression, \( \max_\pi \mathbb{E}_{\mathcal{D}}[\exp(\beta(Q(s,a) - V(s)))\log\pi(a\mid s)] \): behaviour cloning that copies good actions more.
+
+Sequence-modelling views also work: the **Decision Transformer** (Chen et al., 2021) conditions a transformer on the desired return-to-go and predicts actions, turning offline RL into conditional BC.
+
+> [!KEY] Offline RL = off-policy RL minus the ability to fix your mistakes
+> Online, an overestimated action gets tried and corrected. Offline, it never does. Every successful offline method is pessimistic about what the data does not cover.
+
+## Worked example
+
+**CQL penalty on one state.** Dataset contains only action 0 in state \( s \). Current \( Q(s,\cdot) = (1.0, 0.5, 3.0) \), with the 3.0 an extrapolation artefact.
+
+- \( \log\sum_a e^{Q} = \log(2.718 + 1.649 + 20.086) = \log 24.45 = 3.197 \).
+- Penalty \( = 3.197 - 1.0 = 2.197 \).
+- Its gradient w.r.t. each \( Q(s,a) \) is \( \text{softmax}(Q)_a - \mathbb{1}[a = 0] = (0.111 - 1, 0.067, 0.821) \): push action 2 down hardest, action 0 up.
+
+**Compounding error.** Per-step error \( \epsilon = 0.01 \), horizon \( T = 100 \): BC's bound allows \( \epsilon T^2 = 100 \) extra mistakes (failure at every step after an early slip), DAgger's \( \epsilon T = 1 \).
+
+> [!TRY] BC vs DAgger, and naive offline Q vs CQL
+> ```python
+> import numpy as np
+> rng = np.random.default_rng(0)
+>
+> # 1) Lane keeping: x = offset from lane centre, crosswind pushes right, |x| > 3 = off the road
+> T, BINS = 200, np.linspace(-4, 4, 81)
+> expert = lambda x: np.clip(-0.9 * x, -1, 1)              # expert steers back firmly
+> def env_step(x, a): return x + a + 0.05 + rng.normal(0, 0.1)
+>
+> class TablePolicy:                                        # learner: average expert label per bin
+>     def __init__(self): self.s, self.n = np.zeros(82), np.zeros(82)
+>     def fit(self, xs, acts):
+>         idx = np.digitize(xs, BINS); np.add.at(self.s, idx, acts); np.add.at(self.n, idx, 1)
+>     def __call__(self, x):
+>         i = np.digitize([x], BINS)[0]
+>         a = self.s[i] / self.n[i] if self.n[i] else 0.0    # never-seen state: no idea what to do
+>         return a + 0.08 + rng.normal(0, 0.1)              # imperfect imitation: small bias + jitter
+>
+> def rollout(policy, n=20):
+>     xs, off = [], 0
+>     for _ in range(n):
+>         x = 0.0
+>         for t in range(T):
+>             xs.append(x); x = env_step(x, policy(x))
+>             if abs(x) > 3: off += 1; break
+>     return np.array(xs), off / n
+>
+> xs, _ = rollout(expert, 20)                               # expert demos only cover |x| < ~0.4
+> bc = TablePolicy(); bc.fit(xs, expert(xs))
+> print(f"expert off-road {rollout(expert, 200)[1]:.0%}, BC off-road {rollout(bc, 200)[1]:.0%}")
+> dag = TablePolicy(); dag.fit(xs, expert(xs))
+> for it in range(3):
+>     xl, rate = rollout(dag, 20)                           # learner drives...
+>     dag.fit(xl, expert(xl))                               # ...expert labels the learner's states
+> print(f"DAgger off-road {rollout(dag, 200)[1]:.0%}")
+>
+> # 2) Offline Q on a 1-D action space: data only near a = -0.3, true best a = 0.1
+> acts = np.linspace(-1, 1, 41)
+> true_r = lambda a: 1 - 2 * (a - 0.1) ** 2
+> a_data = np.clip(rng.normal(-0.3, 0.15, 200), -1, 1)
+> r_data = true_r(a_data) + rng.normal(0, 0.1, 200)
+> phi = lambda a: np.stack([a ** k for k in range(4)], -1)     # cubic Q(a) = w . phi(a): extrapolates
+> def fit(alpha, steps=20000, lr=0.05):
+>     w, Fd, Fa = np.zeros(4), phi(a_data), phi(acts)
+>     for _ in range(steps):
+>         g = 2 * Fd.T @ (Fd @ w - r_data) / len(r_data)        # regression on the dataset
+>         q = Fa @ w; p = np.exp(q - q.max()); p /= p.sum()
+>         g += alpha * (Fa.T @ p - Fd.mean(0))                  # CQL: grad of logsumexp Q - mean data Q
+>         w -= lr * g
+>     return w
+> for alpha in (0.0, 0.03, 0.3, 1.0):
+>     q = phi(acts) @ fit(alpha); a_star = acts[q.argmax()]
+>     print(f"alpha={alpha}: picks a={a_star:+.2f}, believes {q.max():.2f}, truly gets {true_r(a_star):.2f}")
+> ```
+> BC leaves the road almost every time; one round of DAgger fixes it. Naive offline fitting picks the edge of the action space, believing it is worth about 1.1 when it actually scores −0.6; a little conservatism picks a good action near the data; too much conservatism sticks to the behaviour policy's own choice.
+
+> [!PITFALL] Offline evaluation is the hard part
+> You cannot run the policy to see how good it is, and the Q-values you trained are exactly what is biased. Off-policy evaluation (importance sampling, fitted Q evaluation) is itself high-variance. Benchmarks such as D4RL (Fu et al., 2020) tuned hyperparameters online, which a real offline setting forbids; be sceptical of results that did the same.
+
+> [!PITFALL] Bad data in, bad policy out
+> BC copies everything, including the demonstrator's mistakes, and averaging multimodal demonstrations (half go left of the tree, half go right) produces a policy that drives into the tree. Expressive policy classes (mixtures, diffusion or flow-matching policies, tokenised actions) fix the multimodality; filtering or advantage weighting fixes the quality.
+
+> [!DEEP] Pessimism theory, inverse RL, and why this lesson describes most of LLM training
+> **Pessimism is provably right offline.** Jin, Yang and Wang ("Is Pessimism Provably Efficient for Offline RL?", ICML 2021) show that subtracting an uncertainty penalty gives suboptimality bounded by how well the data covers the **optimal** policy's states, not all states. Without coverage of good behaviour, no offline method can find it. Offline-to-online methods (Cal-QL, Nakamoto et al., 2023) calibrate conservative values so fine-tuning online does not start with an unlearning dip.
+>
+> **Weighted behaviour cloning is everywhere.** AWR and AWAC (Peng et al., 2019; Nair et al., 2020) solve "maximise advantage while staying close to the data" and get \( \pi^*(a\mid s) \propto \pi_\beta(a\mid s)\exp(A(s,a)/\beta) \), then fit it by weighted maximum likelihood. That is the same closed form as KL-regularised RLHF with \( \pi_\beta \) as the reference policy. Filtered BC (keep only successful trajectories) is the \( \beta\to0 \) extreme, and it is what rejection-sampling fine-tuning, STaR (Zelikman et al., 2022) and expert iteration do for LLMs.
+>
+> **Inverse RL** infers the reward the expert is optimising and then runs RL on it, which generalises beyond the demonstrated states. Ng and Russell (2000) and Abbeel and Ng's apprenticeship learning (2004) started it; maximum-entropy IRL (Ziebart et al., 2008) resolved the ambiguity of many rewards explaining the same behaviour; GAIL (Ho and Ermon, 2016) recast it as a GAN where a discriminator provides the reward. A reward model trained from human preference comparisons is IRL from preferences.
+>
+> **The LLM mapping.** Pretraining and SFT are behaviour cloning on human text, with exactly the compounding-error issue (exposure bias: the model never saw its own mistakes during training). RLHF with PPO is online RL with a learned reward. DPO, IPO and KTO are offline: they never sample from the current policy, and "online DPO" variants that resample responses tend to beat them, mirroring offline vs online RL. On-policy distillation (student samples, teacher grades each token with log-probabilities) is DAgger for language models. In robotics, generalist policies such as RT-2 (Google DeepMind, 2023), Diffusion Policy (Chi et al., 2023) and π0 (Physical Intelligence, 2024) are large-scale BC with expressive action heads, increasingly followed by RL fine-tuning.
+
+> [!REMEMBER]
+> - BC = supervised learning on expert (s, a); errors compound as \( O(\epsilon T^2) \) because the learner leaves the expert's state distribution. DAgger relabels the learner's states: \( O(\epsilon T) \).
+> - Offline RL's failure mode: max over actions the data never tried picks hallucinated values, and nothing corrects them.
+> - Fixes are pessimism: stay near the data (TD3+BC), push unseen Q down (CQL), or learn only in-sample (IQL, AWR).
+
+### Check yourself
+- Why does behaviour cloning's error grow quadratically with the horizon? :: A mistake moves the learner to states absent from the demonstrations, where it errs more, so one early slip can cause errors for all remaining steps.
+- What does DAgger need that BC does not? :: An expert that can be queried for the correct action on arbitrary states the learner visits.
+- Why does naive Q-learning fail on a fixed dataset? :: The max in the target picks actions the data never contains, whose Q-values are unconstrained extrapolations; without interaction they are never corrected.
+- What two terms does the CQL regulariser combine? :: Log-sum-exp of Q over all actions (pushes down, especially high-Q actions) minus Q on dataset actions (pushes up).
+- Which LLM training stages correspond to BC, online RL, and offline RL? :: SFT is BC; RLHF with PPO or GRPO is online RL; DPO-style training on fixed preference pairs is offline.
+
+### Flashcards
+- Behaviour cloning :: Maximum likelihood on expert (s, a) pairs; simple, but suffers distribution shift and compounding error.
+- BC vs DAgger error bounds :: BC \( O(\epsilon T^2) \); DAgger \( O(\epsilon T) \) (Ross et al., 2010/2011).
+- DAgger loop :: Run learner, expert labels visited states, aggregate into dataset, retrain.
+- CQL regulariser :: \( \alpha\,\mathbb{E}_s[\log\sum_a e^{Q(s,a)} - \mathbb{E}_{a\sim\mathcal{D}}Q(s,a)] \) added to the Bellman error.
+- IQL :: Fit V as an expectile of in-dataset Q; Q from r + γV(s'); extract policy by advantage-weighted regression; never queries unseen actions.
+- TD3+BC actor loss :: Maximise \( \lambda Q(s,\pi(s)) - (\pi(s)-a)^2 \).
+- Advantage-weighted policy :: \( \pi^* \propto \pi_\beta\exp(A/\beta) \): same form as the KL-regularised RLHF optimum.
+- Decision Transformer :: Transformer predicting actions conditioned on return-to-go; offline RL as conditional sequence modelling.
+
+# RLHF with PPO: reward models and the KL leash
+<!-- mins: 24 | tags: rl, rlhf, ppo, reward-model, bradley-terry, kl-penalty, llm -->
+
+> [!TLDR]
+> Nobody can write a reward function for "a helpful, honest answer", but people can say which of two answers is better. **RLHF** turns those comparisons into a **reward model** (Bradley-Terry), then optimises the language model against it with **PPO**, while a **KL penalty** to the supervised model keeps the policy from drifting into text that fools the reward model. This three-stage recipe (SFT → reward model → PPO) made InstructGPT and ChatGPT (2022), and its failure modes (overoptimisation, length bias, sycophancy) shaped everything that came after.
+
+## The problem
+
+A pretrained LM imitates the internet: it continues text rather than answering, and it reproduces whatever it saw. Supervised fine-tuning (SFT) on human-written answers helps, but demonstrations are expensive, capped at the writer's skill, and say nothing about which of two plausible answers is **better**.
+
+Judging is easier than producing. A labeller who could not write the ideal answer can still pick the better of two. RLHF exploits that asymmetry: collect comparisons, learn a reward from them, and let RL find outputs that score well.
+
+## The intuition
+
+> [!ANALOGY]
+> A chef (the policy) and a food critic (the reward model) trained on thousands of diners' "I preferred dish A to dish B". The chef cooks to please the critic. Left unchecked, the chef discovers the critic's quirks (it loves salt) and oversalts everything. The KL penalty is the restaurant owner saying: improve, but do not stray too far from the menu that diners already like.
+
+```diagram
+{"type":"flow","title":"The InstructGPT recipe (Ouyang et al., 2022)","gap":[180,92],"nodes":[
+ {"id":"pre","label":"Pretrained LM","kind":"store","col":0,"row":0},
+ {"id":"sft","label":"1. SFT","sub":"demonstrations, ~13k prompts","col":1,"row":0},
+ {"id":"rm","label":"2. Reward model","sub":"rankings, ~33k prompts","col":2,"row":0},
+ {"id":"ppo","label":"3. PPO","sub":"maximise RM − β·KL","col":1.5,"row":1,"hl":true},
+ {"id":"pol","label":"Aligned policy","kind":"actor","col":0.5,"row":1}],
+ "edges":[{"from":"pre","to":"sft"},{"from":"sft","to":"rm","label":"init"},{"from":"rm","to":"ppo","label":"score"},{"from":"sft","to":"ppo","label":"init + reference","style":"dashed"},{"from":"ppo","to":"pol"}],
+ "caption":"The SFT model is used three times: as the policy's starting point, as the frozen reference in the KL penalty, and as the reward model's backbone."}
+```
+
+## How it works
+
+### Stage 2: the reward model
+
+Labellers see a prompt \( x \) and responses, and choose a winner \( y_w \) over a loser \( y_l \). The **Bradley-Terry** model says the probability of that preference depends on the difference of latent scores:
+
+$$
+P(y_w \succ y_l \mid x) = \sigma\big(r_\phi(x, y_w) - r_\phi(x, y_l)\big),
+\qquad \sigma(z) = \frac{1}{1+e^{-z}}
+$$
+
+\( r_\phi \) is the reward model: usually the SFT transformer with its LM head replaced by a scalar head read at the last token. Train it by maximum likelihood on the comparisons:
+
+$$
+\mathcal{L}_{\text{RM}}(\phi) = -\,\mathbb{E}_{(x,y_w,y_l)}\Big[\log\sigma\big(r_\phi(x,y_w) - r_\phi(x,y_l)\big)\Big]
+$$
+
+Only differences matter, so the reward's offset is arbitrary; implementations normalise it (e.g. so SFT samples score 0 on average). InstructGPT had labellers rank 4 to 9 responses per prompt and trained on all pairs from a ranking together.
+
+### Stage 3: RL against the reward model with a KL leash
+
+The objective, for prompts \( x \) from a dataset and responses \( y \) sampled from the policy:
+
+$$
+\max_\theta\; \mathbb{E}_{x\sim\mathcal{D},\, y\sim\pi_\theta(\cdot\mid x)}\big[r_\phi(x,y)\big] \;-\; \beta\, \mathbb{E}_{x}\Big[D_{\mathrm{KL}}\big(\pi_\theta(\cdot\mid x)\,\|\,\pi_{\text{ref}}(\cdot\mid x)\big)\Big]
+$$
+
+\( \pi_{\text{ref}} \) is the frozen SFT model and \( \beta \) (typically 0.01 to 0.1) sets the leash length. Because the KL of a sequence is the expected sum of per-token log-ratios, PPO implementations fold it into a **per-token reward**:
+
+$$
+r_t = -\beta\,\log\frac{\pi_\theta(y_t\mid x, y_{<t})}{\pi_{\text{ref}}(y_t\mid x, y_{<t})} \;+\; \mathbb{1}[t = T]\; r_\phi(x, y)
+$$
+
+Each token pays a small KL price, and the reward-model score arrives at the final token \( T \). From there it is ordinary PPO: a **value model** (often initialised from the reward model) estimates per-token values, GAE computes per-token advantages, and the clipped objective updates the policy for a few epochs per batch.
+
+```diagram
+{"type":"sequence","title":"One PPO-RLHF iteration","actors":["Policy π_θ","Frozen π_ref + RM","PPO trainer"],"reveal":true,"messages":[
+ {"from":"Policy π_θ","to":"Policy π_θ","label":"generate y for a batch of prompts","why":"Rollouts: sample responses with the current policy and store each token's log π_old."},
+ {"from":"Policy π_θ","to":"Frozen π_ref + RM","label":"(x, y)","why":"The frozen models score the batch: the RM gives one scalar per response; π_ref gives per-token log-probs."},
+ {"from":"Frozen π_ref + RM","to":"PPO trainer","label":"r_φ(x, y), log π_ref per token","why":"Per-token rewards = −β·log-ratio, plus the RM score on the last token."},
+ {"from":"PPO trainer","to":"PPO trainer","label":"value model → GAE advantages","hl":true,"why":"The critic predicts the eventual reward from every prefix; GAE turns rewards and values into per-token advantages."},
+ {"from":"PPO trainer","to":"Policy π_θ","label":"clipped updates, a few epochs","why":"Ratios are per token; the trainer also updates the value model. Then the loop repeats with fresh samples."}]}
+```
+
+> [!KEY] Why the KL term is not optional
+> The reward model is accurate only near the SFT model's outputs, where its training data came from. Without the leash, PPO finds text that the RM scores absurdly high but humans hate (repetition, flattery, odd tokens). The KL penalty also has a clean meaning: the optimum of the objective is \( \pi^*(y\mid x) \propto \pi_{\text{ref}}(y\mid x)\exp(r(x,y)/\beta) \), the reference policy tilted toward high reward.
+
+### What it achieved
+
+Christiano et al. (2017) first showed deep RL from human preferences (a simulated robot learned a backflip from about 900 comparisons). Stiennon et al. (2020) applied it to summarisation, where RLHF summaries beat human reference summaries in preference. InstructGPT (Ouyang et al., 2022) found labellers preferred outputs of a 1.3B RLHF model over the 175B GPT-3. Anthropic's helpful-harmless work (Bai et al., 2022) and Constitutional AI (late 2022) replaced some human labels with AI feedback guided by written principles (**RLAIF**).
+
+## Worked example
+
+**Reward-model loss.** RM scores \( r(y_w) = 1.2 \), \( r(y_l) = 0.4 \). \( P(y_w\succ y_l) = \sigma(0.8) = 0.690 \); loss \( = -\log 0.690 = 0.371 \). If the RM had the order wrong (0.4 vs 1.2), \( \sigma(-0.8) = 0.310 \) and loss \( = 1.171 \): wrong orderings cost three times as much here.
+
+**Per-token KL rewards.** A 3-token response with log-ratios \( \log(\pi_\theta/\pi_{\text{ref}}) = (0.9, -0.2, 0.4) \), \( \beta = 0.1 \), RM score 2.0:
+
+| token | KL reward \( -\beta\log\text{ratio} \) | RM part | \( r_t \) |
+|---|---|---|---|
+| 1 | −0.09 | 0 | −0.09 |
+| 2 | +0.02 | 0 | +0.02 |
+| 3 | −0.04 | 2.0 | 1.96 |
+
+Total \( = 2.0 - 0.1\cdot1.1 = 1.89 \). Note token 2's positive KL reward: a single-sample log-ratio can be negative, even though the KL itself is never negative.
+
+```diagram
+{"type":"plot","title":"Reward-model overoptimisation (illustrative shape, after Gao et al., 2023)","x":[0,4],"y":[0,3.2],"xlabel":"√KL(π ‖ π_ref): how far the policy moved","ylabel":"reward","series":[
+ {"label":"proxy (reward model) score","fn":"0.75*x","style":"dashed"},
+ {"label":"gold (true) reward","fn":"x*(1-0.25*x)"}],
+ "marks":[{"at":[2,1],"label":"gold peaks, then falls"}],
+ "caption":"The RM keeps saying 'better' as the policy moves away from the reference; true quality peaks and then declines (Goodhart's law)."}
+```
+
+> [!TRY] A Bradley-Terry reward model and the KL-regularised optimum
+> Responses have a helpfulness and a length feature. True quality likes helpfulness and punishes extreme length; human raters are slightly biased toward longer answers.
+> ```python
+> import numpy as np
+> rng = np.random.default_rng(0)
+>
+> n = 5000
+> h, L = rng.normal(0, 1, n), rng.normal(0, 1, n)                 # helpfulness, length (standardised)
+> gold = h - 0.5 * np.maximum(0, L - 1) ** 2                       # true quality: too long is bad
+> rater = lambda i: h[i] + 0.4 * L[i]                               # raters are biased toward length
+>
+> # 1) Reward model from 2000 noisy pairwise comparisons (Bradley-Terry, logistic regression on differences)
+> i, j = rng.integers(n, size=2000), rng.integers(n, size=2000)
+> y = (rng.random(2000) < 1 / (1 + np.exp(-(rater(i) - rater(j))))).astype(float)   # 1 if i preferred
+> X = np.stack([h, L], 1); w = np.zeros(2)
+> for _ in range(2000):
+>     d = (X[i] - X[j]) @ w                                         # r(i) - r(j) under the RM
+>     w -= 0.5 * ((1 / (1 + np.exp(-d)) - y)[:, None] * (X[i] - X[j])).mean(0)   # BT loss gradient
+> print("reward model weights (helpfulness, length):", w.round(2))  # learns the raters' length bias
+>
+> # 2) KL-regularised optimum over the candidates: pi* proportional to pi_ref * exp(r / beta)
+> r_proxy = X @ w
+> for beta in (10, 1, 0.3, 0.1, 0.03):                              # smaller beta = longer leash
+>     logits = r_proxy / beta; p = np.exp(logits - logits.max()); p /= p.sum()      # pi_ref uniform
+>     kl = (p * np.log(p * n + 1e-30)).sum()                       # KL(pi* || uniform), nats
+>     print(f"beta={beta:5}: KL={kl:5.2f}  proxy reward={p @ r_proxy:5.2f}  gold reward={p @ gold:5.2f}")
+> ```
+> The proxy reward rises monotonically as \( \beta \) shrinks, but the gold reward peaks (around \( \beta = 0.1 \) here) and then falls as the policy concentrates on very long answers that the biased reward model overrates. That is overoptimisation in miniature, and it is why \( \beta \) and early stopping are tuned against held-out human or gold evaluations, not against the RM.
+
+> [!PITFALL] Learned rewards inherit labeller biases
+> Reward models reliably prefer longer answers (Singhal et al., "A Long Way to Go", 2023, found much of RLHF's measured gain came from length), confident tone, and agreement with the user. Anthropic's study of sycophancy (Sharma et al., 2023) traced it partly to human preference data. In April 2025 OpenAI rolled back a GPT-4o update that had become markedly sycophantic, citing an added reward signal from user thumbs-up/down feedback. Control for length in evaluation and audit the RM, not just the policy.
+
+> [!PITFALL] Engineering traps in PPO-RLHF
+> Four large models in memory (policy, value, reference, reward); generation dominates wall-clock time; padding and end-of-sequence handling must be exact (score the RM at the real last token); reward and advantage whitening matter; per-token KL from single samples is noisy and can go negative. Huang et al.'s "The N+ Implementation Details of RLHF with PPO" (2024) reproduces OpenAI's early recipe and lists these traps.
+
+> [!DEEP] Overoptimisation laws, beyond Bradley-Terry, and where RLHF stands in 2026
+> **Scaling laws for reward overoptimisation** (Gao, Schulman and Hilton, ICML 2023) used a large "gold" reward model as stand-in human and trained proxy RMs on its labels. With \( d = \sqrt{D_{\mathrm{KL}}(\pi\|\pi_{\text{ref}})} \), gold reward followed \( d(\alpha - \beta d) \) for best-of-n and \( d(\alpha - \beta\log d) \) for RL: an initial rise, then decline, with larger RMs and more preference data pushing the peak further out. Mitigations since: RM ensembles with conservative aggregation (Coste et al., 2023), reward-model averaging (WARM, Ramé et al., 2024), uncertainty penalties, and simply stopping early.
+>
+> **Bradley-Terry's assumptions** are strong: preferences are transitive, context-independent, and explained by one scalar per response. Real annotator pools disagree and can be intransitive. Nash learning from human feedback (Munos et al., 2023) optimises against a pairwise preference model as a two-player game instead of a scalar reward. Generative reward models (an LLM judge that reasons before scoring), rubric-based rewards and pairwise judges are now common, especially where verifiable rewards do not exist.
+>
+> **The KL term, precisely.** Whether the KL is put in the reward (InstructGPT-style, then optimised with GAE) or added as a separate loss term (GRPO-style, using the \( k_3 \) estimator) changes the gradient: Tang and Munos (2025) and others showed several popular implementations do not compute the gradient of the KL they think they are penalising. The regularised objective's optimum \( \pi_{\text{ref}}\exp(r/\beta) \) is what DPO solves in closed form.
+>
+> **Where it stands.** Full PPO-RLHF with a learned critic is now one option among several: DPO-family methods for preference alignment on a budget, REINFORCE-style group baselines (RLOO, GRPO) without a critic, and RL from verifiable rewards for math and code. Frontier post-training combines them: SFT, preference optimisation with human and AI feedback for style and safety, and large-scale RL with verifiers and rubric graders for reasoning and agentic skills.
+
+> [!REMEMBER]
+> - Three stages: SFT on demonstrations → Bradley-Terry reward model on comparisons → PPO against RM with a KL penalty to the SFT reference.
+> - RM loss \( -\log\sigma(r(y_w) - r(y_l)) \); RL objective \( \mathbb{E}[r] - \beta\,\mathrm{KL}(\pi\|\pi_{\text{ref}}) \), optimum \( \pi_{\text{ref}}e^{r/\beta} \).
+> - The RM is a proxy: optimising it too hard lowers true quality (overoptimisation, length bias, sycophancy).
+
+### Check yourself
+- Why collect comparisons rather than scores or demonstrations? :: Judging which of two answers is better is easier, more consistent and cheaper than writing ideal answers or assigning calibrated absolute scores.
+- RM scores 0.5 (winner) and 1.5 (loser). What is the BT loss? :: \( -\log\sigma(-1) = -\log 0.269 = 1.31 \).
+- What two roles does the KL penalty play? :: It keeps the policy where the reward model is reliable (limiting reward hacking) and preserves fluency and diversity of the SFT model.
+- How is the sequence-level KL turned into rewards for PPO? :: Each token gets \( -\beta\log(\pi_\theta/\pi_{\text{ref}}) \) for the sampled token, and the RM score is added at the final token.
+- What did Gao et al. find about overoptimisation? :: Gold reward rises then falls as KL from the reference grows, with predictable functional forms; bigger RMs and more data delay the peak.
+
+### Flashcards
+- Bradley-Terry preference model :: \( P(y_w\succ y_l) = \sigma(r(x,y_w) - r(x,y_l)) \).
+- Reward-model loss :: \( -\mathbb{E}[\log\sigma(r_\phi(x,y_w) - r_\phi(x,y_l))] \).
+- RLHF objective :: \( \max_\theta \mathbb{E}[r_\phi(x,y)] - \beta\,\mathrm{KL}(\pi_\theta(\cdot\mid x)\|\pi_{\text{ref}}(\cdot\mid x)) \).
+- Per-token RLHF reward :: \( r_t = -\beta\log\frac{\pi_\theta(y_t\mid\cdot)}{\pi_{\text{ref}}(y_t\mid\cdot)} + \mathbb{1}[t=T]\,r_\phi(x,y) \).
+- Four models in PPO-RLHF :: Policy (trained), value/critic (trained), reference (frozen SFT), reward model (frozen).
+- InstructGPT headline :: Labellers preferred a 1.3B RLHF model's outputs to 175B GPT-3's (Ouyang et al., 2022).
+- RLAIF / Constitutional AI :: Use an AI model guided by written principles to produce preference labels instead of (some) humans (Bai et al., 2022).
+- Reward overoptimisation :: Proxy reward keeps rising while true reward peaks and falls as the policy moves away from the reference (Gao et al., 2023).

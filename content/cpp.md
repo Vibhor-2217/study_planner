@@ -2918,6 +2918,17 @@ Classic tasks: implement a thread-safe counter, a blocking queue (producer-consu
 
 Answer each question aloud in one or two sentences, then compare. These are the C++ questions that appear most often in SDE-1 and SDE-2 interviews.
 
+```diagram
+{"type":"mindmap","center":"C++ recall","width":540,"branches":[
+ {"label":"Language and memory","items":["compile → link","pointer vs reference","stack vs heap","UB examples"]},
+ {"label":"Lifetime","items":["RAII","unique / shared / weak","rule of 0, 3, 5","move semantics"],"hl":true},
+ {"label":"STL","items":["container complexity","iterator invalidation","sort, lower_bound"]},
+ {"label":"Common bugs","items":["int overflow","size_t underflow","dangling refs"]},
+ {"label":"Classes, concurrency","items":["virtual dtor, vtable","mutex, atomic","deadlock order"]},
+ {"label":"Expert extras","items":["slicing, CRTP","SBO, memory model"]}],
+ "caption":"Six areas; ownership and lifetime is the one interviewers probe deepest."}
+```
+
 ## Language and memory
 
 **Compilation stages?** Preprocess, compile to object files, link into an executable.

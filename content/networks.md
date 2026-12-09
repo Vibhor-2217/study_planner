@@ -3527,22 +3527,51 @@ User in Chennai, origin in Virginia, RTT about 230 ms. A cold HTTPS fetch needs 
 # Network troubleshooting tools and performance basics
 <!-- mins: 12 | tags: networks, debugging, ping, traceroute, dig, curl, tcpdump, latency -->
 
+> [!TLDR]
+> Debug networks bottom-up, one question per layer: does the name resolve (`dig`), is the host reachable (`ping`, `traceroute`), is the port open (`nc`, `ss`), does TLS succeed (`openssl s_client`), what does HTTP say (`curl -v`)? `tcpdump` is the ground truth when the tools disagree. Latency (distance and round trips), not bandwidth, is what makes most API calls slow.
+
 ## The problem
 
 "The site is slow" or "the service can't connect" are vague. Good engineers narrow the failure layer by layer: is it DNS, routing, the TCP connection, TLS, or the application? Each tool below answers one of those questions.
 
+## The intuition: one tool per layer
+
+```diagram
+{"type":"stack","title":"Which tool answers which question","layers":[
+ {"label":"HTTP: status, headers, where time goes","sub":"curl -v, curl -w","tag":"5"},
+ {"label":"TLS: certificate, hostname, version","sub":"openssl s_client","tag":"4"},
+ {"label":"TCP: is the port open and listening?","sub":"nc -zv, ss -tlnp","tag":"3","hl":true},
+ {"label":"IP: is the host reachable, by which path?","sub":"ping, traceroute, mtr","tag":"2"},
+ {"label":"DNS: does the name give the right IP?","sub":"dig, nslookup","tag":"1"}],
+ "side":[{"label":"tcpdump / Wireshark see all of it","from":0,"to":4}],
+ "caption":"Start at 1 and climb; the first layer that fails is where the problem lives."}
+```
+
+> [!KEY]
+> Never debug "the network" as a whole. Ask one yes/no question per layer, bottom-up, and stop at the first "no".
+
 ## Latency, bandwidth, throughput
 
-Analogy: a water pipe. Bandwidth is the width of the pipe (maximum rate). Latency is the length of the pipe (how long a drop takes to get through). Throughput is how much water actually arrives per second.
+> [!ANALOGY] A water pipe
+> Bandwidth is the width of the pipe (maximum rate). Latency is the length of the pipe (how long a drop takes to get through). Throughput is how much water actually arrives per second.
 
 - Bandwidth: maximum data rate of a link, e.g. 1 Gbps.
 - Latency: time for a bit to travel from sender to receiver. Components: propagation (distance at roughly 200,000 km/s in fibre), transmission (packet size / bandwidth), queuing (waiting in router buffers), and processing.
 - RTT: round-trip time, there and back. Every handshake costs at least one RTT.
 - Throughput: achieved data rate, limited by the bottleneck link, TCP windows (window / RTT), loss, and server speed.
 
+$$
+d_{\text{total}} = d_{\text{prop}} + d_{\text{trans}} + d_{\text{queue}} + d_{\text{proc}}, \qquad d_{\text{prop}} = \frac{D}{v}, \qquad d_{\text{trans}} = \frac{L}{R}
+$$
+
+Here \( D \) is the distance, \( v \) the signal speed in the medium (about \( 2 \times 10^8 \) m/s in fibre), \( L \) the packet size in bits and \( R \) the link rate in bits per second. Queuing delay \( d_{\text{queue}} \) is the only term that grows with load; processing \( d_{\text{proc}} \) is usually microseconds.
+
 Worked example: Mumbai to London is about 7,200 km by great circle; fibre routes are longer. Propagation alone is at least 36 ms one way, 72 ms RTT, and real RTTs are around 110 to 130 ms. No amount of bandwidth reduces that; only moving data closer (CDNs, regional deployments) or cutting round trips (connection reuse, HTTP/3) does.
 
 For small API calls latency dominates; for large downloads bandwidth dominates. A 10 KB response over 1 Gbps takes about 0.08 ms to transmit, but 100 ms to cross the world.
+
+> [!KEY]
+> Bandwidth is bought; latency is physics. To make small requests faster, cut distance (CDNs, regions) or cut round trips (keep-alive, TLS 1.3, HTTP/3).
 
 ## ping
 
@@ -3561,7 +3590,17 @@ tracert example.com         # Windows: ICMP probes
 mtr example.com             # continuous traceroute with per-hop loss stats
 ```
 
-Sends probes with TTL 1, 2, 3, and so on; each router that drops a probe reports back with ICMP Time Exceeded. Shows the path and where latency jumps. `* * *` lines mean a hop did not reply, often harmless rate limiting. Loss at one middle hop that does not continue to later hops is usually just that router deprioritising ICMP, not real loss.
+Sends probes with TTL 1, 2, 3, and so on; each router that drops a probe reports back with ICMP Time Exceeded. Shows the path and where latency jumps.
+
+```diagram
+{"type":"sequence","title":"How traceroute discovers the path","actors":["Host","Router 1","Router 2","Server"],"reveal":true,"messages":[
+ {"from":"Host","to":"Router 1","label":"probe TTL=1","why":"Router 1 decrements TTL to 0 and must drop the packet."},
+ {"from":"Router 1","to":"Host","label":"ICMP Time Exceeded","why":"The error's source address reveals hop 1, and its timing gives that hop's RTT."},
+ {"from":"Host","to":"Router 2","label":"probe TTL=2","why":"Router 1 forwards it (TTL 2 → 1); Router 2 decrements to 0 and drops it."},
+ {"from":"Router 2","to":"Host","label":"ICMP Time Exceeded","why":"Hop 2 discovered. Repeat with TTL 3, 4, ... until the destination answers."},
+ {"from":"Host","to":"Server","label":"probe TTL=3","why":"This time TTL lasts long enough to reach the destination itself."},
+ {"from":"Server","to":"Host","label":"Port Unreachable / Echo Reply","hl":true,"why":"A reply from the destination (not Time Exceeded) tells traceroute it is done."}]}
+``` `* * *` lines mean a hop did not reply, often harmless rate limiting. Loss at one middle hop that does not continue to later hops is usually just that router deprioritising ICMP, not real loss.
 
 ## dig and nslookup
 
@@ -3594,6 +3633,20 @@ curl -o /dev/null -s -w "dns=%{time_namelookup} tcp=%{time_connect} tls=%{time_a
 ```
 
 Values are cumulative from the start. Here TLS completes at 81 ms but the first byte arrives at 920 ms: the server spent about 840 ms. The problem is in the application, not the network.
+
+```diagram
+{"type":"timeline","title":"Where the 925 ms went","lanes":["Request"],"unit":"ms","spans":[
+ {"lane":"Request","start":0,"end":12,"label":"DNS","kind":"comm"},
+ {"lane":"Request","start":12,"end":45,"label":"TCP","kind":"comm"},
+ {"lane":"Request","start":45,"end":81,"label":"TLS","kind":"comm"},
+ {"lane":"Request","start":81,"end":920,"label":"server think time","kind":"work","hl":true},
+ {"lane":"Request","start":920,"end":925,"label":"","kind":"comm"}],"max":925,"tick":100,
+ "markers":[{"at":81,"label":"appconnect"},{"at":920,"label":"ttfb"}],
+ "caption":"Subtract consecutive cumulative values: the network took 81 ms, the server took 839 ms."}
+```
+
+> [!PITFALL] Reading curl timings as durations
+> `time_connect` = 0.045 does not mean TCP took 45 ms; it means TCP finished 45 ms after the start. TCP itself took 45 − 12 = 33 ms (about one RTT).
 
 Related: `curl -I` (headers only), `curl --resolve host:443:IP` (bypass DNS to test a specific backend), `openssl s_client -connect host:443 -servername host` (inspect certificates and TLS), and `nc -zv host 5432` (is a TCP port open?).
 
@@ -3628,16 +3681,50 @@ The ground truth: every packet on the wire. Use it to see whether SYNs get SYN-A
 6. Server: `ss -tlnp` to confirm listening address; check logs.
 7. Still unclear: `tcpdump` on both ends to see where packets stop.
 
+```diagram
+{"type":"flow","title":"Reading the result of nc -zv B 443","gap":[180,96],"nodes":[
+ {"id":"t","label":"nc -zv B 443","col":1,"row":0},
+ {"id":"r","label":"Refused","sub":"instant RST","col":0,"row":1},
+ {"id":"o","label":"Timed out","sub":"silence","col":1,"row":1,"hl":true},
+ {"id":"c","label":"Connected","sub":"SYN-ACK","col":2,"row":1},
+ {"id":"r2","label":"Host is up; nothing listens","sub":"check service, bind address","kind":"note","col":0,"row":2},
+ {"id":"o2","label":"Packets dropped","sub":"firewall, SG, route","kind":"note","col":1,"row":2},
+ {"id":"c2","label":"Network is fine","sub":"move up: TLS, HTTP","kind":"note","col":2,"row":2}],
+ "edges":[{"from":"t","to":"r"},{"from":"t","to":"o"},{"from":"t","to":"c"},{"from":"r","to":"r2"},{"from":"o","to":"o2"},{"from":"c","to":"c2"}],
+ "caption":"A fast failure and a slow failure point to completely different owners."}
+```
+
 ## Pitfalls
 
-- Concluding a host is down because ping fails.
-- Confusing "connection refused" (fast RST, nothing listening) with "connection timed out" (silently dropped by a firewall).
-- Binding a server to 127.0.0.1 inside a container and wondering why nothing outside can connect.
-- Blaming bandwidth when the problem is RTT or round-trip count.
+> [!PITFALL] "Ping fails, so the host is down"
+> Concluding a host is down because ping fails. Many firewalls and cloud security groups drop ICMP while serving TCP perfectly.
+
+> [!PITFALL] Refused vs timed out
+> Confusing "connection refused" (fast RST, nothing listening) with "connection timed out" (silently dropped by a firewall).
+
+> [!PITFALL] Loopback binds in containers
+> Binding a server to 127.0.0.1 inside a container and wondering why nothing outside can connect. Inside a container, loopback is the container's own; bind to 0.0.0.0.
+
+> [!PITFALL] Blaming bandwidth
+> Blaming bandwidth when the problem is RTT or round-trip count.
+
+> [!DEEP] What experienced network debuggers know
+> - **Bandwidth-delay product (BDP)**: to fill a path, the sender must keep \( \text{BDP} = R \times \text{RTT} \) bytes in flight. At 1 Gbps and 100 ms that is 12.5 MB. Without window scaling, TCP's 64 KB window caps throughput at \( 65535 \times 8 / 0.1 \approx 5.2 \) Mbps, no matter how fat the pipe. Check `net.ipv4.tcp_rmem`/`wmem` on long fat networks.
+> - **Loss caps throughput (Mathis et al. 1997)**: for loss-based congestion control, \( \text{throughput} \approx \frac{\text{MSS}}{\text{RTT}} \cdot \frac{1.22}{\sqrt{p}} \), where \( p \) is the packet loss rate. With MSS 1460 B, RTT 100 ms and \( p = 10^{-4} \): about 14 Mbps. Tiny loss on a long path is devastating; this is part of why BBR (which models bandwidth and RTT instead of reacting to loss) helps on lossy long-haul links.
+> - **Bufferbloat**: oversized router or modem buffers fill under load, so queuing delay climbs to hundreds of ms. Symptom: ping is 20 ms idle but 600 ms during an upload. Fixes are active queue management (fq_codel, CAKE) and delay-aware congestion control.
+> - **Path MTU black holes**: Path MTU Discovery relies on ICMP "Fragmentation Needed" (IPv4) or "Packet Too Big" (IPv6). If a firewall blocks that ICMP, small packets work but full-size ones vanish: the TCP handshake succeeds, then the TLS handshake (large certificate chain) or a big response hangs. Fixes: allow that ICMP, clamp TCP MSS on tunnels/VPNs, or rely on packetization-layer PMTUD (RFC 4821).
+> - **ECMP and traceroute**: routers spread flows across equal-cost paths by hashing the 5-tuple. Classic traceroute changes the destination port per probe, so different probes can take different paths and show impossible "hops". Paris traceroute (Augustin et al. 2006) keeps the flow identifier constant to trace one real path.
+> - **Intermittent timeouts at exactly ~1 s, 3 s or 7 s** usually mean a lost SYN being retransmitted on the initial RTO schedule (1 s on modern Linux, doubling each time); look for SYN drops, a full SYN/accept backlog, or conntrack table exhaustion.
 
 ### Interview angle
 
-Asked as debugging scenarios: "users in Asia say the site is slow", "a service intermittently times out", "how do you check if a port is open?". Walk through the layers with the right tool for each, and use curl timing to separate network time from server time.
+> [!INTERVIEW]
+> Asked as debugging scenarios: "users in Asia say the site is slow", "a service intermittently times out", "how do you check if a port is open?". Walk through the layers with the right tool for each, and use curl timing to separate network time from server time.
+
+> [!REMEMBER]
+> - Debug bottom-up: DNS → IP reachability → port → TLS → HTTP; stop at the first failure.
+> - Refused = RST, nothing listening; timed out = dropped by a firewall or route. No ping reply proves nothing.
+> - curl `-w` timings are cumulative; the gap between appconnect and starttransfer is server time.
 
 ### Check yourself
 - What is the difference between bandwidth, latency, and throughput? :: Bandwidth is maximum capacity, latency is travel time per bit, throughput is the rate actually achieved.
@@ -3659,9 +3746,25 @@ Asked as debugging scenarios: "users in Asia say the site is slow", "a service i
 # Networks interview rapid-fire
 <!-- mins: 10 | tags: networks, interview, revision -->
 
+> [!TLDR]
+> A revision drill: the networking questions that come up most in SDE-1/SDE-2 interviews, each with the crisp two-sentence answer an interviewer wants. Answer aloud before reading; anything you hesitate on points back to the lesson to reread.
+
 ## How to use this lesson
 
 Read each question, answer aloud in two or three sentences, then check. These are the questions that come up most in SDE-1/SDE-2 interviews, with the crisp answer an interviewer wants.
+
+```diagram
+{"type":"mindmap","center":"Networks interview","branches":[
+ {"label":"Layers","items":["MAC vs IP","Switch vs router","Subnets","IPv6"]},
+ {"label":"Transport","items":["TCP vs UDP","5-tuple","Handshake loss","Half-open"],"hl":true},
+ {"label":"HTTP","items":["Statelessness","Idempotency","304","1.1 vs 2 vs 3"]},
+ {"label":"Security","items":["CAs","MITM","Token storage","CORS"]},
+ {"label":"Infra","items":["DNS vs LB","TLS termination","VPC","NAT gateway"]}],
+ "caption":"Five clusters; interviewers usually pick one and drill three questions deep."}
+```
+
+> [!INTERVIEW] The shape of a strong answer
+> Definition in one sentence, then the mechanism, then the trade-off, then a concrete example from real systems. "TCP is a reliable byte stream; it gets there with sequence numbers, ACKs and retransmission; the cost is a handshake and head-of-line blocking; that is why video calls use UDP."
 
 ## Layers and addressing
 
@@ -3722,6 +3825,31 @@ Read each question, answer aloud in two or three sentences, then check. These ar
 ## Final self-test: the master question
 
 Give the "URL to page" answer in under two minutes naming every stage, then go deep on whichever stage the interviewer chooses. If you can do that, you have the whole track.
+
+```diagram
+{"type":"stack","title":"URL to page: the stages to name, in order","layers":[
+ {"label":"Render: parse HTML, fetch subresources, paint","tag":"7"},
+ {"label":"Server: LB → app → cache / DB → response","tag":"6"},
+ {"label":"HTTP request with cookies, cache validators","tag":"5"},
+ {"label":"TLS 1.3 handshake, certificate check","sub":"1 RTT","tag":"4","hl":true},
+ {"label":"TCP handshake (or QUIC, merged with TLS)","sub":"1 RTT","tag":"3"},
+ {"label":"Routing: ARP to gateway, NAT, BGP path","tag":"2"},
+ {"label":"DNS: browser, OS, resolver, root, TLD, authoritative","tag":"1"}],
+ "side":[{"label":"Round trips before byte 1","from":3,"to":6}],
+ "caption":"Name all seven in two minutes; each layer is a door the interviewer may open."}
+```
+
+> [!DEEP] Curveball follow-ups that separate seniors from juniors
+> - **"Is QUIC 0-RTT free?"** No. 0-RTT early data is encrypted with a key from a previous session and can be **replayed** by an attacker, so servers must accept only idempotent requests in 0-RTT (or use anti-replay caches). TLS 1.3 has the same caveat.
+> - **"Can someone steal a whole IP range?"** Yes: a **BGP hijack** announces someone else's prefix (or a more specific one, which wins by longest prefix match). Pakistan Telecom blackholed YouTube in 2008 this way. RPKI route-origin validation lets routers reject announcements from unauthorised origins.
+> - **"Why can't my ISP see my DNS queries anymore?"** DNS over HTTPS (DoH, RFC 8484) or over TLS (DoT) encrypts the client-resolver hop. The resolver still sees everything, and SNI still leaks the hostname unless Encrypted Client Hello is used.
+> - **"Why did HTTP/2 need its own header compression?"** Generic compression (DEFLATE) over headers enabled the CRIME attack, which recovers secrets from compressed sizes. HPACK uses static and dynamic tables plus Huffman coding with no cross-secret matching; HTTP/3 uses QPACK because QUIC streams can arrive out of order.
+> - **"CUBIC or BBR?"** CUBIC (Linux default) treats loss as congestion and grows the window as a cubic function of time since the last loss. BBR estimates bottleneck bandwidth and minimum RTT and paces to them, so it keeps queues short and tolerates random loss, but BBRv1 can be unfair to CUBIC flows sharing a bottleneck.
+
+> [!REMEMBER]
+> - Answer shape: definition → mechanism → trade-off → real example.
+> - The master question is URL to page; know every stage well enough to go three levels deep.
+> - When you hesitate on a question, that is your next lesson to reread, not a reason to memorise the answer.
 
 ### Check yourself
 - Why does a packet's destination MAC change at every hop while its destination IP does not? :: MACs address the next device on the current link; IPs address the final host and are used for end-to-end routing.

@@ -3601,46 +3601,87 @@ The pointer version above never frees its nodes. Interviewers usually accept tha
 # Bit manipulation
 <!-- mins: 11 | tags: dsa, bits, xor, bitmask, twos-complement -->
 
+> [!TLDR]
+> An integer is a row of 32 or 64 switches, and bitwise operators flip, test or combine the whole row in one instruction. A few identities (`x & (x - 1)`, `x & -x`, `a ^ a = 0`) answer power-of-two, bit-count and "find the single one" questions in O(1) space, and an int mask is the cheapest way to represent a subset of up to ~20 items.
+
 ## Why bits matter
 
 Every integer is already an array of bits, and the CPU operates on all 32 or 64 of them in one instruction. Bit tricks give O(1) answers to questions like "is this a power of two?", represent a subset of up to ~20 items in a single int, and solve puzzles like "find the element that appears once" in O(1) space.
 
 ## Intuition: a row of light switches
 
-Think of an int as 32 light switches. Bit i is on or off. Bitwise operators flip, test, or combine whole rows of switches at once. A subset of {a, b, c} is just a row of 3 switches: 101 means {a, c}.
+> [!ANALOGY] A row of light switches
+> Think of an int as 32 light switches. Bit i is on or off. Bitwise operators flip, test, or combine whole rows of switches at once. A subset of {a, b, c} is just a row of 3 switches: 101 means {a, c}.
 
 ## Binary representation
 
-```text
-13 in binary (8 bits): 0000 1101
-bit index:             7654 3210
-13 = 8 + 4 + 1 = 2^3 + 2^2 + 2^0
+Bit i carries weight \( 2^i \). For a w-bit unsigned value with bits \( b_{w-1} \dots b_1 b_0 \):
+
+$$
+x = \sum_{i=0}^{w-1} b_i \, 2^i
+$$
+
+Here \( b_i \in \{0, 1\} \) is the bit at index i (index 0 is the rightmost, least significant bit) and w is the width (8, 32 or 64).
+
+```diagram
+{"type":"array","title":"13 in binary (8 bits): 0000 1101","rows":[
+ {"label":"bit index","cells":[7,6,5,4,3,2,1,0],"indices":false,"dim":[0,1,2,3,4,5,6,7]},
+ {"label":"13","cells":[0,0,0,0,1,1,0,1],"indices":false,"hl":[4,5,7],"marks":{"4":"8","5":"4","7":"1"}}],
+ "caption":"13 = 8 + 4 + 1 = 2^3 + 2^2 + 2^0: only the switched-on bits contribute their weight."}
 ```
 
 ## Two's complement (negative numbers)
 
 Signed integers use two's complement: the top bit has weight -2^(w-1). To negate x: invert all bits and add 1, so `-x == ~x + 1`.
 
-```text
- 5 = 0000 0101
-~5 = 1111 1010
-+1 = 1111 1011 = -5   (-128 + 64 + 32 + 16 + 8 + 2 + 1 = -5)
--1 = 1111 1111
+$$
+x = -b_{w-1}\,2^{w-1} + \sum_{i=0}^{w-2} b_i \, 2^i
+$$
+
+The only change from the unsigned formula is the sign of the top bit's weight: in 8 bits it is worth -128 instead of +128.
+
+```diagram
+{"type":"array","title":"Negating 5 in 8-bit two's complement","rows":[
+ {"label":"5","cells":[0,0,0,0,0,1,0,1],"indices":false}],
+ "note":"5 = 0000 0101.",
+ "steps":[
+  {"rows":[{"label":"5","cells":[0,0,0,0,0,1,0,1],"indices":false,"hl":[5,7]}],"note":"5 = 0000 0101 (4 + 1)."},
+  {"rows":[{"label":"5","cells":[0,0,0,0,0,1,0,1],"indices":false,"dim":[0,1,2,3,4,5,6,7]},{"label":"~5","cells":[1,1,1,1,1,0,1,0],"indices":false,"hl":[0,1,2,3,4,5,6,7]}],"note":"~5 = 1111 1010: every switch flipped."},
+  {"rows":[{"label":"~5","cells":[1,1,1,1,1,0,1,0],"indices":false,"dim":[0,1,2,3,4,5,6,7]},{"label":"+1 = -5","cells":[1,1,1,1,1,0,1,1],"indices":false,"ok":[7],"marks":{"0":"-128"}}],"note":"+1 = 1111 1011 = -5, since -128 + 64 + 32 + 16 + 8 + 2 + 1 = -5."},
+  {"rows":[{"label":"-1","cells":[1,1,1,1,1,1,1,1],"indices":false,"hl":[0,1,2,3,4,5,6,7],"marks":{"0":"-128"}}],"note":"-1 = 1111 1111: all ones, because -128 + 127 = -1."}]}
 ```
 
-Why this design: ordinary binary addition works for negative numbers with no special cases. A 32-bit int ranges from -2^31 to 2^31 - 1, so `-INT_MIN` overflows.
+> [!KEY]
+> Why this design: ordinary binary addition works for negative numbers with no special cases. A 32-bit int ranges from -2^31 to 2^31 - 1, so `-INT_MIN` overflows.
+
+> [!DEEP] Two's complement is arithmetic modulo 2^w
+> A w-bit register computes every sum and product modulo \( 2^w \). Two's complement simply chooses the representatives \( -2^{w-1} \dots 2^{w-1}-1 \) for those residues, so -5 and \( 2^8 - 5 = 251 \) are the same bit pattern. That is why one adder circuit serves signed and unsigned numbers, and why `~x + 1` (which equals \( 2^w - x \)) negates.
+> - C++20 finally mandates two's complement for signed integers, but signed **overflow** is still undefined behaviour: the optimiser may assume `x + 1 > x` for signed x. Unsigned arithmetic is defined to wrap modulo \( 2^w \).
+> - Right shift of a negative signed value is arithmetic (sign-extending) on every mainstream compiler and guaranteed since C++20; `-5 >> 1 == -3` (floor), whereas `-5 / 2 == -2` (truncation toward zero).
+> - The asymmetry (one more negative value than positive) is why `abs(INT_MIN)` and `-INT_MIN` overflow.
 
 ## Operators
 
-```text
-a = 1100, b = 1010
+With a = 1100 and b = 1010:
 
-a & b   AND: 1 where both are 1          1000
-a | b   OR : 1 where either is 1         1110
-a ^ b   XOR: 1 where they differ         0110
-~a      NOT: flip every bit              ...0011
-a << 1  shift left  (multiply by 2^k)    11000
-a >> 2  shift right (divide by 2^k)      0011   (floor, for non-negative a)
+| Expression | Name | Rule | Result |
+|---|---|---|---|
+| `a & b` | AND | 1 where both are 1 | 1000 |
+| `a \| b` | OR | 1 where either is 1 | 1110 |
+| `a ^ b` | XOR | 1 where they differ | 0110 |
+| `~a` | NOT | flip every bit | ...0011 |
+| `a << 1` | shift left | multiply by 2^k | 11000 |
+| `a >> 2` | shift right | divide by 2^k (floor, for non-negative a) | 0011 |
+
+```diagram
+{"type":"array","title":"a = 1100, b = 1010: the three binary operators","rows":[
+ {"label":"a","cells":[1,1,0,0],"indices":false},
+ {"label":"b","cells":[1,0,1,0],"indices":false}],
+ "note":"Line the bits up column by column; each column is computed independently.",
+ "steps":[
+  {"rows":[{"label":"a","cells":[1,1,0,0],"indices":false},{"label":"b","cells":[1,0,1,0],"indices":false},{"label":"a & b","cells":[1,0,0,0],"indices":false,"ok":[0]}],"note":"AND keeps a 1 only where both rows have 1: 1000. Use it to TEST or CLEAR bits."},
+  {"rows":[{"label":"a","cells":[1,1,0,0],"indices":false},{"label":"b","cells":[1,0,1,0],"indices":false},{"label":"a | b","cells":[1,1,1,0],"indices":false,"ok":[0,1,2]}],"note":"OR gives 1 where either row has 1: 1110. Use it to SET bits."},
+  {"rows":[{"label":"a","cells":[1,1,0,0],"indices":false},{"label":"b","cells":[1,0,1,0],"indices":false},{"label":"a ^ b","cells":[0,1,1,0],"indices":false,"hl":[1,2]}],"note":"XOR gives 1 where the rows differ: 0110. Use it to TOGGLE bits or cancel pairs."}]}
 ```
 
 ## The essential tricks
@@ -3656,12 +3697,19 @@ bool pow2 = x > 0 && (x & (x - 1)) == 0;   // power of two has exactly one set b
 int ones = __builtin_popcount(x);   // number of set bits (popcountll for 64-bit)
 ```
 
+> [!KEY] Masks
+> Every single-bit trick is "build a mask `1 << i`, then AND to test or clear, OR to set, XOR to toggle". Learn that one sentence instead of eight lines.
+
 Why `x & (x - 1)` clears the lowest set bit: subtracting 1 flips the lowest 1 to 0 and all zeros below it to 1. ANDing with the original keeps everything above and wipes the rest.
 
-```text
-x     = 1011 000
-x - 1 = 1010 111
-AND   = 1010 000   (lowest 1 removed)
+```diagram
+{"type":"array","title":"x & (x - 1) clears the lowest set bit","rows":[
+ {"label":"x","cells":[1,0,1,1,0,0,0],"indices":false,"hl":[3],"marks":{"3":"lowest 1"}}],
+ "note":"x = 1011 000. The lowest set bit sits above three zeros.",
+ "steps":[
+  {"rows":[{"label":"x","cells":[1,0,1,1,0,0,0],"indices":false,"hl":[3],"marks":{"3":"lowest 1"}}],"note":"x = 1011 000. The lowest set bit sits above three zeros."},
+  {"rows":[{"label":"x","cells":[1,0,1,1,0,0,0],"indices":false},{"label":"x - 1","cells":[1,0,1,0,1,1,1],"indices":false,"hl":[3,4,5,6]}],"note":"x - 1 = 1010 111: the borrow flips the lowest 1 to 0 and every zero below it to 1. Bits above are untouched."},
+  {"rows":[{"label":"x","cells":[1,0,1,1,0,0,0],"indices":false},{"label":"x - 1","cells":[1,0,1,0,1,1,1],"indices":false},{"label":"AND","cells":[1,0,1,0,0,0,0],"indices":false,"ok":[0,2],"bad":[3]}],"note":"AND = 1010 000: the upper bits agree and survive; the lowest 1 and everything below are wiped."}]}
 ```
 
 Counting bits by repeatedly clearing the lowest one (Kernighan) loops once per set bit:
@@ -3678,16 +3726,23 @@ int countBits(unsigned int x) {
 
 Properties: `a ^ a = 0`, `a ^ 0 = a`, and XOR is commutative and associative. So XOR-ing a list cancels every value that appears an even number of times.
 
+> [!ANALOGY] Toggle switches
+> XOR with a value toggles that value's switches. Toggling the same switches twice puts them back where they started, so every pair undoes itself and only the unpaired value's toggles remain.
+
 **Single Number:** every element appears twice except one. XOR everything.
 
-```text
-[4, 1, 2, 1, 2]
-acc = 0
-^4 -> 4
-^1 -> 5   (100 ^ 001 = 101)
-^2 -> 7   (101 ^ 010 = 111)
-^1 -> 6   (111 ^ 001 = 110)
-^2 -> 4   (110 ^ 010 = 100)  -> answer 4
+```diagram
+{"type":"array","title":"Single Number: XOR everything in [4, 1, 2, 1, 2]","rows":[
+ {"label":"nums","cells":[4,1,2,1,2]},
+ {"label":"acc bits","cells":[0,0,0],"indices":false,"marks":{"0":"4","1":"2","2":"1"}}],
+ "note":"acc = 0.",
+ "steps":[
+  {"rows":[{"label":"nums","cells":[4,1,2,1,2]},{"label":"acc bits","cells":[0,0,0],"indices":false,"marks":{"0":"4","1":"2","2":"1"}}],"pointers":[],"note":"acc = 0 (000)."},
+  {"rows":[{"label":"nums","cells":[4,1,2,1,2],"hl":[0]},{"label":"acc bits","cells":[1,0,0],"indices":false,"hl":[0],"marks":{"0":"4","1":"2","2":"1"}}],"pointers":[{"row":0,"at":0,"label":"i"}],"note":"^4 -> 4 (000 ^ 100 = 100)."},
+  {"rows":[{"label":"nums","cells":[4,1,2,1,2],"hl":[1]},{"label":"acc bits","cells":[1,0,1],"indices":false,"hl":[2],"marks":{"0":"4","1":"2","2":"1"}}],"pointers":[{"row":0,"at":1,"label":"i"}],"note":"^1 -> 5 (100 ^ 001 = 101)."},
+  {"rows":[{"label":"nums","cells":[4,1,2,1,2],"hl":[2]},{"label":"acc bits","cells":[1,1,1],"indices":false,"hl":[1],"marks":{"0":"4","1":"2","2":"1"}}],"pointers":[{"row":0,"at":2,"label":"i"}],"note":"^2 -> 7 (101 ^ 010 = 111)."},
+  {"rows":[{"label":"nums","cells":[4,1,2,1,2],"hl":[3],"dim":[1]},{"label":"acc bits","cells":[1,1,0],"indices":false,"hl":[2],"marks":{"0":"4","1":"2","2":"1"}}],"pointers":[{"row":0,"at":3,"label":"i"}],"note":"^1 -> 6 (111 ^ 001 = 110): the second 1 cancels the first."},
+  {"rows":[{"label":"nums","cells":[4,1,2,1,2],"ok":[0],"dim":[1,2,3,4]},{"label":"acc bits","cells":[1,0,0],"indices":false,"ok":[0],"marks":{"0":"4","1":"2","2":"1"}}],"pointers":[{"row":0,"at":4,"label":"i"}],"note":"^2 -> 4 (110 ^ 010 = 100): the 2s cancel too. Answer 4, O(n) time, O(1) space."}]}
 ```
 
 **Missing Number** (0..n with one missing): XOR all indices 0..n and all values; pairs cancel, leaving the missing one.
@@ -3710,28 +3765,40 @@ vector<vector<int>> subsets(const vector<int>& a) {
 }
 ```
 
-```text
-a = [x, y, z]
-mask 000 -> {}        mask 100 -> {z}
-mask 001 -> {x}       mask 101 -> {x, z}
-mask 010 -> {y}       mask 110 -> {y, z}
-mask 011 -> {x, y}    mask 111 -> {x, y, z}
+```diagram
+{"type":"matrix","title":"a = [x, y, z]: mask -> subset","rows":["000 {}","001 {x}","010 {y}","011 {x, y}","100 {z}","101 {x, z}","110 {y, z}","111 {x, y, z}"],"cols":["x (bit 0)","y (bit 1)","z (bit 2)"],
+ "values":[[0,0,0],[1,0,0],[0,1,0],[1,1,0],[0,0,1],[1,0,1],[0,1,1],[1,1,1]],"scale":"heat","hl":[[5,0],[5,2]],
+ "caption":"Counting 0..7 in binary visits every subset exactly once; mask 101 = {x, z} because bits 0 and 2 are on."}
 ```
 
 O(2^n * n). This is why n <= 20 hints at bitmasks: 2^20 is about 1e6. Bitmasks also serve as compact "visited sets" in bitmask DP (for example, travelling salesman over 15-20 cities).
 
+> [!KEY]
+> A mask is a subset. `mask | (1 << i)` adds item i, `mask & ~(1 << i)` removes it, `mask & (1 << i)` asks "is i in?", and `a & b` / `a | b` are set intersection / union, each in one instruction.
+
 Bonus: `bits[i] = bits[i >> 1] + (i & 1)` counts set bits for every number up to n in O(n).
+
+> [!DEEP] What experts reach for
+> - **Hardware:** `__builtin_popcount` compiles to a single `POPCNT` instruction when targeting a CPU that has it (`-mpopcnt` or `-march=native`); otherwise it falls back to a table or SWAR routine. `__builtin_ctz(x)` (count trailing zeros) gives the index of the lowest set bit and `__builtin_clz(x)` the leading zeros, so `31 - __builtin_clz(x)` is floor(log2 x). Both are undefined for x = 0.
+> - **C++20 `<bit>`:** `std::popcount`, `std::countr_zero`, `std::bit_width`, `std::has_single_bit` (power of two) are the portable, well-defined versions for unsigned types.
+> - **`std::bitset<N>`:** fixed-size bit arrays with word-parallel `&`, `|`, `^`, shifts and `count()`; they speed up O(n^2) set operations by a factor of 64 (for example reachability or subset-sum DP with `dp |= dp << w`).
+> - **Submask enumeration:** `for (int s = m; s; s = (s - 1) & m)` visits every non-empty submask of m. Over all masks this totals \( 3^n \) iterations (each item is in neither, mask only, or both), the cost of many bitmask DPs.
+> - **Gosper's hack** steps to the next larger integer with the same popcount, enumerating all k-subsets in order: `c = x & -x; r = x + c; x = (((r ^ x) >> 2) / c) | r;`.
+> - **SWAR popcount** (Hacker's Delight, Warren 2002) adds bits in parallel pairs, nibbles and bytes with masks 0x55..., 0x33..., 0x0F..., then a multiply by 0x01010101 sums the bytes: O(1) without a hardware instruction.
 
 ## Common pitfalls
 
-- **Precedence:** `x & 1 == 0` parses as `x & (1 == 0)`. Always parenthesise: `(x & 1) == 0`.
+> [!PITFALL] Operator precedence
+> `x & 1 == 0` parses as `x & (1 == 0)`, which is always 0. Comparison binds tighter than `&`, `|` and `^`. Always parenthesise: `(x & 1) == 0`.
+
 - **Shift width:** `1 << 40` overflows a 32-bit int. Use `1LL << 40`. Shifting by the bit width or more is undefined.
 - **Signed shifts:** left-shifting into the sign bit and right-shifting negative numbers have historically been implementation-defined or undefined. Use `unsigned` for bit-twiddling.
 - `x & -x` on INT_MIN negates INT_MIN, which overflows; use unsigned.
 
 ### Interview angle
 
-Bit questions are usually short: power of two, count bits, single number variants, reverse bits, subsets. Say why the trick works, not just the trick. Bitmask enumeration is also the standard answer to "generate all subsets iteratively".
+> [!INTERVIEW]
+> Bit questions are usually short: power of two, count bits, single number variants, reverse bits, subsets. Say why the trick works, not just the trick. Bitmask enumeration is also the standard answer to "generate all subsets iteratively".
 
 ### Practice
 - [Single Number](https://leetcode.com/problems/single-number/) (Easy) - XOR cancellation
@@ -3740,6 +3807,11 @@ Bit questions are usually short: power of two, count bits, single number variant
 - [Missing Number](https://leetcode.com/problems/missing-number/) (Easy) - XOR indices and values
 - [Reverse Bits](https://leetcode.com/problems/reverse-bits/) (Easy) - shifting
 - [Subsets](https://leetcode.com/problems/subsets/) (Medium) - bitmask enumeration
+
+> [!REMEMBER]
+> - Masks: `1 << i`, then AND to test/clear, OR to set, XOR to toggle; parenthesise every comparison.
+> - `x & (x - 1)` drops the lowest set bit (power-of-two test, Kernighan count); `x & -x` isolates it.
+> - XOR cancels pairs; masks 0..2^n - 1 enumerate all subsets, so n <= 20 hints at bitmasks.
 
 ### Check yourself
 - How do you check, set, clear and toggle bit i? :: Check `(x >> i) & 1`; set `x |= 1 << i`; clear `x &= ~(1 << i)`; toggle `x ^= 1 << i`.
@@ -3760,6 +3832,9 @@ Bit questions are usually short: power of two, count bits, single number variant
 # Math for DSA
 <!-- mins: 12 | tags: dsa, math, gcd, modular-arithmetic, sieve, combinatorics -->
 
+> [!TLDR]
+> Five short tools cover almost all interview maths: Euclid's GCD (O(log n)), arithmetic modulo 1e9+7 (reduce after every step, divide via inverses), fast exponentiation by squaring (O(log n)), the sieve of Eratosthenes (O(n log log n)) and nCr. Around them sits one habit: predict overflow before it happens.
+
 ## Why math shows up
 
 A handful of number theory tools appear again and again: GCD for fractions and periodicity, modular arithmetic when answers are huge, fast exponentiation when exponents are huge, sieves for primes, and nCr for counting. Each is short to code once you understand why it works.
@@ -3767,6 +3842,15 @@ A handful of number theory tools appear again and again: GCD for fractions and p
 ## GCD and LCM: Euclid's algorithm
 
 Intuition: any number dividing both a and b also divides a - b, and hence a mod b. So gcd(a, b) = gcd(b, a mod b). The numbers shrink quickly until one is 0.
+
+$$
+\gcd(a, b) = \gcd(b,\ a \bmod b), \qquad \gcd(a, 0) = a, \qquad \operatorname{lcm}(a, b) = \frac{a}{\gcd(a, b)} \cdot b
+$$
+
+Here \( a \bmod b \) is the remainder of a divided by b; the second rule is the base case, and the LCM divides before multiplying to avoid overflow.
+
+> [!ANALOGY] Tiling a rectangle with squares
+> gcd(48, 18) is the side of the largest square tile that exactly covers a 48 x 18 floor. Lay as many 18 x 18 squares as fit (two), leaving a 12 x 18 strip; now tile that strip the same way. When nothing is left over, the last square size is the answer.
 
 ```cpp
 long long gcd(long long a, long long b) {
@@ -3776,21 +3860,35 @@ long long gcd(long long a, long long b) {
 long long lcm(long long a, long long b) { return a / gcd(a, b) * b; }  // divide first
 ```
 
-```text
-gcd(48, 18)
-(48, 18) -> 48 % 18 = 12 -> (18, 12)
-(18, 12) -> 18 % 12 = 6  -> (12, 6)
-(12, 6)  -> 12 % 6  = 0  -> (6, 0)  -> gcd = 6
-lcm = 48 / 6 * 18 = 144
+```diagram
+{"type":"array","title":"Euclid: gcd(48, 18)","rows":[{"label":"state","cells":[48,18,12],"indices":false,"marks":{"0":"a","1":"b","2":"a % b"}}],
+ "note":"(48, 18) -> 48 % 18 = 12 -> (18, 12).",
+ "steps":[
+  {"rows":[{"label":"state","cells":[48,18,12],"indices":false,"hl":[2],"marks":{"0":"a","1":"b","2":"a % b"}}],"note":"(48, 18) -> 48 % 18 = 12 -> next pair is (18, 12)."},
+  {"rows":[{"label":"state","cells":[18,12,6],"indices":false,"hl":[2],"marks":{"0":"a","1":"b","2":"a % b"}}],"note":"(18, 12) -> 18 % 12 = 6 -> next pair is (12, 6)."},
+  {"rows":[{"label":"state","cells":[12,6,0],"indices":false,"hl":[2],"marks":{"0":"a","1":"b","2":"a % b"}}],"note":"(12, 6) -> 12 % 6 = 0 -> next pair is (6, 0)."},
+  {"rows":[{"label":"state","cells":[6,0,"-"],"indices":false,"ok":[0],"marks":{"0":"a","1":"b"}}],"note":"b = 0, so gcd = 6. lcm = 48 / 6 * 18 = 144."}]}
 ```
 
 O(log(min(a, b))) steps. C++17 also provides `std::gcd` and `std::lcm` in `<numeric>`.
+
+> [!KEY]
+> Every two Euclid steps at least halve the larger number (if b <= a/2 the remainder is below b; otherwise a - b < a/2), which is where O(log) comes from.
 
 ## Modular arithmetic and 1e9+7
 
 When the true answer is astronomically large (counting paths, arrangements), problems ask for it modulo 1e9+7. This number is prime (so division via inverses works), and fits in a 32-bit int; the sum of two residues fits in int, and the product of two fits in a 64-bit `long long`.
 
+> [!ANALOGY] Clock arithmetic
+> A clock does arithmetic modulo 12: 9 hours after 8 o'clock is 5 o'clock. You can wrap around as often as you like during a calculation and the final hand position is the same; that is why reducing after every step is safe.
+
 Rules: you may take the modulus after every step.
+
+$$
+(a + b) \bmod m = \big((a \bmod m) + (b \bmod m)\big) \bmod m, \qquad (a \cdot b) \bmod m = \big((a \bmod m)(b \bmod m)\big) \bmod m
+$$
+
+Here m is the modulus (1e9+7). Both rules hold because a and \( a \bmod m \) differ by a multiple of m, and multiples of m vanish modulo m.
 
 ```cpp
 const long long MOD = 1'000'000'007;
@@ -3801,9 +3899,21 @@ long long mul(long long a, long long b) { return a % MOD * (b % MOD) % MOD; }
 
 Division is the exception: `(a / b) % m` is not `(a % m) / (b % m)`. Multiply by the modular inverse of b instead. For prime m, Fermat's little theorem gives `inverse(b) = b^(m-2) mod m`.
 
+$$
+b^{p-1} \equiv 1 \pmod p \;\Rightarrow\; b \cdot b^{p-2} \equiv 1 \pmod p \;\Rightarrow\; b^{-1} \equiv b^{p-2} \pmod p
+$$
+
+This holds for prime p and any b not divisible by p; \( b^{-1} \) is the number that multiplies with b to give 1 modulo p.
+
 ## Fast exponentiation
 
 Computing x^n by multiplying n times is O(n): far too slow for n = 1e18. Insight: x^13 = x^8 * x^4 * x^1 because 13 = 1101 in binary. Square the base each step and multiply it into the result whenever the current bit of n is 1.
+
+$$
+x^{n} = \prod_{i \,:\, b_i = 1} x^{2^i}, \qquad n = \sum_i b_i 2^i
+$$
+
+The \( b_i \) are the binary digits of n; the factors \( x, x^2, x^4, x^8, \dots \) come from repeated squaring, and only those whose bit is 1 are multiplied in.
 
 ```cpp
 long long power(long long base, long long exp, long long mod) {
@@ -3818,13 +3928,20 @@ long long power(long long base, long long exp, long long mod) {
 }
 ```
 
-```text
-3^13 without mod, exp = 13 = 1101b
-exp=13 (odd)  result = 3          base = 9      exp = 6
-exp=6  (even) result = 3          base = 81     exp = 3
-exp=3  (odd)  result = 243        base = 6561   exp = 1
-exp=1  (odd)  result = 1594323    base = ...    exp = 0
-3^13 = 1594323
+```diagram
+{"type":"array","title":"3^13 without mod, exp = 13 = 1101b","rows":[{"label":"bits of 13","cells":[1,1,0,1],"indices":false,"marks":{"0":"x^8","1":"x^4","2":"x^2","3":"x^1"}}],
+ "note":"result = 1, base = 3. Read the bits from the right (lowest) end.",
+ "steps":[
+  {"rows":[{"label":"bits of 13","cells":[1,1,0,1],"indices":false,"hl":[3],"marks":{"0":"x^8","1":"x^4","2":"x^2","3":"x^1"}}],"pointers":[{"row":0,"at":3,"label":"bit 0"}],"note":"exp=13 (odd): result = 3, then base = 9, exp = 6."},
+  {"rows":[{"label":"bits of 13","cells":[1,1,0,1],"indices":false,"ok":[3],"dim":[2],"marks":{"0":"x^8","1":"x^4","2":"x^2","3":"x^1"}}],"pointers":[{"row":0,"at":2,"label":"bit 1"}],"note":"exp=6 (even): bit is 0, result stays 3; base = 81, exp = 3."},
+  {"rows":[{"label":"bits of 13","cells":[1,1,0,1],"indices":false,"ok":[3],"hl":[1],"dim":[2],"marks":{"0":"x^8","1":"x^4","2":"x^2","3":"x^1"}}],"pointers":[{"row":0,"at":1,"label":"bit 2"}],"note":"exp=3 (odd): result = 3 * 81 = 243; base = 6561, exp = 1."},
+  {"rows":[{"label":"bits of 13","cells":[1,1,0,1],"indices":false,"ok":[0,1,3],"dim":[2],"marks":{"0":"x^8","1":"x^4","2":"x^2","3":"x^1"}}],"pointers":[{"row":0,"at":0,"label":"bit 3"}],"note":"exp=1 (odd): result = 243 * 6561 = 1594323; exp = 0, stop. 3^13 = 1594323 in 4 iterations instead of 12 multiplications."}]}
+```
+
+```diagram
+{"type":"plot","title":"Multiplications needed for x^n","x":[1,64],"y":[0,64],"xlabel":"n","ylabel":"multiplications","series":[
+ {"label":"naive: n - 1","fn":"x - 1"},{"label":"squaring: about 2 log2 n","fn":"2*log(x)/log(2)"}],
+ "caption":"At n = 64 the naive loop needs 63 multiplications, squaring about 12; at n = 1e18 it is 1e18 versus about 120."}
 ```
 
 O(log n) multiplications. For LeetCode's Pow(x, n) with doubles, handle negative n by computing (1/x)^(-n), storing n in a `long long` first because `-INT_MIN` overflows.
@@ -3834,6 +3951,9 @@ O(log n) multiplications. For LeetCode's Pow(x, n) with doubles, handle negative
 **Single test:** n is prime iff no number from 2 to sqrt(n) divides it. If n = a * b with a <= b, then a <= sqrt(n). O(sqrt n).
 
 **All primes up to n:** start with everything marked prime. For each prime p, cross out its multiples starting at p * p (smaller multiples were already crossed by smaller primes).
+
+> [!ANALOGY] A sieve
+> Pour all the numbers onto a mesh. Each prime shakes loose its own multiples; whatever never falls through any mesh is prime.
 
 ```cpp
 vector<bool> sieve(int n) {
@@ -3848,20 +3968,37 @@ vector<bool> sieve(int n) {
 }
 ```
 
-```text
-n = 20
-p=2: cross 4 6 8 10 12 14 16 18 20
-p=3: cross 9 15 (12, 18 already crossed)
-p=4: not prime, skip
-p=5: 25 > 20, loop ends
-primes: 2 3 5 7 11 13 17 19
+```diagram
+{"type":"matrix","title":"Sieve, n = 20 (numbers 1..20, five per row)","values":[[1,2,3,4,5],[6,7,8,9,10],[11,12,13,14,15],[16,17,18,19,20]],
+ "note":"Everything starts marked prime except 1.",
+ "steps":[
+  {"values":[["-",2,3,4,5],[6,7,8,9,10],[11,12,13,14,15],[16,17,18,19,20]],"hl":[[0,1]],"note":"Start: 1 is not prime. p = 2 is still marked prime."},
+  {"values":[["-",2,3,4,5],[6,7,8,9,10],[11,12,13,14,15],[16,17,18,19,20]],"hl":[[0,3],[1,0],[1,2],[1,4],[2,1],[2,3],[3,0],[3,2],[3,4]],"note":"p=2: cross 4 6 8 10 12 14 16 18 20 (starting at 2 * 2 = 4)."},
+  {"values":[["-",2,3,"×",5],["×",7,"×",9,"×"],[11,"×",13,"×",15],["×",17,"×",19,"×"]],"hl":[[1,3],[2,4]],"note":"p=3: cross 9 15, starting at 3 * 3 = 9 (12 and 18 were already crossed by 2)."},
+  {"values":[["-",2,3,"×",5],["×",7,"×","×","×"],[11,"×",13,"×","×"],["×",17,"×",19,"×"]],"hl":[[0,3]],"note":"p=4: already crossed, so not prime: skip."},
+  {"values":[["-",2,3,"×",5],["×",7,"×","×","×"],[11,"×",13,"×","×"],["×",17,"×",19,"×"]],"hl":[[0,1],[0,2],[0,4],[1,1],[2,0],[2,2],[3,1],[3,3]],"note":"p=5: 25 > 20, loop ends. Primes: 2 3 5 7 11 13 17 19."}]}
 ```
 
 O(n log log n) time, which is nearly linear; O(n) space.
 
+> [!KEY]
+> Both prime tools rest on the same fact: a composite number has a factor no larger than its square root. Trial division only tests up to sqrt(n); the sieve only needs primes p with p * p <= n.
+
 ## Combinatorics: nCr
 
 nCr = n! / (r! (n - r)!) counts ways to choose r items from n. Grid paths are a classic: moving right m-1 times and down n-1 times in some order gives C(m + n - 2, m - 1) paths.
+
+$$
+\binom{n}{r} = \frac{n!}{r!\,(n-r)!} = \binom{n-1}{r-1} + \binom{n-1}{r}
+$$
+
+The second form (Pascal's rule) says: either item n is chosen (choose the other r - 1 from n - 1) or it is not (choose all r from n - 1).
+
+```diagram
+{"type":"matrix","title":"Pascal's triangle: C(n, r)","rows":["n=0","n=1","n=2","n=3","n=4","n=5"],"cols":["r=0","r=1","r=2","r=3","r=4","r=5"],
+ "values":[[1,null,null,null,null,null],[1,1,null,null,null,null],[1,2,1,null,null,null],[1,3,3,1,null,null],[1,4,6,4,1,null],[1,5,10,10,5,1]],
+ "hl":[[3,1],[3,2],[4,2]],"caption":"Each entry is the sum of the two above it: C(4, 2) = C(3, 1) + C(3, 2) = 3 + 3 = 6."}
+```
 
 Three ways to compute, by constraints:
 
@@ -3886,13 +4023,35 @@ long long nCr(int n, int r) {
 | `int` | 2^31 - 1 | 2.1e9 |
 | `long long` | 2^63 - 1 | 9.2e18 |
 
+```diagram
+{"type":"bars","title":"Where values land (log scale)","log":true,"width":200,"items":[
+ {"label":"MOD","value":1000000007},
+ {"label":"int max","value":2147483647},
+ {"label":"1e5 * 1e5","value":10000000000,"note":"> int","hl":true},
+ {"label":"1e5 x 1e9 sum","value":100000000000000},
+ {"label":"(MOD-1)^2","value":1000000012000000036},
+ {"label":"long long max","value":9223372036854775807}],
+ "caption":"A product of two residues (about 1e18) stays under long long max (9.2e18), but 1e5 * 1e5 already escapes int (2.1e9)."}
+```
+
 - `int a = 1e5, b = 1e5; long long c = a * b;` overflows: the multiplication happens in int before conversion. Write `1LL * a * b`.
 - Sum of 1e5 values up to 1e9 is 1e14: use `long long` accumulators.
 - Signed overflow is undefined behaviour in C++, not a wrap-around.
 - `abs(INT_MIN)` and `-INT_MIN` overflow.
 - In modular code, reduce before multiplying so both factors are below MOD.
 
+> [!DEEP] Beyond the basics
+> - **Lamé's theorem (1844):** Euclid's worst case is consecutive Fibonacci numbers; gcd(F(k+1), F(k)) takes k - 1 steps. Since Fibonacci numbers grow like \( \varphi^k \) with \( \varphi \approx 1.618 \), the step count is at most about \( \log_\varphi(\min(a,b)) \approx 4.8 \log_{10}(\min(a,b)) \).
+> - **Extended Euclid** also returns x, y with \( ax + by = \gcd(a, b) \) (Bezout). When gcd(b, m) = 1, x from \( bx + my = 1 \) is \( b^{-1} \bmod m \), which works for non-prime moduli where Fermat does not.
+> - **Inverse factorials in O(n):** compute `fact[n]`, one inverse `invFact[n] = power(fact[n], MOD - 2)`, then `invFact[i - 1] = invFact[i] * i % MOD` downwards. Only one exponentiation for the whole table.
+> - **Why n log log n:** the sieve does \( \sum_{p \le n} n/p \) crossings, and the sum of reciprocals of primes up to n grows like \( \ln \ln n \) (Mertens, 1874). A **linear sieve** crosses each composite exactly once via its smallest prime factor and also yields that factor for O(log n) factorisation.
+> - **Large moduli:** for 64-bit m, `a * b` overflows even `long long`; use `__int128` (GCC/Clang) or Montgomery multiplication. **Lucas' theorem** gives \( \binom{n}{r} \bmod p \) when n exceeds the prime p, by multiplying binomials of the base-p digits.
+> - **Fermat primality** (\( a^{n-1} \equiv 1 \)) is fooled by Carmichael numbers like 561; **Miller-Rabin** with the first 12 primes as bases is deterministic for all 64-bit n.
+
 ## Common pitfalls
+
+> [!PITFALL] The minus sign and the modulus
+> C++ `%` keeps the sign of the dividend: `-7 % 3 == -1`, not 2. After any subtraction under a modulus, add MOD and reduce again, or your answer (and array indices built from it) can go negative.
 
 - Negative results from `%` in C++: `-7 % 3 == -1`. Add MOD and reduce again.
 - Computing LCM as `a * b / gcd` and overflowing; divide first.
@@ -3901,7 +4060,8 @@ long long nCr(int n, int r) {
 
 ### Interview angle
 
-Math appears as a sub-step: "return the answer modulo 1e9+7" (reduce at every step), "count paths" (nCr or DP), "pow(x, n)" (binary exponentiation, negative and INT_MIN edge cases), "count primes" (sieve). Mention overflow proactively; interviewers notice.
+> [!INTERVIEW]
+> Math appears as a sub-step: "return the answer modulo 1e9+7" (reduce at every step), "count paths" (nCr or DP), "pow(x, n)" (binary exponentiation, negative and INT_MIN edge cases), "count primes" (sieve). Mention overflow proactively; interviewers notice.
 
 ### Practice
 - [Find Greatest Common Divisor of Array](https://leetcode.com/problems/find-greatest-common-divisor-of-array/) (Easy) - Euclid
@@ -3910,6 +4070,11 @@ Math appears as a sub-step: "return the answer modulo 1e9+7" (reduce at every st
 - [Pow(x, n)](https://leetcode.com/problems/powx-n/) (Medium) - fast exponentiation, INT_MIN edge case
 - [Unique Paths](https://leetcode.com/problems/unique-paths/) (Medium) - nCr or DP
 - [Super Pow](https://leetcode.com/problems/super-pow/) (Medium) - modular exponentiation
+
+> [!REMEMBER]
+> - gcd(a, b) = gcd(b, a % b) until b = 0, O(log); lcm = a / gcd * b.
+> - Under a modulus: reduce after every add/multiply, fix negatives with + MOD, divide by multiplying with \( b^{p-2} \).
+> - Fast power squares the base and multiplies on set bits (O(log n)); the sieve crosses from p * p (O(n log log n)); cast with 1LL before multiplying ints.
 
 ### Check yourself
 - Why does gcd(a, b) = gcd(b, a mod b)? :: Any common divisor of a and b also divides a - kb = a mod b, and vice versa, so the set of common divisors is unchanged.
@@ -3931,9 +4096,20 @@ Math appears as a sub-step: "return the answer modulo 1e9+7" (reduce at every st
 # Algorithm paradigms: brute force, greedy, divide and conquer, DP
 <!-- mins: 11 | tags: dsa, greedy, dynamic-programming, divide-and-conquer, brute-force -->
 
+> [!TLDR]
+> Brute force tries everything, greedy commits to the locally best choice, divide and conquer splits into independent parts, and dynamic programming tries every choice but solves each repeated subproblem once. Start from the brute-force recursion: repeated subproblems mean DP, a provably safe choice means greedy, independent halves mean divide and conquer.
+
 ## Why paradigms matter
 
 Data structures tell you how to store things. Paradigms tell you how to search for the answer. Recognising the paradigm early is often the hardest part of a problem; the code follows. This lesson gives a first intuition. The patterns file goes deep on each.
+
+```diagram
+{"type":"mindmap","center":"Paradigms","branches":[
+ {"label":"Brute force","items":["Try every candidate","Backtracking = DFS + prune","n <= 10 to 20"]},
+ {"label":"Greedy","items":["One choice, never undone","Usually sort + one pass","Needs a proof"]},
+ {"label":"Divide and conquer","items":["Split, solve, combine","Independent parts","Merge sort, binary search"]},
+ {"label":"Dynamic programming","items":["All choices, each once","Overlapping subproblems","Memo or table"],"hl":true}]}
+```
 
 ## Brute force: try everything
 
@@ -3945,16 +4121,25 @@ Brute force is the real answer when n is tiny (n <= 10 for permutations, n <= 20
 
 At each step make the locally best choice and never reconsider it. Greedy is fast (often a sort plus one pass) but only correct when the problem has the greedy-choice property: some optimal solution starts with the greedy choice.
 
-Analogy: making change in US coins (25, 10, 5, 1). Always take the largest coin that fits. For 63 cents: 25, 25, 10, 1, 1, 1. That is optimal for this coin system.
+> [!ANALOGY] Making change
+> Making change in US coins (25, 10, 5, 1): always take the largest coin that fits. For 63 cents: 25, 25, 10, 1, 1, 1. That is optimal for this coin system.
 
 But change the coins to {1, 3, 4} and the amount to 6:
 
-```text
-greedy : take 4 -> remaining 2 -> take 1 -> take 1   = 3 coins (4+1+1)
-optimal: 3 + 3                                       = 2 coins
+```diagram
+{"type":"tree","title":"Amount 6 with coins {1, 3, 4}: every choice of first coin","root":{"id":"r","label":"6","children":[
+  {"id":"g2","label":"2","edge":"-4","children":[{"id":"g1","label":"1","edge":"-1","children":[{"id":"g0","label":"0","edge":"-1"}]}]},
+  {"id":"t3","label":"3","edge":"-3","children":[{"id":"t0","label":"0","edge":"-3"},{"id":"t2","label":"2","edge":"-1"}]},
+  {"id":"f5","label":"5","edge":"-1","children":[{"id":"f1","label":"1","edge":"-4"},{"id":"f2","label":"2","edge":"-3"},{"id":"f4","label":"4","edge":"-1"}]}]},
+ "steps":[
+  {"hl":["r"],"note":"Node = amount still to pay; edge = coin taken. Greedy only looks at the largest coin that fits: 4."},
+  {"hl":["r","g2","g1","g0"],"dim":["t3","t0","t2","f5","f1","f2","f4"],"note":"greedy: take 4 -> remaining 2 -> take 1 -> take 1 = 3 coins (4+1+1). It never looks at the other branches."},
+  {"hl":["r","t3","t0"],"ok":["t0"],"dim":["g2","g1","g0","f5","f1","f2","f4"],"note":"optimal: 3 + 3 = 2 coins, found only by exploring the branch greedy skipped."},
+  {"hl":["g2","t2","f2"],"note":"Exploring every branch repeats work: amount 2 appears three times (and 1 twice). Caching those answers is dynamic programming."}]}
 ```
 
-Greedy committed to 4 and could never undo it. This is the core danger: greedy needs a proof (usually an exchange argument: "any optimal solution can be changed to include the greedy choice without getting worse"). In interviews, try to find a counter-example to your greedy idea before coding it.
+> [!KEY]
+> Greedy committed to 4 and could never undo it. This is the core danger: greedy needs a proof (usually an exchange argument: "any optimal solution can be changed to include the greedy choice without getting worse"). In interviews, try to find a counter-example to your greedy idea before coding it.
 
 Classic greedy wins: interval scheduling (pick the earliest-ending interval), assigning cookies (sort both, match smallest sufficient), jump game (track the furthest reachable index).
 
@@ -3967,7 +4152,16 @@ DP applies when:
 
 Instead of committing to one choice like greedy, DP tries all choices at each step, but each subproblem is solved once and cached.
 
+> [!ANALOGY] A notebook of answers
+> Greedy is a hiker who always takes the steepest path up and hopes. DP is a surveyor who measures every junction once, writes the height in a notebook, and never measures that junction again.
+
 Coin change done right, `dp[a]` = fewest coins to make amount a:
+
+$$
+dp[0] = 0, \qquad dp[a] = \min_{c \,\in\, \text{coins},\ c \le a} \big( dp[a - c] + 1 \big)
+$$
+
+In words: the best way to pay a ends with some last coin c; whatever came before it must be the best way to pay a - c.
 
 ```cpp
 int coinChange(const vector<int>& coins, int amount) {
@@ -3981,15 +4175,17 @@ int coinChange(const vector<int>& coins, int amount) {
 }
 ```
 
-```text
-coins {1, 3, 4}, amount 6
-dp[0] = 0
-dp[1] = dp[0]+1 = 1                       (1)
-dp[2] = dp[1]+1 = 2                       (1+1)
-dp[3] = min(dp[2]+1, dp[0]+1) = 1         (3)
-dp[4] = min(dp[3]+1, dp[1]+1, dp[0]+1) = 1 (4)
-dp[5] = min(dp[4]+1, dp[2]+1, dp[1]+1) = 2 (4+1)
-dp[6] = min(dp[5]+1, dp[3]+1, dp[2]+1) = 2 (3+3)
+```diagram
+{"type":"array","title":"coins {1, 3, 4}, amount 6: filling dp","rows":[{"label":"dp","cells":[0,"∞","∞","∞","∞","∞","∞"]}],
+ "note":"dp[0] = 0; everything else starts at infinity.",
+ "steps":[
+  {"rows":[{"label":"dp","cells":[0,"∞","∞","∞","∞","∞","∞"],"ok":[0]}],"note":"dp[0] = 0: zero coins make amount 0."},
+  {"rows":[{"label":"dp","cells":[0,1,"∞","∞","∞","∞","∞"],"hl":[0],"ok":[1]}],"pointers":[{"at":1,"label":"a"}],"note":"dp[1] = dp[0]+1 = 1   (1)."},
+  {"rows":[{"label":"dp","cells":[0,1,2,"∞","∞","∞","∞"],"hl":[1],"ok":[2]}],"pointers":[{"at":2,"label":"a"}],"note":"dp[2] = dp[1]+1 = 2   (1+1)."},
+  {"rows":[{"label":"dp","cells":[0,1,2,1,"∞","∞","∞"],"hl":[2,0],"ok":[3]}],"pointers":[{"at":3,"label":"a"}],"note":"dp[3] = min(dp[2]+1, dp[0]+1) = 1   (3)."},
+  {"rows":[{"label":"dp","cells":[0,1,2,1,1,"∞","∞"],"hl":[3,1,0],"ok":[4]}],"pointers":[{"at":4,"label":"a"}],"note":"dp[4] = min(dp[3]+1, dp[1]+1, dp[0]+1) = 1   (4)."},
+  {"rows":[{"label":"dp","cells":[0,1,2,1,1,2,"∞"],"hl":[4,2,1],"ok":[5]}],"pointers":[{"at":5,"label":"a"}],"note":"dp[5] = min(dp[4]+1, dp[2]+1, dp[1]+1) = 2   (4+1)."},
+  {"rows":[{"label":"dp","cells":[0,1,2,1,1,2,2],"hl":[5,3,2],"ok":[6]}],"pointers":[{"at":6,"label":"a"}],"note":"dp[6] = min(dp[5]+1, dp[3]+1, dp[2]+1) = 2   (3+3). Greedy said 3."}]}
 ```
 
 O(amount * coins) time. Two styles: **memoisation** (top-down recursion plus a cache) and **tabulation** (bottom-up loops, as above). Same complexity; tabulation avoids recursion depth issues and often allows space optimisation.
@@ -3999,6 +4195,30 @@ O(amount * coins) time. Two styles: **memoisation** (top-down recursion plus a c
 Split the problem into independent parts, solve each recursively, combine. Examples: merge sort, quick sort, binary search, quickselect, closest pair of points.
 
 Difference from DP: in divide and conquer the subproblems do not overlap (the left and right halves of merge sort share nothing), so no caching is needed. If you find yourself solving the same subproblem twice, you have moved into DP territory.
+
+```diagram
+{"type":"tree","title":"Overlapping subproblems: fib(4)","root":{"id":"f4","label":"fib(4)","children":[
+  {"id":"f3","label":"fib(3)","children":[{"id":"f2a","label":"fib(2)","children":[{"id":"f1a","label":"fib(1)"},{"id":"f0a","label":"fib(0)"}]},{"id":"f1b","label":"fib(1)"}]},
+  {"id":"f2b","label":"fib(2)","children":[{"id":"f1c","label":"fib(1)"},{"id":"f0b","label":"fib(0)"}]}]},
+ "steps":[
+  {"hl":["f4"],"note":"fib(n) = fib(n-1) + fib(n-2): split into two subproblems."},
+  {"hl":["f2a","f2b"],"note":"fib(2) is solved twice and fib(1) three times: the subproblems overlap, so cache them (DP, O(n))."},
+  {"hl":["f1a","f1b","f1c"],"note":"Without a cache the repeats compound: plain recursive fib is O(2^n)."}]}
+```
+
+```diagram
+{"type":"tree","title":"Independent subproblems: merge sort of [5, 2, 4, 1]","root":{"label":"[5,2,4,1]","sub":"-> [1,2,4,5]","children":[
+  {"label":"[5,2]","sub":"-> [2,5]","hl":true,"children":[{"label":"[5]"},{"label":"[2]"}]},
+  {"label":"[4,1]","sub":"-> [1,4]","hl":true,"children":[{"label":"[4]"},{"label":"[1]"}]}]},
+ "caption":"The halves are disjoint slices: nothing repeats, so caching buys nothing. That is divide and conquer."}
+```
+
+> [!DEEP] Proving greedy, solving recurrences, and what DP really is
+> - **When greedy is provably right:** if feasible sets form a **matroid** (Rado 1957, Edmonds 1971), the greedy "add the heaviest element that keeps the set feasible" is optimal for every weighting; Kruskal's MST is the canonical case. Outside matroids you need a problem-specific **exchange argument** or "greedy stays ahead" induction.
+> - **Coin systems:** a system where greedy is always optimal is called canonical. Pearson (2005) gives an O(n^3) test; when greedy fails, a counter-example exists below the sum of the two largest coins (Kozen and Zaks, 1994), so a short brute-force check settles it.
+> - **Master theorem** for divide and conquer \( T(n) = a\,T(n/b) + f(n) \) (a subproblems of size n/b, f(n) work to split and combine): compare f(n) with \( n^{\log_b a} \). If f is polynomially smaller, \( T = \Theta(n^{\log_b a}) \); if equal up to \( \log^k n \), \( T = \Theta(n^{\log_b a} \log^{k+1} n) \); if polynomially larger (and regular), \( T = \Theta(f(n)) \). Merge sort: a = b = 2, f = n gives \( \Theta(n \log n) \); binary search: a = 1, b = 2, f = 1 gives \( \Theta(\log n) \).
+> - **DP is shortest/longest path in a DAG** whose vertices are states and edges are choices. Running time = number of states x transitions per state. If the state graph had cycles, you would need Dijkstra or Bellman-Ford instead of a fill order.
+> - **Pseudo-polynomial:** coin change's O(amount x coins) is polynomial in the value of amount, not in its bit length; the decision problem is NP-hard in general, which is why huge amounts need different ideas.
 
 ## Recognising the paradigm
 
@@ -4018,7 +4238,24 @@ A practical workflow:
 3. Is one choice provably always best? Then you do not need to try them all: that is greedy.
 4. Do subproblems split independently? Divide and conquer.
 
+```diagram
+{"type":"flow","title":"From brute force to the right paradigm","gap":[180,96],"nodes":[
+ {"id":"b","label":"Brute-force recursion","sub":"try every choice","col":0,"row":0},
+ {"id":"t","label":"Draw its recursion tree","col":1,"row":0,"hl":true},
+ {"id":"dp","label":"DP","sub":"memoise or tabulate","col":2,"row":0},
+ {"id":"g","label":"Greedy","sub":"prove it, hunt counter-examples","col":2,"row":1},
+ {"id":"dc","label":"Divide and conquer","sub":"no cache needed","col":1,"row":1},
+ {"id":"bt","label":"Keep it: backtracking","sub":"prune early","col":0,"row":1}],
+ "edges":[{"from":"b","to":"t"},{"from":"t","to":"dp","label":"subproblems repeat"},
+ {"from":"t","to":"g","label":"one choice always safe"},{"from":"t","to":"dc","label":"parts independent"},
+ {"from":"b","to":"bt","label":"n tiny","style":"dashed"}],
+ "caption":"The recursion tree is the diagnostic: its shape tells you which paradigm removes the waste."}
+```
+
 ## Common pitfalls
+
+> [!PITFALL] "It passed the examples"
+> A greedy that works on the given examples proves nothing; the examples are usually chosen so that it does. Before coding greedy, spend a minute trying to break it with a tiny case such as coins {1, 3, 4} and amount 6.
 
 - Trusting a greedy idea because it works on the given examples. Always hunt for a counter-example.
 - Calling something DP when subproblems do not overlap (no benefit from caching).
@@ -4027,7 +4264,8 @@ A practical workflow:
 
 ### Interview angle
 
-When you propose greedy, the interviewer will often ask "why is that correct?" Give an exchange-argument sketch, or say "I am not sure, let me test {1, 3, 4} with amount 6..." For DP, state the state, transition, base case and answer location explicitly; that is how DP solutions are evaluated.
+> [!INTERVIEW]
+> When you propose greedy, the interviewer will often ask "why is that correct?" Give an exchange-argument sketch, or say "I am not sure, let me test {1, 3, 4} with amount 6..." For DP, state the state, transition, base case and answer location explicitly; that is how DP solutions are evaluated.
 
 ### Practice
 - [Climbing Stairs](https://leetcode.com/problems/climbing-stairs/) (Easy) - first DP
@@ -4036,6 +4274,11 @@ When you propose greedy, the interviewer will often ask "why is that correct?" G
 - [Jump Game](https://leetcode.com/problems/jump-game/) (Medium) - greedy reach
 - [House Robber](https://leetcode.com/problems/house-robber/) (Medium) - take/skip DP
 - [Coin Change](https://leetcode.com/problems/coin-change/) (Medium) - where greedy fails
+
+> [!REMEMBER]
+> - Always start with the brute-force recursion; its recursion tree tells you what to do next.
+> - Repeated subproblems: DP (state, transition, base case, answer). Independent halves: divide and conquer.
+> - Greedy needs a proof (exchange argument); {1, 3, 4} with amount 6 is the counter-example to remember.
 
 ### Check yourself
 - What two properties make a problem suitable for DP? :: Optimal substructure and overlapping subproblems.
@@ -4056,9 +4299,15 @@ When you propose greedy, the interviewer will often ask "why is that correct?" G
 # Choosing the right data structure
 <!-- mins: 10 | tags: dsa, data-structures, design, complexity -->
 
+> [!TLDR]
+> Most speed-ups are not clever algorithms but a better container: name the operation you keep repeating, then pick the structure that makes it O(1) or O(log n). When no single structure covers every operation, combine two and keep them in sync, as in RandomizedSet (array + hash map) and LRU cache (hash map + linked list).
+
 ## Why this matters
 
 Many optimisations are not clever algorithms at all; they are swapping a structure with an O(n) operation for one where the same operation is O(1) or O(log n). The skill is to name the operation you keep doing, then look up which structure makes it cheap.
+
+> [!ANALOGY] A workshop wall of tools
+> You do not pick a tool because it is the best tool; you pick it because of the job in front of you. A hammer for nails, a screwdriver for screws, and for a shelf you need both. Data structures are tools for operations, and real designs often use two.
 
 ## The method
 
@@ -4066,6 +4315,19 @@ Many optimisations are not clever algorithms at all; they are swapping a structu
 2. Find the bottleneck operation in the brute force.
 3. Pick the structure that makes that operation cheap without making the others expensive.
 4. If no single structure does everything, combine two (hash map + linked list, hash map + array, two heaps).
+
+> [!KEY]
+> Choose by operation, not by habit. The question is never "which structure is fastest?" but "which structure makes my most frequent operation cheap?"
+
+```diagram
+{"type":"mindmap","center":"What do you keep doing?","branches":[
+ {"label":"Find by key","items":["unordered_map / set","int cnt[26]"]},
+ {"label":"Keep sorted, nearest","items":["set / map","lower_bound","multiset"]},
+ {"label":"Repeated min or max","items":["priority_queue","two heaps (median)","size-k heap (top k)"],"hl":true},
+ {"label":"Ends of a sequence","items":["stack (LIFO)","queue (FIFO)","monotonic deque"]},
+ {"label":"Ranges and prefixes","items":["prefix sums","Fenwick / segment tree","trie"]},
+ {"label":"Connections","items":["adjacency list","union-find"]}]}
+```
 
 ## Decision table
 
@@ -4124,18 +4386,37 @@ public:
 };
 ```
 
-```text
-insert 5   vals [5]        pos {5:0}
-insert 8   vals [5, 8]     pos {5:0, 8:1}
-insert 2   vals [5, 8, 2]  pos {5:0, 8:1, 2:2}
-remove 5   i=0, last=2 -> vals [2, 8, 2] -> pos[2]=0 -> pop -> vals [2, 8]
-           erase 5         pos {2:0, 8:1}
-getRandom  vals[rand() % 2]
+```diagram
+{"type":"array","title":"RandomizedSet: vals (array) + pos (value -> index)","rows":[{"label":"vals","cells":["-"]},{"label":"pos","cells":["{}"],"indices":false}],
+ "note":"Both structures start empty.",
+ "steps":[
+  {"rows":[{"label":"vals","cells":[5],"ok":[0]},{"label":"pos","cells":["5:0"],"indices":false,"ok":[0]}],"note":"insert 5: vals [5], pos {5:0}."},
+  {"rows":[{"label":"vals","cells":[5,8],"ok":[1]},{"label":"pos","cells":["5:0","8:1"],"indices":false,"ok":[1]}],"note":"insert 8: vals [5, 8], pos {5:0, 8:1}."},
+  {"rows":[{"label":"vals","cells":[5,8,2],"ok":[2]},{"label":"pos","cells":["5:0","8:1","2:2"],"indices":false,"ok":[2]}],"note":"insert 2: vals [5, 8, 2], pos {5:0, 8:1, 2:2}."},
+  {"rows":[{"label":"vals","cells":[2,8,2],"hl":[0,2]},{"label":"pos","cells":["5:0","8:1","2:2"],"indices":false,"hl":[0]}],"pointers":[{"row":0,"at":0,"label":"i"},{"row":0,"at":2,"label":"last"}],"note":"remove 5: pos says i = 0; last = 2. Copy last into the hole: vals [2, 8, 2]."},
+  {"rows":[{"label":"vals","cells":[2,8,2],"hl":[0]},{"label":"pos","cells":["5:0","8:1","2:0"],"indices":false,"hl":[2]}],"pointers":[{"row":0,"at":0,"label":"i"}],"note":"pos[2] = 0: the moved value's index is updated."},
+  {"rows":[{"label":"vals","cells":[2,8],"ok":[0,1]},{"label":"pos","cells":["2:0","8:1"],"indices":false,"ok":[0,1]}],"note":"pop_back -> vals [2, 8]; erase 5 -> pos {2:0, 8:1}. No shifting, so O(1)."},
+  {"rows":[{"label":"vals","cells":[2,8],"hl":[0,1]},{"label":"pos","cells":["2:0","8:1"],"indices":false}],"note":"getRandom: vals[rand() % 2], each value equally likely because vals is dense."}]}
 ```
+
+> [!PITFALL] Order of updates in remove
+> Update `pos[last]` before `pos.erase(x)`. If x is itself the last element, erasing first and then writing `pos[last] = i` would re-insert the removed value into the map.
 
 ## More combinations worth knowing
 
 - **LRU cache:** hash map (key -> list node) + doubly linked list (recency order). get/put O(1): look up the node, move it to the front; evict from the back.
+
+```diagram
+{"type":"flow","title":"LRU cache = hash map + doubly linked list","gap":[170,100],"nodes":[
+ {"id":"m","label":"unordered_map","sub":"key -> list iterator","kind":"store","col":1,"row":0,"hl":true},
+ {"id":"a","label":"key 3","sub":"front: most recent","col":0,"row":1},
+ {"id":"b","label":"key 1","col":1,"row":1},
+ {"id":"c","label":"key 2","sub":"back: evict next","col":2,"row":1}],
+ "edges":[{"from":"m","to":"a","style":"dashed"},{"from":"m","to":"b","style":"dashed"},{"from":"m","to":"c","style":"dashed"},
+ {"from":"a","to":"b","dir":"both"},{"from":"b","to":"c","dir":"both"}],
+ "caption":"The map finds a node in O(1); the list moves it to the front or evicts the back in O(1)."}
+```
+
 - **Time-based key-value store:** `unordered_map<string, vector<pair<int,string>>>` with timestamps appended in increasing order; binary search for the latest time <= t.
 - **Leaderboard / order book:** `map` or `multiset` for sorted access plus a hash map for direct lookup.
 - **Twitter-style feed:** per-user tweet lists + a heap to merge the k most recent across followees.
@@ -4152,7 +4433,17 @@ getRandom  vals[rand() % 2]
 | `priority_queue` | binary heap on a vector | push/pop O(log n), top O(1) |
 | `stack` / `queue` | adapters over deque | O(1) |
 
+> [!DEEP] Big-O ties are broken by memory layout
+> - **Cache effects:** a `vector` scan streams through contiguous memory that the prefetcher loves; a `list` or `set` traversal chases pointers to scattered nodes, often a cache miss each (around 100 ns versus about 1 ns for L1). For n up to a few thousand, a linear scan of a sorted `vector` routinely beats `std::set`, and Stroustrup's well-known benchmark shows `vector` insert-in-sorted-position beating `list` despite O(n) shifting.
+> - **`std::unordered_map` is node-based chaining** because the standard requires stable references and the bucket API. Open-addressing tables (Abseil `flat_hash_map` / Swiss tables, 2017; `ankerl::unordered_dense`) store entries inline with SIMD-probed metadata and are typically 2-3x faster. Linear probing is the most cache-friendly probe sequence but needs a good hash and load factor below about 0.7-0.9.
+> - **Balanced trees in practice:** red-black trees (`std::map`) have about 3 pointers plus colour per node; B-trees (Abseil `btree_map`, databases) pack many keys per node, cutting cache misses by the node fan-out.
+> - **Heaps:** `priority_queue` is a binary heap in a vector, which is why it is faster than a `set` used as a priority queue even though both are O(log n). It cannot decrease-key or delete arbitrary items; use lazy deletion or an indexed heap.
+> - **Randomness:** `rand() % n` is biased and low quality; in production use `std::mt19937` with `std::uniform_int_distribution`.
+
 ## Common pitfalls
+
+> [!PITFALL] Two structures, one truth
+> Combining structures buys speed at the price of an invariant: every update must touch both. Most bugs in RandomizedSet and LRU solutions are a forgotten update in one of them (a stale index, a dangling iterator, an evicted key still in the map).
 
 - Reaching for `map` when you only need lookups (pay O(log n) for nothing), or `unordered_map` when you need order.
 - Using a heap when you need to delete arbitrary elements (use a `set` or lazy deletion).
@@ -4161,7 +4452,8 @@ getRandom  vals[rand() % 2]
 
 ### Interview angle
 
-Design questions (LRU cache, RandomizedSet, time-based store) are pure data-structure selection. Walk through each operation, state the cost with each candidate structure, and explain why the combination meets every requirement. This narrative is exactly what is graded.
+> [!INTERVIEW]
+> Design questions (LRU cache, RandomizedSet, time-based store) are pure data-structure selection. Walk through each operation, state the cost with each candidate structure, and explain why the combination meets every requirement. This narrative is exactly what is graded.
 
 ### Practice
 - [Insert Delete GetRandom O(1)](https://leetcode.com/problems/insert-delete-getrandom-o1/) (Medium) - array + hash map
@@ -4169,6 +4461,11 @@ Design questions (LRU cache, RandomizedSet, time-based store) are pure data-stru
 - [Time Based Key-Value Store](https://leetcode.com/problems/time-based-key-value-store/) (Medium) - map + binary search
 - [Top K Frequent Elements](https://leetcode.com/problems/top-k-frequent-elements/) (Medium) - hash map + heap
 - [Design Twitter](https://leetcode.com/problems/design-twitter/) (Medium) - lists + heap merge
+
+> [!REMEMBER]
+> - List the operations, find the bottleneck, pick the structure that makes it cheap.
+> - Hash for lookup, tree for order and nearest, heap for repeated min/max, deque for ends, prefix sums or Fenwick for ranges, DSU for connectivity.
+> - If one structure cannot do it all, combine two and update both on every operation (swap-with-last for O(1) array removal).
 
 ### Check yourself
 - What is the first step in choosing a data structure? :: List the operations performed and find the bottleneck operation in the brute force.
@@ -4189,9 +4486,25 @@ Design questions (LRU cache, RandomizedSet, time-based store) are pure data-stru
 # DSA foundations rapid-fire
 <!-- mins: 8 | tags: dsa, review, rapid-fire -->
 
+> [!TLDR]
+> A one-page recall drill of the whole foundations track: complexity budgets, structure costs, algorithm guarantees, bit and math tricks, and paradigm signals. Cover the answers, say them aloud, and send yourself back to any lesson where you hesitate.
+
 ## How to use this lesson
 
 Cover the right column and answer aloud. Anything you hesitate on, revisit its lesson. Speed matters: in an interview these facts should come out instantly so your thinking goes into the problem.
+
+> [!KEY]
+> Retrieval, not re-reading, is what strengthens memory. A fact you can produce in under two seconds is one you can build on while solving; a fact you have to reconstruct steals working memory from the problem.
+
+```diagram
+{"type":"mindmap","center":"DSA foundations","branches":[
+ {"label":"Complexity","items":["1e8 ops/s","n -> allowed O(...)","amortized vs average"]},
+ {"label":"Linear structures","items":["array, string","linked list","stack, queue, deque"]},
+ {"label":"Lookup and order","items":["hash table","BST, std::map","heap","trie"],"hl":true},
+ {"label":"Algorithms","items":["sorting","binary search","BFS, DFS","recursion"]},
+ {"label":"Tricks","items":["bits","gcd, mod, fast power","sieve, nCr"]},
+ {"label":"Paradigms","items":["brute force","greedy","divide and conquer","DP"]}]}
+```
 
 ## Complexity
 
@@ -4265,6 +4578,9 @@ Cover the right column and answer aloud. Anything you hesitate on, revisit its l
 
 ## Common pitfalls recap
 
+> [!PITFALL] The bugs that cost the most interviews
+> Unsigned wrap-around (`v.size() - 1`), accidental inserts (`m[key]`), and marking BFS nodes visited too late are silent: the code compiles, passes the sample, and fails on hidden tests. Scan for these three before you say "done".
+
 - `v.size() - 1` on an empty vector wraps around.
 - `m[key]` inserts; use `count` or `find`.
 - Comparator with `<=` is undefined behaviour.
@@ -4273,6 +4589,16 @@ Cover the right column and answer aloud. Anything you hesitate on, revisit its l
 - `(x & 1) == 0` needs parentheses.
 - Recursion depth of 1e5+ can overflow the stack.
 
+> [!DEEP] Three distinctions experts keep sharp
+> - **Amortized vs average vs worst case:** amortized O(1) for `push_back` is a guarantee over any sequence of operations (the potential argument: each doubling's copy is paid for by the cheap pushes since the last one); average O(1) for a hash table assumes well-spread keys and can degrade to O(n) on adversarial input; worst case bounds every single operation.
+> - **Constants and memory matter at equal Big-O:** contiguous arrays beat pointer-based structures by large factors because of caches; `std::sort` (introsort: quicksort, switching to heapsort past depth about 2 log n and to insertion sort for small ranges) is O(n log n) worst case and fast in practice.
+> - **Lower bounds frame what is possible:** comparison sorting needs \( \log_2 n! = \Theta(n \log n) \) comparisons; reading the input is \( \Omega(n) \). If your solution meets the bound, stop optimising the asymptotics and polish the code.
+
+### Interview angle
+
+> [!INTERVIEW]
+> Interviewers rarely ask these facts directly; they show up inside your reasoning. "n is 1e5, so I need O(n log n)", "I will use a min-heap of size k, O(n log k)", "BFS because the graph is unweighted". Saying the fact and its consequence in one breath is what signals fluency.
+
 ### Practice
 - [Two Sum](https://leetcode.com/problems/two-sum/) (Easy) - hashing
 - [Valid Parentheses](https://leetcode.com/problems/valid-parentheses/) (Easy) - stack
@@ -4280,6 +4606,11 @@ Cover the right column and answer aloud. Anything you hesitate on, revisit its l
 - [Number of Islands](https://leetcode.com/problems/number-of-islands/) (Medium) - graph traversal
 - [Kth Largest Element in an Array](https://leetcode.com/problems/kth-largest-element-in-an-array/) (Medium) - heap or quickselect
 - [Implement Trie (Prefix Tree)](https://leetcode.com/problems/implement-trie-prefix-tree/) (Medium) - trie
+
+> [!REMEMBER]
+> - Constraints pick the complexity: about 1e8 simple operations per second.
+> - Operations pick the structure: hash for lookup, tree for order, heap for extremes, deque for ends.
+> - Hesitation is a signal: any row you could not answer instantly sends you back to its lesson today.
 
 ### Check yourself
 - Name the right structure for repeated "give me the smallest" with inserts. :: A min-heap: priority_queue with greater<>, O(log n) per push/pop.

@@ -2001,6 +2001,9 @@ Blend global suggestions with user history (recent searches stored per user, sma
 # Case study: web crawler
 <!-- mins: 14 | tags: case-study, crawler, bloom-filter, queues -->
 
+> [!TLDR]
+> A crawler is a loop: take the next URL from a **frontier** that balances priority against per-host politeness, fetch it, store the page, extract and normalise links, drop URLs already seen (Bloom filter + key-value store) and pages that duplicate others (SHA-256 / SimHash), and feed the rest back. At 1B pages/month (about 400/s, 4 Gbps) the hard parts are politeness, dedup at tens of billions of URLs, and surviving traps, not raw throughput. Hosts are hashed to crawler nodes so each node enforces politeness locally.
+
 ## Requirements
 
 Functional:
@@ -2024,6 +2027,20 @@ Non-functional:
 - Bandwidth: 1,000 pages/s x 500 KB = 500 MB/s = 4 Gbps.
 - URL frontier: tens of billions of discovered URLs; seen-URL set too large for one machine's memory as a plain hash set (10B URLs x 100 bytes = 1 TB), so use Bloom filters or a sharded store.
 
+```diagram
+{"type":"matrix","title":"Crawler load","rows":["Fetches (peak)","Bandwidth","Raw storage","Seen-URL set","Bloom (1% FP)","Link checks"],"cols":["Value","How"],
+ "values":[["≈ 1K/s","400/s avg × 2.5"],["≈ 4 Gbps","1K/s × 500 KB"],["500 TB/mo","1B × 500 KB"],["≈ 1 TB","10B URLs × 100 B"],["≈ 12 GB","10B × 9.6 bits"],["≈ 50K/s","1K/s × ~50 links"]],
+ "hl":[[4,0]],"caption":"The seen-check runs 50x more often than fetches; a Bloom filter shrinks it from a terabyte to RAM size."}
+```
+
+The Bloom filter size comes from
+
+$$
+\frac{m}{n} = \frac{-\ln p}{(\ln 2)^2} \approx 9.6 \text{ bits at } p = 0.01
+$$
+
+where \( m \) is the number of bits, \( n \) the number of URLs inserted and \( p \) the false-positive rate; the best number of hash functions is \( k = (m/n)\ln 2 \approx 7 \).
+
 ## API
 
 Mostly internal. Control plane:
@@ -2046,23 +2063,51 @@ Downstream consumers read from: object storage + Kafka "pages_fetched" {url, con
 
 ## High-level design
 
-```text
- Seeds --> URL Frontier (prioritizer + per-host politeness queues)
-                |
-                v
-          Fetcher workers  <-- DNS resolver cache
-                |   (check robots cache; HTTP GET with timeouts, size limits)
-                v
-          Content store (S3)  --> Kafka "pages_fetched" --> indexers/analytics
-                |
-                v
-          Parser (extract links, normalize URLs)
-                |
-                v
-          Content dedup (fingerprint)      URL filter (scope, traps, Bloom seen-check)
-                                                |
-                                                +--> new URLs back into URL Frontier
+```diagram
+{"type":"flow","title":"The crawl loop","gap":[180,100],"nodes":[
+ {"id":"s","label":"Seeds","kind":"actor","col":0,"row":0},
+ {"id":"f","label":"URL frontier","sub":"priority + politeness","col":1,"row":0,"hl":true},
+ {"id":"rb","label":"robots.txt cache","sub":"per host, TTL 1 day","kind":"cache","col":2,"row":0},
+ {"id":"uf","label":"URL filter","sub":"scope, traps, Bloom","col":0,"row":1},
+ {"id":"w","label":"Fetcher workers","sub":"timeouts, size caps","col":1,"row":1},
+ {"id":"dns","label":"DNS resolver","sub":"local cache","kind":"cache","col":2,"row":1},
+ {"id":"dd","label":"Content dedup","sub":"SHA-256 / SimHash","col":0,"row":2},
+ {"id":"p","label":"Parser","sub":"links, normalise","col":1,"row":2},
+ {"id":"st","label":"Content store","sub":"S3, WARC batches","kind":"store","col":2,"row":2},
+ {"id":"ix","label":"Indexers","sub":"search, analytics","kind":"external","col":1,"row":3},
+ {"id":"k","label":"Kafka","sub":"pages_fetched","kind":"queue","col":2,"row":3}],
+ "edges":[{"from":"s","to":"f"},{"from":"f","to":"w","label":"next URL"},{"from":"w","to":"rb","label":"allowed?"},{"from":"w","to":"dns"},
+ {"from":"w","to":"st","label":"raw page"},{"from":"w","to":"p","label":"HTML"},{"from":"p","to":"dd","label":"fingerprint"},{"from":"p","to":"uf","label":"links"},
+ {"from":"uf","to":"f","label":"new URLs","hl":true},{"from":"st","to":"k","style":"dashed"},{"from":"k","to":"ix","style":"dashed"}],
+ "groups":[{"label":"Crawl loop","nodes":["s","f","uf","w","dd","p"]},{"label":"Lookups","nodes":["rb","dns"]},{"label":"Output (async)","nodes":["st","k"]}],
+ "caption":"Everything on the left is a feedback loop: each fetched page discovers URLs that re-enter the frontier, so the filter in front of it decides how much work the crawler does."}
 ```
+
+```diagram
+{"type":"sequence","title":"Crawling one URL","actors":["Frontier","Fetcher","Web host"],"gap":170,"reveal":true,"messages":[
+ {"from":"Frontier","to":"Fetcher","label":"host A is ready: /docs/x","why":"The fetcher asks the frontier's heap for the host whose next-allowed time has passed, never just 'the next URL'."},
+ {"from":"Fetcher","to":"Fetcher","label":"robots cached? path allowed?","why":"robots.txt is fetched once per host per day and cached; disallowed paths are dropped here."},
+ {"from":"Fetcher","to":"Web host","label":"GET /docs/x  If-None-Match: etag","why":"A conditional GET: if the page has not changed the host answers 304 with no body, saving bandwidth on recrawls."},
+ {"from":"Web host","to":"Fetcher","label":"200 + HTML (≤ 10 MB, ≤ 30 s)","style":"dashed","why":"Hard caps on size and time protect workers from slow or malicious servers."},
+ {"from":"Fetcher","to":"Fetcher","label":"store page, emit pages_fetched","why":"The raw bytes go to object storage; downstream indexers consume the Kafka event asynchronously."},
+ {"from":"Fetcher","to":"Fetcher","label":"parse, normalise, Bloom check","why":"About 50 links per page; most are already known, and the Bloom filter rejects them without a network call."},
+ {"from":"Fetcher","to":"Frontier","label":"push genuinely new URLs","hl":true,"why":"Only URLs that pass scope, trap and seen checks re-enter the frontier, routed to the node that owns their host."},
+ {"from":"Frontier","to":"Frontier","label":"host A next_allowed = now + 1 s","why":"Politeness: host A will not be fetched again until its delay (or robots Crawl-delay) has passed."}]}
+```
+
+## Key decisions
+
+> [!KEY] Two-level frontier (Mercator)
+> **Choice:** front queues by priority feed back queues, one per host, chosen by a heap of next-allowed times. **Why:** priority and politeness are separate concerns; mixing them lets a popular host monopolise workers. **Cost:** millions of host queues, so most of the frontier lives on disk with only queue heads in memory.
+
+> [!KEY] Partition by host, not by URL
+> **Choice:** hash(host) picks the crawler node (consistent hashing). **Why:** politeness, robots.txt and DNS caching stay local with zero coordination. **Cost:** giant hosts concentrate on one node; adding nodes moves host ownership.
+
+> [!KEY] Bloom filter in front of the seen-store
+> **Choice:** check an in-memory Bloom filter first; only "maybe seen" URLs hit the key-value store (or skip them outright). **Why:** 50K checks/s against a 1 TB set is too slow remotely. **Cost:** false positives silently skip about 1% of new URLs; entries cannot be deleted.
+
+> [!KEY] Batch pages into large files
+> **Choice:** append pages into compressed WARC files of about 1 GB in object storage. **Why:** a billion tiny objects a month costs a fortune in request fees and metadata. **Cost:** reading one page needs an offset index.
 
 ## Deep dives
 
@@ -2073,12 +2118,24 @@ The frontier decides what to fetch next. The Mercator design splits it into:
 - Front queues (priority): URLs assigned to priority levels by importance (PageRank-like score, domain quality, change frequency).
 - Back queues (politeness): one queue per host; each host queue has a next-allowed-time. A worker only takes from a host queue when its delay has passed (e.g. 1 request per second per host, or the robots.txt Crawl-delay).
 
-```text
- prioritizer -> [P1][P2][P3]   (front queues by priority)
-                     |  biased selection
-                     v
- router (by host) -> [host A][host B][host C] ...  (back queues)
-                     heap of (next_allowed_time, host) -> fetcher picks earliest ready host
+```diagram
+{"type":"flow","title":"Mercator frontier: priority in, politeness out","gap":[170,84],"nodes":[
+ {"id":"pr","label":"Prioritizer","sub":"score each URL","col":1,"row":0},
+ {"id":"p1","label":"P1 (high)","kind":"queue","col":0,"row":1},
+ {"id":"p2","label":"P2","kind":"queue","col":1,"row":1},
+ {"id":"p3","label":"P3 (low)","kind":"queue","col":2,"row":1},
+ {"id":"rt","label":"Biased selector + router","sub":"by host","col":1,"row":2},
+ {"id":"ha","label":"host A","kind":"queue","col":0,"row":3},
+ {"id":"hb","label":"host B","kind":"queue","col":1,"row":3},
+ {"id":"hc","label":"host C","kind":"queue","col":2,"row":3},
+ {"id":"h","label":"Heap of (next_allowed, host)","col":1,"row":4,"hl":true},
+ {"id":"w","label":"Fetcher","kind":"actor","col":1,"row":5}],
+ "edges":[{"from":"pr","to":"p1"},{"from":"pr","to":"p2"},{"from":"pr","to":"p3"},
+ {"from":"p1","to":"rt","label":"often"},{"from":"p2","to":"rt"},{"from":"p3","to":"rt","label":"rarely"},
+ {"from":"rt","to":"ha"},{"from":"rt","to":"hb"},{"from":"rt","to":"hc"},
+ {"from":"ha","to":"h"},{"from":"hb","to":"h"},{"from":"hc","to":"h"},{"from":"h","to":"w","label":"earliest ready host"}],
+ "groups":[{"label":"Front queues (priority)","nodes":["p1","p2","p3"]},{"label":"Back queues (politeness)","nodes":["ha","hb","hc"]}],
+ "caption":"Front queues decide what matters; back queues plus the heap decide when each host may be hit again."}
 ```
 
 Distribute the frontier by hashing hosts to crawler nodes, so each host is handled by exactly one node (politeness enforced locally without coordination).
@@ -2101,6 +2158,24 @@ Distribute the frontier by hashing hosts to crawler nodes, so each host is handl
 
 Pages change at different rates. Track change history per URL (compare content hash between fetches); schedule recrawls adaptively: news homepages every few minutes, static docs monthly. Use conditional requests (If-Modified-Since, ETag) to avoid re-downloading unchanged pages.
 
+## Pitfalls
+
+> [!PITFALL] A thread pool pulling from one global queue
+> Links cluster by host, so a plain FIFO sends dozens of workers at the same site at once: you get rate-limited, banned, or you take a small site down. Politeness must be structural (per-host queues), not a sleep() in the worker.
+
+> [!PITFALL] Deduplicating raw URL strings
+> `HTTP://Example.com:80/a?b=2&a=1#top` and `http://example.com/a?a=1&b=2` are the same page. Without normalisation the seen-set misses them and the crawler fetches the same content many times.
+
+> [!PITFALL] A database round trip per discovered link
+> 1K pages/s x 50 links = 50K lookups/s, mostly for URLs already seen. Batch the checks (IRLbot's DRUM) or front them with a Bloom filter.
+
+> [!DEEP] How real crawlers did it
+> - **Mercator** (Heydon and Najork, Compaq SRC, 1999) introduced the front-queue/back-queue frontier, pluggable protocol and processing modules, and a disk-backed seen-URL set with an in-memory cache. Most textbook crawler designs are Mercator.
+> - **Google's 1998 crawler** (Brin and Page, "The Anatomy of a Large-Scale Hypertextual Web Search Engine") used a central URL server feeding several crawler processes, each holding about 300 open connections, with each crawler keeping its own DNS cache because lookups were a major bottleneck.
+> - **IRLbot** (Lee, Leonard, Wang and Loguinov, WWW 2008) crawled 6.3 billion valid HTML pages from a single server in 41 days. Its DRUM structure batches seen-URL checks against disk-sorted buckets, and its STAR budget gives spammy domains less crawl capacity based on in-links from other domains.
+> - **Near-duplicates at Google:** Manku, Jain and Das Sarma ("Detecting Near-Duplicates for Web Crawling", WWW 2007) used 64-bit SimHash fingerprints over 8 billion pages, treating pages within Hamming distance 3 as duplicates, and showed how to find such neighbours quickly with permuted sorted tables.
+> - **Common Crawl** publishes its monthly crawls as WARC files on Amazon S3, which is why batching pages into large archive files is the standard storage answer.
+
 ## Bottlenecks & follow-ups
 
 - "Scale to 10x?" Add crawler nodes; re-partition host assignment with consistent hashing.
@@ -2108,6 +2183,17 @@ Pages change at different rates. Track change history per URL (compare content h
 - "Geography?" Crawlers placed in multiple regions fetch hosts near them for latency.
 - "Priority?" Importance score from link graph and domain authority, refreshed periodically.
 - "Storage format?" Compressed WARC-like files batched in object storage, not one object per page, to reduce object count overhead.
+
+> [!INTERVIEW] Likely follow-ups
+> - "A crawler node dies. What is lost?" Nothing durable: its host queues live on disk or in Kafka; consistent hashing hands its hosts to neighbours, which resume from the persisted frontier. In-flight fetches are simply retried.
+> - "How do you avoid crawling the same page twice across nodes?" A URL is routed to the node that owns its host, so the seen-check for that URL is always local.
+> - "How would you crawl only 'important' pages first?" Priority from link-based scores (PageRank-like), domain quality and change rate decides the front queue.
+> - "Detect a trap automatically?" Per-host page budgets, path-depth and URL-length limits, repeated path segments, and many URLs yielding near-identical SimHashes.
+
+> [!REMEMBER]
+> - Frontier = priority front queues + per-host back queues with a next-allowed-time heap; hosts are hashed to nodes.
+> - Dedup twice: normalised URL against a Bloom filter + store, and content via SHA-256 / SimHash.
+> - Defend against traps and slow hosts with caps (depth, length, size, time, pages per host); recrawl adaptively with conditional GETs.
 
 ### Check yourself
 - How does the crawler stay polite? :: Per-host back queues with a next-allowed-fetch time, obeying robots.txt and crawl delays, with each host owned by one node.
@@ -2127,6 +2213,9 @@ Pages change at different rates. Track change history per URL (compare content h
 
 # Case study: ticket booking (BookMyShow / Ticketmaster)
 <!-- mins: 15 | tags: case-study, booking, concurrency, payments -->
+
+> [!TLDR]
+> Ticket booking is a correctness problem wearing a scale costume. Browsing is read-heavy and can be a second stale (cached seat maps); booking is a short **hold → pay → confirm** saga whose only hard rule is that a seat is never sold twice, enforced by a conditional `UPDATE` on rows sharded by show. Flash sales are survived not by scaling the database but by a **virtual waiting room** that admits users at the rate the booking path can absorb.
 
 ## Requirements
 
@@ -2149,6 +2238,12 @@ Non-functional:
 - Normal: 10M bookings/day across all shows, about 120/s, about 500/s peak.
 - Flash sale: 50K seats, 2M users arriving within minutes. Seat map reads could hit 100K+/s; booking attempts far exceed seats.
 - Data: seats per show x shows: 10K shows/day x 500 seats = 5M seat-rows/day; small for SQL with sharding by show/event.
+
+```diagram
+{"type":"matrix","title":"Booking load","rows":["Bookings (normal)","Flash sale users","Seat-map reads","Admit rate","Seat rows/day"],"cols":["Value","How"],
+ "values":[["120/s, 500/s peak","10M ÷ 86,400"],["2M in minutes","for 50K seats"],["100K+/s","users refreshing maps"],["≈ 2K users/min","matched to hold capacity"],["5M","10K shows × 500 seats"]],
+ "hl":[[1,0]],"caption":"40 users per seat: most must be told 'sold out' cheaply, which is the waiting room's real job."}
+```
 
 ## API
 
@@ -2176,21 +2271,54 @@ Sharded by show_id (or event_id) so all seats of a show are on one shard: bookin
 
 ## High-level design
 
-```text
- Users -> CDN (static, event pages) -> LB -> API Gateway (auth, rate limit)
-                                             |
-           +---------------------------------+----------------------------+
-           v                                 v                            v
-   Catalog/Browse service           Virtual waiting room            Booking service
-   (cached seat maps, ES search)    (admits N users/min per event)  (holds, bookings; SQL, strong)
-                                                                          |
-                                                    Hold expiry worker ---+
-                                                                          v
-                                                                   Payment service --> PSP (Stripe/Razorpay)
-                                                                          |  webhook / result
-                                                                          v
-                                                           Kafka "booking_confirmed" -> tickets, email, analytics
+```diagram
+{"type":"flow","title":"Browse eventually, book strongly","gap":[180,92],"nodes":[
+ {"id":"u","label":"User","kind":"actor","col":0,"row":0},
+ {"id":"cdn","label":"CDN","sub":"event pages","kind":"cache","col":1,"row":0},
+ {"id":"wr","label":"Waiting room","sub":"admit N/min, token","kind":"queue","col":2,"row":0},
+ {"id":"gw","label":"API gateway","sub":"auth, rate limit","col":1,"row":1},
+ {"id":"br","label":"Browse service","sub":"catalog, search","col":0,"row":2},
+ {"id":"bk","label":"Booking service","sub":"holds, bookings","col":1,"row":2,"hl":true},
+ {"id":"pay","label":"Payment service","sub":"idempotent","col":2,"row":2},
+ {"id":"smc","label":"Seat-map cache","sub":"1-2 s stale","kind":"cache","col":0,"row":3},
+ {"id":"db","label":"Seats DB","sub":"SQL, by show_id","kind":"store","col":1,"row":3},
+ {"id":"psp","label":"PSP","sub":"Stripe / Razorpay","kind":"external","col":2,"row":3},
+ {"id":"exp","label":"Expiry worker","sub":"release holds","col":0,"row":4},
+ {"id":"k","label":"Kafka","sub":"booking_confirmed","kind":"queue","col":2,"row":4}],
+ "edges":[{"from":"u","to":"cdn","label":"browse"},{"from":"u","to":"wr","label":"sale opens","bend":-40},{"from":"cdn","to":"gw"},{"from":"wr","to":"gw","label":"access token"},
+ {"from":"gw","to":"br","label":"read"},{"from":"gw","to":"bk","label":"hold / book"},{"from":"br","to":"smc"},{"from":"smc","to":"db","label":"refresh","style":"dashed"},
+ {"from":"bk","to":"db","label":"conditional UPDATE","hl":true},{"from":"bk","to":"pay"},{"from":"pay","to":"psp","label":"charge / webhook","dir":"both"},
+ {"from":"exp","to":"db","label":"expired → AVAILABLE","style":"dashed"},{"from":"pay","to":"k","label":"confirmed","style":"dashed","bend":40}],
+ "groups":[{"label":"Read path (eventual)","nodes":["br","smc"]},{"label":"Write path (strong)","nodes":["bk","db"]},{"label":"Money","nodes":["pay","psp"]}],
+ "caption":"Only the middle column must be strongly consistent; everything else is caches, queues and async events around it."}
 ```
+
+```diagram
+{"type":"sequence","title":"Hold, pay, confirm","actors":["User","Booking","Seats DB","PSP"],"gap":112,"reveal":true,"messages":[
+ {"from":"User","to":"Booking","label":"POST holds [A3,A4] + key","why":"The access token proves the user came through the waiting room; the Idempotency-Key makes a double-click harmless."},
+ {"from":"Booking","to":"Seats DB","label":"UPDATE … WHERE AVAILABLE","hl":true,"why":"One conditional statement both checks and claims the seats: no read-then-write race is possible."},
+ {"from":"Seats DB","to":"Booking","label":"2 rows updated","style":"dashed","why":"Rows updated equals seats requested, so the hold succeeded. Fewer rows means rollback and 409 with the taken seats."},
+ {"from":"Booking","to":"User","label":"201 hold_id, 8 min","why":"The user sees a countdown; nobody else can take A3 or A4 until it expires."},
+ {"from":"User","to":"Booking","label":"POST payment","why":"Payment is created with an idempotency key tied to the hold."},
+ {"from":"Booking","to":"PSP","label":"charge (key = hold_id)","why":"Our retries reuse the same key, so the PSP never charges twice."},
+ {"from":"PSP","to":"Booking","label":"webhook: succeeded","style":"dashed","why":"The result arrives asynchronously; the handler dedupes by PSP event ID."},
+ {"from":"Booking","to":"Seats DB","label":"txn: hold mine? → BOOKED","why":"Confirm only if the hold is still ours. If it expired and the seats were resold, refund instead (saga compensation)."},
+ {"from":"Booking","to":"User","label":"booking confirmed","why":"booking_confirmed then flows through Kafka to tickets, email and analytics."}]}
+```
+
+## Key decisions
+
+> [!KEY] Shard by show_id
+> **Choice:** all seats, holds and bookings of a show live on one shard. **Why:** every hold and confirm is a single-shard ACID transaction. **Cost:** a mega-event is a hot shard by design; the waiting room is what protects it.
+
+> [!KEY] Conditional update instead of read-then-write
+> **Choice:** `UPDATE seats ... WHERE status='AVAILABLE' OR hold expired`, then compare rows affected. **Why:** atomic check-and-claim with no long-held locks. **Cost:** all-or-nothing multi-seat holds need a transaction and sorted lock order.
+
+> [!KEY] Holds with expiry (a small saga)
+> **Choice:** hold seats for about 8 minutes, pay, then confirm; compensate with release or refund. **Why:** payment takes minutes and can fail; you cannot hold a DB transaction open that long. **Cost:** edge cases around expiry during payment, solved by extending the hold and auto-refunding.
+
+> [!KEY] Admission control at the front door
+> **Choice:** a virtual waiting room issues signed, rate-limited access tokens. **Why:** 2M users for 50K seats would melt any database; most users only need a fair queue position and a fast "sold out". **Cost:** extra moving part, and users dislike queues, so show position and ETA.
 
 ## Deep dives
 
@@ -2218,6 +2346,17 @@ WHERE show_id=:s AND seat_id IN (:ids)
 
 Both are safe in a single-leader SQL DB. Option B is a single statement and scales better under contention. Lock rows in a consistent order (sorted seat IDs) to avoid deadlocks.
 
+```diagram
+{"type":"array","title":"Row A of show 42: two users race","rows":[{"label":"seats","cells":["A1","A2","A3","A4","A5","A6"],"marks":{"0":"BOOKED"},"dim":[0]}],
+ "note":"A1 is already booked; A2-A6 are AVAILABLE.",
+ "steps":[
+  {"rows":[{"label":"seats","cells":["A1","A2","A3","A4","A5","A6"],"marks":{"0":"BOOKED"},"dim":[0]}],"note":"A1 is already booked; A2-A6 are AVAILABLE."},
+  {"rows":[{"label":"seats","cells":["A1","A2","A3","A4","A5","A6"],"marks":{"0":"BOOKED","2":"Alice","3":"Alice"},"dim":[0],"hl":[2,3]}],"note":"Alice's UPDATE for A3, A4 matches 2 rows: hold granted, expires in 8 min."},
+  {"rows":[{"label":"seats","cells":["A1","A2","A3","A4","A5","A6"],"marks":{"0":"BOOKED","2":"Alice","3":"Alice"},"dim":[0],"hl":[2],"bad":[3,4]}],"note":"Bob asks for A4, A5 a millisecond later. Only A5 matches (1 row < 2): roll back, 409 'A4 unavailable'."},
+  {"rows":[{"label":"seats","cells":["A1","A2","A3","A4","A5","A6"],"marks":{"0":"BOOKED","2":"expired","3":"expired"},"dim":[0]}],"note":"Alice abandons checkout. Her hold expires; the next UPDATE treats it as AVAILABLE (lazy expiry)."},
+  {"rows":[{"label":"seats","cells":["A1","A2","A3","A4","A5","A6"],"marks":{"0":"BOOKED","3":"Bob","4":"Bob"},"dim":[0],"ok":[3,4]}],"note":"Bob retries A4, A5: 2 rows updated. At no moment could two holders own the same seat."}]}
+```
+
 A Redis-only hold (SET seat:{show}:{seat} hold NX EX 480) is fast for flash sales, but the DB must remain the source of truth for the final booking; if you use Redis for holds, confirm with a conditional DB write.
 
 ### 2. Hold expiry
@@ -2244,12 +2383,40 @@ Letting 2M users hit the booking service at once would melt the DB and cause tim
 
 Seat-map reads use cached snapshots (refreshed every second or two); the hold call is the authoritative check, returning 409 if a seat was taken.
 
+## Pitfalls
+
+> [!PITFALL] Check, then update
+> `SELECT status` followed by `UPDATE status='HELD'` in separate steps lets two requests both see AVAILABLE. The check and the claim must be one atomic statement (or a `FOR UPDATE` lock).
+
+> [!PITFALL] Holding a DB transaction open during payment
+> Payment takes minutes and depends on a third party. Hold state belongs in rows with an expiry, not in an open transaction or lock.
+
+> [!PITFALL] Trusting the seat map
+> The seat map is a cache and may be seconds old. The UI must handle 409 on hold gracefully ("someone just took A4") instead of treating it as an error.
+
+> [!DEEP] How Ticketmaster-scale sales actually behave
+> - **Taylor Swift Eras Tour presale (November 2022):** Ticketmaster said its systems saw about 3.5 billion total requests, four times its previous peak, driven by fans plus bot attacks, even though access was meant to be limited to Verified Fan codes. The lesson is that admission control and bot defence, not the seat database, decide whether a flash sale works.
+> - **Verified Fan and Smart Queue:** Ticketmaster pre-registers fans, filters bots before the sale and sends codes to a subset, then runs a queue on sale day; access tokens gate the purchase flow.
+> - **Off-the-shelf waiting rooms:** Queue-it is a widely used commercial virtual waiting room, and AWS publishes a "Virtual Waiting Room on AWS" reference solution (API Gateway, Lambda, DynamoDB, signed tokens) built on the same idea: serve the queue page from the CDN, hand out positions, admit at a configured rate.
+> - **Inventory in memory:** some flash-sale systems (common in Chinese e-commerce "seckill" designs) decrement stock in Redis with a Lua script first, then write orders to the database asynchronously, accepting a reconciliation step for far higher throughput. Use this for general admission counters, not for numbered seats where the DB must stay the authority.
+
 ## Bottlenecks & follow-ups
 
 - "Hot show shard?" All contention is on one show by design (needed for single-shard transactions). The waiting room limits concurrency; the conditional update is short. For huge stadiums, partition by section with general-admission counters.
 - "General admission (no seat numbers)?" Use a counter with conditional decrement: UPDATE inventory SET available = available - :n WHERE show_id=:s AND available >= :n.
 - "Payment service down?" Holds expire and seats return; users see a clear error; no overselling.
 - "Why not eventual consistency for seats?" Overselling is unacceptable: booking is a CP problem.
+
+> [!INTERVIEW] Likely follow-ups
+> - "User double-clicks Pay?" Same Idempotency-Key, same payment; the second request returns the stored response.
+> - "Payment succeeds one second after the hold expired?" Confirmation re-checks the hold; if the seat was resold, refund automatically and apologise. Extending the hold when payment starts makes this rare.
+> - "How is the waiting room fair?" Random positions for everyone present at sale start (prevents refresh races), FIFO after; signed tokens that expire and are bound to the user.
+> - "Hold seats in Redis instead?" Fine as a fast pre-filter with `SET NX EX`, but the final booking still needs a conditional write to the database of record.
+
+> [!REMEMBER]
+> - Never sell a seat twice: shard by show, claim with one conditional UPDATE, check rows affected.
+> - Hold → pay → confirm is a saga with expiry; compensate by releasing seats or refunding.
+> - Flash sales are solved at the front door: waiting room, access tokens, bot checks, cached seat maps.
 
 ### Check yourself
 - How does a conditional UPDATE prevent double booking? :: It only changes seats still AVAILABLE (or expired holds); fewer rows updated than requested means a conflict, so the transaction is rolled back.
@@ -2268,6 +2435,9 @@ Seat-map reads use cached snapshots (refreshed every second or two); the hold ca
 
 # Case study: file storage and sync (Dropbox / Google Drive)
 <!-- mins: 15 | tags: case-study, file-sync, chunking, dedup -->
+
+> [!TLDR]
+> File sync splits every file into content-addressed blocks (SHA-256 of about 4 MB chunks) stored once in a block store, and keeps a separate, strongly consistent **metadata** service: each file version is just an ordered list of block hashes, and every change appends to a per-namespace journal. Clients upload only blocks the server lacks, other devices learn of changes via a notification channel and pull the journal from their cursor, and concurrent edits are caught with a base-version check and resolved as "conflicted copies".
 
 ## Requirements
 
@@ -2292,6 +2462,12 @@ Non-functional:
 - Activity: 100M DAU x 20 file changes/day = 2B changes/day, about 23K/s; most are small.
 - Upload bandwidth: 2B x average 200 KB changed = 400 TB/day, about 4.6 GB/s.
 - Metadata: 500M users x 5,000 files x 500 bytes = 1.25 PB of metadata rows (files, chunks, versions); needs a sharded DB.
+
+```diagram
+{"type":"matrix","title":"File sync load","rows":["Logical data","File changes","Upload bandwidth","Metadata","Block size"],"cols":["Value","How"],
+ "values":[["5 EB","500M × 10 GB"],["≈ 23K/s","100M × 20 ÷ 86,400"],["≈ 4.6 GB/s","2B × 200 KB changed"],["≈ 1.25 PB","500M × 5K files × 500 B"],["4 MB","1 GB file = 256 blocks"]],
+ "hl":[[0,0]],"caption":"Exabytes of bytes but only petabytes of metadata: separate the two planes and scale each its own way."}
+```
 
 ## API
 
@@ -2322,20 +2498,45 @@ The per-namespace journal with a monotonically increasing seq is what devices sy
 
 ## High-level design
 
-```text
- Desktop/mobile client
-   [watcher] -> [chunker: split into ~4 MB blocks, SHA-256 each] -> [local metadata DB]
-       |  1. commit(path, hashes)              ^ 5. changes since cursor
-       v                                       |
-  API / Metadata service --> Metadata DB (sharded by namespace) --> journal
-       |  2. "missing chunks: h3, h7"            |
-       v                                         v
-  Client uploads missing chunks --> Block store (S3 / custom, content-addressed)
-       |  3. commit again -> new version, journal seq++
-       v
-  Notification service (long poll / WebSocket) --4. "namespace X changed"--> other devices
-  Other devices: GET /changes?cursor -> fetch new chunk lists -> download missing chunks -> rebuild file
+```diagram
+{"type":"flow","title":"Metadata plane and block plane","gap":[176,110],"nodes":[
+ {"id":"a","label":"Device A","sub":"watcher + chunker","kind":"actor","col":0,"row":0},
+ {"id":"m","label":"Metadata service","sub":"commit, changes","col":1,"row":0,"hl":true},
+ {"id":"db","label":"Metadata DB","sub":"by namespace + journal","kind":"store","col":2,"row":0},
+ {"id":"bs","label":"Block store","sub":"key = SHA-256","kind":"store","col":0,"row":1.2},
+ {"id":"n","label":"Notification svc","sub":"long poll","col":2,"row":1.2},
+ {"id":"b","label":"Device B","sub":"local cursor","kind":"actor","col":1,"row":2.2}],
+ "edges":[{"from":"a","to":"m","label":"1. commit → 2. missing","dir":"both"},{"from":"a","to":"bs","label":"3. PUT blocks"},
+ {"from":"m","to":"db","label":"4. version, seq++","hl":true},{"from":"db","to":"n","label":"ns changed","style":"dashed"},
+ {"from":"n","to":"b","label":"5. ping","style":"dashed"},{"from":"b","to":"m","label":"6. changes?cursor"},{"from":"b","to":"bs","label":"7. GET blocks"}],
+ "groups":[{"label":"Metadata plane (strong)","nodes":["m","db","n"]},{"label":"Block plane","nodes":["bs"]}],
+ "caption":"Bytes never pass through the metadata service: it only decides which hashes make up a version and in what order changes happened."}
 ```
+
+```diagram
+{"type":"sequence","title":"Saving an edited 1 GB file","actors":["Device A","Metadata","Block store"],"gap":170,"reveal":true,"messages":[
+ {"from":"Device A","to":"Device A","label":"rechunk, hash: h1..h256","why":"Only the edited region produces new hashes; the rest match the previous version."},
+ {"from":"Device A","to":"Metadata","label":"commit(path, hashes, base=5)","why":"The client proposes a new version as a list of hashes and says which version it edited."},
+ {"from":"Metadata","to":"Device A","label":"missing: h3, h7","style":"dashed","why":"The server checks which hashes it has never seen; usually a tiny fraction."},
+ {"from":"Device A","to":"Block store","label":"PUT h3, h7 (presigned)","why":"Bytes go straight to the block store; the server verifies each block hashes to its name."},
+ {"from":"Device A","to":"Metadata","label":"commit again","why":"Now every referenced block exists."},
+ {"from":"Metadata","to":"Metadata","label":"txn: version 6, journal seq 1042","hl":true,"why":"One single-shard transaction: base version still 5, so write the chunk list and append to the namespace journal atomically."},
+ {"from":"Metadata","to":"Device A","label":"200 version 6","why":"Device A advances its cursor; the notification service pings the user's other devices."}]}
+```
+
+## Key decisions
+
+> [!KEY] Content-addressed blocks
+> **Choice:** split files into about 4 MB blocks named by their SHA-256. **Why:** delta sync, resumable transfers and global dedup fall out for free; a version is just a list of names. **Cost:** garbage collection of unreferenced blocks, and cross-user dedup can leak information.
+
+> [!KEY] Separate metadata from blocks
+> **Choice:** a sharded, strongly consistent metadata store; a cheap, immutable, eventually-replicated block store. **Why:** metadata needs transactions; blocks need only durability and throughput. **Cost:** two systems to keep in step (commit only after blocks exist).
+
+> [!KEY] Per-namespace journal + cursor
+> **Choice:** each user root or shared folder has an ordered change log; devices remember the last seq they applied. **Why:** incremental sync, offline catch-up and "what changed" are one query. **Cost:** a huge shared namespace becomes a hot shard.
+
+> [!KEY] Optimistic concurrency, keep both on conflict
+> **Choice:** commits carry base_version; a mismatch makes the loser save a conflicted copy. **Why:** never lose user data, never block editing offline. **Cost:** the user merges manually.
 
 ## Deep dives
 
@@ -2348,6 +2549,18 @@ Files are split into blocks (Dropbox described 4 MB blocks), each identified by 
 - Downloads fetch only blocks the device doesn't already have.
 
 Fixed-size blocks have a weakness: inserting bytes at the start shifts every block boundary, changing all hashes. Content-defined chunking (rolling hash like Rabin fingerprints picks boundaries based on content) keeps most boundaries stable after insertions, at some complexity cost. rsync-style rolling checksums are another option for deltas within blocks.
+
+```diagram
+{"type":"array","title":"Insert 10 bytes at the start of a file","rows":[
+ {"label":"v1","cells":["h1","h2","h3","h4","h5"]},
+ {"label":"fixed","cells":["h1","h2","h3","h4","h5"]},
+ {"label":"CDC","cells":["h1","h2","h3","h4","h5"]}],
+ "note":"Version 1: five blocks, five hashes.",
+ "steps":[
+  {"rows":[{"label":"v1","cells":["h1","h2","h3","h4","h5"]},{"label":"fixed","cells":["h1","h2","h3","h4","h5"]},{"label":"CDC","cells":["h1","h2","h3","h4","h5"]}],"note":"Version 1: five blocks, five hashes."},
+  {"rows":[{"label":"v1","cells":["h1","h2","h3","h4","h5"]},{"label":"fixed","cells":["h1'","h2'","h3'","h4'","h5'"],"bad":[0,1,2,3,4]},{"label":"CDC","cells":["h1","h2","h3","h4","h5"],"dim":[0,1,2,3,4]}],"note":"Fixed 4 MB boundaries: every block shifts by 10 bytes, so every hash changes and the whole file is re-uploaded."},
+  {"rows":[{"label":"v1","cells":["h1","h2","h3","h4","h5"]},{"label":"fixed","cells":["h1'","h2'","h3'","h4'","h5'"],"bad":[0,1,2,3,4]},{"label":"CDC","cells":["h1'","h2","h3","h4","h5"],"bad":[0],"ok":[1,2,3,4]}],"note":"Content-defined chunking cuts where a rolling hash of the bytes hits a pattern, so boundaries move with the content: only one block changes."}]}
+```
 
 ### 2. Deduplication
 
@@ -2373,6 +2586,25 @@ Committing a version must be atomic: either the new chunk list and journal entry
 
 Shared folders are separate namespaces mounted into users' trees, so one shared folder's changes live in one journal regardless of how many users see it.
 
+## Pitfalls
+
+> [!PITFALL] Uploading whole files through the API servers
+> Streaming gigabytes through the metadata tier ties up its threads and memory. Clients upload blocks directly to the block store with presigned URLs; the API only handles hashes.
+
+> [!PITFALL] Committing metadata before the blocks exist
+> If a version points at a block that never finished uploading, other devices sync a broken file. The server must verify every referenced hash exists before the commit transaction.
+
+> [!PITFALL] Last-writer-wins on conflict
+> Silently overwriting one device's edit with another's loses user work, the one unforgivable sin in a sync product. Detect with base_version and keep both.
+
+> [!DEEP] How Dropbox actually built it
+> - **Blocks and dedup:** Dropbox has described splitting files into 4 MB blocks addressed by SHA-256 since its early architecture talks; the client first asks the server which hashes are missing.
+> - **Magic Pocket (2016):** Dropbox moved the bulk of user data (over 500 PB at the time) off Amazon S3 into its own exabyte-scale block store, built around immutable blocks keyed by hash, erasure coding, and cells of storage machines with a separate cross-region replication layer.
+> - **Edgestore** is Dropbox's metadata store: a graph-like object model on top of thousands of sharded MySQL instances, with caching, so file metadata gets transactions without a single giant database.
+> - **Nucleus (2020):** Dropbox rewrote its desktop sync engine in Rust, modelling three trees (remote, local, and the last synced state) so the client can compute exactly which side changed and deterministically test sync with randomized simulations.
+> - **Content-defined chunking** comes from LBFS (Muthitacharoen, Chen and Mazières, SOSP 2001), which used Rabin fingerprints over a 48-byte window to cut chunks averaging 8 KB. rsync (Tridgell, 1996) instead uses a rolling checksum to find matching blocks at any offset.
+> - **Dedup as a side channel:** Mulazzani et al. ("Dark Clouds on the Horizon", USENIX Security 2011) showed that hash-based cross-user dedup let attackers learn whether a file existed and even fetch files they knew only by hash; mitigations are proof of ownership or per-user dedup.
+
 ## Bottlenecks & follow-ups
 
 - "Huge folder shared by 10K users?" One journal, many readers; notifications fan out via pub/sub; readers fetch changes lazily.
@@ -2380,6 +2612,17 @@ Shared folders are separate namespaces mounted into users' trees, so one shared 
 - "Version history storage?" Old versions are just old chunk lists referencing mostly the same blocks: cheap.
 - "Deletion?" Soft delete into trash for 30 days, then GC unreferenced blocks.
 - "Hot shards?" Large enterprise namespaces may need splitting; monitor per-namespace load.
+
+> [!INTERVIEW] Likely follow-ups
+> - "Why not just put everything in S3 with versioning?" S3 gives durable bytes, not an ordered change feed, atomic multi-file metadata, dedup, or delta transfer; you still need the metadata plane.
+> - "Device offline for a month?" It replays the journal from its cursor; if the journal was compacted past that point, it does a full listing diff instead.
+> - "Encrypt files end to end?" Then the server cannot dedup across users (ciphertexts differ) and cannot preview content: an explicit product trade-off.
+> - "Large file upload fails halfway?" Already-uploaded blocks are kept; the retry's commit only lists the remaining missing hashes.
+
+> [!REMEMBER]
+> - A version is an ordered list of block hashes; blocks are content-addressed, uploaded once, deduped everywhere.
+> - Metadata (strong, sharded by namespace, with a journal) is separate from blocks (cheap, immutable, huge).
+> - Devices sync by cursor over the journal; conflicts are detected by base_version and kept as conflicted copies.
 
 ### Check yourself
 - Why split files into blocks identified by hash? :: Enables delta sync (upload/download only changed blocks), resumability, and deduplication.
@@ -2399,6 +2642,9 @@ Shared folders are separate namespaces mounted into users' trees, so one shared 
 
 # Case study: payment system
 <!-- mins: 16 | tags: case-study, payments, idempotency, ledger -->
+
+> [!TLDR]
+> A payment system at 115/s is not a scale problem; it is a **correctness** problem across systems you do not control. Make every hop idempotent (client → us, us → PSP, PSP webhook → us), drive each payment through a conditional state machine that tolerates "unknown" outcomes, record money only as balanced, append-only **double-entry ledger** entries written in the same transaction as the state change, and run **reconciliation** against PSP and bank reports to catch whatever slipped through.
 
 ## Requirements
 
@@ -2421,6 +2667,12 @@ Non-functional:
 
 - 10M/day, about 115/s average, about 1K/s peak (sales events). Throughput is modest; the challenge is correctness, not scale.
 - Ledger entries: each payment produces multiple ledger entries (at least 2, often 4-6 including fees). 50M entries/day x 200 bytes = 10 GB/day, 3.6 TB/year: fits a well-provisioned relational DB with partitioning; archival for older years.
+
+```diagram
+{"type":"matrix","title":"Payment load","rows":["Payments","Peak","Ledger entries","Ledger growth","Cost of one bug"],"cols":["Value","How"],
+ "values":[["≈ 115/s","10M ÷ 86,400"],["≈ 1K/s","sale events"],["50M/day","~5 per payment"],["3.6 TB/yr","50M × 200 B × 365"],["real money","double charge or loss"]],
+ "hl":[[4,0]],"caption":"One Postgres primary handles this throughput; the design effort goes into never being wrong."}
+```
 
 ## API
 
@@ -2452,24 +2704,53 @@ Relational DB (Postgres/MySQL) with ACID transactions; sharded by merchant/accou
 
 ## High-level design
 
-```text
- Checkout/Order service
-      | POST /payments (Idempotency-Key)
-      v
- Payment service --(1) store payment PENDING + idempotency record (same txn)
-      |
-      +--(2) call PSP (tokenized card) with our payment_id as PSP idempotency key
-      |        <-- sync response or REQUIRES_ACTION (3-D Secure redirect)
-      |
-      +--(3) PSP webhook --> Webhook handler (verify signature, dedupe) --> update status
-      |
-      +--(4) on SUCCEEDED: write balanced ledger entries in a txn (+ outbox event)
-      v
- Outbox -> Kafka "payment_succeeded" -> Order service, notifications, payouts, analytics
-
- Reconciliation job (daily): PSP settlement files vs our ledger -> mismatches -> alerts/ops queue
- Card data: client-side tokenization by PSP SDK; we only see tokens (minimizes PCI scope)
+```diagram
+{"type":"flow","title":"Online charge, async confirm, offline check","gap":[176,100],"nodes":[
+ {"id":"co","label":"Checkout","sub":"PSP SDK tokenizes card","kind":"actor","col":0,"row":0},
+ {"id":"ps","label":"Payment service","sub":"idempotency, states","col":1,"row":0},
+ {"id":"psp","label":"PSP","sub":"Stripe / Adyen","kind":"external","col":2,"row":0},
+ {"id":"ob","label":"Outbox relay","sub":"CDC / poller","col":0,"row":1},
+ {"id":"db","label":"Payments + ledger","sub":"Postgres, ACID","kind":"store","col":1,"row":1,"hl":true},
+ {"id":"wh","label":"Webhook handler","sub":"verify sig, dedupe","col":2,"row":1},
+ {"id":"k","label":"Kafka","sub":"payment_succeeded","kind":"queue","col":0,"row":2},
+ {"id":"rc","label":"Reconciliation","sub":"daily match","col":1,"row":2},
+ {"id":"sr","label":"Settlement reports","sub":"PSP + bank","kind":"external","col":2,"row":2}],
+ "edges":[{"from":"co","to":"ps","label":"POST + Idem-Key"},{"from":"ps","to":"db","label":"1. PENDING + key"},{"from":"ps","to":"psp","label":"2. charge, key"},
+ {"from":"psp","to":"wh","label":"3. webhook","style":"dashed"},{"from":"wh","to":"db","label":"4. state + ledger","hl":true},
+ {"from":"db","to":"ob","label":"outbox rows","style":"dashed"},{"from":"ob","to":"k","style":"dashed"},
+ {"from":"db","to":"rc","label":"ledger"},{"from":"sr","to":"rc","label":"files"}],
+ "groups":[{"label":"Synchronous","nodes":["co","ps","psp"]},{"label":"Async confirmation","nodes":["ob","db","wh"]},{"label":"Downstream and offline","nodes":["k","rc","sr"]}],
+ "caption":"Every arrow can be retried or duplicated; the database in the middle is where duplicates are collapsed and money is recorded atomically."}
 ```
+
+The PSP can also answer synchronously or with REQUIRES_ACTION (a 3-D Secure redirect); either way the final status is confirmed through the same conditional update. Kafka consumers include the order service, notifications, payouts and analytics. Card data is tokenized client-side by the PSP SDK, so we only ever see tokens, which keeps our servers out of most PCI scope.
+
+```diagram
+{"type":"sequence","title":"A timeout, a retry, and no double charge","actors":["Client","Payment","DB","PSP"],"gap":112,"reveal":true,"messages":[
+ {"from":"Client","to":"Payment","label":"POST /payments  key K","why":"The client generates K once per checkout attempt and reuses it on every retry."},
+ {"from":"Payment","to":"DB","label":"insert K + PENDING","why":"Unique constraint on K, in the same transaction as the payment row: a concurrent duplicate fails here."},
+ {"from":"Payment","to":"PSP","label":"charge  key=pay_123","why":"Our payment_id is the PSP idempotency key, so if we retry this call the PSP returns the first result."},
+ {"from":"PSP","to":"Payment","label":"(timeout)","style":"dashed","why":"Unknown outcome: the card may or may not have been charged. Do not mark FAILED and do not blindly charge again."},
+ {"from":"Payment","to":"Client","label":"202 PROCESSING","why":"Tell the truth: in progress. A status poller will ask the PSP later."},
+ {"from":"Client","to":"Payment","label":"retry  key K","why":"The user hits Pay again, or the app auto-retries."},
+ {"from":"Payment","to":"DB","label":"K exists → stored reply","why":"Same key, same answer. No second PSP call is made."},
+ {"from":"PSP","to":"Payment","label":"webhook: succeeded","style":"dashed","why":"The real outcome arrives. Duplicate deliveries of the same PSP event ID are ignored."},
+ {"from":"Payment","to":"DB","label":"txn: SUCCEEDED + ledger","hl":true,"why":"Conditional transition WHERE status='PROCESSING', balanced ledger entries and an outbox event, all in one transaction."}]}
+```
+
+## Key decisions
+
+> [!KEY] Idempotency at every hop
+> **Choice:** client keys, our payment_id as the PSP key, webhook dedupe by event ID. **Why:** networks retry; exactly-once delivery does not exist, but idempotent effects do. **Cost:** a key table with retention (24 h or more) and careful "in progress" handling.
+
+> [!KEY] Relational DB with ACID transactions
+> **Choice:** Postgres/MySQL for payments, ledger and outbox. **Why:** state change + balanced entries + event must commit together; throughput is modest. **Cost:** vertical limits, eventually sharding by merchant or account.
+
+> [!KEY] Double-entry, append-only ledger
+> **Choice:** every movement is entries whose debits equal credits; never update, only reverse. **Why:** errors become detectable and every balance is explainable to auditors. **Cost:** more rows, and balances are derived (cache them, verify periodically).
+
+> [!KEY] Transactional outbox for events
+> **Choice:** write the event row in the same transaction; a relay publishes to Kafka. **Why:** avoids "DB committed but event lost" (or the reverse). **Cost:** at-least-once publishing, so consumers must dedupe.
 
 ## Deep dives
 
@@ -2483,10 +2764,19 @@ Double charges come from retries: the client times out and retries, our service 
 
 ### 2. Payment state machine
 
-```text
- CREATED -> PROCESSING -> SUCCEEDED -> (PARTIALLY_)REFUNDED
-               |    \-> REQUIRES_ACTION (3DS) -> PROCESSING
-               \-> FAILED
+```diagram
+{"type":"graph","title":"Payment state machine","nodes":[
+ {"id":"CREATED","x":0,"y":1},{"id":"PROCESSING","x":1.6,"y":1},{"id":"3DS","label":"3DS ACTION","x":1.6,"y":0},
+ {"id":"SUCCEEDED","x":3.2,"y":1},{"id":"FAILED","x":3.2,"y":2},{"id":"REFUNDED","x":4.6,"y":1}],
+ "edges":[{"from":"CREATED","to":"PROCESSING","directed":true},{"from":"PROCESSING","to":"3DS","directed":true,"bend":-20},{"from":"3DS","to":"PROCESSING","directed":true,"bend":-20},
+ {"from":"PROCESSING","to":"SUCCEEDED","directed":true},{"from":"PROCESSING","to":"FAILED","directed":true},{"from":"SUCCEEDED","to":"REFUNDED","directed":true,"w":"(partial)"}],
+ "steps":[
+  {"hl":["CREATED"],"note":"Row inserted in the same transaction as the idempotency key."},
+  {"done":["CREATED"],"hl":["PROCESSING"],"hlEdges":[["CREATED","PROCESSING"]],"note":"PSP call in flight. A timeout leaves the payment here; a poller asks the PSP instead of guessing."},
+  {"done":["CREATED"],"hl":["3DS"],"hlEdges":[["PROCESSING","3DS"],["3DS","PROCESSING"]],"note":"The bank demands 3-D Secure: the user completes the challenge and the payment returns to PROCESSING."},
+  {"done":["CREATED","PROCESSING"],"hl":["SUCCEEDED"],"hlEdges":[["PROCESSING","SUCCEEDED"]],"note":"UPDATE … SET status='SUCCEEDED' WHERE status='PROCESSING', plus ledger entries, in one transaction. A duplicate webhook updates 0 rows."},
+  {"done":["CREATED","PROCESSING"],"hl":["FAILED"],"hlEdges":[["PROCESSING","FAILED"]],"note":"Declined instead: FAILED, and no ledger entries because no money moved."},
+  {"done":["CREATED","PROCESSING","SUCCEEDED"],"hl":["REFUNDED"],"hlEdges":[["SUCCEEDED","REFUNDED"]],"note":"A refund appends reversing ledger entries; history is never edited."}]}
 ```
 
 Transitions are conditional updates (UPDATE ... WHERE status = 'PROCESSING') recorded in payment_events. Unknown outcomes (PSP call timed out) stay PROCESSING; a background job queries the PSP for status rather than blindly retrying or failing.
@@ -2511,6 +2801,24 @@ Benefits: errors are detectable (the books don't balance), history is immutable 
 
 Our records, the PSP's records, and the bank's can diverge (webhooks lost, partial captures, chargebacks, fees differing from expectation). Daily (or more often), ingest PSP settlement reports and bank statements, match each line to our payments/ledger by reference and amount, and classify mismatches (missing on our side, missing on theirs, amount mismatch). Auto-fix known patterns; queue the rest for finance operations. Reconciliation is how payment systems catch the bugs that idempotency and state machines missed.
 
+## Pitfalls
+
+> [!PITFALL] Treating a timeout as a failure
+> A timed-out PSP call may have charged the card. Marking it FAILED invites the user to pay again (double charge); retrying without the same idempotency key does the same. Keep it PROCESSING and ask the PSP.
+
+> [!PITFALL] Floats and mutable balances
+> `0.1 + 0.2 != 0.3` in binary floating point, and `UPDATE balance = balance - x` erases history. Use integer minor units and derive balances from immutable entries.
+
+> [!PITFALL] Publishing the event outside the transaction
+> Commit then `kafka.send()` loses the event if the process dies in between; send then commit announces money that was never recorded. Use an outbox.
+
+> [!DEEP] How Stripe, Airbnb and Square do it
+> - **Stripe idempotency keys:** clients send an `Idempotency-Key` header; Stripe stores the first response for that key and replays it for retries, and keys can be pruned after at least 24 hours. Brandur Leach's "Implementing Stripe-like Idempotency Keys in Postgres" (2017) shows the pattern with atomic phases and recovery points so a crashed request can resume.
+> - **Airbnb (Orpheus):** "Avoiding Double Payments in a Distributed Payments System" (Airbnb Engineering, 2019) describes a library that splits each request into pre-RPC, RPC and post-RPC phases, committing idempotency state in database transactions around the network call and classifying errors as retryable or not.
+> - **Square (Books):** Square described "Books", an immutable double-entry accounting database service, where every movement is a balanced journal entry and corrections are new entries, for the same auditability reasons as this design.
+> - **Why reconciliation is never optional:** chargebacks, partial captures, currency conversion fees and lost webhooks mean external records disagree with yours on some fraction of transactions every day; mature payment teams treat the reconciliation mismatch rate as a core health metric.
+> - **Exactly-once effects** in payments come from idempotency + conditional state transitions + an append-only ledger, the same recipe as the transactional outbox and idempotent consumers elsewhere in distributed systems.
+
 ## Bottlenecks & follow-ups
 
 - "PSP outage?" Route to a secondary PSP for new payments (multi-PSP routing); in-flight payments remain PROCESSING until status can be checked.
@@ -2519,6 +2827,17 @@ Our records, the PSP's records, and the bank's can diverge (webhooks lost, parti
 - "Payouts?" Batch job aggregates merchant payable balances, creates payout transactions, calls bank APIs idempotently, reconciles.
 - "Why not NoSQL?" Multi-row atomic ledger writes and strong constraints favour a relational DB; scale is modest.
 - "Hot account (platform revenue receives every fee)?" Avoid contention by not locking a single balance row; append entries and aggregate, or shard sub-accounts.
+
+> [!INTERVIEW] Likely follow-ups
+> - "Walk me through what happens if the server crashes right after the PSP charged the card." Payment stays PROCESSING; the webhook or the status poller moves it to SUCCEEDED; the client's retry with the same key returns the eventual result.
+> - "Two webhooks for the same event arrive concurrently?" Unique constraint on PSP event ID plus the conditional `WHERE status='PROCESSING'`: one wins, the other is a no-op.
+> - "How do you prove the books are right?" Sum of debits equals sum of credits per transaction and globally; balances re-derived from entries match cached balances; reconciliation matches external reports.
+> - "Refund larger than the payment?" Validate against the sum of prior refunds inside the same transaction that writes the refund entries.
+
+> [!REMEMBER]
+> - Idempotency at all three hops; an unknown outcome stays PROCESSING until the PSP says otherwise.
+> - Money lives in an append-only double-entry ledger, integer minor units, written atomically with the state change and an outbox event.
+> - Reconciliation against PSP and bank reports is the safety net that finds what everything else missed.
 
 ### Check yourself
 - Name the three places idempotency is needed in a payment flow. :: Client requests to our API, our calls to the PSP, and PSP webhooks to us.
@@ -2539,6 +2858,9 @@ Our records, the PSP's records, and the bank's can diverge (webhooks lost, parti
 
 # Case study: leaderboard and top-K (heavy hitters)
 <!-- mins: 13 | tags: case-study, leaderboard, redis, top-k -->
+
+> [!TLDR]
+> Two problems share this lesson. A **leaderboard** needs exact, real-time ranks: keep scores in a Redis sorted set (hash + skip list, O(log n) update and rank), one key per board and period, with a durable score log to rebuild from. **Top-K heavy hitters** over a 1M events/s stream accepts approximation: partition by item, count with a count-min sketch or Space-Saving counters plus a heap per minute, merge minute buckets into sliding windows, and let a batch job compute exact daily results.
 
 Two related problems: a game leaderboard (exact ranks for players by score) and top-K heavy hitters (most frequent items in a massive stream, like trending hashtags or most-viewed videos).
 
@@ -2561,6 +2883,12 @@ Non-functional:
 - 25K updates/s + rank reads 50K/s: one Redis instance handles about 100K simple ops/s; sorted set ops are O(log n), so it's near the limit. Add replicas for reads; partitioning needed for more.
 - Top-K stream: 1M events/s, mostly long-tail items; exact counts for all items over 24 hours could be hundreds of millions of keys; sketches cut memory drastically.
 
+```diagram
+{"type":"matrix","title":"Leaderboard and top-K load","rows":["Sorted-set memory","Score updates","Rank reads","One Redis node","Stream events","CMS per window"],"cols":["Value","How"],
+ "values":[["≈ 5 GB","50M × ~100 B"],["25K/s peak","game servers"],["≈ 50K/s","top-N + my rank"],["≈ 100K ops/s","O(log n) each"],["1M/s","plays, hashtags"],["≈ 1 MB","e.g. 5 × 50K × 4 B"]],
+ "hl":[[3,0]],"caption":"Memory fits one Redis node easily; operations per second are what push you to replicas and sharding."}
+```
+
 ## API
 
 ```text
@@ -2580,20 +2908,53 @@ GET  /v1/trending?window=1h&k=100                                  -> [{item, ap
 
 ## High-level design
 
-```text
- LEADERBOARD
- Game servers -> Score service --(1) persist score event (DB / Kafka)
-                              --(2) ZINCRBY lb:{game}:daily player delta  (also weekly, all-time)
- Clients -> Leaderboard API -> ZREVRANGE lb 0 99 WITHSCORES (top 100)
-                            -> ZREVRANK lb player ; ZREVRANGE around rank (neighbours)
-
- TOP-K (heavy hitters)
- Events -> Kafka (partitioned) -> Stream workers (each partition):
-             count-min sketch + local min-heap of top candidates per 1-min window
-          -> Aggregator merges per-partition top-K lists per window
-          -> Sliding 1h = merge last 60 minute-buckets -> Redis "trending:1h"
-          -> Batch job (Spark) recomputes exact daily top-K from the data lake
+```diagram
+{"type":"flow","title":"Exact leaderboard, approximate trends","gap":[176,92],"nodes":[
+ {"id":"gs","label":"Game servers","sub":"authoritative scores","kind":"actor","col":0,"row":0},
+ {"id":"ss","label":"Score service","sub":"validate, batch","col":1,"row":0},
+ {"id":"log","label":"Score log","sub":"Kafka / DB = truth","kind":"queue","col":2,"row":0},
+ {"id":"cl","label":"Players","kind":"actor","col":0,"row":1},
+ {"id":"api","label":"Leaderboard API","col":1,"row":1},
+ {"id":"rz","label":"Redis sorted sets","sub":"lb:{game}:{period}","kind":"cache","col":2,"row":1,"hl":true},
+ {"id":"ev","label":"Events","sub":"plays, hashtags","kind":"actor","col":0,"row":2.3},
+ {"id":"kf","label":"Kafka","sub":"partitioned by item","kind":"queue","col":1,"row":2.3},
+ {"id":"sw","label":"Stream workers","sub":"CMS + heap / min","col":2,"row":2.3},
+ {"id":"sp","label":"Spark batch","sub":"exact daily top-K","col":0,"row":3.3},
+ {"id":"tr","label":"Trending cache","sub":"trending:1h","kind":"cache","col":1,"row":3.3},
+ {"id":"agg","label":"Aggregator","sub":"merge 60 buckets","col":2,"row":3.3}],
+ "edges":[{"from":"gs","to":"ss"},{"from":"ss","to":"log","label":"1. persist"},{"from":"ss","to":"rz","label":"2. ZINCRBY"},
+ {"from":"cl","to":"api"},{"from":"api","to":"rz","label":"ZREVRANGE / RANK"},{"from":"log","to":"rz","label":"replay","style":"dashed","bend":40},
+ {"from":"ev","to":"kf"},{"from":"kf","to":"sw"},{"from":"sw","to":"agg","label":"top-K / min"},{"from":"agg","to":"tr"},
+ {"from":"kf","to":"sp","label":"data lake","style":"dashed"},{"from":"sp","to":"tr","label":"exact daily","style":"dashed"}],
+ "groups":[{"label":"Leaderboard: exact, real-time","nodes":["gs","ss","log","cl","api","rz"]},{"label":"Top-K: approximate stream","nodes":["ev","kf","sw","sp","tr","agg"]}],
+ "caption":"Both halves keep a durable log as the truth and a fast in-memory structure for reads; only the bottom half trades accuracy for memory."}
 ```
+
+```diagram
+{"type":"sequence","title":"A match ends: update and rank","actors":["Game server","Score svc","Kafka","Redis"],"gap":112,"reveal":true,"messages":[
+ {"from":"Game server","to":"Score svc","label":"p42 +50 (match 9)","why":"Scores come from game servers, never from clients, so they cannot be forged."},
+ {"from":"Score svc","to":"Score svc","label":"validate, dedupe match 9","why":"Reject impossible scores; the match ID makes a retried report harmless."},
+ {"from":"Score svc","to":"Kafka","label":"append score event","why":"The durable log is the source of truth: Redis can always be rebuilt by replaying it."},
+ {"from":"Score svc","to":"Redis","label":"ZINCRBY daily/weekly/all","hl":true,"why":"One pipelined round trip updates every period's sorted set in O(log n) each."},
+ {"from":"Redis","to":"Score svc","label":"new score 1,250","style":"dashed","why":"ZINCRBY returns the new score."},
+ {"from":"Score svc","to":"Redis","label":"ZREVRANK lb p42","why":"Rank = number of members with a higher score, found by walking the skip list in O(log n)."},
+ {"from":"Redis","to":"Score svc","label":"3417 (0-based)","style":"dashed","why":"Neighbours are then ZREVRANGE lb 3412 3422."},
+ {"from":"Score svc","to":"Game server","label":"score 1,250, rank #3,418","why":"Shown on the post-match screen within milliseconds."}]}
+```
+
+## Key decisions
+
+> [!KEY] Redis sorted set as the serving structure
+> **Choice:** ZINCRBY / ZREVRANK / ZREVRANGE on one key per board. **Why:** update, rank and top-N are all logarithmic, versus O(n) `COUNT(*) WHERE score > mine` in SQL. **Cost:** memory-bound and single-threaded per key; Redis is a cache of the log, not the truth.
+
+> [!KEY] Separate keys per period
+> **Choice:** `lb:game:2025-W03`, `lb:game:2025-01-20` with expiry. **Why:** resets are free (new key) and old boards age out. **Cost:** every score update writes several keys (pipeline them).
+
+> [!KEY] Exact where it matters, approximate elsewhere
+> **Choice:** exact ranks for the top segment, percentile buckets for the long tail; sketches for trending. **Why:** nobody needs to know they are #3,456,789 exactly, and exact counts of every hashtag waste memory. **Cost:** you must explain the error bound.
+
+> [!KEY] Partition the stream by item key
+> **Choice:** Kafka partitions keyed by item. **Why:** each item is counted on exactly one worker, so merging per-worker top-K lists is correct. **Cost:** a viral item is a hot partition (pre-aggregate locally first).
 
 ## Deep dives
 
@@ -2629,7 +2990,43 @@ Parallelism: partition the stream by item key so each worker counts a disjoint s
 
 Sliding windows: keep per-minute top-K summaries (or per-minute sketches, which are mergeable by addition) and merge the last 60 for the hourly view.
 
+```diagram
+{"type":"matrix","title":"Count-min sketch: 3 hash rows × 8 counters","rows":["h1","h2","h3"],"cols":["0","1","2","3","4","5","6","7"],"scale":"heat",
+ "values":[[3,0,11,1,0,4,0,2],[0,5,1,0,0,12,2,1],[11,0,0,3,2,0,1,4]],
+ "steps":[
+  {"values":[[3,0,11,1,0,4,0,2],[0,5,1,0,0,12,2,1],[11,0,0,3,2,0,1,4]],"hl":[[0,2],[1,5],[2,0]],"note":"Event '#ai' arrives. Its three hashes point at column 2, 5 and 0, one counter per row."},
+  {"values":[[3,0,12,1,0,4,0,2],[0,5,1,0,0,13,2,1],[12,0,0,3,2,0,1,4]],"hl":[[0,2],[1,5],[2,0]],"note":"Add 1 to each of those three counters. Memory never grows, however many distinct items exist."},
+  {"values":[[3,0,12,1,0,4,0,2],[0,5,1,0,0,13,2,1],[12,0,0,3,2,0,1,4]],"hl":[[0,2],[2,0]],"note":"Estimate = min(12, 13, 12) = 12. Row h2 also counts a colliding item; taking the minimum limits overcounting, and it never undercounts."}],
+ "caption":"Sketch counts feed a min-heap of the K best candidates; only the heap's items are reported."}
+```
+
+With width \( w = \lceil e/\varepsilon \rceil \) and depth \( d = \lceil \ln(1/\delta) \rceil \), every estimate satisfies
+
+$$
+\hat{f}(x) \le f(x) + \varepsilon N \quad \text{with probability at least } 1 - \delta
+$$
+
+where \( f(x) \) is the true count of item \( x \), \( \hat{f}(x) \) the estimate, \( N \) the total number of events in the window, \( \varepsilon \) the allowed error fraction and \( \delta \) the failure probability. Example: \( \varepsilon = 10^{-4} \), \( \delta = 0.01 \) gives 27,183 × 5 counters, about 0.5 MB with 4-byte counters.
+
 This mirrors the lambda idea: fast approximate stream results plus an exact batch result for reporting.
+
+## Pitfalls
+
+> [!PITFALL] Computing rank with SQL on every request
+> `SELECT COUNT(*) FROM scores WHERE score > :mine` scans or walks an index of 50M rows per call. At 50K rank reads/s the database melts; use a structure where rank is O(log n).
+
+> [!PITFALL] Making Redis the only copy
+> Failover with async replication loses the last writes, and a flushed instance loses everything. Keep the durable score log and be able to rebuild a board by replay.
+
+> [!PITFALL] Merging top-K lists from randomly partitioned workers
+> If '#ai' is spread across 10 workers with 40 hits each, it may be in no worker's local top-K but be first globally. Partition by item key, or merge sketches (which add) rather than lists.
+
+> [!DEEP] How production systems count
+> - **Redis sorted sets** are a dictionary (member → score) plus a skip list ordered by (score, member), with each skip-list level storing span counts so ZRANK is O(log n). Small sets (up to 128 entries by default) use a compact listpack encoding instead.
+> - **RedisBloom's TOPK** data type implements HeavyKeeper (Gong et al., USENIX ATC 2018), a sketch that decays counters of colliding items probabilistically, which gives better top-K accuracy than count-min + heap in the same memory.
+> - **Twitter** open-sourced Algebird, a Scala library of mergeable aggregations (count-min sketch, HyperLogLog, top-K) built on monoids, and Summingbird (2013), which ran the same aggregation code in streaming (Storm) and batch (Hadoop) modes: the lambda architecture used for counts like trends.
+> - **Classic algorithms:** Misra and Gries (1982) and Space-Saving (Metwally, Agrawal and El Abbadi, ICDT 2005) keep K' counters with deterministic error at most \( N/K' \); count-min sketch is from Cormode and Muthukrishnan (2005).
+> - **Huge leaderboards:** systems with hundreds of millions of players typically show exact ranks for the top tiers and a percentile ("top 3%") computed from a score histogram for everyone else, often per region or per league, which also keeps each sorted set small.
 
 ## Bottlenecks & follow-ups
 
@@ -2638,6 +3035,17 @@ This mirrors the lambda idea: fast approximate stream results plus an exact batc
 - "Redis failover loses recent updates?" Replay the score event log from Kafka/DB offsets.
 - "Hot key (global board)?" Writes are serialized on one key; batch increments per player over 100 ms windows in the score service before applying.
 - "Why not just query the database every minute?" Fine for small scale; doesn't give real-time rank updates at 25K/s.
+
+> [!INTERVIEW] Likely follow-ups
+> - "Two players tie: who ranks higher?" Encode `points × 10^10 + (MAX_TS − ts)` as the score so earlier achievers win, or tie-break on member order deliberately.
+> - "Weekly reset at midnight Sunday in every timezone?" Boards are keyed by period in a defined timezone (often UTC or per region); a new key starts empty and the old one expires.
+> - "How accurate is your trending list?" State the bound: estimate within \( \varepsilon N \) with probability \( 1 - \delta \), and the batch job corrects the daily report.
+> - "Scale to 1B players?" Shard by region/league, exact top-N via scatter-gather, percentile buckets for global rank.
+
+> [!REMEMBER]
+> - Leaderboard = Redis sorted set (hash + skip list): O(log n) update, rank and top-N; durable log as truth; keys per period.
+> - Heavy hitters = partition by item, count-min sketch or Space-Saving + heap per minute, merge buckets for sliding windows.
+> - Exact for the top, approximate for the tail; batch recomputation for exact reports.
 
 ### Check yourself
 - Why are Redis sorted sets well suited to leaderboards? :: Updates, rank lookups, and top-N range queries are all O(log n) (+N) using a skip list plus hash.
@@ -2656,6 +3064,9 @@ This mirrors the lambda idea: fast approximate stream results plus an exact batc
 
 # Case study: distributed job scheduler
 <!-- mins: 14 | tags: case-study, scheduler, queues, leases -->
+
+> [!TLDR]
+> A distributed scheduler separates **triggering** from **executing**. Scheduler nodes each own a set of job shards (leases in etcd) and range-scan an index on `next_run_at` every second, inserting one execution row per (job_id, scheduled_time) so duplicate triggers are no-ops, then enqueue it. Workers claim executions with **leases**, heartbeat, and write results with a fencing token; expired leases are retried. The guarantee is at-least-once, so jobs must be idempotent, and round-time spikes (100K jobs at 00:00) are flattened by prefetching and jitter.
 
 ## Requirements
 
@@ -2677,6 +3088,12 @@ Non-functional:
 
 - 100M executions/day = about 1.2K/s average; schedules cluster on round times (top of the hour, midnight), so peaks can be 50-100x: 100K jobs due in the same second at 00:00.
 - Metadata: 10M schedules x 1 KB = 10 GB. Execution history: 100M/day x 300 bytes = 30 GB/day; keep 30 days hot (about 1 TB), archive older.
+
+```diagram
+{"type":"matrix","title":"Scheduler load","rows":["Executions","Midnight spike","Schedules","History/day","Hot history","Shards"],"cols":["Value","How"],
+ "values":[["≈ 1.2K/s avg","100M ÷ 86,400"],["100K in 1 s","round-time cron"],["10 GB","10M × 1 KB"],["30 GB","100M × 300 B"],["≈ 1 TB","30 days"],["1,024","leased to nodes"]],
+ "hl":[[1,0]],"caption":"Average load is trivial; the design is driven by the 80x spike at round times and by never losing a run."}
+```
 
 ## API
 
@@ -2701,26 +3118,64 @@ The unique key (job_id, scheduled_time) makes triggering idempotent: a duplicate
 
 ## High-level design
 
-```text
- Clients -> API service -> Jobs DB (sharded by job_id; index on (shard_id, next_run_at))
-                                  ^
-                                  | poll due jobs per shard (leased shards)
- Scheduler nodes (each owns a set of shards via etcd leases / consistent hashing)
-    loop every ~1 s:
-      SELECT ... WHERE shard_id IN (mine) AND next_run_at <= now() + 5s
-           ORDER BY next_run_at LIMIT 1000 FOR UPDATE SKIP LOCKED
-      for each: INSERT execution (job_id, scheduled_time) ON CONFLICT DO NOTHING
-                UPDATE jobs SET next_run_at = next cron occurrence
-                enqueue execution_id (delayed until exact time if early)
-                                  |
-                                  v
-                       Queue (Kafka / SQS, partitioned; priority queues)
-                                  |
-                                  v
- Worker pool: claim execution (lease), run target with timeout, heartbeat to extend lease,
-              record result; on failure schedule retry (backoff) or mark FAILED -> DLQ/alert
- Lease reaper: executions whose lease expired without completion -> requeue (attempt + 1)
+```diagram
+{"type":"flow","title":"Trigger, queue, execute","gap":[180,96],"nodes":[
+ {"id":"cl","label":"Clients","kind":"actor","col":0,"row":0},
+ {"id":"api","label":"API service","sub":"validate cron, tz","col":1,"row":0},
+ {"id":"db","label":"Jobs DB","sub":"(shard, next_run_at)","kind":"store","col":2,"row":0},
+ {"id":"sch","label":"Scheduler nodes","sub":"own shards, poll 1 s","col":1,"row":1,"hl":true},
+ {"id":"etcd","label":"etcd","sub":"shard leases","kind":"store","col":2,"row":1},
+ {"id":"w","label":"Worker pool","sub":"lease + heartbeat","col":0,"row":2},
+ {"id":"q","label":"Queue","sub":"Kafka / SQS","kind":"queue","col":1,"row":2},
+ {"id":"ex","label":"Executions","sub":"unique (job, time)","kind":"store","col":2,"row":2},
+ {"id":"rp","label":"Lease reaper","sub":"requeue expired","col":1,"row":3}],
+ "edges":[{"from":"cl","to":"api"},{"from":"api","to":"db","label":"next_run_at"},{"from":"sch","to":"db","label":"due? SKIP LOCKED"},
+ {"from":"sch","to":"etcd","label":"lease","style":"dashed"},{"from":"sch","to":"ex","label":"insert once","hl":true},{"from":"sch","to":"q","label":"enqueue"},
+ {"from":"q","to":"w","label":"pull"},{"from":"w","to":"ex","label":"claim, result","bend":-50},
+ {"from":"rp","to":"ex","label":"expired?","style":"dashed"},{"from":"rp","to":"q","label":"retry","style":"dashed"}],
+ "groups":[{"label":"Submit","nodes":["cl","api","db"]},{"label":"Trigger","nodes":["sch","etcd"]},{"label":"Execute","nodes":["w","q","ex"]}],
+ "caption":"Triggering is cheap and must be exactly-once per slot (unique key); executing is expensive and at-least-once (leases + retries)."}
 ```
+
+The scheduler loop, every second, for its own shards:
+
+```sql
+SELECT job_id, next_run_at FROM jobs
+WHERE shard_id IN (:mine) AND next_run_at <= now() + interval '5 seconds'
+ORDER BY next_run_at LIMIT 1000 FOR UPDATE SKIP LOCKED;
+-- per job, in the same transaction:
+INSERT INTO executions (job_id, scheduled_time, status) VALUES (:j, :t, 'QUEUED') ON CONFLICT DO NOTHING;
+UPDATE jobs SET next_run_at = :next_cron_occurrence WHERE job_id = :j;
+-- then enqueue execution_id (delayed until the exact time if early)
+```
+
+Workers claim an execution (lease), run the target with a timeout, heartbeat to extend the lease and record the result; on failure they schedule a retry with backoff or mark it FAILED and send it to a DLQ with an alert. The lease reaper requeues executions whose lease expired without completion (attempt + 1).
+
+```diagram
+{"type":"sequence","title":"One cron slot, end to end","actors":["Scheduler","DB","Queue","Worker"],"gap":112,"reveal":true,"messages":[
+ {"from":"Scheduler","to":"DB","label":"due in my shards?","why":"A range scan on (shard_id, next_run_at) with SKIP LOCKED, never a full table scan."},
+ {"from":"DB","to":"Scheduler","label":"job 77 @ 00:00","style":"dashed","why":"Fetched a few seconds early so the enqueue is ready when the clock hits 00:00."},
+ {"from":"Scheduler","to":"DB","label":"insert (77, 00:00); next=01:00","hl":true,"why":"One transaction: the unique key makes a second trigger for the same slot a no-op, and next_run_at moves forward."},
+ {"from":"Scheduler","to":"Queue","label":"enqueue exec, delay to 00:00","why":"If the scheduler crashes before this, a recovery scan finds QUEUED executions that were never enqueued."},
+ {"from":"Queue","to":"Worker","label":"deliver","why":"Workers pull, which gives natural backpressure."},
+ {"from":"Worker","to":"DB","label":"claim: lease token 9","why":"lease_expires_at = now + timeout + margin; the token increases on every claim (a fencing token)."},
+ {"from":"Worker","to":"Worker","label":"run, heartbeat","why":"Long jobs extend the lease periodically; a dead worker stops extending."},
+ {"from":"Worker","to":"DB","label":"SUCCEEDED where token = 9","why":"If another worker took over (token 10), this write matches 0 rows and is ignored."}]}
+```
+
+## Key decisions
+
+> [!KEY] Shard ownership via leases
+> **Choice:** split jobs into 1,024 shards; each scheduler node holds etcd leases on a subset. **Why:** no two nodes poll the same jobs, and a dead node's shards move automatically. **Cost:** lease edge cases (two owners briefly), handled by the unique key and fencing tokens.
+
+> [!KEY] Idempotent trigger with a unique key
+> **Choice:** `UNIQUE (job_id, scheduled_time)` on executions. **Why:** duplicate triggers from failover or retries collapse to one row. **Cost:** one extra insert per run.
+
+> [!KEY] Queue between trigger and execution
+> **Choice:** schedulers enqueue; a separate worker pool pulls. **Why:** triggering stays fast even when jobs are slow; workers scale independently; backpressure for free. **Cost:** another system and an extra hop of latency.
+
+> [!KEY] At-least-once with leases and fencing
+> **Choice:** a worker owns a run only while its lease is valid; results carry the lease token. **Why:** crashed workers never leave runs stuck. **Cost:** a slow worker may run concurrently with its replacement, so jobs must be idempotent.
 
 ## Deep dives
 
@@ -2738,6 +3193,15 @@ Alternative: time-bucketed storage (a table or Redis sorted set per minute bucke
 
 At-least-once is the guarantee; exactly-once effects require the job itself to be idempotent.
 
+```diagram
+{"type":"timeline","title":"A stalled worker and a fencing token","lanes":["Lease","Worker A","Worker B"],"unit":"s","max":50,"width":440,"tick":10,"spans":[
+ {"lane":"Lease","start":0,"end":20,"label":"token 9 (A)"},{"lane":"Lease","start":21,"end":50,"label":"token 10 (B)","hl":true},
+ {"lane":"Worker A","start":0,"end":12,"label":"running"},{"lane":"Worker A","start":12,"end":27,"label":"GC pause","kind":"idle"},{"lane":"Worker A","start":27,"end":31,"label":"✗","kind":"bubble"},
+ {"lane":"Worker B","start":21,"end":39,"label":"attempt 2"},{"lane":"Worker B","start":39,"end":43,"label":"✓","kind":"comm"}],
+ "markers":[{"at":20,"label":"lease expires"},{"at":21,"label":"reaper requeues"}],
+ "caption":"A wakes up believing it still owns the run; its write carries token 9, the row now holds 10, so it updates 0 rows. Both ran, which is why jobs must be idempotent."}
+```
+
 ### 3. Thundering herd at round times
 
 100K jobs due at 00:00:00. Mitigations: pre-fetch jobs due in the next few seconds and enqueue them with delay; spread scheduling of jobs whose owners don't need exact time (add jitter, e.g. "hourly" jobs get a stable random offset); scale worker pools ahead of known peaks; priority queues so latency-sensitive jobs go first.
@@ -2753,6 +3217,24 @@ At-least-once is the guarantee; exactly-once effects require the job itself to b
 
 Real-world equivalents: Kubernetes CronJobs (cluster-level), Quartz (JVM, DB-backed clustering), Airflow (DAG workflows for data pipelines), Temporal/Cadence (durable workflows with timers), AWS EventBridge Scheduler. In an interview, design the core but mention these.
 
+## Pitfalls
+
+> [!PITFALL] One cron box
+> A single machine running crontab is a single point of failure and silently skips runs while it is down. Leases plus catch-up scans are what make scheduling survive node loss.
+
+> [!PITFALL] Scanning all jobs every second
+> `SELECT * FROM jobs` and filtering in code dies at 10M schedules. Index `(shard_id, next_run_at)` and range-scan only what is due.
+
+> [!PITFALL] Promising exactly-once
+> Leases expire on slow-but-alive workers, so a run can execute twice. Say at-least-once, provide fencing tokens and a `forbid` concurrency policy, and require idempotent jobs.
+
+> [!DEEP] How Google, Airbnb, Dropbox and Kubernetes schedule
+> - **Google distributed cron** ("Distributed Periodic Scheduling with Cron", Site Reliability Engineering book, 2016): replicas use Paxos to elect a leader and store state; the leader records both "about to launch" and "launched" for each run in the replicated log, so a new leader knows which launches may be half-done. Launches use deterministic job names so a repeated launch is detected rather than duplicated.
+> - **Airbnb Dynein** (2019) is a distributed delayed-job queue built on Amazon SQS and DynamoDB: delayed jobs land in an inbound SQS queue that buffers spikes, the scheduler stores a trigger per job in DynamoDB, queries for overdue triggers and dispatches them to per-service SQS queues that workers consume at least once.
+> - **Dropbox ATF** (Async Task Framework, 2020) runs lambda-like tasks with at-least-once delivery, priorities, retries and per-lambda isolation, triggering from a store indexed by scheduled time, essentially this design.
+> - **Kubernetes CronJob** exposes the same choices as fields: `concurrencyPolicy` (Allow, Forbid, Replace) and `startingDeadlineSeconds` (how late a missed run may still start).
+> - **Timing wheels** (Varghese and Lauck, 1987) give O(1) timer insertion; Apache Kafka uses hierarchical timing wheels for its delayed operations, and schedulers use them for the next few minutes of jobs held in memory.
+
 ## Bottlenecks & follow-ups
 
 - "Timezones and DST?" Store schedule with timezone; compute next_run_at in UTC using a timezone library; define behaviour for skipped/repeated hours.
@@ -2760,6 +3242,17 @@ Real-world equivalents: Kubernetes CronJobs (cluster-level), Quartz (JVM, DB-bac
 - "Jobs DB becomes a bottleneck?" Shard by job_id; separate hot executions table with TTL/partitioning by day.
 - "Very long jobs?" Heartbeats, checkpointing, and lease extension.
 - "Precision under one second?" Use in-memory timing wheels in scheduler nodes for near-term jobs loaded ahead of time.
+
+> [!INTERVIEW] Likely follow-ups
+> - "A scheduler node pauses for 30 s and comes back still thinking it owns its shards?" Its lease expired; writes it makes carry the old lease revision and are rejected, and the unique key blocks duplicate executions.
+> - "The system was down for an hour. What runs?" Per-job missed-run policy: run once (most common), run every missed slot, or skip; plus a cap on how late is too late.
+> - "One tenant schedules 1M jobs for midnight?" Per-tenant concurrency limits and fair queues so other tenants still run on time.
+> - "How do you know it works?" Metrics on trigger lag (actual start minus scheduled time), missed runs, retry rate and DLQ size, with alerts.
+
+> [!REMEMBER]
+> - Trigger and execute are separate: leased shards + `next_run_at` index + unique (job_id, scheduled_time) trigger each slot once.
+> - Workers run under leases with heartbeats and fencing tokens; expired leases are retried: at-least-once, jobs idempotent.
+> - Flatten round-time spikes with prefetch + delayed enqueue, jitter, pre-scaled workers and priorities.
 
 ### Check yourself
 - How do scheduler nodes avoid scanning all jobs? :: Index on next_run_at with shard ownership; each node range-scans only due jobs in its shards.
@@ -2778,6 +3271,9 @@ Real-world equivalents: Kubernetes CronJobs (cluster-level), Quartz (JVM, DB-bac
 
 # Case study: LLM chat service at scale (ChatGPT-like)
 <!-- mins: 18 | tags: case-study, llm, gpu, inference, streaming -->
+
+> [!TLDR]
+> An LLM chat service is a thin CPU tier wrapped around a scarce, expensive GPU tier. The orchestrator loads history, builds and moderates the prompt, checks token-based quotas, and hands it to an inference router that queues by plan and routes to a model replica holding the conversation's cached prefix. Model servers (vLLM, TensorRT-LLM) use **continuous batching** and a **paged KV cache** to keep GPUs full, and tokens stream back over SSE. Throughput is limited by decode memory bandwidth and KV cache memory, so almost every design choice is about using GPU memory well.
 
 ## Requirements
 
@@ -2803,6 +3299,20 @@ Non-functional:
 - GPU capacity (illustrative assumption): one 8-GPU node serving a 70B-class model with continuous batching sustains on the order of a few thousand output tokens/s overall; say 5K tokens/s. Peak needs 2M / 5K = 400 nodes = 3,200 GPUs, before redundancy. Real numbers depend heavily on model, hardware, quantisation, and batch size; the point is that GPU throughput, not CPU or DB, is the bottleneck.
 - KV cache memory (Llama-2-7B-like: 32 layers, 32 KV heads, head dim 128, fp16): per token = 2 (K and V) x 32 x 32 x 128 x 2 bytes = 512 KB. A 4K-token context = 2 GB per sequence. KV cache memory limits how many concurrent sequences fit on a GPU. Models with grouped-query attention (fewer KV heads) cut this several-fold.
 - Conversation storage: 100M messages/day x 2 KB = 200 GB/day.
+
+```diagram
+{"type":"matrix","title":"LLM chat load","rows":["Requests","Output tokens (peak)","Per 8-GPU node","GPUs at peak","KV per token (7B)","KV per 4K context"],"cols":["Value","How"],
+ "values":[["1.2K/s, 4K peak","100M ÷ 86,400"],["≈ 2M tok/s","4K/s × 500"],["≈ 5K tok/s","70B, batched"],["≈ 3,200","400 nodes × 8"],["512 KB","2 × 32 × 32 × 128 × 2 B"],["2 GB","4,096 × 512 KB"]],
+ "hl":[[3,0]],"caption":"Databases and CPUs are rounding errors here; GPU count and GPU memory per sequence set both cost and capacity."}
+```
+
+The KV cache size per token is
+
+$$
+\text{KV bytes/token} = 2 \times L \times H_{kv} \times d_{head} \times b
+$$
+
+where 2 counts keys and values, \( L \) is the number of layers, \( H_{kv} \) the number of key/value heads, \( d_{head} \) the head dimension and \( b \) bytes per number (2 for fp16).
 
 ## API
 
@@ -2830,29 +3340,54 @@ Headers on 429: Retry-After, remaining message/token quota
 
 ## High-level design
 
-```text
- Client --HTTPS/SSE--> CDN/edge (TLS, WAF) --> API gateway (auth, rate limit by user/plan)
-                                                     |
-                                                     v
-                                          Chat orchestrator service
-             (load history, build prompt: system + truncated/summarized history + message,
-              input moderation, choose model, count tokens, check quota)
-                                                     |
-                                                     v
-                                     Inference router / scheduler
-            (per-model queues, priority by plan, route to replica with capacity
-             and with matching cached prefix; admission control)
-                                                     |
-                   +---------------------+-----------+----------+
-                   v                     v                      v
-           Model server pool A    Model server pool B   ...  (vLLM / TensorRT-LLM / TGI)
-           (8xGPU nodes, tensor    continuous batching, paged KV cache, prefix caching
-            parallel)
-                   |  tokens streamed back
-                   v
- Orchestrator relays tokens over SSE -> client; output moderation on the stream
-   on completion: persist assistant message, record usage (Kafka -> billing/analytics)
+```diagram
+{"type":"flow","title":"CPU control plane, GPU serving plane","gap":[176,100],"nodes":[
+ {"id":"u","label":"Client","sub":"web / app","kind":"actor","col":0,"row":0},
+ {"id":"gw","label":"Edge + API gateway","sub":"TLS, WAF, auth","col":1,"row":0},
+ {"id":"rl","label":"Quota store","sub":"Redis RPM / TPM","kind":"cache","col":2,"row":0},
+ {"id":"cdb","label":"Conversations","sub":"sharded by user","kind":"store","col":0,"row":1},
+ {"id":"orc","label":"Chat orchestrator","sub":"history, prompt","col":1,"row":1},
+ {"id":"rt","label":"Inference router","sub":"queues, prefix-aware","col":2,"row":1},
+ {"id":"k","label":"Kafka","sub":"usage → billing","kind":"queue","col":0,"row":2},
+ {"id":"mod","label":"Moderation","sub":"input + output","col":1,"row":2},
+ {"id":"gpu","label":"Model servers","sub":"vLLM, 8×GPU nodes","col":2,"row":2,"hl":true}],
+ "edges":[{"from":"u","to":"gw","label":"POST / SSE","dir":"both"},{"from":"gw","to":"rl","label":"quota"},{"from":"gw","to":"orc"},
+ {"from":"orc","to":"cdb","label":"load / save"},{"from":"orc","to":"mod"},{"from":"orc","to":"rt","label":"prompt, plan"},
+ {"from":"rt","to":"gpu","label":"admit, route"},{"from":"gpu","to":"orc","label":"tokens","style":"dashed","hl":true},
+ {"from":"orc","to":"k","label":"usage","style":"dashed"}],
+ "groups":[{"label":"Control plane (CPU)","nodes":["gw","orc","mod"]},{"label":"Serving plane (GPU)","nodes":["rt","gpu"]},{"label":"State","nodes":["cdb","k"]}],
+ "caption":"Everything except the highlighted box is ordinary web infrastructure; the router exists to keep that box full and to send each conversation where its KV cache already lives."}
 ```
+
+The orchestrator builds the prompt from the system prompt, truncated or summarised history and the new message, counts tokens and chooses the model. The router keeps per-model queues with priority by plan, applies admission control, and prefers a replica that already holds the matching prefix. Model servers (vLLM / TensorRT-LLM / TGI) run tensor-parallel across the GPUs of a node with continuous batching, a paged KV cache and prefix caching. On completion the orchestrator persists the assistant message and records usage.
+
+```diagram
+{"type":"sequence","title":"One message, first token to last","actors":["Client","Orchestrator","Router","Model server"],"gap":112,"reveal":true,"messages":[
+ {"from":"Client","to":"Orchestrator","label":"POST message (SSE)","why":"The same HTTP response becomes the event stream."},
+ {"from":"Orchestrator","to":"Orchestrator","label":"history, prompt, quota","why":"Build ~2,000 tokens of prompt, run input moderation, reserve input + max_tokens against the TPM bucket."},
+ {"from":"Orchestrator","to":"Router","label":"enqueue (model, plan)","why":"Paid plans get higher priority; when queues are too deep, free traffic is shed or downgraded first."},
+ {"from":"Router","to":"Model server","label":"replica with cached prefix","why":"Earlier turns of this conversation are likely still in that replica's KV cache."},
+ {"from":"Model server","to":"Model server","label":"prefill new suffix only","hl":true,"why":"Prefix cache hit: only the new message is prefilled, so time to first token drops from seconds to a few hundred ms."},
+ {"from":"Model server","to":"Orchestrator","label":"token, token, …","style":"dashed","why":"Each decode step emits one token for every sequence in the running batch."},
+ {"from":"Orchestrator","to":"Client","label":"event: token","style":"dashed","why":"Relayed immediately; output moderation runs on the stream."},
+ {"divider":"user closes the tab"},
+ {"from":"Orchestrator","to":"Model server","label":"abort","why":"Cancel generation so the KV blocks and batch slot are freed for someone else."},
+ {"from":"Orchestrator","to":"Orchestrator","label":"persist message, usage","why":"Save what was generated and publish real token counts to Kafka for billing."}]}
+```
+
+## Key decisions
+
+> [!KEY] Continuous batching on dedicated model servers
+> **Choice:** vLLM / TensorRT-LLM style iteration-level scheduling. **Why:** decode reads all weights per step, so serving 64 sequences costs barely more than 1; letting requests join and leave every step keeps the batch full. **Cost:** bigger batches raise per-token latency, so cap batch size to the inter-token SLO.
+
+> [!KEY] Prefix-aware routing
+> **Choice:** route a conversation's turns (and shared system prompts) to replicas that hold their KV prefix. **Why:** skips most of the prefill, cutting TTFT and GPU cost. **Cost:** load imbalance; the router must trade cache affinity against queue length.
+
+> [!KEY] Limit tokens, not just requests
+> **Choice:** RPM + TPM token buckets per user/key, plan quotas, per-user concurrency caps. **Why:** one request can cost 1,000x another. **Cost:** you must estimate cost before generation and reconcile after.
+
+> [!KEY] SSE for streaming
+> **Choice:** server-sent events on the POST response. **Why:** one-way, plain HTTP, proxy-friendly; perceived latency becomes TTFT, not total time. **Cost:** disable proxy buffering, handle disconnects and cancellation explicitly.
 
 ## Deep dives
 
@@ -2869,6 +3404,19 @@ Because decode reads all weights per step whether serving 1 sequence or 64, batc
 - Continuous (in-flight) batching: at every decode step, finished sequences leave and new ones join (introduced by Orca, popularised by vLLM). Large throughput gains.
 - PagedAttention (vLLM): KV cache stored in fixed-size blocks like OS virtual memory pages, eliminating fragmentation so more sequences fit.
 - Trade-off: bigger batches raise throughput but increase per-token latency. Tune max batch size per model to meet the inter-token latency SLO.
+
+```diagram
+{"type":"timeline","title":"4 batch slots, 8 requests","lanes":["Slot 1","Slot 2","Slot 3","Slot 4"],"unit":"steps","max":16,"tick":2,"width":440,
+ "spans":[{"lane":"Slot 1","start":0,"end":8,"label":"R1"},{"lane":"Slot 2","start":0,"end":3,"label":"R2"},{"lane":"Slot 2","start":3,"end":8,"label":"idle","kind":"idle"},
+  {"lane":"Slot 3","start":0,"end":5,"label":"R3"},{"lane":"Slot 3","start":5,"end":8,"label":"idle","kind":"idle"},{"lane":"Slot 4","start":0,"end":2,"label":"R4"},{"lane":"Slot 4","start":2,"end":8,"label":"idle","kind":"idle"},
+  {"lane":"Slot 1","start":8,"end":12,"label":"R5"},{"lane":"Slot 2","start":8,"end":14,"label":"R6"},{"lane":"Slot 3","start":8,"end":11,"label":"R7"},{"lane":"Slot 4","start":8,"end":13,"label":"R8"}],
+ "markers":[{"at":8,"label":"batch 2"}],
+ "steps":[
+  {"note":"Static batching: R2, R3 and R4 finish early, but their slots sit idle until R1 ends at step 8. R5-R8 wait 8 steps to start; all done at 14."},
+  {"spans":[{"lane":"Slot 1","start":0,"end":8,"label":"R1"},{"lane":"Slot 2","start":0,"end":3,"label":"R2"},{"lane":"Slot 2","start":3,"end":9,"label":"R6"},
+   {"lane":"Slot 3","start":0,"end":5,"label":"R3"},{"lane":"Slot 3","start":5,"end":8,"label":"R7"},{"lane":"Slot 4","start":0,"end":2,"label":"R4"},{"lane":"Slot 4","start":2,"end":6,"label":"R5","hl":true},{"lane":"Slot 4","start":6,"end":11,"label":"R8"}],
+   "markers":[{"at":2,"label":"R5 joins"}],"note":"Continuous batching: a waiting request joins at the very next step after a slot frees. No idle slots, R5 starts at step 2 instead of 8, all done at 11."}]}
+```
 
 Other levers: quantisation (FP8/INT8/INT4 weights shrink memory and speed decode with small quality loss), tensor parallelism across GPUs for large models, speculative decoding (a small draft model proposes tokens the big model verifies in one step), and separating prefill and decode onto different GPU pools (disaggregated serving) at very large scale.
 
@@ -2906,6 +3454,36 @@ Requests vary enormously in cost (10 tokens vs 100K tokens), so limit on tokens,
 - Evals: offline benchmark suites before model rollout, canary releases with online metrics (thumbs up/down, regeneration rate, latency), A/B tests.
 - Cost levers: right-size models per task (route simple queries to a small model), quantisation, batching, prefix caching, autoscaling on queue depth (GPUs are slow to provision, so keep headroom and use reserved capacity for baseline).
 
+```diagram
+{"type":"bars","title":"KV cache for one 4,096-token conversation (fp16)","unit":"GB","items":[
+ {"label":"7B, MHA","value":2,"note":"32 KV heads"},
+ {"label":"8B, GQA","value":0.5,"note":"8 KV heads"},
+ {"label":"70B, GQA","value":1.25,"note":"8 KV heads","hl":true},
+ {"label":"70B if MHA","value":10,"note":"64 KV heads"}],
+ "caption":"Grouped-query attention is why a 70B model can hold more concurrent conversations per GPU than an older 7B one would suggest."}
+```
+
+On an 80 GB GPU pair serving a 70B fp16 model (140 GB of weights across 2 × 80 GB leaves about 20 GB), that is only about 16 such conversations in flight, which is why FP8 weights, more GPUs per replica and paged KV memory matter so much.
+
+## Pitfalls
+
+> [!PITFALL] Sizing GPUs by requests per second
+> A 50-token reply and a 4,000-token reply are both "one request". Capacity planning, autoscaling and rate limiting must be in tokens (input and output separately).
+
+> [!PITFALL] Ignoring disconnects
+> If a closed tab does not cancel generation, the GPU keeps decoding for nobody and holds KV memory. Propagate cancellation all the way to the model server.
+
+> [!PITFALL] Round-robin load balancing across replicas
+> It scatters a conversation's turns, so every turn re-prefills the whole history. Use prefix-aware (or at least session-affine) routing, balanced against queue depth.
+
+> [!DEEP] How production inference stacks got here
+> - **Orca** (Yu et al., OSDI 2022) introduced iteration-level scheduling: the batch is re-formed at every decode step, the idea now called continuous batching.
+> - **vLLM / PagedAttention** (Kwon et al., SOSP 2023) stores the KV cache in fixed-size blocks mapped through a block table, like virtual memory pages, nearly eliminating fragmentation; the paper reports 2-4x higher throughput than prior systems at the same latency. Blocks can be shared copy-on-write across sequences with a common prefix.
+> - **SGLang / RadixAttention** (Zheng et al., 2024) keeps cached prefixes in a radix tree with LRU eviction, so any request sharing a prefix (system prompt, few-shot examples, earlier turns) reuses it automatically.
+> - **Chunked prefill and disaggregation:** Sarathi-Serve (Agrawal et al., OSDI 2024) splits long prefills into chunks mixed with decode steps to avoid latency spikes; DistServe (Zhong et al., OSDI 2024) and Splitwise (Patel et al., ISCA 2024) run prefill and decode on separate GPU pools because one is compute-bound and the other memory-bandwidth-bound.
+> - **Speculative decoding** (Leviathan, Kalman and Matias, ICML 2023; Chen et al., DeepMind, 2023) lets a small draft model propose several tokens that the large model verifies in one forward pass, with an acceptance rule that preserves the large model's output distribution exactly.
+> - **Prompt caching as a product:** Anthropic (August 2024) and OpenAI (October 2024) both expose prefix caching in their APIs with discounted prices for cached input tokens, which is exactly the KV-prefix reuse described here; OpenAI applies it automatically for prompts of 1,024 tokens or more.
+
 ## Bottlenecks & follow-ups
 
 - "Why is TTFT high for long conversations?" Prefill of long contexts; fix with prefix caching, truncation/summarisation, chunked prefill.
@@ -2913,6 +3491,17 @@ Requests vary enormously in cost (10 tokens vs 100K tokens), so limit on tokens,
 - "How do you count tokens before generation?" Tokenizer in the orchestrator for input; max_tokens bounds output; reconcile after.
 - "Conversation storage at scale?" Shard by user_id; messages in a wide-column store keyed by conversation; titles generated asynchronously by a small model.
 - "Tool use / browsing?" Orchestrator runs tool calls between model turns; each call adds latency and must be time-bounded.
+
+> [!INTERVIEW] Likely follow-ups
+> - "TTFT p99 spikes at peak but GPUs are not at 100%?" Queueing at admission or long prefills blocking decode steps; look at queue depth, add chunked prefill, separate long-context traffic.
+> - "A GPU node dies mid-stream?" The router marks it unhealthy; the orchestrator retries the request on another replica (or tells the client to regenerate); already-streamed tokens cannot be un-sent, so resume from scratch with care.
+> - "Launch a new model safely?" Offline evals, then canary a small traffic share and compare thumbs-down rate, regeneration rate, latency and cost before ramping.
+> - "Estimate cost per message." GPU-hour price × GPUs per replica ÷ tokens per hour per replica × tokens per message, then show how batching and caching move it.
+
+> [!REMEMBER]
+> - Prefill is compute-bound (sets TTFT); decode is memory-bandwidth-bound (sets inter-token latency); batching amortises the weight reads.
+> - Continuous batching + paged KV cache + prefix-aware routing keep GPUs full and skip repeated prefill.
+> - Plan, limit and bill in tokens; stream over SSE; cancel on disconnect; degrade by plan when GPUs run out.
 
 ### Check yourself
 - Why is decode memory-bandwidth-bound and why does batching help? :: Each step reads all weights and KV cache to produce one token per sequence; batching shares that read across many sequences.
@@ -2933,6 +3522,9 @@ Requests vary enormously in cost (10 tokens vs 100K tokens), so limit on tokens,
 
 # Case study: RAG document Q&A system
 <!-- mins: 17 | tags: case-study, llm, rag, vector-db, embeddings -->
+
+> [!TLDR]
+> RAG Q&A is two pipelines sharing an index. **Ingestion** (async) turns source documents into structure-aware chunks, embeds them, and upserts them with ACL metadata into a vector index and a BM25 index. **Query** resolves the user's groups, runs hybrid retrieval with the ACL filter applied inside the search, fuses the lists (reciprocal rank fusion), reranks with a cross-encoder down to about 8 chunks, and asks the LLM to answer only from those sources with citations. Quality is won in retrieval and measured with evals; latency and cost are dominated by the single LLM call.
 
 Design a system where employees ask questions over company documents (wikis, PDFs, tickets) and get grounded answers with citations, using retrieval-augmented generation (RAG).
 
@@ -2960,6 +3552,12 @@ Non-functional:
 - Initial embedding cost: 10B tokens through an embedding model, a one-time batch job; incremental updates are small.
 - Queries: 200K/day, about 2-3/s average, about 20/s peak. Each query: 1 embedding, 1 vector search (+ keyword search), rerank about 50 candidates, 1 LLM call with about 4K tokens of context, 300 output tokens. The LLM call dominates latency and cost.
 
+```diagram
+{"type":"matrix","title":"RAG load","rows":["Chunks","Raw vectors","Compressed","Initial embed","Queries","Prompt per query"],"cols":["Value","How"],
+ "values":[["20M","1M docs × 20"],["80 GB","20M × 1,024 × 4 B"],["10-20 GB","int8 / PQ"],["10B tokens","one-time batch"],["≈ 20/s peak","200K/day"],["≈ 4K tokens","8 chunks × 500"]],
+ "hl":[[5,0]],"caption":"The index fits on a few nodes and query volume is tiny; what costs money and time is the 4K-token LLM call per question."}
+```
+
 ## API
 
 ```text
@@ -2982,23 +3580,54 @@ Ingestion (internal): POST /v1/sources {type, credentials_ref, sync_schedule}
 
 ## High-level design
 
-```text
- INGESTION (async)
- Connectors (per source, poll + webhooks) -> Kafka "doc_changes"
-   -> Parser (PDF/HTML to text, tables, OCR) -> Chunker (structure-aware, ~500 tokens, overlap)
-   -> Embedding workers (batched, GPU or embedding API) -> Vector DB upsert (+ ACL metadata)
-   -> Keyword index upsert ; deletions remove chunks by doc_id ; content_hash skips unchanged docs
-
- QUERY
- User -> API gateway (SSO auth) -> RAG orchestrator
-   1. resolve user's groups (ACL service, cached)
-   2. (optional) rewrite query using conversation context
-   3. hybrid retrieval: vector top-50 + BM25 top-50, both filtered by ACL metadata
-   4. merge (reciprocal rank fusion) -> cross-encoder reranker -> top 8 chunks
-   5. build prompt: instructions + chunks with IDs + question; "answer only from sources, cite IDs"
-   6. LLM (streaming) -> client via SSE ; post-process citations -> links
-   7. log to qa_log -> eval pipeline
+```diagram
+{"type":"flow","title":"Ingestion writes the index, queries read it","gap":[176,96],"nodes":[
+ {"id":"src","label":"Sources","sub":"Confluence, Drive, S3","kind":"external","col":0,"row":0},
+ {"id":"kf","label":"Kafka","sub":"doc_changes","kind":"queue","col":1,"row":0},
+ {"id":"pc","label":"Parse + chunk","sub":"~500 tok, headings","col":2,"row":0},
+ {"id":"vdb","label":"Vector index","sub":"HNSW + ACL metadata","kind":"store","col":0,"row":1,"hl":true},
+ {"id":"emb","label":"Embedding workers","sub":"batched","col":1,"row":1},
+ {"id":"bm","label":"BM25 index","sub":"OpenSearch","kind":"store","col":2,"row":1},
+ {"id":"u","label":"Employee","kind":"actor","col":0,"row":2.3},
+ {"id":"orc","label":"RAG orchestrator","sub":"retrieve, fuse, prompt","col":1,"row":2.3},
+ {"id":"acl","label":"ACL cache","sub":"user → groups","kind":"cache","col":2,"row":2.3},
+ {"id":"rr","label":"Reranker","sub":"cross-encoder","col":0,"row":3.3},
+ {"id":"llm","label":"LLM","sub":"streaming, cites","kind":"external","col":1,"row":3.3},
+ {"id":"ev","label":"qa_log","sub":"evals, feedback","kind":"store","col":2,"row":3.3}],
+ "edges":[{"from":"src","to":"kf","label":"poll + webhooks"},{"from":"kf","to":"pc"},{"from":"pc","to":"emb","label":"chunks"},{"from":"pc","to":"bm","label":"text"},{"from":"emb","to":"vdb","label":"upsert"},
+ {"from":"u","to":"orc","label":"ask / SSE","dir":"both"},{"from":"orc","to":"acl","label":"1. groups"},{"from":"orc","to":"vdb","label":"2. kNN + filter","hl":true},{"from":"orc","to":"bm","label":"2. BM25 + filter"},
+ {"from":"orc","to":"rr","label":"3. rerank"},{"from":"orc","to":"llm","label":"4. top 8 + question"},{"from":"orc","to":"ev","label":"log","style":"dashed"}],
+ "groups":[{"label":"Ingestion (async)","nodes":["src","kf","pc","vdb","emb","bm"]},{"label":"Query path","nodes":["u","orc","acl","rr","llm","ev"]}],
+ "caption":"The two indexes are the only contract between the pipelines; permissions travel with every chunk as metadata so the query side can filter inside the search."}
 ```
+
+On the ingestion side, deletions remove chunks by doc_id and an unchanged content_hash skips re-processing. On the query side, the orchestrator may first rewrite the question using conversation context, and post-processes the model's chunk IDs into citation links.
+
+```diagram
+{"type":"sequence","title":"Answering one question (latency budget)","actors":["User","Orchestrator","Retrieval","LLM"],"gap":112,"reveal":true,"messages":[
+ {"from":"User","to":"Orchestrator","label":"ask (SSO token)","why":"Identity comes from SSO; the answer will be limited to what this person may read."},
+ {"from":"Orchestrator","to":"Orchestrator","label":"groups + embed: 100 ms","why":"Groups from a short-TTL ACL cache (50 ms); the question is embedded with the same model version as the chunks (50 ms)."},
+ {"from":"Orchestrator","to":"Retrieval","label":"kNN 50 + BM25 50, ACL","hl":true,"why":"Both searches apply acl_groups ∩ user_groups inside the search, so restricted chunks never even become candidates (100 ms)."},
+ {"from":"Retrieval","to":"Orchestrator","label":"~100 candidates","style":"dashed","why":"Two ranked lists that overlap partly."},
+ {"from":"Orchestrator","to":"Orchestrator","label":"RRF → rerank → 8: 150 ms","why":"Fuse by rank, then a cross-encoder scores (question, chunk) pairs jointly and keeps the best 8."},
+ {"from":"Orchestrator","to":"LLM","label":"rules + [S1..S8] + question","why":"Answer only from the sources, cite IDs like [S3], say 'not found' otherwise."},
+ {"from":"LLM","to":"Orchestrator","label":"tokens (TTFT ≈ 1 s)","style":"dashed","why":"The LLM call is most of the latency and cost of the whole request."},
+ {"from":"Orchestrator","to":"User","label":"SSE answer + citations","why":"Chunk IDs are turned into titles and links; the full trace goes to qa_log for evals."}]}
+```
+
+## Key decisions
+
+> [!KEY] Hybrid retrieval with reranking
+> **Choice:** dense vectors + BM25, fused with RRF, then a cross-encoder reranker. **Why:** vectors find meaning, BM25 finds exact codes and names, the reranker gives precision at the top. **Cost:** two indexes and about 150 ms of reranking.
+
+> [!KEY] ACL as chunk metadata, filtered inside the search
+> **Choice:** every chunk carries its allowed groups; queries pre-filter. **Why:** anything in the prompt can leak into the answer. **Cost:** permission changes must be synced quickly to every chunk of a document.
+
+> [!KEY] Structure-aware chunks of about 500 tokens
+> **Choice:** split on headings and paragraphs, small overlap, prepend title and section path. **Why:** chunks must be small enough to retrieve precisely yet self-explanatory. **Cost:** per-format parsers (PDF tables, HTML, slides).
+
+> [!KEY] Versioned embeddings and an eval set
+> **Choice:** store embedding_model_version; keep a golden question set. **Why:** model changes need a full re-embed, and every pipeline change needs a measured before/after. **Cost:** backfill compute and eval upkeep.
 
 ## Deep dives
 
@@ -3022,6 +3651,30 @@ Options: pgvector (Postgres extension; good at moderate scale, transactional wit
 
 Hybrid search: dense vectors capture meaning ("reset my password" matches "credential recovery"), BM25 catches exact terms (error codes, product names, acronyms) that embeddings often miss. Merge with reciprocal rank fusion, then a cross-encoder reranker scores (question, chunk) pairs jointly for much better precision on the final top-k.
 
+Reciprocal rank fusion scores each chunk \( d \) as
+
+$$
+\text{RRF}(d) = \sum_{r \in R} \frac{1}{k + \text{rank}_r(d)}
+$$
+
+where \( R \) is the set of retrievers (here vector and BM25), \( \text{rank}_r(d) \) is the chunk's position in retriever \( r \)'s list (a chunk missing from a list contributes nothing), and \( k \) is a damping constant, usually 60. Only ranks are used, so the incomparable raw scores never need normalising.
+
+```diagram
+{"type":"matrix","title":"RRF with k = 60","rows":["chunk 7","chunk 33","chunk 12","chunk 5"],"cols":["vector rank","BM25 rank","RRF score"],
+ "values":[["1","5","0.0318"],["8","1","0.0311"],["2","—","0.0161"],["—","2","0.0161"]],
+ "hl":[[0,2],[1,2]],"caption":"Chunks found by both retrievers beat chunks that only one retriever ranked highly: chunk 33 jumps above chunk 12 despite vector rank 8."}
+```
+
+```diagram
+{"type":"bars","title":"Retrieval funnel for one question","log":true,"items":[
+ {"label":"Corpus","value":20000000,"note":"chunks"},
+ {"label":"ACL-allowed","value":5000000,"note":"filtered"},
+ {"label":"Retrieved","value":100,"note":"50 + 50"},
+ {"label":"Fused (RRF)","value":70,"note":"deduped"},
+ {"label":"In prompt","value":8,"note":"reranked","hl":true}],
+ "caption":"Each stage is more expensive per item and sees fewer items; the LLM only ever reads the last bar."}
+```
+
 ### 3. Permissions (the part people forget)
 
 Retrieval must never surface chunks the user can't access, or the LLM will leak them. Store ACL groups as metadata on each chunk and apply a filter at query time (pre-filtering inside the ANN search, not post-filtering after top-k, which can return too few results). Sync permission changes from sources promptly; cache user group memberships briefly. For strict multi-tenant isolation, use separate indexes/namespaces per tenant.
@@ -3038,6 +3691,24 @@ Retrieval must never surface chunks the user can't access, or the LLM will leak 
 - Cache: query embeddings and retrieval results for repeated questions (keyed by normalised question + ACL group set); exact answer caching only when sources haven't changed.
 - Cost: LLM tokens dominate; fewer, better chunks (reranking) cut prompt size; route simple questions to a smaller model; batch ingestion embeddings.
 
+## Pitfalls
+
+> [!PITFALL] Post-filtering permissions
+> Taking the top 50 and then removing chunks the user cannot see can leave 0 results, and filtering after generation is far worse: the secret is already in the answer. Filter inside the ANN and BM25 search.
+
+> [!PITFALL] Mixing embedding models in one index
+> Vectors from different models (or versions) live in different spaces; cosine similarity between them is meaningless. Re-embed everything into a new index, then switch.
+
+> [!PITFALL] Tuning only by reading answers
+> If the right chunk never reaches the prompt, no prompt engineering fixes it. Measure retrieval recall@k separately from answer faithfulness.
+
+> [!DEEP] What the research and production systems say
+> - **RAG** was named by Lewis et al. (Facebook AI, NeurIPS 2020), who combined a dense retriever (DPR) with a seq2seq generator; today's systems keep the idea but use off-the-shelf LLMs and prompting instead of joint training.
+> - **Reciprocal rank fusion** comes from Cormack, Clarke and Büttcher (SIGIR 2009), who found k = 60 worked well and that RRF beat more elaborate fusion methods. Elasticsearch, OpenSearch and many vector databases now ship it built in.
+> - **HNSW** (Malkov and Yashunin, 2016; IEEE TPAMI 2018) is the default ANN index in most vector databases; **product quantization** (Jégou, Douze and Schmid, TPAMI 2011) and Meta's FAISS library (2017) made billion-scale IVF-PQ search practical.
+> - **Contextual Retrieval** (Anthropic, September 2024) prepends a short, LLM-generated description of where each chunk sits in its document before embedding and BM25 indexing; Anthropic reported this cut top-20 retrieval failures by 49%, and by 67% when combined with reranking.
+> - **Lost in the Middle** (Liu et al., TACL 2024) showed models use information at the start and end of a long context better than in the middle, one reason to send fewer, reranked chunks with the best ones first.
+
 ## Bottlenecks & follow-ups
 
 - "Answers hallucinate?" Better retrieval (hybrid + rerank), stricter prompt, refuse when low retrieval scores, faithfulness evals, show citations.
@@ -3045,6 +3716,17 @@ Retrieval must never surface chunks the user can't access, or the LLM will leak 
 - "Embedding model upgrade?" Dual-write to a new index, backfill, evaluate, switch traffic.
 - "Stale or deleted documents in answers?" Deletion events processed with priority; periodic full reconciliation between source and index.
 - "Scale to 100x documents?" Shard the vector index, use PQ compression, tiered storage; filter by metadata to shrink search space.
+
+> [!INTERVIEW] Likely follow-ups
+> - "A user loses access to a document. How fast does RAG forget it?" ACL change events update chunk metadata with priority; the group cache TTL bounds the delay; state it (for example under 5 minutes).
+> - "Why not just use a 1M-token context and skip retrieval?" Cost and latency per question explode, permissions still need filtering, and models attend unevenly over very long contexts; retrieval still pays.
+> - "How do you know a change made answers better?" Run the golden set: recall@k for retrieval, faithfulness and relevance for answers, then an online A/B on feedback and no-answer rate.
+> - "Multi-hop questions?" Query decomposition or iterative retrieval (retrieve, read, retrieve again), at a latency cost.
+
+> [!REMEMBER]
+> - Two pipelines, one index: ingest (parse, chunk ~500 tokens, embed, upsert with ACL) and query (filter, hybrid retrieve, RRF, rerank, generate with citations).
+> - Permissions are filtered inside retrieval, never after; embedding model versions are never mixed.
+> - Evaluate retrieval (recall@k) and generation (faithfulness) separately on a golden set; the LLM call dominates cost and latency.
 
 ### Check yourself
 - Why combine vector search with BM25? :: Dense vectors capture semantic similarity; BM25 catches exact terms like error codes and names that embeddings miss.

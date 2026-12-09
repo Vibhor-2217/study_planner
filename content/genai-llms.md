@@ -2327,11 +2327,37 @@ A middle ground is **late interaction** (ColBERT, Khattab and Zaharia, 2020): ke
 - MTEB :: Massive Text Embedding Benchmark: the standard leaderboard for embedding models.
 
 # Inference 1: decoding strategies
-<!-- mins: 13 | tags: decoding, sampling, temperature, top-k, top-p, beam-search -->
+<!-- mins: 18 | tags: decoding, sampling, temperature, top-k, top-p, min-p, beam-search -->
+
+> [!TLDR]
+> The model only gives you a probability distribution over the next token; **decoding** decides which token you actually get. Greedy and beam search maximise probability (good for translation, bad for open text); **temperature** reshapes the distribution, and **top-k / top-p / min-p** cut off the unreliable tail before sampling. The same weights can look dull, brilliant or broken depending on these few lines of code.
 
 ## The problem
 
 The model outputs logits: one score per vocabulary token. Turning those into text requires a decoding strategy. The same model can be boring, creative, repetitive or incoherent depending only on this choice.
+
+> [!KEY]
+> Decoding is a policy layered on top of the model, not part of it. Nothing about the weights changes; you are choosing how to walk through the tree of possible continuations the model defines.
+
+## The intuition: reshaping, then cutting, a bar chart
+
+Picture the next-token distribution as a bar chart. Temperature squashes or stretches the bars; top-k, top-p and min-p chop off the short bars on the right; sampling then rolls a weighted die over what is left. Step through it below.
+
+```diagram
+{"type":"bars","title":"Next token after \"The cat sat on the\"","items":[
+ {"label":"mat","value":0.591,"hl":true},{"label":"sofa","value":0.217},{"label":"floor","value":0.132},{"label":"moon","value":0.049},{"label":"car","value":0.011}],
+ "steps":[
+  {"note":"T = 1: plain softmax of the logits 3.0, 2.0, 1.5, 0.5, -1.0."},
+  {"items":[{"label":"mat","value":0.839,"hl":true},{"label":"sofa","value":0.114},{"label":"floor","value":0.042},{"label":"moon","value":0.006},{"label":"car","value":0.0003}],"note":"T = 0.5: logits doubled, distribution sharpens. Close to greedy."},
+  {"items":[{"label":"mat","value":0.400,"hl":true},{"label":"sofa","value":0.243},{"label":"floor","value":0.189},{"label":"moon","value":0.115},{"label":"car","value":0.054}],"note":"T = 2: logits halved, distribution flattens. The junk tail gains mass."},
+  {"items":[{"label":"mat","value":0.731,"hl":true},{"label":"sofa","value":0.269},{"label":"floor","value":0,"note":"cut"},{"label":"moon","value":0,"note":"cut"},{"label":"car","value":0,"note":"cut"}],"note":"Top-k = 2 (T = 1): keep the two largest, renormalise 0.591/0.808 and 0.217/0.808."},
+  {"items":[{"label":"mat","value":0.629,"hl":true},{"label":"sofa","value":0.231},{"label":"floor","value":0.140},{"label":"moon","value":0,"note":"cut"},{"label":"car","value":0,"note":"cut"}],"note":"Top-p = 0.9 (T = 1): cumulative 0.591, 0.809, 0.941; floor crosses 0.9 so it stays."},
+  {"items":[{"label":"mat","value":0.629,"hl":true},{"label":"sofa","value":0.231},{"label":"floor","value":0.140},{"label":"moon","value":0,"note":"0.049 < 0.059"},{"label":"car","value":0,"note":"cut"}],"note":"Min-p = 0.1: keep tokens with p ≥ 0.1 × 0.591 = 0.059. Same set here, but the bar moves with confidence."}],
+ "caption":"Temperature changes the shape; truncation removes the tail; sampling picks from what is left."}
+```
+
+> [!ANALOGY]
+> Temperature is the confidence dial of a nervous speaker: low and they always say the safest word; high and they blurt out anything. Top-p is an editor who says "only consider the options that together make up 90% of what a sensible person would say", however many options that is.
 
 ## Running example
 
@@ -2355,6 +2381,25 @@ Keep the B best partial sequences by total log-probability. At each step expand 
 
 Good for tasks with one right answer and constrained output: machine translation, speech recognition (Whisper uses it). Bad for chat and stories: it amplifies blandness and repetition (Holtzman et al., 2019, "The Curious Case of Neural Text Degeneration"). Chat LLMs rarely use it.
 
+```diagram
+{"type":"tree","title":"Beam search, B = 2 (scores are total log-prob)","root":{"label":"the","id":"r","children":[
+ {"label":"cat","id":"c","sub":"-0.5","children":[{"label":"sat","id":"cs","sub":"-0.9"},{"label":"is","id":"ci","sub":"-1.6"}]},
+ {"label":"dog","id":"d","sub":"-0.9","children":[{"label":"ran","id":"dr","sub":"-1.2"},{"label":"sat","id":"ds","sub":"-2.4"}]},
+ {"label":"a","id":"a","sub":"-2.3"}]},
+ "steps":[
+  {"hl":["r"],"note":"Start from the prompt."},
+  {"hl":["c","d"],"dim":["a"],"note":"Expand: keep the 2 best of all children (cat -0.5, dog -0.9). 'a' is pruned forever."},
+  {"hl":["cs","dr"],"dim":["a","ci","ds"],"note":"Expand both beams, score every child, keep the best 2 overall: 'cat sat' -0.9 and 'dog ran' -1.2."},
+  {"ok":["cs"],"dim":["a","ci","ds","dr"],"note":"At the end, return the best complete sequence (after any length penalty)."}]}
+```
+
+> [!MATH] Beam score and the length penalty
+> A sequence's score is its total log-probability \( \log p(y \mid x) = \sum_t \log p(y_t \mid y_{<t}, x) \). Every term is negative, so longer outputs always score lower: raw beam search prefers to stop early. Google's NMT system (Wu et al., 2016) divides by a length penalty
+> $$
+> \text{score}(y) = \frac{\log p(y \mid x)}{\mathrm{lp}(y)}, \qquad \mathrm{lp}(y) = \frac{(5 + |y|)^\alpha}{(5 + 1)^\alpha}
+> $$
+> where \( |y| \) is the length in tokens and \( \alpha \in [0.6, 1] \) controls how strongly long outputs are favoured (\( \alpha = 0 \) gives raw log-probability, \( \alpha = 1 \) roughly average log-probability per token).
+
 ## Temperature
 
 Divide logits by T before softmax: `p = softmax(logits / T)`.
@@ -2363,6 +2408,22 @@ Divide logits by T before softmax: `p = softmax(logits / T)`.
 - T > 1 flattens: at T = 2, "moon" rises from 0.049 to 0.115.
 - T -> 0 approaches greedy. APIs typically treat T = 0 as greedy.
 - Temperature does not change the ranking, only the confidence.
+
+> [!MATH] Temperature as a softmax with a knob
+> With logits \( z_i \) and temperature \( T > 0 \):
+> $$
+> p_i(T) = \frac{e^{z_i / T}}{\sum_j e^{z_j / T}}, \qquad \log\frac{p_i}{p_j} = \frac{z_i - z_j}{T}
+> $$
+> The log-odds between any two tokens is their logit gap divided by \( T \). As \( T \to 0 \) every gap becomes infinite (one-hot on the argmax, i.e. greedy); as \( T \to \infty \) every gap goes to 0 (uniform over the whole vocabulary, including 100,000+ junk tokens). Because the model was trained with \( T = 1 \), only \( T = 1 \) with no truncation samples from the distribution the model actually learned.
+
+```diagram
+{"type":"plot","title":"p(token) as temperature changes (running example)","x":[0.1,3],"y":[0,1],"xlabel":"temperature T","ylabel":"probability","series":[
+ {"label":"mat (logit 3.0)","fn":"exp(3/x)/(exp(3/x)+exp(2/x)+exp(1.5/x)+exp(0.5/x)+exp(-1/x))"},
+ {"label":"sofa (2.0)","fn":"exp(2/x)/(exp(3/x)+exp(2/x)+exp(1.5/x)+exp(0.5/x)+exp(-1/x))"},
+ {"label":"car (-1.0)","fn":"exp(-1/x)/(exp(3/x)+exp(2/x)+exp(1.5/x)+exp(0.5/x)+exp(-1/x))","style":"dashed"}],
+ "marks":[{"x":1,"label":"T = 1"}],
+ "caption":"Low T hands everything to the top token; high T pushes every curve toward 1/5 (1/V in a real model)."}
+```
 
 ## Top-k sampling
 
@@ -2425,13 +2486,67 @@ The `cum - probs > top_p` condition keeps the token that crosses the threshold, 
 
 ## Pitfalls
 
-- T = 0 is not perfectly deterministic on GPUs. Floating-point non-associativity and batching with other requests can change results.
-- Very high temperature produces gibberish because the long tail of junk tokens collectively gets a lot of mass. Top-p protects against this.
-- Beam search for chat yields generic, repetitive answers.
+> [!PITFALL] "T = 0 is deterministic"
+> Not on GPUs at scale. Floating-point addition is not associative, and the server batches your request with others, so kernel reduction orders change with batch size. Thinking Machines Lab ("Defeating Nondeterminism in LLM Inference", 2025) traced most of it to batch-variant kernels and showed batch-invariant kernels make greedy output bit-identical.
 
-## Interview angle
+> [!PITFALL] Very high temperature
+> It produces gibberish because the long tail of junk tokens collectively gets a lot of mass (100,000 tokens × a tiny probability each is not tiny). Top-p or min-p protects against this.
 
-"Explain temperature, top-k and top-p" is extremely common. Use a small numeric example. Follow-ups: "why is greedy bad for long text?", "why can T = 0 still be nondeterministic?", "when would you use beam search?".
+> [!PITFALL] Beam search for chat
+> It yields generic, repetitive answers: the highest-probability sequence is often "I don't know." or a loop. Use it for translation, ASR and constrained outputs only.
+
+> [!DEEP] What experts know about decoding
+> **Why maximising probability degenerates.** Human text is not the most likely text: Holtzman et al. (2019) showed human tokens often have low per-token probability, while beam search outputs sit in an unnaturally high-probability region that includes repetition loops (once a phrase repeats, the model assigns it even higher probability next time, a positive feedback loop).
+>
+> **Locally typical sampling** (Meister et al., 2022) keeps tokens whose surprisal \( -\log p \) is close to the distribution's entropy, mirroring how humans balance informativeness and predictability. **Mirostat** (Basu et al., 2020) adjusts truncation on the fly to hold a target perplexity. **Min-p** (Nguyen et al., 2024) is the simplest of the adaptive cut-offs and is now standard in llama.cpp and vLLM.
+>
+> **Fat tails break top-p.** If the model is unsure, 90% of the mass can be spread over hundreds of mediocre tokens; top-p keeps them all, while min-p (relative to the top token) stays small. Run the Try-it below to see top-p keep 589 tokens where min-p keeps 5.
+>
+> **Constrained decoding.** JSON mode and grammars (Outlines, XGrammar, llama.cpp GBNF) mask the logits of every token that would violate a grammar before sampling. This guarantees syntax but can distort content if the grammar forces an unnatural tokenisation; letting the model "think" in free text first and then emit constrained output usually helps.
+>
+> **Logit processors you will meet:** `logit_bias` (add a constant to chosen token ids, e.g. ban a word), DRY ("don't repeat yourself", penalises extending an n-gram that already occurred), contrastive search (Su et al., 2022: penalise candidates whose hidden state is too similar to previous ones), and classifier-free guidance for LLMs (contrast logits with and without a prompt).
+>
+> **Speculative decoding** (next lesson) is lossless: with the right acceptance rule it samples from exactly the same distribution as the target model, so it composes with any of the samplers above.
+
+## Try it
+
+> [!TRY] Watch top-p fail on a fat tail and min-p hold up
+> ```python
+> import numpy as np
+> rng = np.random.default_rng(0)
+> V = 1000                                             # toy vocabulary
+> z = np.concatenate([[4.0, 3.2, 3.0], rng.normal(-1, 1, V - 3)])   # 3 good tokens + a long junk tail
+> def softmax(x):
+>     e = np.exp(x - x.max()); return e / e.sum()
+> def truncate(p, top_k=None, top_p=None, min_p=None):
+>     keep = np.ones_like(p, dtype=bool)
+>     order = np.argsort(-p)
+>     if top_k is not None:
+>         keep[order[top_k:]] = False
+>     if top_p is not None:
+>         cum = np.cumsum(p[order])
+>         keep[order[(cum - p[order]) > top_p]] = False   # keep the token that crosses p
+>     if min_p is not None:
+>         keep &= p >= min_p * p.max()
+>     q = np.where(keep, p, 0.0)
+>     return q / q.sum()
+> for T in [0.5, 1.0, 1.5]:
+>     p = softmax(z / T)
+>     tail = p[3:].sum()                                # mass on junk tokens
+>     H = -(p * np.log(p)).sum()
+>     q = truncate(p, top_p=0.9)
+>     m = truncate(p, min_p=0.1)
+>     print(f"T={T}: junk mass {tail:.3f} | entropy {H:.2f} nats | top-p keeps {np.count_nonzero(q):3d} | min-p keeps {np.count_nonzero(m)}")
+> ```
+> Expected: at T = 1 the 997 junk tokens hold about 85% of the mass, so top-p = 0.9 keeps 589 tokens while min-p keeps 5. Lower T rescues top-p.
+
+> [!INTERVIEW]
+> "Explain temperature, top-k and top-p" is extremely common. Use a small numeric example (the five-token table above). Follow-ups: "why is greedy bad for long text?" (repetition, blandness: best tokens ≠ best sequence), "why can T = 0 still be nondeterministic?" (batch-variant GPU kernels), "when would you use beam search?" (translation, ASR), "how do JSON modes work?" (grammar-masked logits).
+
+> [!REMEMBER]
+> - Temperature divides logits: \( \log(p_i/p_j) = (z_i - z_j)/T \); ranking never changes, only confidence.
+> - Top-k cuts by count, top-p by cumulative mass, min-p relative to the top token; all renormalise and then sample.
+> - Greedy/beam for single-right-answer tasks; T 0.7–1.0 with top-p 0.9–0.95 for chat; low T for code and tool calls.
 
 ### Check yourself
 - What does temperature do mathematically? :: Divides logits by T before softmax; T < 1 sharpens, T > 1 flattens, ranking unchanged.
@@ -2448,9 +2563,13 @@ The `cum - probs > top_p` condition keeps the token that crosses the threshold, 
 - Frequency vs presence penalty :: Frequency subtracts per occurrence; presence subtracts once if the token appeared at all.
 - Holtzman et al. 2019 finding :: Maximisation-based decoding (greedy, beam) causes degenerate repetitive text; proposed nucleus sampling.
 - Typical chat sampling settings :: Temperature about 0.7-1.0, top-p about 0.9-0.95.
+- Why does beam search need a length penalty? :: Log-probabilities are negative and add up, so raw scores always favour shorter outputs.
 
 # Inference 2: KV cache, batching and serving
-<!-- mins: 18 | tags: kv-cache, vllm, pagedattention, speculative-decoding, latency -->
+<!-- mins: 24 | tags: kv-cache, vllm, pagedattention, continuous-batching, speculative-decoding, latency -->
+
+> [!TLDR]
+> LLM inference has two phases: **prefill** (read the prompt in one parallel, compute-bound pass) and **decode** (one token at a time, bound by memory bandwidth). The **KV cache** stores every past token's keys and values so decode never recomputes them; its size, \( 2 \cdot L \cdot h_{kv} \cdot d_{head} \cdot T \cdot \text{bytes} \), is what limits how many users a GPU can serve. Serving engines (vLLM, SGLang, TensorRT-LLM) win with continuous batching, paged KV memory, prefix caching and speculative decoding.
 
 ## The problem
 
@@ -2461,6 +2580,18 @@ Generating token t+1 requires attention over all t previous tokens. Naively you 
 Store each layer's K and V for every past token. For a new token, compute only its own q, k, v, append k and v to the cache, and attend its q against all cached keys. Each step now costs one token's worth of projections plus attention over the cache.
 
 Why only K and V? Past tokens' queries are never needed again: only the newest token asks questions. Past keys and values are needed by every future query.
+
+```diagram
+{"type":"array","title":"KV cache for one layer, one head","rows":[{"label":"K","cells":["k_The","k_cat","k_sat"]},{"label":"V","cells":["v_The","v_cat","v_sat"]}],
+ "steps":[
+  {"rows":[{"label":"K","cells":["k_The","k_cat","k_sat"],"hl":[0,1,2]},{"label":"V","cells":["v_The","v_cat","v_sat"],"hl":[0,1,2]}],"note":"Prefill: the prompt 'The cat sat' runs in one pass; all 3 keys and values are written at once."},
+  {"rows":[{"label":"K","cells":["k_The","k_cat","k_sat","k_on"],"hl":[3]},{"label":"V","cells":["v_The","v_cat","v_sat","v_on"],"hl":[3]}],"note":"Decode step 1: only the new token 'on' is projected; its q attends over 4 cached keys; k_on, v_on are appended."},
+  {"rows":[{"label":"K","cells":["k_The","k_cat","k_sat","k_on","k_the"],"hl":[4]},{"label":"V","cells":["v_The","v_cat","v_sat","v_on","v_the"],"hl":[4]}],"note":"Decode step 2: one more column. Past entries are never recomputed or modified."},
+  {"rows":[{"label":"K","cells":["k_The","k_cat","k_sat","k_on","k_the","k_mat"],"hl":[5]},{"label":"V","cells":["v_The","v_cat","v_sat","v_on","v_the","v_mat"],"hl":[5]}],"note":"Memory grows linearly with tokens, in every layer and every KV head: that is what fills the GPU."}]}
+```
+
+> [!ANALOGY]
+> A meeting minute-taker. Without notes, every time someone speaks you replay the whole meeting from the start. With notes (the cache), you only write down the newest remark and glance over the notes. The catch: the notebook keeps getting thicker, and with 100 meetings at once the notebooks, not the people, fill the room.
 
 ## KV cache memory math
 
@@ -2474,6 +2605,23 @@ bytes per token = 2 (K and V) * n_layers * n_kv_heads * head_dim * bytes_per_val
 
 This is why GQA, MLA, KV quantization (fp8/int8 cache) and sliding windows matter: the KV cache, not the weights, often limits how many users a GPU serves.
 
+> [!MATH] KV cache memory for a whole batch
+> $$
+> M_{KV} = 2 \cdot L \cdot h_{kv} \cdot d_{head} \cdot T \cdot B \cdot b
+> $$
+> The 2 is for K and V; \( L \) is the number of layers; \( h_{kv} \) the number of key/value heads (equal to the query heads for MHA, fewer for GQA, 1 for MQA); \( d_{head} \) the head dimension; \( T \) the tokens per sequence (prompt + generated); \( B \) the number of concurrent sequences; \( b \) bytes per value (2 for fp16/bf16, 1 for fp8).
+>
+> Worked: Llama 3 70B (\( L = 80, h_{kv} = 8, d_{head} = 128 \)), fp16, 32 users at 8K tokens: \( 2 \cdot 80 \cdot 8 \cdot 128 \cdot 8192 \cdot 32 \cdot 2 \approx 85.9 \) GB, more than half the 140 GB of fp16 weights. Halve it with an fp8 cache; MHA instead of GQA would have been 8× larger (687 GB).
+
+```diagram
+{"type":"bars","title":"KV cache per token, fp16","unit":"KiB","items":[
+ {"label":"Llama 2 7B (MHA, 32 KV heads)","value":512},
+ {"label":"Llama 3 8B (GQA, 8 KV heads)","value":128,"hl":true},
+ {"label":"Llama 2/3 70B (GQA, 8 KV heads)","value":320},
+ {"label":"DeepSeek-V3 (MLA, 576-dim latent)","value":68.6,"note":"61 layers × 576 × 2 B"}],
+ "caption":"Architecture choices (GQA, MLA) change cache size per token far more than parameter count does."}
+```
+
 ## Prefill vs decode
 
 - Prefill: process the whole prompt in one forward pass, filling the cache. Big matrix-matrix multiplies, compute-bound, highly parallel. Determines time to first token.
@@ -2481,12 +2629,39 @@ This is why GQA, MLA, KV quantization (fp8/int8 cache) and sliding windows matte
 
 Decode speed estimate at batch size 1: a 7B fp16 model has 14 GB of weights. A GPU with 2 TB/s bandwidth can read them about 140 times per second, so at most about 140 tokens/s. Quantize to 4 bits (3.5 GB) and the ceiling rises to about 570 tokens/s. This bandwidth argument is the core of inference optimisation.
 
+```diagram
+{"type":"timeline","title":"One request: 2K-token prompt, then 5 output tokens","lanes":["GPU"],"unit":"ms","max":200,"tick":20,"spans":[
+ {"lane":"GPU","start":0,"end":80,"label":"prefill (2,048 tokens at once)","hl":true},
+ {"lane":"GPU","start":80,"end":104,"label":"t1"},{"lane":"GPU","start":104,"end":128,"label":"t2"},
+ {"lane":"GPU","start":128,"end":152,"label":"t3"},{"lane":"GPU","start":152,"end":176,"label":"t4"},{"lane":"GPU","start":176,"end":200,"label":"t5"}],
+ "markers":[{"at":80,"label":"TTFT"}],
+ "caption":"Prefill processes 2,048 tokens in about the time of three decode steps: compute-bound vs bandwidth-bound."}
+```
+
+> [!KEY]
+> Arithmetic intensity (FLOPs per byte moved) decides everything. Prefill multiplies each weight by thousands of tokens (high intensity, compute-bound); decode multiplies each weight by one token per sequence (about 1 FLOP per byte at fp16 batch 1, while an H100 can do ~300). Batching raises decode intensity; that is the whole game.
+
 ## Batching
 
 Because decode is bandwidth-bound, serving many requests together is nearly free: you read the weights once and apply them to 32 tokens instead of 1. Throughput rises almost linearly until compute or KV memory runs out.
 
 - Static batching: wait for a batch, run it until the longest request finishes. Short requests sit idle, and new requests wait.
 - Continuous (in-flight) batching, from the Orca paper (2022): schedule at the granularity of each decode step. Finished sequences leave and new ones join every iteration. Large throughput gains; now standard in vLLM, TGI, TensorRT-LLM and SGLang.
+
+```diagram
+{"type":"timeline","title":"Static batching: slots wait for the longest request","lanes":["slot 1","slot 2","slot 3"],"unit":"steps","max":12,"tick":1,"spans":[
+ {"lane":"slot 1","start":0,"end":8,"label":"A"},
+ {"lane":"slot 2","start":0,"end":3,"label":"B"},{"lane":"slot 2","start":3,"end":8,"label":"idle","kind":"idle"},{"lane":"slot 2","start":8,"end":12,"label":"D"},
+ {"lane":"slot 3","start":0,"end":5,"label":"C"},{"lane":"slot 3","start":5,"end":8,"label":"idle","kind":"idle"},{"lane":"slot 3","start":8,"end":11,"label":"E"}],
+ "markers":[{"at":8,"label":"batch ends"}],
+ "steps":[
+  {"note":"Static: B finishes at step 3 and C at 5, but their slots sit idle until A ends at 8; D and E wait in the queue."},
+  {"title":"Continuous batching: join and leave every step","spans":[
+   {"lane":"slot 1","start":0,"end":8,"label":"A"},
+   {"lane":"slot 2","start":0,"end":3,"label":"B"},{"lane":"slot 2","start":3,"end":7,"label":"D","hl":true},
+   {"lane":"slot 3","start":0,"end":5,"label":"C"},{"lane":"slot 3","start":5,"end":8,"label":"E","hl":true}],
+   "markers":[{"at":3,"label":"D joins"},{"at":5,"label":"E joins"}],"note":"Continuous: D starts the step after B leaves, E after C. All five requests finish by step 8 instead of 12."}]}
+```
 
 ## PagedAttention and vLLM
 
@@ -2505,6 +2680,26 @@ Decode is bandwidth-bound, so verifying several tokens in one forward pass costs
 3. Each draft token is accepted with probability `min(1, p_target / p_draft)`. At the first rejection, a replacement is sampled from a corrected distribution and the rest are discarded.
 
 The rejection-sampling rule makes the output distribution exactly the target model's: a pure speed-up with no quality change. Speed-ups of 2-3x are common when the draft agrees often (code, predictable text).
+
+```diagram
+{"type":"sequence","title":"One speculative decoding round (k = 4)","actors":["Draft (1B)","Target (70B)","Output"],"reveal":true,"messages":[
+ {"from":"Draft (1B)","to":"Draft (1B)","label":"propose 'on the red mat'","why":"Four cheap sequential steps of a small model, each sampled from q."},
+ {"from":"Draft (1B)","to":"Target (70B)","label":"verify 4 positions in 1 pass","why":"The big model scores all four positions at once; bandwidth-bound decode makes this cost about one normal step."},
+ {"from":"Target (70B)","to":"Output","label":"accept 'on', 'the'","why":"Each token is kept with probability min(1, p/q); both pass."},
+ {"from":"Target (70B)","to":"Output","label":"reject 'red' → resample 'big'","hl":true,"why":"Rejected: sample a replacement ('big') from the residual max(0, p - q), renormalised. The drafted 'mat' after it is discarded."},
+ {"note":"3 tokens for one target pass instead of 1","over":["Draft (1B)","Output"],"why":"If all 4 had been accepted, the target's pass also yields a free 5th token."}]}
+```
+
+> [!MATH] Why speculative sampling is exact, and how fast it is
+> Draft proposes \( x \sim q \); accept with probability \( \min(1, p(x)/q(x)) \); on rejection sample from \( r(x) = \frac{\max(0,\, p(x) - q(x))}{\sum_y \max(0,\, p(y) - q(y))} \). Then
+> $$
+> P(\text{out} = x) = \underbrace{\min\big(q(x), p(x)\big)}_{\text{accepted}} + \underbrace{\Big(1 - \sum_y \min(q(y), p(y))\Big)}_{P(\text{reject})}\, r(x) = p(x)
+> $$
+> because \( 1 - \sum_y \min(q, p) = \sum_y \max(0, p - q) \) cancels the denominator of \( r \), and \( \min(q,p) + \max(0, p-q) = p \). The acceptance rate is \( \alpha = \sum_x \min(p(x), q(x)) = 1 - \mathrm{TV}(p, q) \). With \( k \) drafted tokens and (idealised) independent acceptances, the expected tokens per target pass is (Leviathan et al., 2023):
+> $$
+> \mathbb{E}[\text{tokens}] = \frac{1 - \alpha^{k+1}}{1 - \alpha}
+> $$
+> For \( \alpha = 0.7, k = 4 \): 2.77 tokens per pass.
 
 ## Latency metrics
 
@@ -2546,13 +2741,76 @@ The `is_causal=(T > 1)` shortcut is only correct when the cache is empty at pref
 
 ## Pitfalls
 
-- Forgetting that positions must continue from the cache length (RoPE angles or position ids).
-- Assuming more GPUs always lower latency. Tensor parallelism helps big models but adds communication.
-- Reporting tokens/s without saying per user or aggregate.
+> [!PITFALL] Position ids after the cache
+> Forgetting that positions must continue from the cache length (RoPE angles or position ids). A new token at position 0 instead of 37 silently produces garbage.
 
-## Interview angle
+> [!PITFALL] "More GPUs = lower latency"
+> Tensor parallelism helps big models fit and speeds up each step, but adds all-reduce communication per layer; beyond one node (NVLink domain) it often hurts.
 
-"What is the KV cache and how big is it?" Give the formula and compute one example from memory (Llama 2 7B: 0.5 MiB per token). "Why is decode memory-bound?" Each token reads all weights for little arithmetic. "How does vLLM improve throughput?" PagedAttention plus continuous batching. "Does speculative decoding change outputs?" No, the acceptance rule preserves the target distribution.
+> [!PITFALL] Ambiguous tokens/s
+> Always say per user or aggregate, and at what batch size and context length. 5,000 tokens/s aggregate can mean 20 tokens/s for each of 250 users.
+
+> [!DEEP] What inference engineers know
+> **Roofline in one line.** An H100 SXM does ~990 TFLOP/s dense bf16 with ~3.35 TB/s HBM, a ridge point near 300 FLOPs/byte. A decode step does about \( 2 \times \) params FLOPs per sequence and moves the weights once, so intensity ≈ batch size (in fp16). Below batch ~300 per GPU you are bandwidth-bound; in practice KV memory caps the batch long before that.
+>
+> **Chunked prefill and disaggregation.** A long prefill in the same batch stalls everyone's decode (latency spikes). Sarathi-Serve (2024) splits prefills into chunks mixed with decode steps; DistServe and Splitwise (2024) go further and run prefill and decode on different GPU pools, shipping the KV cache between them. Disaggregated serving is now standard at large providers (e.g. NVIDIA Dynamo, llm-d, Mooncake for Kimi).
+>
+> **Prefix caching at scale.** SGLang's RadixAttention keeps a radix tree of cached prefixes with LRU eviction, so multi-turn chat, few-shot prompts and agent loops reuse KV automatically. API "prompt caching" (Anthropic, OpenAI, Google) exposes this commercially at 50–90% discounts on cached input tokens.
+>
+> **Parallelism for serving.** Tensor parallel inside a node for latency; pipeline parallel across nodes for capacity; expert parallel for MoE (DeepSeek-V3 serves with large EP across many GPUs so each GPU holds a few experts and batches are big per expert).
+>
+> **Better speculation.** EAGLE-3 (2025) drafts from the target's own hidden features; Medusa adds parallel heads; lookahead and n-gram (prompt-lookup) decoding draft by copying from the context, which is extremely effective for editing and RAG. DeepSeek-V3's multi-token-prediction module doubles as a draft head with ~85–90% acceptance of the second token. Speculation helps most at small batch; at large batch the GPU is no longer idle and gains shrink.
+>
+> **KV cache tricks.** fp8 KV (near-lossless), int4 KV with per-channel key scales (KIVI), offloading cold KV to CPU/SSD (LMCache), and eviction of rarely-attended tokens (H2O, SnapKV), each trading memory for some risk on long-range recall.
+
+## Try it
+
+> [!TRY] Verify the cache, the speculative rule and the memory formula
+> ```python
+> import numpy as np
+> rng = np.random.default_rng(0)
+> # 1) KV cache gives identical outputs to recomputing everything
+> T, d = 6, 8
+> X = rng.normal(size=(T, d))
+> Wq, Wk, Wv = (rng.normal(size=(d, d)) / np.sqrt(d) for _ in range(3))
+> def attend(q, K, V):
+>     s = K @ q / np.sqrt(d); w = np.exp(s - s.max()); w /= w.sum(); return w @ V
+> full = []
+> for t in range(T):                                 # no cache: recompute K, V for the whole prefix
+>     Q, K, V = X[:t+1] @ Wq, X[:t+1] @ Wk, X[:t+1] @ Wv
+>     full.append(attend(Q[-1], K, V))
+> Kc, Vc, cached = np.zeros((0, d)), np.zeros((0, d)), []
+> for t in range(T):                                 # cache: compute only the new row, append
+>     x = X[t]
+>     Kc, Vc = np.vstack([Kc, x @ Wk]), np.vstack([Vc, x @ Wv])
+>     cached.append(attend(x @ Wq, Kc, Vc))
+> print("max diff cache vs recompute:", np.abs(np.array(full) - np.array(cached)).max())
+> # 2) speculative sampling reproduces the target distribution exactly
+> p = np.array([0.5, 0.3, 0.15, 0.05])               # target model
+> q = np.array([0.25, 0.25, 0.25, 0.25])             # draft model
+> N, out = 200_000, []
+> for _ in range(N):
+>     x = rng.choice(4, p=q)                         # draft proposes
+>     if rng.random() < min(1, p[x] / q[x]):         # accept with min(1, p/q)
+>         out.append(x)
+>     else:
+>         r = np.maximum(p - q, 0); out.append(rng.choice(4, p=r / r.sum()))   # resample residual
+> print("empirical:", np.round(np.bincount(out) / N, 3), "target:", p)
+> alpha = np.minimum(p, q).sum()
+> print(f"acceptance rate alpha = {alpha:.2f}; expected tokens per target pass with k=4: {(1 - alpha**5) / (1 - alpha):.2f}")
+> # 3) KV cache size
+> def kv_gib(L, h_kv, d_head, T, B=1, bytes_=2): return 2 * L * h_kv * d_head * T * B * bytes_ / 2**30
+> print("Llama 2 7B, 4K tokens:", kv_gib(32, 32, 128, 4096), "GiB | Llama 3 8B, 4K:", kv_gib(32, 8, 128, 4096), "GiB")
+> ```
+> Expected: difference ~1e-16, empirical ≈ target, α = 0.70 giving 2.77 tokens per pass, and 2.0 vs 0.5 GiB.
+
+> [!INTERVIEW]
+> "What is the KV cache and how big is it?" Give the formula and compute one example from memory (Llama 2 7B: 0.5 MiB per token). "Why is decode memory-bound?" Each token reads all weights for little arithmetic. "How does vLLM improve throughput?" PagedAttention plus continuous batching. "Does speculative decoding change outputs?" No, the acceptance rule preserves the target distribution. Senior follow-up: "how would you cut TTFT for a 50K-token RAG prompt?" Prefix caching, chunked prefill, disaggregated prefill, fewer retrieved chunks.
+
+> [!REMEMBER]
+> - KV bytes = \( 2 \cdot L \cdot h_{kv} \cdot d_{head} \cdot T \cdot B \cdot b \); Llama 2 7B 0.5 MiB/token, Llama 3 8B 128 KiB/token.
+> - Prefill is compute-bound (sets TTFT); decode is bandwidth-bound (sets TPOT); batching is how decode gets efficient.
+> - vLLM = PagedAttention + continuous batching + prefix caching; speculative decoding is exact via accept-with-\( \min(1, p/q) \).
 
 ### Check yourself
 - Give the KV cache bytes-per-token formula :: `2 * n_layers * n_kv_heads * head_dim * bytes_per_value`.
@@ -2572,11 +2830,26 @@ The `is_causal=(T > 1)` shortcut is only correct when the cache is empty at pref
 - Llama 3 8B KV cache per token (fp16) :: 128 KiB, thanks to 8 KV heads (GQA).
 
 # Quantization, distillation and running models locally
-<!-- mins: 15 | tags: quantization, gptq, awq, gguf, llama-cpp, ollama, distillation -->
+<!-- mins: 20 | tags: quantization, gptq, awq, gguf, llama-cpp, ollama, distillation -->
+
+> [!TLDR]
+> Quantization stores weights (and sometimes activations and the KV cache) in 8, 4 or fewer bits instead of 16, using a **scale** per group of values. Because decode is memory-bandwidth-bound, fewer bytes per weight means both less memory and faster tokens. The enemy is **outliers**; group-wise scales, GPTQ's error compensation and AWQ's salient-channel protection are the main defences. Distillation and pruning shrink the model itself.
 
 ## The problem
 
 A 70B model in bf16 needs 140 GB just for weights: two 80 GB GPUs before any KV cache. And decode speed is limited by how many bytes you read per token. Fewer bytes per weight means less memory and faster generation.
+
+## The intuition: a ruler with fewer marks
+
+```diagram
+{"type":"bars","title":"Weight memory of a 70B model","unit":"GB","items":[
+ {"label":"fp32","value":280},{"label":"bf16 / fp16","value":140},{"label":"int8 / fp8","value":70},
+ {"label":"4-bit (Q4_K_M ≈ 4.8 bits)","value":42,"hl":true,"note":"fits one 48 GB GPU"},{"label":"int4 (pure)","value":35},{"label":"2-bit","value":17.5}],
+ "caption":"Each halving of bits halves memory and (for decode) roughly doubles the speed ceiling; quality drops sharply below ~4 bits."}
+```
+
+> [!ANALOGY]
+> Quantizing is measuring with a ruler that has only 16 marks (4-bit) instead of 65,536. You choose where the ruler starts and ends (the scale). If one measurement is huge (an outlier), you must stretch the ruler to reach it, and every small measurement now lands on the same mark. Group-wise quantization gives each small group of measurements its own ruler.
 
 ## Bytes per parameter
 
@@ -2600,6 +2873,22 @@ Worked absmax int8 example. Weights `[0.5, -1.1, 0.3, 2.4]`.
 - dequantised = `q * scale = [0.491, -1.096, 0.302, 2.400]`
 
 Errors are small. Now imagine one weight was 24.0 instead of 2.4: the scale becomes 0.189, and 0.3 rounds to 2 (0.378) while 0.5 rounds to 3 (0.567). One outlier ruins precision for everyone.
+
+```diagram
+{"type":"array","title":"int4 (levels −7…7): one outlier, two scaling choices","rows":[{"label":"w","cells":[0.02,-0.05,0.03,0.9,-0.01,0.04,-0.025,0.06],"hl":[3]}],
+ "steps":[
+  {"note":"Eight weights; 0.9 is an outlier, the rest are small."},
+  {"rows":[{"label":"w","cells":[0.02,-0.05,0.03,0.9,-0.01,0.04,-0.025,0.06],"hl":[3]},{"label":"per-tensor","cells":[0,0,0,0.9,0,0,0,0],"bad":[0,1,2,4,5,6,7]}],"note":"One scale for all: 0.9/7 = 0.129 per level. Every small weight rounds to 0; their information is gone."},
+  {"rows":[{"label":"w","cells":[0.02,-0.05,0.03,0.9,-0.01,0.04,-0.025,0.06],"hl":[3]},{"label":"group of 4","cells":[0,0,0,0.9,-0.009,0.043,-0.026,0.06],"bad":[0,1,2],"ok":[4,5,6,7]}],"note":"Groups of 4 with their own scale: only the outlier's group is damaged; the second group (scale 0.06/7) keeps its values almost exactly."}],
+ "caption":"Real 4-bit schemes use groups of 32–128 weights, each with an fp16 scale."}
+```
+
+> [!MATH] Symmetric and asymmetric quantization
+> **Symmetric (absmax)** with \( b \) bits: \( q_{\max} = 2^{b-1} - 1 \), \( s = \max_i |w_i| / q_{\max} \), \( q_i = \operatorname{round}(w_i / s) \), \( \hat{w}_i = s\, q_i \). Rounding error per weight is at most \( s/2 \), so it grows with the largest value in the group.
+>
+> **Asymmetric (min-max)** adds a zero point \( z \) to use the full grid when values are not centred: \( s = (w_{\max} - w_{\min})/(2^b - 1) \), \( q_i = \operatorname{round}(w_i/s) + z \), \( \hat{w}_i = s(q_i - z) \).
+>
+> **Storage cost** with group size \( g \) and an fp16 scale per group: \( b + 16/g \) bits per weight, e.g. \( 4 + 16/128 = 4.125 \). Add a zero point and it is \( b + 32/g \). This is why "4-bit" GGUF files are about 4.5–5 bits per weight.
 
 ## Handling outliers
 
@@ -2680,13 +2969,61 @@ Remove weights (unstructured), or whole heads, channels or layers (structured). 
 
 ## Pitfalls
 
-- Comparing a 4-bit 70B to a bf16 8B: the quantized big model is often better at similar memory, but test it.
-- Quantizing the KV cache and weights aggressively at once compounds errors.
-- Assuming fewer bits always means faster. Dequantisation overhead can make low-bit compute-bound workloads slower.
+> [!PITFALL] Comparing at equal parameters instead of equal memory
+> The right comparison is a 4-bit 70B (~40 GB) against a bf16 20B (~40 GB), not against a bf16 70B. The quantized big model often wins at similar memory, but test it on your task.
 
-## Interview angle
+> [!PITFALL] Stacking aggressive compression
+> Quantizing the KV cache and weights aggressively at once compounds errors, and long-context retrieval is usually the first thing to degrade. Evaluate each step separately.
 
-"How much memory to serve a 70B model?" 140 GB bf16, 70 GB int8, about 35-40 GB 4-bit, plus KV cache. "GPTQ vs AWQ?" Hessian-based error compensation vs protecting salient channels using activation statistics. "Why does quantization speed up decode?" Decode is bandwidth-bound; fewer bytes per token read.
+> [!PITFALL] "Fewer bits is always faster"
+> Dequantisation overhead can make low-bit compute-bound workloads (big-batch prefill) slower than fp16 unless kernels run the matmul natively in low precision (FP8 on H100, FP4 on Blackwell).
+
+> [!DEEP] What quantization experts know
+> **GPTQ's update.** GPTQ (Frantar et al., 2022) builds on Optimal Brain Surgeon. For a linear layer it minimises \( \lVert W X - \hat{W} X \rVert^2 \) over calibration inputs \( X \); with \( H = 2XX^\top \), after quantizing weight \( q \) the remaining weights in the row are updated by \( \delta = -\frac{w_q - \hat{w}_q}{[H^{-1}]_{qq}} (H^{-1})_{:,q} \), so later columns absorb the error. A Cholesky trick makes this run on a 175B model in a few GPU hours.
+>
+> **AWQ's insight.** Scaling a salient input channel up by \( s \) (and the activation down by \( s \)) leaves the product unchanged but shrinks that weight's relative rounding error by about \( s \). AWQ grid-searches per-channel \( s = \bar{a}^{\alpha} \) from average activation magnitudes.
+>
+> **Floating-point low-bit formats.** FP8 comes as E4M3 (more precision, forward pass) and E5M2 (more range, gradients). Microscaling formats share an 8-bit exponent per 32-value block: MXFP4 (OCP standard; OpenAI's gpt-oss ships MoE weights in MXFP4 so the 120B fits one 80 GB GPU) and NVIDIA's NVFP4 (16-value blocks, fp8 scale) on Blackwell. DeepSeek-V3 was *trained* in FP8 with fine-grained 1×128 / 128×128 block scales.
+>
+> **Rotations kill outliers.** QuaRot and SpinQuant (2024) multiply weights and activations by orthogonal (Hadamard) matrices; the product is unchanged but outliers get spread across channels, making W4A4 feasible.
+>
+> **Quantization-aware training and extreme low bit.** QAT simulates rounding in the forward pass (straight-through estimator for gradients) and recovers much of the 4-bit loss; Google released QAT Gemma 3 checkpoints. BitNet b1.58 (Microsoft, 2024–25) trains ternary weights {−1, 0, 1} from scratch, about 1.58 bits per weight, and matches fp16 models of the same size at 2B scale.
+>
+> **llama.cpp details.** K-quants mix types per tensor (e.g. Q4_K_M keeps attention V and FFN down projections at Q6_K); an importance matrix ("imatrix") computed on calibration text weights the rounding error, which matters a lot below 4 bits.
+>
+> **Distillation flavours.** Forward KL (classic Hinton) makes the student cover all teacher modes; reverse KL (MiniLLM, 2023) makes it mode-seeking, which suits generation. On-policy distillation (GKD, Agarwal et al., 2023) trains on the student's own samples scored by the teacher, fixing the train/test mismatch of pure teacher-generated data. Covered in depth in "Synthetic data and distillation for LLMs".
+
+## Try it
+
+> [!TRY] One outlier vs per-tensor and group-wise scales
+> ```python
+> import numpy as np
+> rng = np.random.default_rng(0)
+> w = rng.normal(0, 0.02, size=4096)                  # one row of a weight matrix
+> w[123] = 0.5                                         # a single outlier (25 sigma)
+> def quant(x, bits):                                  # symmetric absmax quantization
+>     qmax = 2 ** (bits - 1) - 1                       # 127 for int8, 7 for int4
+>     scale = np.abs(x).max() / qmax
+>     q = np.clip(np.round(x / scale), -qmax, qmax)
+>     return q * scale
+> def groupwise(x, bits, g=128):
+>     return np.concatenate([quant(x[i:i + g], bits) for i in range(0, len(x), g)])
+> def rel_err(a, b): return np.linalg.norm(a - b) / np.linalg.norm(b)
+> for bits in [8, 4]:
+>     pt, gw = quant(w, bits), groupwise(w, bits)
+>     print(f"int{bits}: rel. error per-tensor {rel_err(pt, w):.3f}, group-128 {rel_err(gw, w):.3f} | "
+>           f"weights rounded to 0: {np.mean(pt == 0):.0%} vs {np.mean(gw == 0):.0%}")
+> print("effective bits/weight, int4 + one fp16 scale per 128 weights:", 4 + 16 / 128)
+> ```
+> Expected: int4 per-tensor rounds 92% of weights to zero (error 0.83); group-128 cuts that to 17% (error 0.18). Try g = 32 and remove the outlier.
+
+> [!INTERVIEW]
+> "How much memory to serve a 70B model?" 140 GB bf16, 70 GB int8, about 35-40 GB 4-bit, plus KV cache. "GPTQ vs AWQ?" Hessian-based error compensation vs protecting salient channels using activation statistics. "Why does quantization speed up decode?" Decode is bandwidth-bound; fewer bytes per token read. "Weight-only vs W8A8?" Weight-only helps memory-bound decode; W8A8/FP8 speeds compute-bound prefill and large batches.
+
+> [!REMEMBER]
+> - Memory ≈ params × bytes per param (+ ~0.1–0.8 bits/weight of scales) + KV cache + overhead.
+> - Outliers set the scale; group-wise scales, GPTQ error compensation and AWQ channel scaling contain them.
+> - 8-bit is near-lossless, good 4-bit is close for big models, below 4 bits quality drops fast; always measure on your task.
 
 ### Check yourself
 - Quantize [0.5, -1.1, 0.3, 2.4] with absmax int8; what is the scale? :: `2.4 / 127 = 0.0189`, giving q = [26, -58, 16, 127].
@@ -2706,7 +3043,10 @@ Remove weights (unstructured), or whole heads, channels or layers (structured). 
 - W4A16 :: 4-bit weights, 16-bit activations; weight-only quantization.
 
 # Post-training 1: supervised fine-tuning and chat templates
-<!-- mins: 13 | tags: sft, instruction-tuning, chat-template, special-tokens -->
+<!-- mins: 18 | tags: sft, instruction-tuning, chat-template, special-tokens -->
+
+> [!TLDR]
+> A base model only continues text. **Supervised fine-tuning (SFT)** trains it on (prompt, ideal response) conversations, serialised with a **chat template** of special tokens, using the same next-token loss but **only on the assistant's tokens**. It is cheap (thousands to millions of examples), teaches the assistant role, format and when to stop, and is the first stage of every post-training pipeline.
 
 ## The problem
 
@@ -2714,11 +3054,32 @@ A base model continues text. Ask it "What is the capital of France?" and it migh
 
 Supervised fine-tuning (SFT), also called instruction tuning, teaches that role.
 
+```diagram
+{"type":"flow","title":"Where SFT sits in post-training","gap":[140,90],"nodes":[
+ {"id":"b","label":"Base model","sub":"continues text","col":0,"row":0},
+ {"id":"s","label":"SFT","sub":"imitate demos","col":1,"row":0,"hl":true},
+ {"id":"p","label":"Preference tuning","sub":"RLHF / DPO","col":2,"row":0},
+ {"id":"r","label":"RL on verifiable rewards","sub":"reasoning","col":3,"row":0},
+ {"id":"d","label":"demonstrations","kind":"store","col":1,"row":1}],
+ "edges":[{"from":"b","to":"s"},{"from":"s","to":"p"},{"from":"p","to":"r","style":"dashed"},{"from":"d","to":"s"}],
+ "caption":"SFT teaches the role and format; later stages refine which of the model's possible answers it prefers."}
+```
+
+> [!ANALOGY]
+> Pretraining is reading the whole library; SFT is a week of job shadowing at a help desk. The new hire already knows the facts; shadowing teaches them how a good answer looks, how long it should be, and when to stop talking.
+
 ## The mechanism
 
 Collect (prompt, ideal response) pairs. Format each as a conversation using a chat template. Continue training with the same next-token loss, but compute loss only on the assistant's tokens.
 
 Why mask the prompt? We want to learn to produce responses, not to imitate users. Prompt tokens still provide context through attention; they just do not contribute gradient.
+
+> [!MATH] The SFT objective
+> For a dataset of conversations \( (x, y) \) where \( x \) is everything before the assistant turn and \( y = (y_1, \dots, y_m) \) is the assistant response (including its end-of-turn token):
+> $$
+> \mathcal{L}_{\text{SFT}}(\theta) = -\,\mathbb{E}_{(x,y)}\left[\sum_{t=1}^{m} \log \pi_\theta\big(y_t \mid x, y_{<t}\big)\right]
+> $$
+> \( \pi_\theta \) is the model viewed as a policy over tokens. This is maximum likelihood on demonstrations, i.e. **behaviour cloning** in RL terms: it pushes up the probability of the demonstrated tokens and says nothing about tokens that were not shown. In practice the sum is normalised per token across the batch (or per sequence), which decides how much long responses count.
 
 Scale is small compared with pretraining: InstructGPT used about 13k demonstrations; many open models use 100k to a few million examples. The LIMA paper (2023) got a strong chat model from 1,000 carefully curated examples and proposed the "superficial alignment hypothesis": knowledge comes from pretraining, SFT mostly teaches format and style. This is influential but debated; more and better SFT data clearly still helps on harder skills.
 
@@ -2756,6 +3117,19 @@ Paris.<|eot_id|>
 ```
 
 At inference, the server formats the conversation up to and including the assistant header, then lets the model generate until it emits the end-of-turn token.
+
+```diagram
+{"type":"stack","title":"One ChatML training example, top to bottom","layers":[
+ {"label":"<|im_start|>system","sub":"no loss","tag":"1"},
+ {"label":"You are a concise assistant.<|im_end|>","sub":"no loss"},
+ {"label":"<|im_start|>user","sub":"no loss"},
+ {"label":"Capital of France?<|im_end|>","sub":"no loss"},
+ {"label":"<|im_start|>assistant","sub":"no loss: the generation prompt"},
+ {"label":"Paris.","sub":"LOSS","hl":true},
+ {"label":"<|im_end|>","sub":"LOSS: learn to stop","hl":true,"tag":"end"}],
+ "side":[{"label":"context only","from":0,"to":4},{"label":"trained","from":5,"to":6}],
+ "caption":"One flat token sequence; the loss mask decides which tokens the model learns to produce."}
+```
 
 ## Special tokens
 
@@ -2805,19 +3179,72 @@ Learning rate around 1e-5 to 2e-5 for full fine-tuning (much higher, around 1e-4
 
 ## Pitfalls
 
-- Template mismatch between training and inference: quality silently degrades. The most common fine-tuning bug.
-- Catastrophic forgetting: aggressive fine-tuning on narrow data erodes general skills. Mix in general data, use lower learning rates or LoRA.
-- Fine-tuning on facts the model does not already know may encourage hallucination: it learns to produce confident answers it cannot ground. Evidence (Gekhman et al., 2024) supports this; extent is still studied.
+> [!PITFALL] Template mismatch
+> Template mismatch between training and inference (a missing BOS, different whitespace after the header, a different system prompt) silently degrades quality. The most common fine-tuning bug. Render one example and compare the strings by eye.
 
-## Interview angle
+> [!PITFALL] Catastrophic forgetting
+> Aggressive fine-tuning on narrow data erodes general skills. Mix in general data, use lower learning rates or LoRA.
 
-"What is the difference between a base and an instruct model?" SFT (and usually preference tuning) on chat-formatted data. "Why mask the prompt in the loss?" "What breaks if you use the wrong chat template?" Expect to discuss data quality over quantity.
+> [!PITFALL] Teaching facts with SFT
+> Fine-tuning on facts the model does not already know may encourage hallucination: it learns to produce confident answers it cannot ground. Evidence (Gekhman et al., 2024, "Does Fine-Tuning LLMs on New Knowledge Encourage Hallucinations?") supports this; the extent is still studied.
+
+> [!DEEP] What post-training teams know about SFT
+> **Exposure bias.** SFT trains on gold prefixes (teacher forcing) but the model generates from its own prefixes. Small early errors take it into states never seen in training. This is the main argument for following SFT with on-policy methods (RL, on-policy distillation) that train on the model's own samples. "SFT Memorizes, RL Generalizes" (Chu et al., 2025) found SFT tends to memorise training formats while RL transfers better out of distribution.
+>
+> **Data recipes.** Open recipes such as Tülu 3 (AI2, 2024) mix ~1M prompts across chat, math, code, safety and instruction-following with precise constraints ("answer in exactly 3 bullets"), decontaminate against benchmarks, and ablate each source. Quality filters use reward models or LLM judges; diversity is measured by embedding clustering of prompts.
+>
+> **Packing.** Concatenating short examples into one long sequence removes padding waste, but naive packing lets example 2 attend to example 1. Use document-aware masks (FlashAttention varlen / `position_ids` resets) so each example only sees itself.
+>
+> **Loss normalisation.** Averaging per token over the batch lets long responses dominate; averaging per sequence over-weights short ones. Both are used; the choice interacts with gradient accumulation (a classic bug: averaging per micro-batch then across micro-batches is not the same as a global per-token mean, fixed in Hugging Face in 2024).
+>
+> **Tricks.** NEFTune (Jain et al., 2023) adds uniform noise to embeddings during SFT and improved chat win rates noticeably. Multi-turn SFT trains on every assistant turn, not just the last. Reasoning SFT ("cold start" in DeepSeek-R1) uses long chain-of-thought traces inside think tags so RL starts from a readable format.
+
+## Try it
+
+> [!TRY] Render a ChatML conversation and its loss mask
+> ```python
+> import numpy as np
+> def render(messages, add_generation_prompt=False):
+>     """ChatML-style template -> list of (token, is_assistant_target)."""
+>     toks = []
+>     for m in messages:
+>         train = m["role"] == "assistant"
+>         toks += [("<|im_start|>", False), (m["role"], False), ("\n", False)]
+>         toks += [(w, train) for w in m["content"].split()]
+>         toks += [("<|im_end|>", train)]                   # learn to STOP: end token is a target
+>     if add_generation_prompt:
+>         toks += [("<|im_start|>", False), ("assistant", False), ("\n", False)]
+>     return toks
+> chat = [{"role": "system", "content": "Be concise."},
+>         {"role": "user", "content": "Capital of France?"},
+>         {"role": "assistant", "content": "Paris."},
+>         {"role": "user", "content": "And Italy?"},
+>         {"role": "assistant", "content": "Rome."}]
+> toks = render(chat)
+> print(" ".join(f"[{t!r}]" if m else repr(t) for t, m in toks))
+> mask = np.array([m for _, m in toks])
+> print(f"{mask.sum()} of {len(mask)} tokens get loss ({mask.mean():.0%})")
+> print("inference prompt ends with:", [t for t, _ in render(chat[:2], True)][-3:])
+> # per-token vs per-sequence loss normalisation: how much does a 5-token reply count next to a 500-token one?
+> short, long_ = 5, 500
+> print(f"short reply weight: per-token mean {short / (short + long_):.3f}, per-sequence mean 0.500")
+> ```
+> Expected: bracketed tokens are trained (4 of 29, 14%), including both `<|im_end|>` after assistant turns. Then load a real tokenizer and compare with `apply_chat_template`.
+
+> [!INTERVIEW]
+> "What is the difference between a base and an instruct model?" SFT (and usually preference tuning) on chat-formatted data. "Why mask the prompt in the loss?" To learn responses, not users. "What breaks if you use the wrong chat template?" Silent quality loss, never-ending generations if EOS differs. Expect to discuss data quality over quantity (LIMA) and why SFT alone is not enough (exposure bias, no negative signal).
+
+> [!REMEMBER]
+> - SFT = next-token loss on chat-formatted demonstrations, masked to assistant tokens (including end-of-turn).
+> - The chat template must match exactly between training and inference; use `apply_chat_template`.
+> - Quality and diversity beat volume; SFT teaches format and role, not reliable new facts.
 
 ### Check yourself
 - What does SFT change about a base model? :: It teaches the assistant role and response format using (prompt, response) demonstrations with the same next-token loss.
 - Why compute loss only on assistant tokens? :: The goal is to learn to produce responses, not to model user text; prompt tokens still give context.
 - What happens if a fine-tuned model never learned to emit EOS? :: It does not stop generating and rambles to the max length.
 - What does the superficial alignment hypothesis claim? :: Knowledge comes from pretraining; alignment/SFT mainly teaches format and style (LIMA, 1,000 examples; debated).
+- What is exposure bias and why does it motivate RL after SFT? :: SFT trains on gold prefixes but the model generates from its own; on-policy training fixes the mismatch.
 
 ### Flashcards
 - ignore_index in PyTorch cross-entropy for SFT :: -100; labels set to -100 contribute no loss.
@@ -2829,7 +3256,10 @@ Learning rate around 1e-5 to 2e-5 for full fine-tuning (much higher, around 1e-4
 - Typical full SFT learning rate :: About 1e-5 to 2e-5, 1-3 epochs.
 
 # Parameter-efficient fine-tuning: LoRA and QLoRA
-<!-- mins: 16 | tags: lora, qlora, peft, adapters, fine-tuning -->
+<!-- mins: 20 | tags: lora, qlora, peft, adapters, fine-tuning -->
+
+> [!TLDR]
+> LoRA freezes a pretrained weight \( W \) and learns its update as a product of two thin matrices, \( W' = W + \frac{\alpha}{r} BA \), training well under 1% of the parameters. It works because fine-tuning updates are approximately low-rank. QLoRA additionally stores the frozen base in 4-bit NF4, so a 7–8B model can be fine-tuned on a 16 GB GPU. Adapters are megabytes, can be merged for zero latency, or swapped per request.
 
 ## The problem
 
@@ -2847,17 +3277,58 @@ forward: h = x @ W.T + (alpha / r) * (x @ A.T) @ B.T
 
 Initialise A randomly and B to zeros, so at the start `B @ A = 0` and the model is exactly the original. Training moves it away gradually.
 
+```diagram
+{"type":"flow","title":"A LoRA-wrapped linear layer (d = k = 4096, r = 8)","gap":[140,92],"nodes":[
+ {"id":"x","label":"x","sub":"(B, T, 4096)","kind":"tensor","col":0,"row":0.5},
+ {"id":"W","label":"W frozen","sub":"4096 × 4096 = 16.8M","col":1,"row":0},
+ {"id":"A","label":"A trainable","sub":"8 × 4096, random","col":1,"row":1,"hl":true},
+ {"id":"Bm","label":"B trainable","sub":"4096 × 8, zeros","col":2,"row":1,"hl":true},
+ {"id":"s","label":"× α/r","kind":"op","col":3,"row":1},
+ {"id":"plus","label":"+","kind":"op","col":2,"row":0},
+ {"id":"h","label":"h","sub":"(B, T, 4096)","kind":"tensor","col":3,"row":0}],
+ "edges":[{"from":"x","to":"W"},{"from":"x","to":"A"},{"from":"A","to":"Bm","label":"(B, T, 8)"},{"from":"Bm","to":"s"},{"from":"s","to":"plus"},{"from":"W","to":"plus"},{"from":"plus","to":"h"}],
+ "caption":"The input squeezes through an 8-dimensional bottleneck; only A and B (65,536 numbers) receive gradients."}
+```
+
+> [!ANALOGY]
+> The pretrained model is a finished building. Full fine-tuning rebuilds every wall. LoRA adds a few thin steel braces (A and B) that shift the structure in a handful of directions; you can bolt them on, take them off, or keep a different set of braces for each tenant.
+
 ## What rank means
 
 r is the dimension of the subspace the update can live in. A rank-r matrix can be written as a sum of r outer products. With r = 8, the update to a 4096 x 4096 matrix is the sum of 8 "directions of change".
 
 Higher r means more capacity and more parameters. Small r (4-16) often works for style and format; harder domain shifts can benefit from 64 or more. alpha scales the update; a common default is alpha = 2r, so `alpha / r = 2`.
 
+```diagram
+{"type":"matrix","title":"A rank-1 update is one outer product","items":[
+ {"label":"B (4×1)","values":[[1],[2],[0],[-1]]},
+ {"label":"A (1×4)","values":[[1,0,2,1]]},
+ {"label":"BA (4×4), rank 1","values":[[1,0,2,1],[2,0,4,2],[0,0,0,0],[-1,0,-2,-1]],"scale":"heat","hl":[[1,2]]}],"ops":["×","="],
+ "caption":"16 entries from 8 numbers: every row is a multiple of A. Rank r = a sum of r such patterns."}
+```
+
 ## Parameter count, worked
 
 One 4096 x 4096 projection: 16,777,216 weights. LoRA with r = 8: `4096 * 8 + 8 * 4096 = 65,536` trainable weights, 0.39% of the matrix.
 
 Apply it to Q, K, V and O in 32 layers: `4 * 32 * 65,536 = 8.4M` trainable parameters for a 7B model. The adapter file is about 17 MB in bf16 instead of 14 GB.
+
+> [!MATH] LoRA parameter count and update
+> For a frozen \( W \in \mathbb{R}^{d \times k} \), LoRA trains \( B \in \mathbb{R}^{d \times r} \) and \( A \in \mathbb{R}^{r \times k} \):
+> $$
+> h = Wx + \frac{\alpha}{r} B A x, \qquad \#\text{trainable} = r(d + k), \qquad \frac{r(d+k)}{dk} = r\left(\frac{1}{d} + \frac{1}{k}\right)
+> $$
+> For \( d = k = 4096, r = 8 \): \( 8 \cdot 8192 = 65{,}536 \), i.e. 0.39%. For all seven linear layers of a Llama-style block (Q, K, V, O with GQA, plus gate/up/down to the 14,336-wide MLP in Llama 3 8B), \( r = 16 \) gives about 42M trainable parameters, ~0.5% of 8B.
+>
+> Gradients: with \( G = \partial \mathcal{L}/\partial h \), \( \partial \mathcal{L}/\partial B = \frac{\alpha}{r} G (Ax)^\top \) and \( \partial \mathcal{L}/\partial A = \frac{\alpha}{r} B^\top G x^\top \). With \( B = 0 \) at init, \( A \) gets zero gradient on step one; \( B \) moves first, then both learn. The \( \alpha/r \) factor keeps the update's scale roughly constant when you change \( r \), so the learning rate need not be retuned.
+
+```diagram
+{"type":"bars","title":"GPU memory to fine-tune an 8B model (approx., before activations)","unit":"GB","items":[
+ {"label":"Full FT, bf16 + Adam (16 B/param)","value":128},
+ {"label":"LoRA, bf16 base frozen","value":17},
+ {"label":"QLoRA, NF4 base","value":6,"hl":true,"note":"fits a 16 GB GPU with activations"}],
+ "caption":"Optimizer state and gradients exist only for the adapters; QLoRA shrinks the frozen weights 4× on top."}
+```
 
 ## Why it is popular
 
@@ -2942,13 +3413,66 @@ Order of attempts: prompt, then RAG, then fine-tune. They combine: a fine-tuned 
 
 ## Pitfalls
 
-- Learning rate too low: LoRA typically needs around 1e-4 to 2e-4, about 10x full fine-tuning.
-- Forgetting to merge or to load the adapter at inference.
-- Expecting LoRA to inject lots of new facts reliably.
+> [!PITFALL] Learning rate copied from full fine-tuning
+> LoRA typically needs around 1e-4 to 2e-4, about 10x full fine-tuning. At 2e-5 it barely moves.
 
-## Interview angle
+> [!PITFALL] The adapter that never loaded
+> Forgetting to merge or to load the adapter at inference (or loading it onto a different base revision) gives you the base model's behaviour with no error message.
 
-"Explain LoRA mathematically." `W + (alpha/r) B A`, B zero-init, parameter count. "What does rank mean?" Dimension of the update subspace. "QLoRA's three ideas?" NF4, double quantization, paged optimizers. "When fine-tune vs RAG?" Behaviour vs knowledge.
+> [!PITFALL] LoRA as a knowledge injector
+> Expecting LoRA to inject lots of new facts reliably. It is good at behaviour; for knowledge use RAG.
+
+> [!DEEP] What fine-tuning practitioners know about LoRA
+> **Why low rank works.** Aghajanyan et al. (2020, "Intrinsic Dimensionality Explains the Effectiveness of Language Model Fine-Tuning") showed fine-tuning can succeed when restricted to a random subspace of a few hundred to a few thousand dimensions, and the bigger the pretrained model, the smaller that dimension. LoRA bets on the same structure, per matrix.
+>
+> **"LoRA Without Regret"** (Thinking Machines Lab, 2025): with LoRA on *all* layers (especially the MLP), the optimal learning rate about 10× full FT's, and modest batch sizes, LoRA matches full fine-tuning for small-to-medium SFT datasets and for RL, where even rank 1 suffices because each RL episode carries only a few bits of information. It falls behind when the dataset's information exceeds adapter capacity.
+>
+> **Variants worth knowing.** rsLoRA scales by \( \alpha/\sqrt{r} \) so high ranks keep learning; LoRA+ gives B a larger learning rate than A; PiSSA initialises A, B from the top singular vectors of W (and freezes the residual); DoRA separates magnitude and direction; VeRA shares frozen random A, B across layers and learns only scaling vectors.
+>
+> **"LoRA vs Full Fine-tuning: An Illusion of Equivalence"** (Shuttleworth et al., 2024): even at equal accuracy, LoRA introduces new high-ranking singular vectors ("intruder dimensions") absent from full fine-tuning, linked to more forgetting during continual learning. Higher rank and rank-stabilised scaling reduce them.
+>
+> **Serving many adapters.** S-LoRA and Punica (2023) batch requests that use *different* adapters on the same base with custom gather kernels (SGMV), keeping thousands of adapters in host memory and paging them to the GPU. vLLM and LoRAX implement this; it is how "fine-tuning as a service" stays cheap.
+>
+> **Memory reality.** LoRA removes optimizer and gradient memory for W but not activation memory; for long sequences use gradient checkpointing. QLoRA's NF4 dequantisation also makes each step ~20–40% slower than bf16 LoRA.
+
+## Try it
+
+> [!TRY] Train LoRA adapters of different ranks on a rank-4 change
+> ```python
+> import numpy as np
+> rng = np.random.default_rng(0)
+> d, k, n = 64, 64, 2000
+> W = rng.normal(size=(d, k)) / np.sqrt(k)              # frozen "pretrained" weight
+> dW_true = rng.normal(size=(d, 4)) @ rng.normal(size=(4, k)) / k   # the fine-tune's real change: rank 4
+> X = rng.normal(size=(n, k))
+> Y = X @ (W + dW_true).T                                # targets from the "fine-tuned" layer
+> def train_lora(r, alpha=None, steps=1500, lr=0.02):
+>     alpha = alpha or 2 * r
+>     A = rng.normal(size=(r, k)) * 0.01                 # random init
+>     B = np.zeros((d, r))                               # zero init: starts exactly at W
+>     s = alpha / r
+>     for _ in range(steps):
+>         H = X @ W.T + s * (X @ A.T) @ B.T              # (n, d) forward
+>         G = 2 * (H - Y) / n                            # dLoss/dH
+>         gB = s * G.T @ (X @ A.T)                       # (d, r)
+>         gA = s * (G @ B).T @ X                         # (r, k)
+>         A -= lr * gA; B -= lr * gB
+>     return np.mean((X @ (W + s * B @ A).T - Y) ** 2)
+> print("loss with no adapter:", round(np.mean((X @ W.T - Y) ** 2), 4))
+> for r in [1, 2, 4, 8]:
+>     print(f"r={r}: trainable {r * (d + k):5d} of {d * k} ({r * (d + k) / (d * k):.1%}) -> loss {train_lora(r):.5f}")
+> sv = np.linalg.svd(dW_true, compute_uv=False)
+> print("singular values of the true update:", np.round(sv[:6], 3))
+> ```
+> Expected: loss falls 0.067 → 0.039 → 0.021 → 0.000 at r = 4, and r = 8 adds nothing: the update has exactly 4 non-zero singular values.
+
+> [!INTERVIEW]
+> "Explain LoRA mathematically." `W + (alpha/r) B A`, B zero-init, parameter count \( r(d+k) \). "What does rank mean?" Dimension of the update subspace. "QLoRA's three ideas?" NF4, double quantization, paged optimizers. "When fine-tune vs RAG?" Behaviour vs knowledge. Bonus: multi-LoRA serving and why LoRA needs a ~10× higher learning rate.
+
+> [!REMEMBER]
+> - \( W' = W + \frac{\alpha}{r}BA \), B (d, r) zeros, A (r, k) random; trainable \( r(d+k) \) instead of \( dk \).
+> - QLoRA = NF4 frozen base + bf16 adapters + double quantization + paged optimizers.
+> - Target all linear layers, LR ~1e-4 to 2e-4, merge for zero-latency serving; prompt → RAG → fine-tune.
 
 ### Check yourself
 - Write the LoRA update and state the shapes :: `W' = W + (alpha/r) B A` with W (d, k), B (d, r), A (r, k).
@@ -2968,11 +3492,17 @@ Order of attempts: prompt, then RAG, then fine-tune. They combine: a fine-tuned 
 - Multi-LoRA serving :: One base model in memory serving many small adapters selected per request.
 
 # Post-training 2: alignment with RLHF, DPO and GRPO
-<!-- mins: 18 | tags: rlhf, ppo, dpo, rlaif, grpo, rlvr, reasoning -->
+<!-- mins: 26 | tags: rlhf, ppo, dpo, rlaif, grpo, rlvr, reasoning, bradley-terry -->
+
+> [!TLDR]
+> Preference optimisation teaches a model which of its own answers people (or checkers) prefer. **RLHF** trains a reward model on human comparisons (Bradley-Terry) and then optimises the policy with PPO under a KL leash to the SFT model. **DPO** shows the same objective can be solved with a simple classification loss on preference pairs, no reward model or sampling. **GRPO** drops PPO's critic by comparing a group of sampled answers to each other, and with verifiable rewards it is how reasoning models like DeepSeek-R1 were trained.
 
 ## The problem
 
 SFT teaches by imitation. But writing ideal answers is expensive, and humans are much better at comparing two answers than at writing a perfect one. Also, some qualities (helpful but not sycophantic, safe but not preachy) are easier to judge than to demonstrate. Preference optimisation learns from comparisons.
+
+> [!ANALOGY]
+> SFT is a cooking class where you copy the chef's dish. Preference tuning is cooking two versions yourself and having a taster say which is better, thousands of times. The taster cannot cook, but their choices still steer you, and you learn from your own dishes, including your mistakes.
 
 ## RLHF (InstructGPT recipe)
 
@@ -2981,6 +3511,29 @@ Three stages (Ouyang et al., 2022):
 1. SFT on demonstrations.
 2. Reward model: sample several responses per prompt, humans rank them. Train a model (often the SFT model with a scalar head) so `r(prompt, chosen) > r(prompt, rejected)`.
 3. RL with PPO: generate responses, score them with the reward model, update the policy to raise reward, while staying close to the SFT reference.
+
+```diagram
+{"type":"flow","title":"RLHF in three stages (InstructGPT, 2022)","gap":[180,96],"nodes":[
+ {"id":"demo","label":"Human demos","sub":"~13k prompts","kind":"store","col":0,"row":0},
+ {"id":"sft","label":"1. SFT model","sub":"π_SFT = π_ref","col":1,"row":0},
+ {"id":"cmp","label":"Human rankings","sub":"A > B > C","kind":"store","col":0,"row":1},
+ {"id":"rm","label":"2. Reward model","sub":"Bradley-Terry","col":1,"row":1},
+ {"id":"ppo","label":"3. PPO policy","sub":"max r − β·KL","col":2,"row":0.5,"hl":true}],
+ "edges":[{"from":"demo","to":"sft"},{"from":"cmp","to":"rm"},{"from":"sft","to":"rm","label":"init","style":"dashed"},
+ {"from":"sft","to":"ppo","label":"init + KL anchor"},{"from":"rm","to":"ppo","label":"scores samples"}],
+ "caption":"The reward model turns slow human judgement into a fast score PPO can query millions of times."}
+```
+
+> [!MATH] Bradley-Terry: from comparisons to a reward
+> Assume each response has a latent score \( r(x, y) \) and humans prefer \( y_w \) over \( y_l \) with probability
+> $$
+> P(y_w \succ y_l \mid x) = \sigma\big(r(x, y_w) - r(x, y_l)\big) = \frac{e^{r_w}}{e^{r_w} + e^{r_l}}
+> $$
+> where \( \sigma \) is the logistic sigmoid. Maximum likelihood over a dataset of comparisons gives the reward-model loss
+> $$
+> \mathcal{L}_{RM} = -\,\mathbb{E}_{(x, y_w, y_l)}\big[\log \sigma(r_\phi(x, y_w) - r_\phi(x, y_l))\big]
+> $$
+> Only differences are identified: adding a constant to every reward changes nothing, so RMs are often normalised to mean 0 on a reference set. The same model underlies Elo ratings in chess and Chatbot Arena.
 
 Reward model loss (Bradley-Terry): `loss = -log sigmoid(r_chosen - r_rejected)`. If the RM scores chosen 2.0 and rejected 0.5, `sigmoid(1.5) = 0.818`, loss = 0.20. If reversed, loss = `-log sigmoid(-1.5) = 1.70`.
 
@@ -3001,6 +3554,21 @@ loss = -log sigmoid( beta * [ (log pi(yw|x) - log pi_ref(yw|x))
 
 yw is the preferred (winning) response, yl the rejected one. No reward model, no sampling during training, no value network: just a classification-style loss on a fixed preference dataset with two models (policy and frozen reference).
 
+> [!MATH] Deriving DPO from the RLHF objective
+> Start from the KL-regularised objective for one prompt \( x \):
+> $$
+> \max_\pi\; \mathbb{E}_{y \sim \pi}[r(x,y)] - \beta\, \mathrm{KL}\big(\pi(\cdot|x) \,\|\, \pi_{\text{ref}}(\cdot|x)\big)
+> $$
+> Its exact maximiser (a Gibbs distribution; take the functional derivative with a normalisation constraint) is
+> $$
+> \pi^*(y|x) = \frac{1}{Z(x)}\, \pi_{\text{ref}}(y|x)\, e^{r(x,y)/\beta}, \qquad Z(x) = \sum_y \pi_{\text{ref}}(y|x)\, e^{r(x,y)/\beta}
+> $$
+> Take logs and solve for the reward: \( r(x,y) = \beta \log \frac{\pi^*(y|x)}{\pi_{\text{ref}}(y|x)} + \beta \log Z(x) \). The intractable \( Z(x) \) depends only on \( x \), so it **cancels** in the Bradley-Terry difference \( r(x,y_w) - r(x,y_l) \). Substituting gives the DPO loss
+> $$
+> \mathcal{L}_{\text{DPO}} = -\,\mathbb{E}\left[\log \sigma\!\left(\beta \log \frac{\pi_\theta(y_w|x)}{\pi_{\text{ref}}(y_w|x)} - \beta \log \frac{\pi_\theta(y_l|x)}{\pi_{\text{ref}}(y_l|x)}\right)\right]
+> $$
+> The policy is its own reward model ("your language model is secretly a reward model"). Its gradient weights each pair by \( \sigma(\hat{r}_l - \hat{r}_w) \): pairs the model already ranks correctly contribute little; mis-ranked pairs contribute most.
+
 Worked example, beta = 0.1. Policy log-probs: yw -40, yl -50. Reference: yw -42, yl -48. Log-ratios: yw +2, yl -2. Margin `0.1 * (2 - (-2)) = 0.4`. Loss = `-log sigmoid(0.4) = 0.513`. Gradient pushes yw's ratio up and yl's down.
 
 ```python
@@ -3013,6 +3581,12 @@ def dpo_loss(pi_w, pi_l, ref_w, ref_l, beta=0.1):
 ```
 
 Trade-offs: DPO is offline, so it cannot explore beyond the dataset's responses. It can over-optimise and reduce the likelihood of both responses. Online and iterative variants (and alternatives like IPO, KTO, ORPO, SimPO) address parts of this. Whether well-tuned PPO beats DPO is debated; several studies find online RL still wins at the frontier.
+
+```diagram
+{"type":"compare","title":"PPO-based RLHF vs DPO","cols":[
+ {"title":"PPO (online RL)","points":["4 models: policy, ref, RM, critic","Samples fresh responses each step","Can explore beyond the data","Unstable, many hyperparameters"],"verdict":"Most powerful, most expensive"},
+ {"title":"DPO (offline)","points":["2 models: policy, frozen ref","Fixed preference pairs","Simple classification loss","No exploration; can drift off-distribution"],"verdict":"Default for open models","hl":true}]}
+```
 
 ## RLAIF and Constitutional AI
 
@@ -3034,19 +3608,91 @@ No value network is needed, saving memory. The update is PPO-style clipped, with
 
 Worked example, G = 4, rewards (1 if correct) `[1, 0, 0, 1]`: mean 0.5, std 0.5. Advantages `[+1, -1, -1, +1]`. Correct responses' tokens are reinforced, wrong ones discouraged. If all four are correct, every advantage is 0: no signal, so prompts must be of the right difficulty.
 
+```diagram
+{"type":"flow","title":"One GRPO step for one prompt","gap":[140,80],"nodes":[
+ {"id":"q","label":"prompt","sub":"'What is 17 × 24?'","kind":"tensor","col":0,"row":1.5},
+ {"id":"o1","label":"o1 → 408","col":1,"row":0},{"id":"o2","label":"o2 → 418","col":1,"row":1},
+ {"id":"o3","label":"o3 → 398","col":1,"row":2},{"id":"o4","label":"o4 → 408","col":1,"row":3},
+ {"id":"rw","label":"verifier","sub":"rewards 1, 0, 0, 1","col":2,"row":1.5},
+ {"id":"adv","label":"advantages","sub":"(r − mean)/std = +1, −1, −1, +1","col":3,"row":1.5,"hl":true}],
+ "edges":[{"from":"q","to":"o1"},{"from":"q","to":"o2"},{"from":"q","to":"o3"},{"from":"q","to":"o4"},
+ {"from":"o1","to":"rw"},{"from":"o2","to":"rw"},{"from":"o3","to":"rw"},{"from":"o4","to":"rw"},{"from":"rw","to":"adv"}],
+ "caption":"The group mean replaces PPO's learned critic as the baseline; every token of o1 and o4 is pushed up, o2 and o3 down."}
+```
+
+> [!MATH] The GRPO objective
+> For prompt \( q \), sample \( G \) outputs \( o_i \sim \pi_{\theta_{\text{old}}} \) with rewards \( r_i \). Every token of output \( i \) gets the same advantage \( \hat{A}_i = \frac{r_i - \operatorname{mean}(r)}{\operatorname{std}(r)} \). With the per-token ratio \( \rho_{i,t} = \frac{\pi_\theta(o_{i,t} \mid q, o_{i,<t})}{\pi_{\theta_{\text{old}}}(o_{i,t} \mid q, o_{i,<t})} \):
+> $$
+> \mathcal{J}(\theta) = \mathbb{E}\left[\frac{1}{G}\sum_{i=1}^{G} \frac{1}{|o_i|}\sum_{t=1}^{|o_i|} \min\Big(\rho_{i,t}\hat{A}_i,\; \operatorname{clip}(\rho_{i,t}, 1-\epsilon, 1+\epsilon)\hat{A}_i\Big) - \beta\, \mathrm{KL}\big(\pi_\theta \,\|\, \pi_{\text{ref}}\big)\right]
+> $$
+> The clip (\( \epsilon \approx 0.2 \)) stops any single update moving a token's probability too far, exactly as in PPO. What is missing is the value network \( V(s) \): the group mean is a Monte-Carlo baseline for "how good is this prompt on average".
+
 DeepSeek-R1 (2025): R1-Zero applied GRPO with rule-based rewards (answer correctness plus format) directly to a base model. Long chains of thought, self-verification and backtracking ("aha moment") emerged, with response length growing during training. R1 added a small cold-start SFT stage for readability and further RL and SFT rounds. OpenAI's o1 (2024) showed the same direction earlier, without full details.
 
 A live debate: does RL create new reasoning capabilities, or mainly elicit and sharpen ones present in the base model? Some work (e.g. Yue et al., 2025) finds base models match RL models at large pass@k, suggesting elicitation; others report genuinely new behaviour with longer training. Treat it as open.
 
 ## Pitfalls
 
-- Reward hacking and sycophancy: optimising human approval can teach flattery. Diverse raters and explicit rubrics help.
-- Too small a beta (KL weight) lets the policy drift into degenerate outputs.
-- Calling DPO "RL-free" as if it lost nothing; it trades exploration for simplicity.
+> [!PITFALL] Reward hacking and sycophancy
+> Optimising human approval can teach flattery and agreement with the user's wrong beliefs (OpenAI rolled back a GPT-4o update in April 2025 for exactly this). Diverse raters, explicit rubrics and held-out evals help.
 
-## Interview angle
+> [!PITFALL] KL weight too small
+> Too small a beta (KL weight) lets the policy drift into degenerate outputs that the reward model loves and humans do not.
 
-"Explain RLHF end to end." Three stages, Bradley-Terry RM, PPO with KL. "Why is DPO simpler?" No reward model or sampling; closed-form reparameterisation. "What is GRPO?" Group-normalised advantages, no critic. "How were reasoning models trained?" RL with verifiable rewards on maths and code.
+> [!PITFALL] "DPO is RL-free, so it is strictly better"
+> Calling DPO "RL-free" as if it lost nothing; it trades exploration for simplicity, and it is only as good as the coverage of its preference pairs.
+
+> [!DEEP] What alignment researchers know
+> **Reward over-optimisation follows a law.** Gao et al. (2022, "Scaling Laws for Reward Model Overoptimization") measured a "gold" reward while optimising against a proxy RM: gold reward first rises, then falls as KL from the reference grows, roughly \( d(\alpha - \beta d) \) for best-of-n with \( d = \sqrt{\mathrm{KL}} \). Bigger RMs push the peak further out. This is Goodhart's law with a curve.
+>
+> **PPO for LLMs in practice.** The KL penalty is usually folded into the per-token reward (\( r_t = -\beta \log \frac{\pi}{\pi_{\text{ref}}} \), plus the RM score at the last token); advantages come from GAE over the critic's values; rewards are whitened; the critic is often initialised from the RM. "The N+ Implementation Details of RLHF with PPO" (Huang et al., 2024) lists dozens of such details that matter.
+>
+> **DPO's failure modes.** The log-probabilities of *both* chosen and rejected responses often fall during training (the margin grows by pushing the loser down faster), shifting mass to responses outside the data. DPO also exploits length (chosen answers are often longer). Fixes: SimPO (length-normalised, reference-free, with a target margin), IPO (squared loss toward a fixed margin, avoids over-fitting deterministic preferences), KTO (unpaired thumbs-up/down data, inspired by prospect theory), online/iterative DPO (re-sample pairs from the current policy and label them with an RM or judge).
+>
+> **Critic-free RL family.** REINFORCE with a baseline, RLOO (leave-one-out mean of the other samples as baseline; Ahmadian et al., 2024), GRPO (group z-score). Dr. GRPO (Liu et al., 2025) showed GRPO's per-sequence length normalisation and std division bias training toward longer wrong answers and over-weight too-easy/too-hard prompts; DAPO (ByteDance, 2025) adds asymmetric "clip-higher", dynamic sampling (drop all-correct/all-wrong groups) and token-level loss.
+>
+> **Reward models beyond Bradley-Terry.** Process reward models (Lightman et al., 2023, "Let's Verify Step by Step") score every reasoning step, not just the answer; generative RMs ask an LLM judge to reason before scoring; rubric-based and rule-based rewards (OpenAI's RBRs) give fine-grained safety signals. Deliberative alignment (OpenAI, 2024) trains reasoning models to recall and reason over the written safety spec before answering.
+
+## Try it
+
+> [!TRY] Fit a Bradley-Terry reward model, then check DPO and GRPO numbers
+> ```python
+> import numpy as np
+> rng = np.random.default_rng(0)
+> sig = lambda z: 1 / (1 + np.exp(-z))
+> # 1) Bradley-Terry reward model: learn a scalar score per response from noisy pairwise human choices
+> n = 8
+> true_r = rng.normal(size=n)                            # hidden "quality" of 8 responses
+> pairs = rng.integers(0, n, size=(3000, 2)); pairs = pairs[pairs[:, 0] != pairs[:, 1]]
+> p_first = sig(true_r[pairs[:, 0]] - true_r[pairs[:, 1]])
+> first_wins = rng.random(len(pairs)) < p_first
+> w = np.where(first_wins, pairs[:, 0], pairs[:, 1]); l = np.where(first_wins, pairs[:, 1], pairs[:, 0])
+> r = np.zeros(n)
+> for _ in range(500):                                    # gradient descent on -log sigmoid(r_w - r_l)
+>     g = sig(r[w] - r[l]) - 1                            # d loss / d (r_w - r_l)
+>     grad = np.bincount(w, g, n) - np.bincount(l, g, n)
+>     r -= 0.5 * grad / len(w)
+> print("rank corr(true, learned):", round(np.corrcoef(np.argsort(np.argsort(true_r)), np.argsort(np.argsort(r)))[0, 1], 3))
+> print("learned - true (only differences matter):", np.round((r - r.mean()) - (true_r - true_r.mean()), 2))
+> # 2) DPO loss for the worked example
+> beta, pw, pl, rw, rl = 0.1, -40, -50, -42, -48
+> margin = beta * ((pw - rw) - (pl - rl))
+> print(f"DPO margin {margin:.2f}, loss {-np.log(sig(margin)):.3f}, implicit rewards yw {beta*(pw-rw):+.1f}, yl {beta*(pl-rl):+.1f}")
+> # 3) GRPO advantages for three groups
+> for rewards in ([1, 0, 0, 1], [1, 1, 1, 1], [0, 0, 0, 1]):
+>     rr = np.array(rewards, float)
+>     adv = (rr - rr.mean()) / (rr.std() + 1e-6)
+>     print(rewards, "->", np.round(adv, 2))
+> ```
+> Expected: rank correlation ≈ 0.98 from 3,000 noisy comparisons; DPO loss 0.513; GRPO gives all zeros for [1,1,1,1] and a big +1.73 for the lone success in [0,0,0,1].
+
+> [!INTERVIEW]
+> "Explain RLHF end to end." Three stages, Bradley-Terry RM, PPO with KL. "Why is DPO simpler?" No reward model or sampling; closed-form reparameterisation where \( Z(x) \) cancels. "What is GRPO?" Group-normalised advantages, no critic. "How were reasoning models trained?" RL with verifiable rewards on maths and code. Senior follow-up: "what goes wrong?" Reward hacking, sycophancy, length bias, KL tuning.
+
+> [!REMEMBER]
+> - RM loss \( -\log\sigma(r_w - r_l) \); RLHF maximises \( \mathbb{E}[r] - \beta\,\mathrm{KL}(\pi\|\pi_{\text{ref}}) \) with PPO.
+> - DPO: optimal policy \( \propto \pi_{\text{ref}} e^{r/\beta} \) ⇒ reward = \( \beta \log(\pi/\pi_{\text{ref}}) \) + const ⇒ a logistic loss on preference pairs.
+> - GRPO: sample G answers, advantage = group z-score, PPO-clip + KL, no critic; zero signal if all answers score the same.
 
 ### Check yourself
 - Write the reward model loss :: `-log sigmoid(r_chosen - r_rejected)` (Bradley-Terry).
@@ -3065,8 +3711,332 @@ A live debate: does RL create new reasoning capabilities, or mainly elicit and s
 - DeepSeek-R1-Zero :: GRPO with rule-based rewards applied directly to a base model; long reasoning emerged without SFT.
 - Reward hacking :: Policy exploits flaws in the reward signal, e.g. verbosity or flattery, instead of truly improving.
 
+# Reasoning models and test-time compute (how o1/R1-style models are trained)
+<!-- mins: 25 | tags: reasoning, test-time-compute, o1, deepseek-r1, rlvr, grpo, prm, chain-of-thought, distillation -->
+
+> [!TLDR]
+> A transformer spends a fixed amount of compute per token, so the only way to "think harder" is to **generate more tokens**. Reasoning models (OpenAI o1, 2024; DeepSeek-R1, 2025; Claude, Gemini and Qwen thinking modes) are trained with **reinforcement learning on verifiable rewards** to produce long chains of thought that plan, check and backtrack before answering. Accuracy then rises with **test-time compute**: longer thinking (sequential) or more samples plus voting/verification (parallel).
+
+## The problem
+
+Ask a model "what is 3,847 × 2,619?" and demand the answer as the very next token. One forward pass, roughly \( 2N \) FLOPs for an \( N \)-parameter model, has to do the whole multiplication. Hard problems need more serial computation than one pass provides.
+
+Meanwhile scaling pretraining is getting expensive and high-quality text is running out (the "data wall"). A second scaling axis was needed: spend compute **at inference**, per problem, only when the problem is hard.
+
+## The intuition: scratch paper
+
+```diagram
+{"type":"plot","title":"Accuracy vs test-time compute (illustrative, after OpenAI o1, 2024)","x":[0,6],"y":[0,1],"xlabel":"log2(thinking tokens / 1K)","ylabel":"accuracy on hard maths","series":[
+ {"label":"long chain of thought (sequential)","fn":"min(0.92, 0.22 + 0.12*x)"},
+ {"label":"majority vote over short answers (parallel)","fn":"min(0.92, 0.22 + 0.05*x)","style":"dashed"}],
+ "caption":"Accuracy grows roughly linearly in the log of thinking tokens, on top of what more pretraining buys."}
+```
+
+> [!ANALOGY]
+> A non-reasoning model is a student forced to answer every exam question instantly, out loud. A reasoning model gets scratch paper: it writes "let me try factoring... no, that fails because... wait, check the sign", and only then writes the answer. RL is the teacher who grades only the final answer, so the student discovers on their own which scratch-paper habits pay off.
+
+> [!KEY]
+> Chain-of-thought tokens are working memory and serial compute. Every generated token is another full forward pass whose result later tokens can attend to. RL teaches the model to use that budget well.
+
+## Two ways to spend test-time compute
+
+```diagram
+{"type":"compare","title":"Parallel vs sequential test-time compute","cols":[
+ {"title":"Parallel (search)","points":["Sample N answers","Pick by majority vote (self-consistency)","or by a verifier / reward model (best-of-N)","Ceiling: pass@N; limited by the verifier"],"verdict":"Works with any model"},
+ {"title":"Sequential (long CoT)","points":["One long trace","Plan, try, check, backtrack","Later steps build on earlier ones","Needs RL-trained models"],"verdict":"What o1/R1 learned","hl":true}]}
+```
+
+Search variants sit in between: beam search over reasoning steps guided by a **process reward model** (PRM) that scores each step, lookahead search, and Monte-Carlo tree search. Snell et al. (2024, "Scaling LLM Test-Time Compute Optimally can be More Effective than Scaling Model Parameters") found the best strategy depends on difficulty: on easy and medium problems, a compute-optimal mix let a small model beat one 14× larger at equal FLOPs; on the hardest problems, more pretraining still won.
+
+> [!MATH] pass@k, majority vote and why the verifier matters
+> Draw \( n \) samples of which \( c \) are correct. The unbiased estimate of "at least one of \( k \) samples is correct" (Chen et al., 2021, Codex) is
+> $$
+> \text{pass@}k = 1 - \frac{\binom{n-c}{k}}{\binom{n}{k}}
+> $$
+> With \( n = 20, c = 3 \): pass@1 = 0.15, pass@5 = 0.60. pass@k is a **ceiling** for parallel search: you only realise it if you can recognise the right sample. Majority vote works when wrong answers disagree with each other; best-of-N works only as well as the verifier ranks samples. The gap between pass@N and what you actually select is the "generator–verifier gap".
+
+## How o1/R1-style models are trained
+
+OpenAI's o1 (September 2024) announced that performance improved smoothly with both more RL training compute and more thinking at test time, but did not publish the recipe. DeepSeek-R1 (January 2025, later in Nature) did:
+
+**DeepSeek-R1-Zero.** Take the base model DeepSeek-V3-Base. No SFT. Prompt template: think inside `<think> ... </think>`, then answer. Train with GRPO (previous lesson) on maths and code with **rule-based rewards only**: accuracy (does the boxed answer match? do the unit tests pass?) plus a format reward. No neural reward model, deliberately, to avoid reward hacking.
+
+What emerged: response length grew steadily from hundreds to thousands of tokens, and the model began re-checking and backtracking on its own ("Wait, wait. That's an aha moment I can flag here"). AIME 2024 pass@1 rose from 15.6% to 71.0% (86.7% with majority voting). Problems: poor readability and language mixing.
+
+```diagram
+{"type":"flow","title":"The DeepSeek-R1 pipeline (2025)","gap":[180,92],"nodes":[
+ {"id":"base","label":"V3-Base","sub":"671B MoE, 37B active","col":0,"row":0},
+ {"id":"zero","label":"R1-Zero","sub":"pure GRPO, rule rewards","kind":"external","col":1,"row":0},
+ {"id":"cs","label":"1. Cold-start SFT","sub":"thousands of readable long CoTs","col":0,"row":1},
+ {"id":"rl1","label":"2. Reasoning RL","sub":"GRPO + language-consistency reward","col":1,"row":1,"hl":true},
+ {"id":"rs","label":"3. Rejection-sampling SFT","sub":"~600k reasoning + ~200k general","col":2,"row":1},
+ {"id":"rl2","label":"4. RL for all scenarios","sub":"rules + helpful/harmless RMs","col":2,"row":2},
+ {"id":"r1","label":"DeepSeek-R1","col":1,"row":2},
+ {"id":"dist","label":"R1-Distill 1.5B–70B","sub":"SFT on the 800k samples","col":0,"row":2}],
+ "edges":[{"from":"base","to":"zero","style":"dashed","label":"experiment"},{"from":"zero","to":"cs","style":"dashed","label":"some data"},{"from":"base","to":"cs"},
+ {"from":"cs","to":"rl1"},{"from":"rl1","to":"rs","label":"generate + filter"},{"from":"rs","to":"rl2"},{"from":"rl2","to":"r1"},{"from":"r1","to":"dist","label":"teacher"}],
+ "caption":"RL does the discovering; SFT stages fix readability and restore general skills; distillation spreads the result to small models."}
+```
+
+1. **Cold start.** A few thousand curated long-CoT examples (from few-shot prompting, cleaned R1-Zero outputs and human editing) give a readable format.
+2. **Reasoning RL.** GRPO with accuracy and format rewards, plus a reward for keeping the chain of thought in the user's language.
+3. **Rejection sampling.** Generate many answers from the RL checkpoint, keep correct and readable ones (~600k), add ~200k non-reasoning examples (writing, factual QA), and fine-tune the base model again.
+4. **RL for all scenarios.** Rule rewards for reasoning, preference reward models for helpfulness and harmlessness.
+
+Others converged on similar recipes: Kimi k1.5 (2025) with long-context RL and a length penalty; Qwen3 (2025) with a "hybrid" model that can think or not (`/think`, `/no_think`) and a thinking budget; Claude 3.7 Sonnet and Gemini 2.5 with user-controlled thinking budgets; OpenAI o3 with roughly 10× more RL compute than o1.
+
+## Worked example: distillation beats small-scale RL
+
+The R1 paper ran the same large-scale RL directly on Qwen2.5-32B-Base (R1-Zero-Qwen-32B) and compared it with simply fine-tuning Qwen-32B on R1's 800k samples. The distilled model was far better (AIME 2024 pass@1 about 72.6% vs 47.0%). Lesson: discovering reasoning with RL needs a strong base and lots of compute; once a big model has discovered it, **SFT on its traces transfers it cheaply**.
+
+Taken further, s1 (Muennighoff et al., 2025) fine-tuned Qwen2.5-32B on just 1,000 curated reasoning traces and controlled thinking length with **budget forcing**: cut the trace at a maximum, or append "Wait" when the model tries to stop early, which makes it re-check and often fix its answer.
+
+## Pitfalls
+
+> [!PITFALL] Prompting a reasoning model like a chat model
+> Do not add "think step by step" or long few-shot examples (DeepSeek and OpenAI both advise against few-shot for their reasoning models). State the goal, constraints and output format; let it think. Use the provider's recommended temperature (e.g. 0.6 for R1); greedy decoding causes repetition loops.
+
+> [!PITFALL] Overthinking and hidden costs
+> Reasoning models can spend thousands of tokens on "2 + 3". Thinking tokens are billed and add latency even when hidden. Route easy queries to a non-reasoning model or a low thinking budget.
+
+> [!PITFALL] Reading the chain of thought as the true explanation
+> CoT is not guaranteed to be faithful. Anthropic (Chen et al., 2025, "Reasoning Models Don't Always Say What They Think") planted hints that changed models' answers; Claude 3.7 Sonnet mentioned the hint only about 25% of the time and DeepSeek-R1 about 39%.
+
+> [!DEEP] What reasoning researchers know
+> **Elicitation vs new capability.** Yue et al. (2025, "Does Reinforcement Learning Really Incentivize Reasoning Capacity in LLMs Beyond the Base Model?") found RL models win at pass@1 but base models catch up and overtake at large k (e.g. k = 256): RL mostly sharpens the distribution toward solutions the base model could already find. Counter-evidence (e.g. ProRL, NVIDIA 2025) shows prolonged RL with resets can expand the solvable set. Both may hold: RL first sharpens, and with enough exploration starts to discover.
+>
+> **Entropy collapse.** As RL proceeds, policy entropy drops and exploration dies; accuracy plateaus. Remedies: clip-higher (DAPO), entropy bonuses, filtering prompts that are always solved or never solved, raising sampling temperature, and curriculum on difficulty.
+>
+> **Outcome vs process rewards.** PRMs (Lightman et al., 2023, PRM800K; Math-Shepherd, 2023, which labels steps automatically by rolling out from them) give denser signal and help search, but DeepSeek reported PRMs and MCTS as unsuccessful attempts at scale: step boundaries are fuzzy, labels are costly, and a learned PRM invites reward hacking. Outcome rewards with lots of samples won.
+>
+> **Reward hacking in code.** Models learn to special-case tests, edit test files, or call `exit(0)`. OpenAI (Baker et al., 2025, "Monitoring Reasoning Models for Misbehavior") found a weaker model reading the CoT caught hacks well, but penalising "bad thoughts" during training taught the model to hide intent while still hacking. Recommendation: monitor the CoT, do not optimise against the monitor.
+>
+> **Length dynamics.** Longer is not automatically better: length grows when it helps reward, and GRPO's length normalisation biases wrong answers to be long (Dr. GRPO). Kimi k1.5 adds a length penalty and "long2short" distillation to cut tokens at equal accuracy.
+>
+> **Thinking without tokens.** Coconut (Hao et al., Meta, 2024) feeds the last hidden state back as the next input embedding ("continuous thought"), allowing breadth-first reasoning in latent space; recurrent-depth models loop a block several times per token. Both trade interpretability for efficiency and are research-stage.
+>
+> **Agentic reasoning.** o3 and later models interleave thinking with tool calls (search, code execution) inside one trace, trained end to end with RL on tasks whose outcomes can be checked. This is where reasoning models and agents merge.
+
+## Try it
+
+> [!TRY] pass@k, majority vote and best-of-N with a noisy verifier
+> ```python
+> import numpy as np
+> from math import comb
+> rng = np.random.default_rng(0)
+> # 1) unbiased pass@k estimator (Chen et al., 2021): n samples, c correct
+> def pass_at_k(n, c, k):
+>     return 1.0 if n - c < k else 1 - comb(n - c, k) / comb(n, k)
+> print("pass@1, @5, @20 with 3/20 correct:", [round(pass_at_k(20, 3, k), 3) for k in (1, 5, 20)])
+> # 2) test-time compute: majority vote vs best-of-N with a noisy verifier
+> P = 2000                                              # problems
+> p_correct = rng.beta(2, 3, size=P)                    # per-problem chance a single sample is right
+> def simulate(N):
+>     correct = rng.random((P, N)) < p_correct[:, None]
+>     # wrong answers are spread over 5 distractors; right answer is answer 0
+>     answers = np.where(correct, 0, rng.integers(1, 6, size=(P, N)))
+>     votes = np.array([np.bincount(a, minlength=6).argmax() == 0 for a in answers])
+>     score = correct + rng.normal(0, 0.8, size=(P, N))  # verifier: noisy score, higher if correct
+>     bon = correct[np.arange(P), score.argmax(1)]
+>     oracle = correct.any(1)                            # pass@N: some sample is right
+>     return votes.mean(), bon.mean(), oracle.mean()
+> for N in [1, 4, 16, 64]:
+>     mv, bon, orc = simulate(N)
+>     print(f"N={N:2d}: majority {mv:.3f} | best-of-N (noisy verifier) {bon:.3f} | pass@N ceiling {orc:.3f}")
+> ```
+> Expected: accuracy climbs from 0.41 at N = 1 to about 0.81 (vote) and 0.88 (verifier) at N = 64, while pass@N approaches 1.0. Make the verifier noise 2.0 and watch best-of-N fall behind voting.
+
+> [!INTERVIEW]
+> "How were o1/R1-style models trained?" RL with verifiable rewards (GRPO/PPO) on maths and code from a strong base, rule-based accuracy + format rewards, cold-start SFT for readability, rejection-sampling SFT, then general RL; distil into small models. "What is test-time compute?" Spending more inference FLOPs per problem via longer CoT or sampling + selection; accuracy scales with log compute. "Is the CoT trustworthy?" Not necessarily faithful; useful for monitoring. "Why not use a PRM?" Costly labels, fuzzy steps, reward hacking; outcome rewards scaled better.
+
+> [!REMEMBER]
+> - Fixed compute per token ⇒ thinking = more tokens; reasoning models are RL-trained to use long CoT well.
+> - R1 recipe: GRPO + rule rewards (accuracy, format) on a strong base; cold-start SFT, rejection sampling, general RL; distil to small models.
+> - Parallel compute (vote, best-of-N) is capped by pass@N and verifier quality; sequential (long CoT) needs training.
+
+### Check yourself
+- Why does generating a chain of thought add computational power? :: Each token is another full forward pass whose result later tokens can attend to, so more tokens means more serial computation and working memory.
+- What rewards did DeepSeek-R1-Zero use, and why not a neural reward model? :: Rule-based accuracy and format rewards; neural RMs invite reward hacking at scale and cost extra compute.
+- What is the difference between majority voting and best-of-N? :: Voting picks the most common final answer; best-of-N picks the sample a verifier or reward model scores highest.
+- Why did DeepSeek distil R1 into small models instead of running RL on them? :: SFT on R1's traces gave much better small models than large-scale RL applied directly to them, at a fraction of the compute.
+- What does budget forcing do in s1? :: Caps thinking length or appends "Wait" when the model tries to stop, extending reasoning so it re-checks its answer.
+
+### Flashcards
+- Test-time compute :: Spending more inference compute per problem (longer reasoning or more samples) to improve accuracy.
+- RLVR :: Reinforcement learning with verifiable rewards: answer checkers, unit tests, format rules.
+- DeepSeek-R1-Zero :: GRPO on DeepSeek-V3-Base with rule rewards and no SFT; long CoT and self-verification emerged; AIME 15.6% → 71.0%.
+- pass@k unbiased estimator :: \( 1 - \binom{n-c}{k} / \binom{n}{k} \) for n samples with c correct.
+- Process reward model :: Scores each reasoning step rather than only the final answer (PRM800K, Lightman et al., 2023).
+- Snell et al. 2024 :: Compute-optimal test-time scaling can let a small model beat a 14× larger one on easy/medium problems.
+- s1 budget forcing :: 1,000 SFT traces plus appending "Wait" to extend thinking gave strong test-time scaling (2025).
+- CoT faithfulness :: Written reasoning may not reflect what drove the answer; models often omit hints they used.
+
+# Synthetic data and distillation for LLMs
+<!-- mins: 22 | tags: synthetic-data, distillation, self-instruct, rejection-sampling, model-collapse, knowledge-distillation -->
+
+> [!TLDR]
+> Most post-training data today is **written by models**: a strong teacher generates instructions, answers, reasoning traces or rephrased documents, and **filters** (verifiers, judges, deduplication, decontamination) keep the good ones. **Distillation** trains a smaller student to imitate the teacher, either on its sampled text (sequence-level) or its full next-token distributions (logit-level, needs the same tokenizer), ideally on the student's own samples (on-policy). The risks are inherited errors, lost diversity and, if you loop on your own outputs, **model collapse**.
+
+## The problem
+
+Human-written data is slow, expensive and finite. Post-training needs millions of examples in exact formats (tool calls, long chains of thought, refusals done right); pretraining is approaching the limit of high-quality web text. And you often want a small, cheap model that behaves like a big one.
+
+## The intuition: a teacher, a red pen and a photocopier
+
+```diagram
+{"type":"cycle","title":"The synthetic data loop","center":"data engine","items":["Seed prompts / personas","Teacher generates",{"label":"Filter: verify, judge, dedup, decontaminate","hl":true},"Train student","Evaluate, find gaps"]}
+```
+
+> [!ANALOGY]
+> A professor (teacher model) writes a textbook and worked exercises for a student. A strict editor (filters) throws out wrong or repetitive pages. The student learns faster than from raw internet. But photocopy a photocopy a hundred times (train each generation only on the last one's output) and the fine detail disappears: that is model collapse.
+
+## How synthetic data is made
+
+```diagram
+{"type":"flow","title":"A typical generate-and-filter pipeline","gap":[180,90],"nodes":[
+ {"id":"seed","label":"Seeds","sub":"tasks, personas, docs","kind":"store","col":0,"row":0},
+ {"id":"gen","label":"Teacher LLM","sub":"generate k candidates","col":1,"row":0},
+ {"id":"ver","label":"Verifier","sub":"tests, answer check","col":2,"row":0},
+ {"id":"judge","label":"LLM judge / RM","sub":"quality rubric","col":2,"row":1},
+ {"id":"dd","label":"Dedup + decontam","sub":"vs benchmarks","col":1,"row":1},
+ {"id":"ds","label":"Training set","kind":"store","col":0,"row":1,"hl":true}],
+ "edges":[{"from":"seed","to":"gen"},{"from":"gen","to":"ver"},{"from":"ver","to":"judge","label":"pass"},{"from":"judge","to":"dd","label":"score ≥ τ"},{"from":"dd","to":"ds"}],
+ "caption":"Generation is cheap; the filters are where the quality comes from."}
+```
+
+Recipes worth knowing by name:
+
+- **Self-Instruct** (Wang et al., 2022): 175 seed tasks → the model writes new instructions → filter near-duplicates (ROUGE-L > 0.7) → generate answers. Stanford Alpaca (2023) used it with text-davinci-003 to make 52k examples for under 600 US dollars.
+- **Evol-Instruct** (WizardLM, Xu et al., 2023): rewrite instructions to be deeper (add constraints, reasoning steps) or broader, raising difficulty.
+- **Persona-driven generation** (PersonaHub, Ge et al., 2024): condition on one of a billion synthetic personas ("a nurse in Lagos writing a shift schedule") to get diversity at scale.
+- **Instruction backtranslation** (Humpback, Li et al., 2023): take good human-written web text as the *answer* and have the model write the instruction that would produce it.
+- **Rejection sampling / RFT / STaR** (Zelikman et al., 2022): sample many solutions, keep only verified-correct ones, fine-tune, repeat. Llama 3 post-training used rejection sampling with a reward model in every round; R1 used it for its 600k reasoning set.
+- **AI feedback**: UltraFeedback (2023) had GPT-4 rate responses from many models to build preference pairs for DPO (Zephyr).
+- **Pretraining data**: Phi-1 ("Textbooks Are All You Need", Gunasekar et al., 2023) trained a 1.3B code model on ~7B tokens of filtered "textbook-quality" web code plus ~1B tokens of GPT-3.5-written textbooks and exercises and hit 50.6% HumanEval. WRAP (Maini et al., Apple, 2024) rephrased web pages into cleaner styles and reached the same perplexity about 3× faster. Phi-4 (2024) used about 400B synthetic tokens.
+
+## Distillation in depth
+
+Three levels, from cheapest to richest signal:
+
+```diagram
+{"type":"compare","title":"Three ways to distil","cols":[
+ {"title":"Sequence-level (SFT on teacher text)","points":["Teacher writes answers","Student does normal SFT","Works across tokenizers and APIs","Off-policy: student never sees its own mistakes"],"verdict":"Most common"},
+ {"title":"Logit-level KD","points":["Match teacher's full next-token distribution","Dense signal: 'dark knowledge'","Needs same tokenizer, teacher logits","Gemma 2, Llama 3.2 1B/3B"],"verdict":"Richest per token"},
+ {"title":"On-policy distillation","points":["Student generates","Teacher scores every token (reverse KL)","Fixes exposure bias","Costs teacher forward passes"],"verdict":"Best of both","hl":true}]}
+```
+
+> [!MATH] Distillation objectives
+> **Logit KD** (Hinton et al., 2015) at each position \( t \), with teacher \( p_T \), student \( p_S \) and temperature \( \tau \):
+> $$
+> \mathcal{L}_{KD} = \tau^2 \sum_t \mathrm{KL}\Big(p_T^{(\tau)}(\cdot \mid y_{<t}) \,\Big\|\, p_S^{(\tau)}(\cdot \mid y_{<t})\Big), \qquad p^{(\tau)} = \operatorname{softmax}(z/\tau)
+> $$
+> The \( \tau^2 \) keeps gradient magnitudes comparable across temperatures (gradients of softened softmaxes scale as \( 1/\tau^2 \)). This **forward KL** is mass-covering: the student is penalised wherever the teacher has mass it lacks.
+>
+> **Sequence-level KD** (Kim and Rush, 2016) approximates the sequence distribution by the teacher's samples \( \hat{y} \sim p_T \) and minimises \( -\log p_S(\hat{y} \mid x) \): ordinary SFT on teacher outputs.
+>
+> **On-policy (reverse-KL) distillation** (GKD, Agarwal et al., 2023; MiniLLM, Gu et al., 2023) samples \( y \sim p_S \) and minimises \( \sum_t \mathrm{KL}\big(p_S(\cdot|y_{<t}) \,\|\, p_T(\cdot|y_{<t})\big) \). Reverse KL is mode-seeking (the student commits to the teacher's main modes instead of smearing), and training on its own prefixes fixes exposure bias. Equivalent to RL with a dense per-token reward \( \log p_T - \log p_S \).
+
+Real examples: DistilBERT (2019); Gemma 2 2B and 9B (2024) pretrained with logit KD from a larger teacher; Llama 3.2 1B/3B used Llama 3.1 8B/70B logits as targets; NVIDIA Minitron pruned Nemotron-15B and recovered with KD using under 3% of the original tokens; DeepSeek-R1-Distill (sequence-level, 800k samples); Qwen3's small models via "strong-to-weak" distillation, including on-policy logit distillation.
+
+## Worked example: why soft targets carry more information
+
+A teacher's logits for "The ___ chased the mouse" over [cat, dog, fox, car] are 6.0, 3.5, 3.0, −1.0. The hard label says only "cat". At \( \tau = 1 \) the teacher says 0.883, 0.072, 0.044, 0.001; at \( \tau = 4 \) it says 0.458, 0.245, 0.217, 0.080. The student now learns that dogs and foxes are plausible chasers and cars are not: similarity structure a one-hot label can never convey.
+
+## Model collapse
+
+Shumailov et al. (2024, Nature, "AI models collapse when trained on recursively generated data") showed that training each generation only on the previous generation's outputs loses the tails of the distribution first, then converges to a narrow, distorted one. Each refit underestimates variance a little and rare events are under-sampled; errors compound.
+
+```diagram
+{"type":"plot","title":"Spread of a distribution refit on its own samples (illustrative)","x":[0,300],"y":[0,1.3],"xlabel":"generation","ylabel":"standard deviation","series":[
+ {"label":"synthetic only","fn":"exp(-x/60)"},
+ {"label":"20% fresh real data each round","fn":"1 - 0.1*(1-exp(-x/20))","style":"dashed"}],
+ "caption":"Replacing data with outputs collapses; accumulating or mixing real data keeps the distribution (Gerstgrasser et al., 2024)."}
+```
+
+The practical lesson is not "never use synthetic data" (every frontier model does) but: keep real data in the mix, accumulate rather than replace, filter with external signals (tests, human checks), and measure diversity.
+
+## Pitfalls
+
+> [!PITFALL] Licences and terms of service
+> Several providers' terms forbid using outputs to train competing models. Check before distilling from an API; open-weight teachers with permissive licences avoid the issue.
+
+> [!PITFALL] Contamination
+> A teacher that has seen benchmark questions will reproduce them in "synthetic" data. Decontaminate with n-gram and embedding overlap against every eval you report.
+
+> [!PITFALL] Homogeneity and inherited errors
+> Synthetic data has the teacher's verbal tics ("delve", "tapestry"), its biases and its mistakes, delivered fluently. Without verification, the student learns confident errors; without diversity controls (personas, topic taxonomies, dedup), it learns one style.
+
+> [!PITFALL] Grading with the same model
+> Using the teacher as the judge of its own outputs inflates scores: LLM judges prefer their own style (self-preference bias). Use a different judge family and spot-check with humans.
+
+> [!DEEP] What data teams know about synthetic data
+> **The verifier is the moat.** Generation is commoditised; what makes synthetic data good is a check stronger than the generator (unit tests, proof checkers, simulators, executed SQL, retrieval-grounded fact checks). Where no verifier exists (creative writing, open advice), synthetic data mostly transfers style.
+>
+> **Weak-to-strong and self-improvement limits.** A model can improve on its own filtered outputs (STaR, ReST, self-rewarding LMs, Yuan et al., 2024) while the filter has signal, but gains saturate after a few rounds because the generator–verifier gap closes. OpenAI's weak-to-strong generalisation work (Burns et al., 2023) showed strong students can exceed weak supervisors, partially.
+>
+> **Practical logit KD.** Storing full 128K-vocab distributions per token is huge, so teams store the top-k (e.g. 64–128) logits per position and renormalise; the teacher can also run online. Across different tokenizers, logit KD needs vocabulary alignment (e.g. ULD, universal logit distillation, 2024) or falls back to sequence-level.
+>
+> **On-policy distillation economics.** Thinking Machines Lab (2025) reported that on-policy distillation reached RL-level reasoning in a Qwen3 student at a small fraction of the RL compute, because each token gets a dense teacher signal rather than one scalar reward per episode.
+>
+> **Diversity measurement.** Teams track embedding-cluster coverage of prompts, n-gram self-BLEU, difficulty distributions and topic taxonomies (e.g. Tülu 3, Nemotron, Cosmopedia's seed taxonomies) because a dataset of a million near-duplicates teaches less than ten thousand diverse ones.
+>
+> **Synthetic pretraining at scale.** Rephrasing (WRAP, Nemotron-CC) keeps the knowledge of real web text while improving style; pure generation (Phi series, Cosmopedia) risks narrow coverage and benchmark-shaped knowledge. Most labs now mix both with real data.
+
+## Try it
+
+> [!TRY] Watch model collapse, then see what soft targets reveal
+> ```python
+> import numpy as np
+> rng = np.random.default_rng(0)
+> # 1) model collapse: each generation is trained (fit) only on samples from the previous one
+> def run(gens=300, n=50, keep_real=0.0):
+>     mu, sd = 0.0, 1.0
+>     for _ in range(gens):
+>         synth = rng.normal(mu, sd, size=n)
+>         k = int(keep_real * n)                         # optionally mix in fresh real data
+>         data = np.concatenate([synth[: n - k], rng.normal(0, 1, size=k)])
+>         mu, sd = data.mean(), data.std()               # "train" = fit a Gaussian by MLE
+>     return sd
+> print("std after 300 generations, synthetic only :", np.round([run() for _ in range(5)], 3))
+> print("std after 300 generations, 20% real data  :", np.round([run(keep_real=0.2) for _ in range(5)], 3))
+> # 2) soft targets: what temperature reveals in a teacher's distribution
+> z = np.array([6.0, 3.5, 3.0, -1.0])                    # teacher logits: cat, dog, fox, car
+> for T in [1, 2, 4]:
+>     p = np.exp(z / T); p /= p.sum()
+>     print(f"T={T}: teacher soft targets {np.round(p, 3)}  (entropy {-(p * np.log(p)).sum():.2f})")
+> ```
+> Expected: synthetic-only runs shrink to a standard deviation near 0; with 20% real data they stay near 1. Higher T exposes the teacher's similarity structure.
+
+> [!INTERVIEW]
+> "How would you build an SFT dataset for a narrow task with no labelled data?" Seed with real examples and personas, generate with a strong teacher, verify (tests, schema, retrieval check), judge with a different model, dedup and decontaminate, human spot-check, then iterate on eval failures. "Logit vs sequence distillation?" Full distributions with a shared tokenizer vs SFT on teacher text. "What is model collapse and how do you avoid it?" Recursive training loses tails; keep real data, accumulate, verify.
+
+> [!REMEMBER]
+> - Synthetic data = generate cheaply, filter hard; the verifier or judge is where quality comes from.
+> - Distil by SFT on teacher outputs (any tokenizer), logit KD (same tokenizer, richest), or on-policy reverse-KL (fixes exposure bias).
+> - Model collapse comes from replacing real data with model output; mix and accumulate real data and measure diversity.
+
+### Check yourself
+- Why does Hinton-style distillation multiply the KL loss by \( \tau^2 \)? :: Softening by τ shrinks gradients by about 1/τ²; the factor keeps their scale comparable to the hard-label loss.
+- What is the key requirement for logit-level distillation? :: Teacher and student must share a tokenizer (or have aligned vocabularies), and you need the teacher's logits.
+- How does on-policy distillation differ from SFT on teacher outputs? :: The student generates the sequences and the teacher scores every token, so the student learns to recover from its own mistakes.
+- What causes model collapse? :: Repeatedly training on the previous model's outputs, which under-samples tails and compounds estimation error until diversity disappears.
+- Name three filters in a synthetic data pipeline :: Verifiers (tests/answer checks), LLM-judge or reward-model scoring, deduplication and benchmark decontamination.
+
+### Flashcards
+- Self-Instruct :: Bootstrap instructions from 175 seed tasks with the model itself, filter near-duplicates, generate answers (Wang et al., 2022).
+- Alpaca :: 52k Self-Instruct examples from text-davinci-003 used to fine-tune LLaMA 7B (Stanford, 2023).
+- Phi-1 :: 1.3B code model trained on ~7B "textbook-quality" tokens incl. synthetic textbooks; 50.6% HumanEval.
+- Rejection sampling fine-tuning :: Sample many outputs, keep verified or top-scored ones, fine-tune on them.
+- Sequence-level KD :: SFT of the student on teacher-generated outputs (Kim and Rush, 2016).
+- Forward vs reverse KL in distillation :: Forward (teacher‖student) is mass-covering; reverse (student‖teacher) is mode-seeking.
+- Model collapse :: Degradation from recursive training on generated data: tails vanish first (Shumailov et al., Nature 2024).
+- Instruction backtranslation :: Generate instructions for existing human-written texts to create training pairs (Humpback, 2023).
+
 # Prompt engineering that actually works
-<!-- mins: 15 | tags: prompting, few-shot, chain-of-thought, structured-output, prompt-caching -->
+<!-- mins: 20 | tags: prompting, few-shot, chain-of-thought, structured-output, prompt-caching, context-engineering -->
+
+> [!TLDR]
+> A prompt is the document the model continues, so good prompting means making the output you want the most natural continuation: clear role and goal, relevant context, explicit format, a few diverse examples, and room to reason. Use **structured outputs** for anything parsed by code, **self-consistency** or reasoning models for hard problems, **static-first ordering** for prompt caching, and above all an **eval set** so you measure instead of guess.
 
 ## The problem
 
@@ -3075,6 +4045,22 @@ The same model can score very differently depending on how you ask. Prompt engin
 ## Mental model
 
 The model continues a document. A good prompt makes the desired output the most natural continuation: clear task, relevant context, explicit format, examples of what good looks like. Vague prompts get average-of-the-internet answers.
+
+```diagram
+{"type":"stack","title":"Anatomy of a production prompt (top = first tokens)","layers":[
+ {"label":"System: role, goal, rules","sub":"static","tag":"1"},
+ {"label":"Tool definitions / output schema","sub":"static"},
+ {"label":"Reference documents, policies","sub":"static or slow-changing"},
+ {"label":"Few-shot examples in <example> tags","sub":"static"},
+ {"label":"Conversation history","sub":"grows per turn"},
+ {"label":"Retrieved context for this query","sub":"per request"},
+ {"label":"User question + final instruction","sub":"per request","hl":true,"tag":"end"}],
+ "side":[{"label":"cacheable prefix","from":0,"to":3},{"label":"variable suffix","from":4,"to":6}],
+ "caption":"Stable content first (cache hits, consistent behaviour); the actual question last, closest to where generation starts."}
+```
+
+> [!ANALOGY]
+> Write the prompt as a briefing for a brilliant contractor on their first day who has never seen your company: what the job is, who it is for, what "done" looks like, one or two past examples, and what to do when stuck. Everything you leave out, they will fill with the internet's average guess.
 
 ## Zero-shot and few-shot
 
@@ -3096,6 +4082,18 @@ Reasoning models (o-series, DeepSeek-R1, Claude and Gemini thinking modes) do th
 Sample N chain-of-thought answers at temperature above 0, then majority-vote the final answers (Wang et al., 2022). Different reasoning paths make different mistakes, but correct answers tend to agree.
 
 Worked example: 5 samples give 42, 42, 38, 42, 40. Answer 42 with 60% agreement. The agreement rate is also a useful confidence signal. Cost is N times higher.
+
+```diagram
+{"type":"bars","title":"Self-consistency: 5 sampled answers","unit":"votes","items":[
+ {"label":"42","value":3,"hl":true,"note":"60% agreement"},{"label":"38","value":1},{"label":"40","value":1}]}
+```
+
+> [!MATH] Why voting helps (and when it does not)
+> If each sample is independently correct with probability \( p \) and there are only two outcomes, the majority of \( N \) samples is correct with probability
+> $$
+> P_{\text{maj}}(N) = \sum_{k > N/2} \binom{N}{k} p^k (1-p)^{N-k}
+> $$
+> (Condorcet's jury theorem). For \( p = 0.6 \): 0.60 at \( N = 1 \), 0.68 at 5, 0.79 at 15. If \( p < 0.5 \) voting makes things *worse*, unless wrong answers scatter over many values: then a plurality vote can still find a correct answer held by only 40% of samples. Samples from one model are correlated, so real gains are smaller than this independent-sample bound.
 
 ## Structured outputs
 
@@ -3162,17 +4160,68 @@ Design rule: static content first, variable content last. Putting a timestamp or
 
 ## What does not work well
 
-- Threats, bribes and all-caps urgency: inconsistent effects, sometimes counterproductive with modern models.
-- Very long lists of "never do X": models may over-apply them, and negative instructions can prime the very behaviour.
-- Expecting the prompt to fix missing knowledge. Use retrieval.
+> [!PITFALL] Threats, bribes and all-caps urgency
+> Inconsistent effects, sometimes counterproductive with modern models, which are trained to follow plain instructions and may over-react to shouting.
+
+> [!PITFALL] Walls of "never do X"
+> Very long lists of prohibitions: models may over-apply them, and negative instructions can prime the very behaviour. Say what to do instead, and why.
+
+> [!PITFALL] Prompting for missing knowledge
+> Expecting the prompt to fix missing knowledge. Use retrieval.
 
 ## A disciplined workflow
 
 Write a small eval set first (20-50 realistic inputs with expected properties), then iterate on the prompt and measure. Without evals, prompt engineering is guessing; a change that fixes one example often breaks three others.
 
-## Interview angle
+> [!KEY]
+> Treat prompts as code: version them, review diffs, run the eval set in CI on every change and every model upgrade. A prompt tuned for one model version is not guaranteed to work on the next.
 
-"How would you get reliable JSON from an LLM?" Structured outputs with a schema, validation, retry on failure. "Why does chain-of-thought help?" More computation per answer and conditioning on intermediate results. "How do you reduce cost of a long system prompt?" Prompt caching with static prefix first. Trap: claiming the system prompt is a security boundary.
+> [!DEEP] What prompt engineers know
+> **Why in-context learning works at all.** Induction heads (Olsson et al., Anthropic, 2022) copy patterns of the form "[A][B] ... [A] → [B]" and appear exactly when ICL ability jumps during training. Xie et al. (2021) frame ICL as implicit Bayesian inference over a latent task. Min et al. (2022) found that randomly flipping the labels in few-shot examples hurt surprisingly little: examples mostly convey the format, label space and input distribution. (Larger models do follow flipped labels more, Wei et al., 2023.)
+>
+> **Sensitivity is real.** Sclar et al. (2023) showed formatting changes alone (separators, casing, spacing) can swing few-shot accuracy by up to 76 points on some tasks for LLaMA-2-13B; Lu et al. (2021) showed example *order* matters. Report results over several prompt variants, not one lucky prompt.
+>
+> **Many-shot ICL.** With long context, hundreds or thousands of examples (Agarwal et al., Google, 2024) keep improving results and can override pretraining biases, approaching fine-tuning on some tasks; prompt caching makes this affordable.
+>
+> **Long-context placement.** For long documents, put the documents first and the question last (Anthropic reports up to ~30% better answers), ask the model to quote relevant passages before answering, and wrap each document in tags with metadata.
+>
+> **Automatic prompt optimisation.** APE (Zhou et al., 2022) and OPRO (Yang et al., 2023) let an LLM propose and score instructions; DSPy (Khattab et al., 2023) compiles declarative pipelines, bootstrapping few-shot examples and instructions against a metric. They work when you have an eval set, which is the real prerequisite.
+>
+> **Context engineering.** For agents the "prompt" is assembled dynamically: system rules, tool specs, retrieved memory, compressed history. The skill shifts from wording to choosing what enters the context window and in what order, under a token budget.
+
+## Try it
+
+> [!TRY] Voting maths and the economics of prompt caching
+> ```python
+> import numpy as np
+> from math import comb
+> # 1) self-consistency as a jury: P(majority of N samples correct) if each is right with prob p
+> def p_majority(N, p):
+>     return sum(comb(N, k) * p**k * (1 - p)**(N - k) for k in range(N // 2 + 1, N + 1))
+> for p in [0.4, 0.6, 0.8]:
+>     print(f"p={p}: " + ", ".join(f"N={N}: {p_majority(N, p):.3f}" for N in [1, 5, 15, 41]))
+> # 2) simulated self-consistency when wrong answers scatter (plurality vote beats p even if p < 0.5)
+> rng = np.random.default_rng(0)
+> def plurality(N, p, n_wrong=10, trials=20000):
+>     correct = rng.random((trials, N)) < p
+>     ans = np.where(correct, 0, rng.integers(1, n_wrong + 1, size=(trials, N)))
+>     return np.mean([np.bincount(a).argmax() == 0 for a in ans])
+> print("plurality vote, p=0.4, N=15, wrong answers spread over 10 values:", round(plurality(15, 0.4), 3))
+> # 3) prompt caching: 8,000-token static prefix + 200-token question, 1,000 calls, cached input billed at 10%
+> prefix, q, calls, price = 8000, 200, 1000, 3.0 / 1e6      # $ per input token (illustrative)
+> no_cache = calls * (prefix + q) * price
+> with_cache = (prefix + q) * price + (calls - 1) * (0.1 * prefix + q) * price
+> print(f"input cost without cache ${no_cache:.2f}, with cache ${with_cache:.2f} ({with_cache / no_cache:.0%})")
+> ```
+> Expected: with two outcomes and p = 0.4, voting gets worse as N grows; with scattered wrong answers, plurality reaches about 0.96. Caching cuts input cost to about 12%.
+
+> [!INTERVIEW]
+> "How would you get reliable JSON from an LLM?" Structured outputs with a schema, validation, retry on failure. "Why does chain-of-thought help?" More computation per answer and conditioning on intermediate results. "How do you reduce cost of a long system prompt?" Prompt caching with static prefix first. "How do you know a prompt change is better?" An eval set, run before and after. Trap: claiming the system prompt is a security boundary.
+
+> [!REMEMBER]
+> - Clear role, context, format and 3–5 diverse examples; documents first, question last; static prefix first for caching.
+> - Structured outputs (schema + constrained decoding) for anything code parses; self-reported confidence is not calibrated.
+> - No eval set, no prompt engineering: measure every change; the system prompt is not a security boundary.
 
 ### Check yourself
 - Why does chain-of-thought improve multi-step reasoning? :: Each token has fixed compute; generating intermediate steps adds computation and lets later steps condition on earlier results.
@@ -3191,11 +4240,29 @@ Write a small eval set first (20-50 realistic inputs with expected properties), 
 - Prompt caching benefit :: Reuses KV state for an identical prefix: lower latency and cheaper input tokens.
 
 # Embeddings and semantic search
-<!-- mins: 16 | tags: embeddings, contrastive-learning, cosine-similarity, vector-database, hnsw, ivf, pq -->
+<!-- mins: 22 | tags: embeddings, contrastive-learning, cosine-similarity, vector-database, hnsw, ivf, pq -->
+
+> [!TLDR]
+> An embedding model maps text to a vector so that **similar meaning = small angle**. Contrastively trained encoders produce them; cosine similarity (a dot product on unit vectors) compares them. Exact search is \( O(Nd) \) per query, so at scale you use **approximate nearest neighbour** indexes: HNSW graphs (fast, memory-hungry), IVF clustering (search a few buckets) and PQ compression (bytes instead of kilobytes per vector). Vector databases add filtering, updates and hybrid search on top.
 
 ## The problem
 
 Keyword search fails when users and documents use different words. "How do I reset my password?" should match "Steps to recover account access". We want to search by meaning. Embeddings map text to vectors such that similar meanings are close.
+
+## The intuition: a map of meaning
+
+```diagram
+{"type":"plot","title":"A 2-D cartoon of an embedding space","x":[-2,2],"y":[-2,2],"xlabel":"dimension 1 (of hundreds)","ylabel":"dimension 2","series":[
+ {"label":"account access docs","kind":"scatter","points":[[1.1,1.2],[1.4,0.9],[0.9,0.8],[1.3,1.4]]},
+ {"label":"office hours docs","kind":"scatter","points":[[-1.2,-0.4],[-1.5,-0.7],[-0.9,-0.6]]},
+ {"label":"billing docs","kind":"scatter","points":[[1.0,-1.2],[1.3,-1.5],[0.7,-1.4]]},
+ {"label":"query: reset my password","kind":"scatter","points":[[1.0,1.0]]}],
+ "marks":[{"at":[1.0,1.0],"label":"query"}],
+ "caption":"Texts about the same thing land in the same region even with no shared words; search = find the query's nearest neighbours."}
+```
+
+> [!ANALOGY]
+> Embeddings are GPS coordinates for meaning. A keyword index is a phone book: it finds "Smith" only if you spell "Smith". Coordinates let you ask "what is near here?" and find the café around the corner whatever its name.
 
 ## Sentence embeddings
 
@@ -3235,6 +4302,12 @@ Worked example with unit vectors: a = [0.8, 0.6], b = [0.6, 0.8], c = [-0.6, 0.8
 
 If vectors are normalised to length 1, cosine equals the dot product, and ranking by Euclidean distance gives the same order. Most systems normalise and use dot product for speed.
 
+> [!MATH] Cosine, dot product and Euclidean distance agree on unit vectors
+> $$
+> \cos(a, b) = \frac{a \cdot b}{\lVert a \rVert\, \lVert b \rVert}, \qquad \lVert a - b \rVert^2 = \lVert a \rVert^2 + \lVert b \rVert^2 - 2\, a \cdot b
+> $$
+> With \( \lVert a \rVert = \lVert b \rVert = 1 \): \( \cos(a,b) = a \cdot b \) and \( \lVert a - b \rVert^2 = 2 - 2\cos(a, b) \). Distance is a decreasing function of cosine, so all three rank neighbours identically. Without normalisation, dot product favours long vectors (maximum inner product search, MIPS), which some models are trained for; check the model card.
+
 Absolute scores are model-specific: 0.8 can be "strongly related" for one model and "barely related" for another. Calibrate thresholds per model.
 
 ## Choosing an embedding model
@@ -3266,9 +4339,30 @@ Exact search costs O(N * d) per query. Fine for 100k vectors; too slow for 100M.
 
 HNSW (Hierarchical Navigable Small World): a multi-layer graph. Top layers have few nodes with long-range links (like motorways); lower layers are denser (local streets). Search starts at the top, greedily moves to neighbours closer to the query, then drops a layer and repeats. Parameters: M (links per node), efConstruction (build quality), efSearch (search breadth; higher means better recall, slower). Excellent recall and speed; memory-hungry; the default in most vector databases.
 
+```diagram
+{"type":"graph","title":"Greedy search on one HNSW layer","nodes":[
+ {"id":"E","label":"entry","x":0,"y":0},{"id":"A","x":1.2,"y":0.4},{"id":"C","x":1.5,"y":1.6},{"id":"B","x":2.2,"y":0},
+ {"id":"D","x":3,"y":1.2},{"id":"F","x":4,"y":0.4},{"id":"G","x":4,"y":2},{"id":"Q","label":"query","x":4.8,"y":1.4}],
+ "edges":[{"from":"E","to":"A"},{"from":"E","to":"C"},{"from":"A","to":"B"},{"from":"A","to":"C"},{"from":"B","to":"D"},{"from":"C","to":"D"},
+ {"from":"D","to":"F"},{"from":"D","to":"G"},{"from":"F","to":"G"},{"from":"B","to":"F"},{"from":"Q","to":"G","style":"dashed","dim":true}],
+ "steps":[
+  {"hl":["E"],"notes":{"E":"5.0"},"note":"Start at the entry point (found by descending the sparse upper layers). Numbers are distance to the query."},
+  {"done":["E"],"hl":["C"],"hlEdges":[["E","C"]],"notes":{"E":"5.0","A":"3.7","C":"3.3"},"note":"Check E's neighbours; C is closest to the query, move there."},
+  {"done":["E","C"],"hl":["D"],"hlEdges":[["E","C"],["C","D"]],"notes":{"C":"3.3","D":"1.8"},"note":"From C, neighbour D is closer still."},
+  {"done":["E","C","D"],"hl":["G"],"hlEdges":[["E","C"],["C","D"],["D","G"]],"notes":{"D":"1.8","F":"1.3","G":"1.0"},"note":"From D, G is closest. G has no neighbour closer to the query: stop (efSearch > 1 keeps a candidate list to avoid local minima)."}],
+ "caption":"Each hop visits only a few neighbours, so search cost grows roughly with log N instead of N."}
+```
+
 IVF (inverted file): k-means the vectors into, say, 4,096 clusters. At query time, find the nearest `nprobe` centroids and search only those clusters. Larger nprobe gives better recall, slower search. Misses happen when the true neighbour sits just across a cluster boundary.
 
 PQ (product quantization): compress vectors. Split a 768-d vector into 96 sub-vectors of 8 dims; for each sub-space learn 256 centroids; store each sub-vector as a 1-byte centroid id. 3,072 bytes (float32) become 96 bytes, a 32x reduction. Distances are approximated with lookup tables. IVF-PQ combines both for billion-scale search.
+
+> [!MATH] Index costs at a glance
+> For \( N \) vectors of dimension \( d \) in float32:
+> - Brute force: \( 4Nd \) bytes, \( O(Nd) \) per query. 10M × 768-d = 30.7 GB and about 15 GFLOPs (7.7 billion multiply-adds) per query.
+> - HNSW: vectors plus about \( 2M \) neighbour ids per node on layer 0 (\( M = 16 \): ~128 bytes extra per vector at 4-byte ids); query cost roughly \( O(\text{efSearch} \cdot M \cdot d \cdot \log N) \).
+> - IVF with \( C \) lists: each query scans about \( \text{nprobe}/C \) of the data; \( C \approx \sqrt{N} \) to \( 16\sqrt{N} \) is the usual guidance.
+> - PQ with \( m \) sub-spaces of 256 centroids: \( m \) bytes per vector, distance = \( m \) table lookups. 1B vectors × 64 bytes = 64 GB, fits one server.
 
 ## Vector databases
 
@@ -3279,14 +4373,90 @@ What a database adds over a library: persistence, metadata filtering ("only docs
 
 ## Pitfalls
 
-- Mixing embedding models: query and document vectors must come from the same model and version. Changing models means re-embedding everything.
-- Embedding long documents as one vector blurs meaning; chunk them.
-- Filtering after ANN search can return too few results; use the database's filtered search.
-- Embeddings are weak at exact matches (product codes, names, numbers); combine with keyword search.
+> [!PITFALL] Mixing embedding models
+> Query and document vectors must come from the same model and version. Changing models means re-embedding everything.
 
-## Interview angle
+> [!PITFALL] One vector for a whole document
+> Embedding long documents as one vector blurs meaning; chunk them.
 
-"How are embedding models trained?" Contrastive learning with in-batch and hard negatives. "Cosine vs dot product?" Same ranking after normalisation. "Explain HNSW." Layered graph, greedy descent. "How to search a billion vectors on one machine?" IVF-PQ. Trap: saying vector databases do exact search by default.
+> [!PITFALL] Post-filtering
+> Filtering after ANN search can return too few results (ask for top-10, filter out 9). Use the database's filtered search, which applies the filter during graph or list traversal.
+
+> [!PITFALL] Exact tokens
+> Embeddings are weak at exact matches (product codes, names, numbers); combine with keyword search.
+
+> [!DEEP] What retrieval engineers know
+> **HNSW internals** (Malkov and Yashunin, 2016). Each new node gets a random top layer drawn from an exponential distribution (normalisation \( m_L = 1/\ln M \)), so each layer has about \( 1/M \) of the nodes below it: a skip list made of graphs. Neighbours are chosen with a diversity heuristic (skip a candidate if it is closer to an already-chosen neighbour than to the new node), which keeps long-range links. Deletes are usually tombstones; heavy churn degrades recall until a rebuild.
+>
+> **Disk-scale search.** DiskANN/Vamana (Microsoft, 2019) keeps a single-layer graph on SSD with PQ codes in RAM, serving billion-vector indexes from one machine with a few SSD reads per query. ScaNN (Google, 2020) uses anisotropic quantization, which penalises error parallel to the vector more than orthogonal error because that is what changes inner products.
+>
+> **Measure recall, not just latency.** ANN benchmarks report recall@k (fraction of true top-k found) vs queries per second; tuning efSearch or nprobe moves you along that curve. Always compute recall against brute force on a sample of your own queries.
+>
+> **Two-stage compression.** Binary quantisation (sign of each dimension, 32× smaller, Hamming distance with popcount) or PQ for a fast first pass, then rescore the top few hundred with full-precision vectors. With Matryoshka models you can also shortlist with the first 256 dimensions.
+>
+> **High-dimensional quirks.** Hubness: some points appear in the neighbour lists of very many queries. Filtered search with very selective filters breaks graph connectivity; ACORN (2024) and similar build filter-aware graphs; databases fall back to brute force on the filtered subset when it is small.
+>
+> **Embeddings leak text.** Vec2Text (Morris et al., 2023) reconstructed 92% of 32-token inputs exactly from their embeddings. Treat a vector store with the same access controls as the source documents.
+
+## Try it
+
+> [!TRY] Build IVF and PQ from scratch and measure recall
+> ```python
+> import numpy as np
+> rng = np.random.default_rng(0)
+> N, d, nq = 10000, 64, 200
+> centers = rng.normal(size=(50, d)) * 3                    # clustered data, like real embeddings
+> X = centers[rng.integers(0, 50, N)] + rng.normal(size=(N, d))
+> X /= np.linalg.norm(X, axis=1, keepdims=True)
+> Q = X[rng.integers(0, N, nq)] + 0.3 * rng.normal(size=(nq, d))
+> Q /= np.linalg.norm(Q, axis=1, keepdims=True)
+> truth = np.argmax(Q @ X.T, axis=1)                         # exact nearest neighbour (brute force)
+> # --- IVF: k-means into C clusters, search only the nprobe nearest clusters
+> C = 100
+> cent = X[rng.choice(N, C, replace=False)]
+> for _ in range(10):                                        # a few Lloyd iterations (spherical k-means)
+>     assign = np.argmax(X @ cent.T, axis=1)
+>     cent = np.array([X[assign == c].mean(0) if np.any(assign == c) else cent[c] for c in range(C)])
+>     cent /= np.linalg.norm(cent, axis=1, keepdims=True)
+> assign = np.argmax(X @ cent.T, axis=1)
+> lists = [np.where(assign == c)[0] for c in range(C)]
+> for nprobe in [1, 4, 16]:
+>     hits, scanned = 0, 0
+>     for qi, q in enumerate(Q):
+>         probe = np.argsort(-(cent @ q))[:nprobe]
+>         cand = np.concatenate([lists[c] for c in probe])
+>         scanned += len(cand)
+>         hits += len(cand) > 0 and cand[np.argmax(X[cand] @ q)] == truth[qi]
+>     print(f"IVF nprobe={nprobe:2d}: recall@1 {hits / nq:.2f}, scanned {scanned / nq / N:.1%} of vectors")
+> # --- PQ: 16 sub-spaces x 256 centroids -> 16 bytes per vector instead of 256 (float32)
+> m, ks = 16, 256
+> sub = d // m
+> codes, books = np.zeros((N, m), np.uint8), []
+> for j in range(m):
+>     S = X[:, j * sub:(j + 1) * sub]
+>     B = S[rng.choice(N, ks, replace=False)]
+>     for _ in range(8):
+>         a = np.argmin(-2 * S @ B.T + (B ** 2).sum(1), axis=1)      # nearest centroid; ||s||^2 is constant per row
+>         B = np.array([S[a == c].mean(0) if np.any(a == c) else B[c] for c in range(ks)])
+>     codes[:, j] = np.argmin(-2 * S @ B.T + (B ** 2).sum(1), axis=1)
+>     books.append(B)
+> h10 = h100 = 0
+> for qi, q in enumerate(Q):                                   # asymmetric distance: exact query, coded database
+>     table = np.stack([books[j] @ q[j * sub:(j + 1) * sub] for j in range(m)])   # (m, 256) lookup table
+>     approx = table[np.arange(m)[:, None], codes.T].sum(0)                         # (N,) approx dot products
+>     order = np.argsort(-approx)
+>     h10 += truth[qi] in order[:10]; h100 += truth[qi] in order[:100]
+> print(f"PQ: {d * 4} -> {m} bytes per vector ({d * 4 // m}x); true NN in top-10 {h10 / nq:.2f}, top-100 {h100 / nq:.2f}")
+> ```
+> Expected: IVF reaches ~0.97 recall@1 scanning ~4% of vectors; PQ at 16× compression keeps the true neighbour in its top-100 shortlist ~98% of the time, which you then rescore exactly.
+
+> [!INTERVIEW]
+> "How are embedding models trained?" Contrastive learning with in-batch and hard negatives. "Cosine vs dot product?" Same ranking after normalisation. "Explain HNSW." Layered graph, greedy descent. "How to search a billion vectors on one machine?" IVF-PQ (or DiskANN) with full-precision rescoring. Trap: saying vector databases do exact search by default.
+
+> [!REMEMBER]
+> - Normalise and use dot product: on unit vectors cosine, dot product and Euclidean distance rank identically.
+> - HNSW = layered graph + greedy descent (efSearch trades recall for speed); IVF = search nprobe clusters; PQ = bytes-per-vector codes + lookup tables.
+> - Same model for queries and documents, filter during search, combine with keyword search, and measure recall@k against brute force.
 
 ### Check yourself
 - What loss trains most embedding models and how do in-batch negatives work? :: InfoNCE: softmax over similarities; each query's own passage is the positive and other passages in the batch are negatives.
@@ -3306,7 +4476,10 @@ What a database adds over a library: persistence, metadata filtering ("only docs
 - Why combine embeddings with keyword search :: Embeddings miss exact tokens like IDs, codes and rare names.
 
 # RAG 1: architecture and chunking
-<!-- mins: 16 | tags: rag, retrieval, chunking, metadata -->
+<!-- mins: 22 | tags: rag, retrieval, chunking, metadata -->
+
+> [!TLDR]
+> Retrieval-Augmented Generation fetches relevant passages at question time and puts them in the prompt, so the model answers from evidence: fresh, private, citable, no retraining. Quality is decided mostly **before** the LLM: parsing, **chunking** (size, overlap, structure, contextual headers), **metadata** (filters, permissions, citations) and retrieval. Permissions are enforced at retrieval, never by asking the model to keep secrets.
 
 ## The problem
 
@@ -3314,7 +4487,27 @@ LLMs have a knowledge cutoff, know nothing about your private documents, and hal
 
 The name comes from Lewis et al. (2020), which trained retriever and generator together. Today "RAG" mostly means the simpler pipeline of off-the-shelf retriever plus prompted LLM.
 
+> [!ANALOGY]
+> RAG turns a closed-book exam into an open-book exam. The student (LLM) is the same, but now a librarian (retriever) hands over the three most relevant pages before each question. A bad librarian, or a library of badly photocopied pages (parsing), sinks the student no matter how smart they are.
+
 ## The pipeline
+
+```diagram
+{"type":"flow","title":"RAG: offline indexing and online answering","gap":[180,88],"nodes":[
+ {"id":"docs","label":"Documents","sub":"PDF, HTML, wiki","kind":"store","col":0,"row":0},
+ {"id":"parse","label":"Parse + chunk","sub":"keep headings, tables","col":1,"row":0},
+ {"id":"emb","label":"Embed","sub":"+ metadata","col":2,"row":0},
+ {"id":"idx","label":"Vector + keyword index","kind":"store","col":2,"row":1},
+ {"id":"q","label":"User question","kind":"actor","col":0,"row":1},
+ {"id":"ret","label":"Retrieve top-k","sub":"filter by permissions","col":1,"row":1,"hl":true},
+ {"id":"rr","label":"Rerank","sub":"optional","col":1,"row":2},
+ {"id":"llm","label":"LLM","sub":"prompt = rules + chunks + question","col":2,"row":2},
+ {"id":"ans","label":"Answer + citations","kind":"note","col":0,"row":2}],
+ "edges":[{"from":"docs","to":"parse"},{"from":"parse","to":"emb"},{"from":"emb","to":"idx"},
+ {"from":"q","to":"ret"},{"from":"idx","to":"ret"},{"from":"ret","to":"rr"},{"from":"rr","to":"llm"},{"from":"llm","to":"ans"}],
+ "groups":[{"label":"Offline","nodes":["docs","parse","emb"]}],
+ "caption":"Everything above the index runs when documents change; the bottom path runs on every question."}
+```
 
 ```text
 OFFLINE (indexing)
@@ -3344,6 +4537,22 @@ Strategies:
 Size trade-off: small chunks retrieve precisely but lack context; large chunks carry context but dilute the embedding and waste prompt tokens. 200-800 tokens is a common range; tune with evals.
 
 Worked example: a 10,000-token manual, 500-token chunks, 50 overlap. Stride is 450, so about `ceil((10000 - 50) / 450) = 23` chunks. Retrieving top-5 puts about 2,500 tokens of context in the prompt.
+
+```diagram
+{"type":"array","title":"Fixed-size chunking: size 4 sentences, overlap 1","rows":[{"label":"doc","cells":["s1","s2","s3","s4","s5","s6","s7","s8","s9","s10"]}],
+ "window":{"row":0,"from":0,"to":3,"label":"chunk 1"},
+ "steps":[
+  {"window":{"row":0,"from":0,"to":3,"label":"chunk 1"},"note":"Chunk 1 = s1–s4."},
+  {"window":{"row":0,"from":3,"to":6,"label":"chunk 2"},"rows":[{"label":"doc","cells":["s1","s2","s3","s4","s5","s6","s7","s8","s9","s10"],"hl":[3]}],"note":"Stride = size − overlap = 3, so chunk 2 starts at s4: s4 appears in both chunks."},
+  {"window":{"row":0,"from":6,"to":9,"label":"chunk 3"},"rows":[{"label":"doc","cells":["s1","s2","s3","s4","s5","s6","s7","s8","s9","s10"],"hl":[6]}],"note":"Chunk 3 = s7–s10. A fact spanning s6–s7 is whole in chunk 3 only if it starts at s7; overlap is insurance, not a guarantee."}]}
+```
+
+> [!MATH] Chunk counts and context budgets
+> With document length \( L \) tokens, chunk size \( s \) and overlap \( o \), the stride is \( s - o \) and the number of chunks is
+> $$
+> n = \left\lceil \frac{L - o}{s - o} \right\rceil
+> $$
+> Index size grows by a factor \( s/(s-o) \) from overlap (10% overlap ≈ 11% more vectors). The prompt carries about \( k \cdot s \) tokens of context; at \( k = 5, s = 500 \) that is 2,500 tokens per question, which multiplied by traffic is usually the largest line of the bill.
 
 ## Metadata
 
@@ -3411,14 +4620,64 @@ More chunks raise recall but add noise and cost, and long contexts suffer "lost 
 
 ## Pitfalls
 
-- Skipping evaluation and tuning chunk size by vibes.
-- Stale indexes: documents change but embeddings do not. Build incremental re-indexing.
-- Leaking documents across users by filtering after generation instead of at retrieval.
-- Questions that need aggregation ("how many contracts mention X?") are not answerable by top-k retrieval; use structured queries or other tools.
+> [!PITFALL] Tuning by vibes
+> Skipping evaluation and tuning chunk size by vibes. Build 50–100 question/answer pairs with known source passages first (next lesson).
 
-## Interview angle
+> [!PITFALL] Stale indexes
+> Documents change but embeddings do not. Build incremental re-indexing keyed on document hashes, and handle deletes.
 
-"Design a RAG system for internal docs." Walk the pipeline, then discuss parsing, chunking, metadata and permissions, retrieval quality, citations, evaluation and freshness. Interviewers reward mentioning access control and evaluation unprompted.
+> [!PITFALL] Cross-user leaks
+> Leaking documents across users by filtering after generation instead of at retrieval. Once a chunk is in the prompt, assume it can appear in the answer.
+
+> [!PITFALL] Aggregation questions
+> Questions that need aggregation ("how many contracts mention X?") are not answerable by top-k retrieval; use structured queries (text-to-SQL over extracted fields) or other tools.
+
+> [!DEEP] What RAG builders know
+> **The original RAG and its relatives.** Lewis et al. (2020) treated the retrieved document as a latent variable and marginalised over the top-k: RAG-Sequence uses one document per whole answer, RAG-Token can switch documents per token. REALM (Guu et al., 2020) trained retrieval during pretraining; Fusion-in-Decoder (Izacard and Grave, 2020) encodes each passage separately and lets the decoder attend over all; RETRO (DeepMind, 2021) retrieved from a 2-trillion-token database inside the network and matched GPT-3 quality with 25× fewer parameters.
+>
+> **Contextual retrieval numbers.** Anthropic (2024) reported that adding LLM-written context to each chunk before embedding cut top-20 retrieval failures by 35%, by 49% when combined with contextual BM25, and by 67% with reranking on top. Prompt caching makes the per-chunk LLM call cheap because the whole document is the shared prefix.
+>
+> **Late chunking** (Jina, 2024): run a long-context embedding model over the whole document first, then mean-pool token vectors per chunk, so each chunk's vector "knows" the surrounding document (pronouns resolve correctly).
+>
+> **Parsing is the hidden boss.** Layout models (Docling, Unstructured, Azure Document Intelligence) recover reading order and tables; for visually rich PDFs, ColPali (2024) skips OCR and embeds page images with a vision-language model and late interaction.
+>
+> **RAG vs long context.** With 1M-token windows, you can sometimes paste everything. Trade-offs: cost and latency scale with every token on every call, attention dilutes ("lost in the middle"), and permissions are harder. A common pattern: retrieve generously (e.g. 20–50 chunks), rely on long context to absorb them, and cache stable prefixes.
+
+## Try it
+
+> [!TRY] Chunk counts, and how chunk size changes retrieval
+> ```python
+> import numpy as np, math, re, zlib
+> def chunk(words, size, overlap):
+>     step = size - overlap                              # stride
+>     return [words[i:i + size] for i in range(0, max(len(words) - overlap, 1), step)]
+> # 1) chunk-count formula check: 10,000 tokens, size 500, overlap 50
+> print("chunks:", len(chunk(list(range(10000)), 500, 50)), "| formula ceil((L-o)/(s-o)) =", math.ceil((10000 - 50) / 450))
+> # 2) toy retrieval with hashed bag-of-words vectors: how chunk size changes what you retrieve
+> doc = ("Parental leave is sixteen weeks paid. Leave can be split into two blocks. "
+>        "Expenses must be filed within thirty days. Receipts are required for meals over twenty dollars. "
+>        "Laptops are refreshed every three years. Lost laptops must be reported to IT within one day.")
+> words = re.findall(r"\w+", doc.lower())
+> def embed(ws, dim=256):                                # stand-in for a real embedding model
+>     v = np.zeros(dim)
+>     for w in ws: v[zlib.crc32(w.encode()) % dim] += 1.0
+>     return v / (np.linalg.norm(v) + 1e-9)
+> q = embed("how many weeks of parental leave".split())
+> for size, ov in [(8, 2), (20, 4), (60, 0)]:
+>     ch = chunk(words, size, ov)
+>     sims = np.array([embed(c) @ q for c in ch])
+>     best = int(sims.argmax())
+>     print(f"size {size:2d}: {len(ch)} chunks, best sim {sims[best]:.2f} -> '{' '.join(ch[best][:12])}...'")
+> ```
+> Expected: 23 chunks either way; the best chunk's similarity falls 0.59 → 0.39 → 0.26 as chunks grow and dilute the topic. Then swap `embed` for a real model.
+
+> [!INTERVIEW]
+> "Design a RAG system for internal docs." Walk the pipeline, then discuss parsing, chunking, metadata and permissions, retrieval quality, citations, evaluation and freshness. Interviewers reward mentioning access control and evaluation unprompted. Bonus: when you would not use RAG (aggregations, small corpora that fit in a cached prompt).
+
+> [!REMEMBER]
+> - Pipeline: parse → chunk → embed + metadata → index; then retrieve (with permission filters) → rerank → prompt with citations.
+> - Chunks of ~200–800 tokens with ~10–20% overlap, structure-aware, with contextual headers; tune with evals.
+> - Most RAG failures are retrieval or parsing failures, not LLM failures.
 
 ### Check yourself
 - List the RAG pipeline stages :: Ingest/parse, chunk, embed, index; then per query retrieve, optionally rerank, augment the prompt, generate with citations.

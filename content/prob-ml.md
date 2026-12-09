@@ -1565,3 +1565,995 @@ $$
 - Markov equivalence :: Same skeleton and same v-structures imply the same conditional independences.
 - Belief propagation :: Message passing that is exact on trees; loopy BP is an approximation on graphs with cycles.
 - Exact inference cost :: Exponential in treewidth; NP-hard in general.
+
+# Hidden Markov models: forward-backward and Viterbi
+<!-- mins: 18 | tags: HMM, forward algorithm, backward algorithm, Viterbi, Baum-Welch, dynamic programming -->
+
+> [!TLDR]
+> An HMM is a hidden discrete state that hops according to a Markov chain and emits a noisy observation at each step. Dynamic programming over the "trellis" answers every question in \( O(TK^2) \) instead of \( O(K^T) \): the forward algorithm gives the likelihood and filtered beliefs, forward-backward gives smoothed beliefs, Viterbi gives the single best path, and Baum-Welch (EM) learns the parameters.
+
+## The problem
+
+You see a sequence of noisy symbols (audio frames, DNA bases, a colleague carrying an umbrella or not) and want the hidden sequence that produced them (phonemes, gene regions, weather).
+
+With \( K \) hidden states and \( T \) steps there are \( K^T \) possible hidden paths. For 2 weather states over 100 days that is \( 2^{100} \approx 10^{30} \) paths. Enumerating them is hopeless, yet speech recognizers decoded thousands of states per second in the 1990s. The trick is that the Markov property lets you reuse partial sums.
+
+## The intuition
+
+Lay the states out as a grid: one column per time step, one row per state. Every hidden path is a route through this **trellis**. The probability of a route is a product of hops (transitions) and stamps (emissions) along the way.
+
+Because the future depends on the past only through the current state, every route that arrives at "Rain on day 2" can be merged into one number before moving on. Summing those merged routes gives the forward algorithm; keeping only the best one gives Viterbi.
+
+> [!ANALOGY]
+> You are locked in a windowless office and only see whether your colleague brings an umbrella. Each morning you update your belief about the weather using (a) how weather tends to persist and (b) how umbrella-carrying depends on rain. That daily update is the forward algorithm.
+
+```diagram
+{"type":"graph","title":"Viterbi on the trellis (umbrella, umbrella, none)","nodes":[
+ {"id":"R1","label":"Rain t1","x":0,"y":0},{"id":"D1","label":"Dry t1","x":0,"y":1.5},
+ {"id":"R2","label":"Rain t2","x":2,"y":0},{"id":"D2","label":"Dry t2","x":2,"y":1.5},
+ {"id":"R3","label":"Rain t3","x":4,"y":0},{"id":"D3","label":"Dry t3","x":4,"y":1.5}],
+ "edges":[{"from":"R1","to":"R2","directed":true},{"from":"R1","to":"D2","directed":true},{"from":"D1","to":"R2","directed":true},{"from":"D1","to":"D2","directed":true},
+ {"from":"R2","to":"R3","directed":true},{"from":"R2","to":"D3","directed":true},{"from":"D2","to":"R3","directed":true},{"from":"D2","to":"D3","directed":true}],
+ "steps":[
+  {"hl":["R1","D1"],"notes":{"R1":"0.45","D1":"0.10"},"note":"t=1, umbrella seen. delta = prior x emission: Rain 0.5 x 0.9 = 0.45, Dry 0.5 x 0.2 = 0.10."},
+  {"hl":["R2","D2"],"hlEdges":[["R1","R2"],["R1","D2"]],"notes":{"R1":"0.45","D1":"0.10","R2":"0.2835","D2":"0.027"},"note":"t=2, umbrella. Rain: max(0.45x0.7, 0.10x0.3) x 0.9 = 0.2835. Dry: max(0.45x0.3, 0.10x0.7) x 0.2 = 0.027. Both backpointers go to Rain."},
+  {"hl":["R3","D3"],"hlEdges":[["R1","R2"],["R1","D2"],["R2","R3"],["R2","D3"]],"notes":{"R1":"0.45","D1":"0.10","R2":"0.2835","D2":"0.027","R3":"0.0198","D3":"0.0680"},"note":"t=3, no umbrella. Rain: 0.2835x0.7x0.1 = 0.0198. Dry: 0.2835x0.3x0.8 = 0.0680. Again both best predecessors are Rain."},
+  {"hl":["D3"],"done":["R1","R2","D3"],"dim":["D1","D2","R3"],"hlEdges":[["R1","R2"],["R2","D3"]],"notes":{"R1":"0.45","R2":"0.2835","D3":"0.0680"},"note":"Best final cell is Dry (0.068). Follow backpointers: Dry <- Rain <- Rain. Viterbi path = Rain, Rain, Dry."}]}
+```
+
+## How it works
+
+**The model.** Hidden states \( z_t \in \{1,\dots,K\} \), observations \( x_t \). Three parameter sets: initial distribution \( \pi_i = p(z_1 = i) \), transition matrix \( A_{ij} = p(z_t = j \mid z_{t-1} = i) \) (rows sum to 1), and emission probabilities \( B_j(x) = p(x_t = x \mid z_t = j) \). The joint factorizes along the chain:
+
+$$
+p(z_{1:T}, x_{1:T}) = \pi_{z_1} B_{z_1}(x_1) \prod_{t=2}^{T} A_{z_{t-1} z_t}\, B_{z_t}(x_t)
+$$
+
+Read it as: pick a start state, stamp an observation, then repeatedly hop and stamp. Emissions can be any distribution: a table for symbols, a Gaussian or GMM for continuous features.
+
+**Forward pass (filtering and likelihood).** Define \( \alpha_t(j) = p(x_{1:t}, z_t = j) \), the probability of the observations so far and ending in state \( j \):
+
+$$
+\alpha_1(j) = \pi_j B_j(x_1), \qquad \alpha_t(j) = B_j(x_t) \sum_{i=1}^K \alpha_{t-1}(i)\, A_{ij}
+$$
+
+The sum merges every route into \( j \); the emission stamps the new observation. At the end \( p(x_{1:T}) = \sum_j \alpha_T(j) \), and the filtered belief is \( p(z_t = j \mid x_{1:t}) = \alpha_t(j) / \sum_k \alpha_t(k) \).
+
+**Backward pass (the future's evidence).** Define \( \beta_t(i) = p(x_{t+1:T} \mid z_t = i) \), with \( \beta_T(i) = 1 \):
+
+$$
+\beta_t(i) = \sum_{j=1}^K A_{ij}\, B_j(x_{t+1})\, \beta_{t+1}(j)
+$$
+
+**Smoothing.** Combine past and future evidence at each time step:
+
+$$
+\gamma_t(i) = p(z_t = i \mid x_{1:T}) = \frac{\alpha_t(i)\, \beta_t(i)}{p(x_{1:T})}, \qquad
+\xi_t(i,j) = \frac{\alpha_t(i)\, A_{ij}\, B_j(x_{t+1})\, \beta_{t+1}(j)}{p(x_{1:T})}
+$$
+
+\( \gamma_t(i) \) is the posterior that the state at time \( t \) was \( i \); \( \xi_t(i,j) \) is the posterior that a hop \( i \to j \) happened between \( t \) and \( t+1 \).
+
+**Viterbi (best single path).** Replace the sum with a max and remember which predecessor won:
+
+$$
+\delta_t(j) = B_j(x_t) \max_i \delta_{t-1}(i)\, A_{ij}, \qquad \psi_t(j) = \arg\max_i \delta_{t-1}(i)\, A_{ij}
+$$
+
+Pick \( \arg\max_j \delta_T(j) \) and follow the backpointers \( \psi \) from right to left.
+
+**Learning (Baum-Welch = EM).** The E-step runs forward-backward to get \( \gamma, \xi \). The M-step re-estimates by expected counts:
+
+$$
+\pi_i = \gamma_1(i), \qquad A_{ij} = \frac{\sum_{t=1}^{T-1} \xi_t(i,j)}{\sum_{t=1}^{T-1} \gamma_t(i)}, \qquad B_j(v) = \frac{\sum_{t:\, x_t = v} \gamma_t(j)}{\sum_t \gamma_t(j)}
+$$
+
+This is exactly the EM recipe from the EM lesson, with the chain structure making the E-step tractable.
+
+> [!KEY]
+> Forward, backward, Viterbi and Baum-Welch are one dynamic program on the trellis. Each step costs \( K^2 \) (every state to every state), so the whole thing is \( O(TK^2) \) time and \( O(TK) \) memory.
+
+## Worked example
+
+Umbrella world: states Rain (R) and Dry (D), \( \pi = (0.5, 0.5) \), stay probability 0.7, \( p(\text{umbrella} \mid R) = 0.9 \), \( p(\text{umbrella} \mid D) = 0.2 \). Observations: umbrella, umbrella, none.
+
+1. **Forward.** \( \alpha_1 = (0.45, 0.10) \). \( \alpha_2(R) = (0.45 \cdot 0.7 + 0.10 \cdot 0.3) \cdot 0.9 = 0.3105 \), \( \alpha_2(D) = (0.45 \cdot 0.3 + 0.10 \cdot 0.7) \cdot 0.2 = 0.041 \). \( \alpha_3(R) = (0.3105 \cdot 0.7 + 0.041 \cdot 0.3) \cdot 0.1 = 0.0230 \), \( \alpha_3(D) = (0.3105 \cdot 0.3 + 0.041 \cdot 0.7) \cdot 0.8 = 0.0975 \).
+2. **Likelihood.** \( p(x_{1:3}) = 0.0230 + 0.0975 = 0.1204 \).
+3. **Filtering.** On day 2, \( p(R \mid x_{1:2}) = 0.3105 / 0.3515 = 0.883 \).
+4. **Backward.** \( \beta_3 = (1, 1) \). \( \beta_2(R) = 0.7 \cdot 0.1 + 0.3 \cdot 0.8 = 0.31 \), \( \beta_2(D) = 0.3 \cdot 0.1 + 0.7 \cdot 0.8 = 0.59 \).
+5. **Smoothing.** \( \gamma_2(R) = 0.3105 \cdot 0.31 / 0.1204 = 0.799 \). Knowing that day 3 had no umbrella lowers our belief in rain on day 2 from 0.883 to 0.799, because weather persists.
+6. **Viterbi** (stepper above): best path Rain, Rain, Dry with joint probability 0.068, i.e. \( 0.068 / 0.1204 = 56\% \) of all posterior mass sits on that one path.
+
+```diagram
+{"type":"matrix","title":"Forward and backward tables (rows: Rain, Dry)","items":[
+ {"label":"alpha","rows":["R","D"],"cols":["t1","t2","t3"],"values":[[0.45,0.3105,0.023],[0.1,0.041,0.0975]],"digits":4},
+ {"label":"beta","rows":["R","D"],"cols":["t1","t2","t3"],"values":[[0.2307,0.31,1],[0.1663,0.59,1]],"digits":4},
+ {"label":"gamma","rows":["R","D"],"cols":["t1","t2","t3"],"values":[[0.862,0.799,0.191],[0.138,0.201,0.809]],"digits":3,"hl":[[0,1]]}],
+ "caption":"gamma = alpha x beta / p(x): each column of gamma sums to 1. The highlighted cell is the smoothed belief 0.799."}
+```
+
+> [!TRY]
+> Implement scaled forward-backward and log-space Viterbi, then check both against brute-force enumeration of all \( K^T \) paths.
+>
+> ```python
+> import itertools, numpy as np
+> pi = np.array([0.5, 0.5])                    # (K,)  states: 0 = Rain, 1 = Dry
+> A = np.array([[0.7, 0.3], [0.3, 0.7]])       # (K, K) A[i, j] = p(z_t=j | z_{t-1}=i)
+> B = np.array([[0.1, 0.9], [0.8, 0.2]])       # (K, V) B[j, v] = p(x=v | z=j); v: 0=none, 1=umbrella
+> x = [1, 1, 0]
+> T, K = len(x), len(pi)
+>
+> # Forward with per-step normalisation: avoids underflow on long sequences.
+> alpha, c = np.zeros((T, K)), np.zeros(T)     # alpha[t] = p(z_t | x_{1:t}) after scaling
+> a = pi * B[:, x[0]]
+> for t in range(T):
+>     if t > 0:
+>         a = B[:, x[t]] * (alpha[t - 1] @ A)  # sum over predecessors, then stamp emission
+>     c[t] = a.sum(); alpha[t] = a / c[t]
+> loglik = np.log(c).sum()                     # log p(x) = sum of log normalisers
+>
+> beta = np.ones((T, K))
+> for t in range(T - 2, -1, -1):
+>     beta[t] = A @ (B[:, x[t + 1]] * beta[t + 1]) / c[t + 1]  # same scaling keeps it O(1)
+> gamma = alpha * beta                         # (T, K) smoothed marginals, rows sum to 1
+>
+> # Viterbi in log space: products become sums, max stays max.
+> lA, lB = np.log(A), np.log(B)
+> d = np.log(pi) + lB[:, x[0]]; back = []
+> for t in range(1, T):
+>     scores = d[:, None] + lA                 # (K, K): from state i to state j
+>     back.append(scores.argmax(0)); d = scores.max(0) + lB[:, x[t]]
+> path = [int(d.argmax())]
+> for bp in reversed(back):
+>     path.append(int(bp[path[-1]]))
+> path = path[::-1]
+>
+> # Brute force over all K^T paths for verification.
+> def joint(z):
+>     p = pi[z[0]] * B[z[0], x[0]]
+>     for t in range(1, T):
+>         p *= A[z[t - 1], z[t]] * B[z[t], x[t]]
+>     return p
+> paths = list(itertools.product(range(K), repeat=T))
+> probs = np.array([joint(z) for z in paths])
+> print("p(x)      forward:", round(np.exp(loglik), 5), " brute:", round(probs.sum(), 5))
+> print("gamma[1]  forward-backward:", gamma[1].round(3))
+> print("          brute:", round(sum(p for z, p in zip(paths, probs) if z[1] == 0) / probs.sum(), 3))
+> print("Viterbi path:", ["RD"[s] for s in path], " brute best:", ["RD"[s] for s in paths[probs.argmax()]])
+> ```
+
+> [!PITFALL] Underflow and the "best path" confusion
+> Raw \( \alpha \) values shrink geometrically: 1000 steps of probabilities around 0.1 give \( 10^{-1000} \), which is 0.0 in float64. Always normalise each step (and sum log normalisers) or work in log space with logsumexp.
+>
+> Also, the Viterbi path is the most probable **joint** sequence. The sequence of per-step most probable states (\( \arg\max_i \gamma_t(i) \) at each \( t \)) can differ and can even contain a transition with probability zero.
+
+> [!DEEP] Semirings, durations, and where HMMs live on
+> **One algorithm, many semirings.** Forward uses \( (+, \times) \); Viterbi uses \( (\max, \times) \); in log space they become \( (\text{logsumexp}, +) \) and \( (\max, +) \). The code is identical up to the operator pair. This is sum-product and max-product belief propagation on a chain, the same messages as in the graphical models lesson. Swapping in a "\( k \)-best" semiring gives n-best lists; replacing max with a softmax at temperature \( \tau \) gives a differentiable Viterbi.
+>
+> **Scaling vs log space.** Scaled forward-backward (normalise \( \alpha_t \) by \( c_t \), divide \( \beta_t \) by the same \( c_{t+1} \)) is faster than logsumexp and numerically fine for discrete HMMs. Log space is safer for very peaked emissions (high-dimensional Gaussians).
+>
+> **Baum-Welch caveats.** It is EM, so it climbs to a local optimum; initialise from k-means clusters or several random restarts. With Gaussian emissions, guard against a state collapsing onto one point (variance to zero), exactly as in GMMs. The hidden labels are identifiable only up to permutation.
+>
+> **Geometric durations.** The probability of staying exactly \( d \) steps in state \( i \) is \( A_{ii}^{d-1}(1 - A_{ii}) \): always most likely to leave immediately. Real phonemes and gene exons have peaked durations, which motivates hidden semi-Markov models (explicit duration distributions) or chains of tied sub-states (the 3-state left-to-right phone models in speech).
+>
+> **History and descendants.** Rabiner's 1989 tutorial framed the three problems (evaluation, decoding, learning). GMM-HMMs ran speech recognition for two decades; hybrid DNN-HMMs (Hinton et al. 2012) swapped the GMM emission for a neural net and cut error rates sharply. CTC (Graves et al. 2006) is forward-backward over monotonic alignments with a blank symbol, and the RNN-T loss uses a 2-D trellis. Profile HMMs (HMMER, Pfam) still align protein families. Conditional random fields are the discriminative cousin: same trellis, but they model \( p(z \mid x) \) with arbitrary overlapping features of \( x \).
+>
+> **HMM vs RNN memory.** An HMM's belief is a distribution over \( K \) discrete states, so it carries at most \( \log_2 K \) bits about the past. A vector-state RNN or SSM can carry far more, which is one reason neural sequence models displaced HMMs once data was plentiful.
+
+> [!REMEMBER]
+> - HMM = Markov chain over hidden states + per-step emissions; parameters \( \pi, A, B \).
+> - Forward sums over predecessors (likelihood, filtering); backward adds the future (smoothing); Viterbi maxes (best path); Baum-Welch is EM with forward-backward as the E-step.
+> - Everything is \( O(TK^2) \); normalise or use logs to avoid underflow.
+
+### Check yourself
+- What does \( \alpha_t(j) \) represent, and what is its recursion? :: \( p(x_{1:t}, z_t=j) \); \( \alpha_t(j) = B_j(x_t)\sum_i \alpha_{t-1}(i)A_{ij} \).
+- How do you get the smoothed marginal at time \( t \)? :: \( \gamma_t(i) = \alpha_t(i)\beta_t(i)/p(x_{1:T}) \).
+- What single change turns the forward algorithm into Viterbi? :: Replace the sum over predecessors with a max and store the argmax as a backpointer.
+- Why is the HMM's implied state duration a weakness? :: Durations are geometric, so the most likely stay is always one step; real segments have peaked durations (fix: semi-Markov models).
+- What are the E-step and M-step of Baum-Welch? :: E: forward-backward gives \( \gamma, \xi \); M: re-estimate \( \pi, A, B \) as normalised expected counts.
+
+### Flashcards
+- HMM parameters :: Initial distribution \( \pi \), transition matrix \( A \), emission distributions \( B \).
+- Forward recursion :: \( \alpha_t(j) = B_j(x_t)\sum_i \alpha_{t-1}(i)A_{ij} \); likelihood \( = \sum_j \alpha_T(j) \).
+- Backward recursion :: \( \beta_t(i) = \sum_j A_{ij}B_j(x_{t+1})\beta_{t+1}(j) \), with \( \beta_T = 1 \).
+- Viterbi :: Max-product dynamic program with backpointers; finds the most probable joint hidden path.
+- Cost of HMM inference :: \( O(TK^2) \) time instead of \( O(K^T) \) enumeration.
+- Baum-Welch :: EM for HMMs: forward-backward E-step, expected-count M-step.
+- Viterbi path vs per-step argmax :: Joint best path vs individually best states; they can differ.
+
+# Kalman filters and state-space models (and the road to Mamba)
+<!-- mins: 18 | tags: Kalman filter, state-space models, linear Gaussian, RTS smoother, EKF, particle filter, S4, Mamba -->
+
+> [!TLDR]
+> A linear-Gaussian state-space model is an HMM whose hidden state is a continuous vector. Because Gaussians stay Gaussian under linear maps and conditioning, the exact posterior is a mean and a covariance, updated in two moves per step: **predict** (push the belief through the dynamics, uncertainty grows) and **update** (blend in the measurement with the Kalman gain, uncertainty shrinks). Deep SSM layers such as S4 and Mamba reuse the same linear recurrence, but as learned deterministic feature extractors rather than Bayesian filters.
+
+## The problem
+
+A GPS gives your position every second with about 5 m of noise. A wheel odometer tells you how far you moved, but its errors accumulate. Neither alone is good enough. You want the best estimate of where you are right now, updated in real time, with an honest error bar, and without storing the whole history.
+
+The HMM lesson solved this for discrete states. Here the state (position, velocity) is continuous, so the forward "sum over predecessors" becomes an integral. For linear dynamics and Gaussian noise that integral has a closed form.
+
+## The intuition
+
+Your belief is a Gaussian blob. **Predict:** move the blob where the physics says it should go; it smears out because the world is noisy. **Update:** a measurement arrives as a second blob; multiply the two and you get a tighter blob in between, pulled towards whichever was more certain.
+
+> [!ANALOGY]
+> Two witnesses describe where a car is. One is confident, one is vague. You do not average them equally; you weight each by how sure they are. The Kalman gain is that weight, recomputed every step as confidences change.
+
+```diagram
+{"type":"cycle","title":"The Kalman filter loop","center":"belief N(mu, P)","items":[{"label":"Predict: mu- = A mu, P- = A P A^T + Q","hl":true},"Measure x_t","Gain: K = P- C^T S^-1","Update: mu = mu- + K (x_t - C mu-)"]}
+```
+
+## How it works
+
+**The model.** Hidden state \( z_t \in \mathbb{R}^d \), observation \( x_t \in \mathbb{R}^m \):
+
+$$
+z_t = A z_{t-1} + w_t,\quad w_t \sim \mathcal{N}(0, Q); \qquad x_t = C z_t + v_t,\quad v_t \sim \mathcal{N}(0, R)
+$$
+
+\( A \) is the dynamics matrix (how the state evolves), \( Q \) the process noise covariance (how unpredictable the world is), \( C \) the observation matrix (which parts of the state the sensor sees), and \( R \) the measurement noise covariance (how bad the sensor is). Control inputs \( B u_t \) can be added to the dynamics.
+
+**Predict.** Given the filtered belief \( \mathcal{N}(\mu_{t-1}, P_{t-1}) \):
+
+$$
+\mu_t^- = A \mu_{t-1}, \qquad P_t^- = A P_{t-1} A^\top + Q
+$$
+
+The mean moves with the dynamics; the covariance is transformed and then inflated by \( Q \).
+
+**Update.** With innovation (surprise) \( r_t = x_t - C\mu_t^- \) and its covariance \( S_t = C P_t^- C^\top + R \):
+
+$$
+K_t = P_t^- C^\top S_t^{-1}, \qquad \mu_t = \mu_t^- + K_t r_t, \qquad P_t = (I - K_t C) P_t^-
+$$
+
+\( K_t \) is the Kalman gain: how many units of state correction per unit of surprise. If the sensor is perfect (\( R \to 0 \)) the gain trusts the measurement completely; if the prior is perfect (\( P^- \to 0 \)) the gain is zero.
+
+**1-D version.** With \( A = C = 1 \): \( K = P^-/(P^- + R) \) and \( \mu = (1-K)\mu^- + K x \). That is the precision-weighted average from the Normal-Normal conjugate lesson. A Kalman filter is sequential conjugate updating with a dynamics step between updates.
+
+```diagram
+{"type":"plot","title":"One update step: prior x likelihood = posterior","x":[-6,8],"y":[0,0.3],"xlabel":"position","series":[
+ {"label":"prior N(0, 5)","fn":"exp(-0.5*(x-0)^2/5)/sqrt(2*PI*5)"}],
+ "steps":[
+  {"series":[{"label":"prior N(0, 5)","fn":"exp(-0.5*(x-0)^2/5)/sqrt(2*PI*5)"}],"note":"After predict: mean 0, variance 5 (4 from before + 1 process noise)."},
+  {"series":[{"label":"prior N(0, 5)","fn":"exp(-0.5*(x-0)^2/5)/sqrt(2*PI*5)"},{"label":"measurement N(2, 4)","fn":"exp(-0.5*(x-2)^2/4)/sqrt(2*PI*4)","style":"dashed"}],"note":"A measurement x = 2 arrives with noise variance R = 4: slightly more certain than the prior."},
+  {"series":[{"label":"prior N(0, 5)","fn":"exp(-0.5*(x-0)^2/5)/sqrt(2*PI*5)"},{"label":"measurement N(2, 4)","fn":"exp(-0.5*(x-2)^2/4)/sqrt(2*PI*4)","style":"dashed"},{"label":"posterior N(1.11, 2.22)","fn":"exp(-0.5*(x-1.111)^2/2.222)/sqrt(2*PI*2.222)"}],"marks":[{"x":1.111,"label":"K = 5/9"}],"note":"Posterior: K = 5/9, mean 1.11, variance 2.22. Narrower than either input: two noisy sources beat one."}]}
+```
+
+## Worked example
+
+Random walk: \( A = C = 1 \), \( Q = 1 \), \( R = 4 \), start belief \( \mathcal{N}(0, 4) \), measurements \( x_1 = 2 \), \( x_2 = 3 \).
+
+1. **Predict 1.** \( \mu^- = 0 \), \( P^- = 4 + 1 = 5 \).
+2. **Update 1.** \( K = 5/9 = 0.556 \). \( \mu = 0 + 0.556 \cdot 2 = 1.111 \). \( P = (1 - 0.556) \cdot 5 = 2.222 \).
+3. **Predict 2.** \( \mu^- = 1.111 \), \( P^- = 3.222 \).
+4. **Update 2.** \( K = 3.222/7.222 = 0.446 \). \( \mu = 1.111 + 0.446 \cdot (3 - 1.111) = 1.954 \). \( P = 1.785 \).
+5. **Steady state.** The covariance recursion does not depend on the data, so \( P \) converges. Solving \( P = (P+1) \cdot 4/(P+5) \) gives \( P^2 + P - 4 = 0 \), \( P_\infty = 1.56 \), and a steady gain \( K_\infty = 0.39 \). The filter becomes an exponential moving average with smoothing factor 0.39, which tells you an EMA is the optimal filter for exactly this model.
+
+> [!KEY]
+> Uncertainty grows by \( Q \) in predict and shrinks in update. The gain balances the two, and for a time-invariant model it converges to a constant, after which the filter is a fixed linear recurrence.
+
+> [!TRY]
+> Track a moving object (state = position and velocity) from noisy position readings and compare errors.
+>
+> ```python
+> import numpy as np
+> rng = np.random.default_rng(0)
+> dt, T = 1.0, 60
+> A = np.array([[1, dt], [0, 1]])              # (2, 2) constant-velocity physics
+> C = np.array([[1.0, 0.0]])                   # (1, 2) we only measure position
+> Q = 0.05 * np.array([[dt**3 / 3, dt**2 / 2], [dt**2 / 2, dt]])  # random acceleration noise
+> R = np.array([[9.0]])                        # sensor std = 3 m
+>
+> z, zs, xs = np.array([0.0, 1.0]), [], []     # true state: start at 0 m, 1 m/s
+> for _ in range(T):
+>     z = A @ z + rng.multivariate_normal([0, 0], Q)
+>     zs.append(z); xs.append(C @ z + rng.normal(0, 3, 1))
+> zs, xs = np.array(zs), np.array(xs)          # (T, 2), (T, 1)
+>
+> mu, P, est = np.zeros(2), 100 * np.eye(2), []  # vague initial belief
+> for x in xs:
+>     mu, P = A @ mu, A @ P @ A.T + Q                     # predict: belief spreads
+>     S = C @ P @ C.T + R                                  # (1, 1) innovation covariance
+>     K = P @ C.T @ np.linalg.inv(S)                       # (2, 1) Kalman gain
+>     mu = mu + (K @ (x - C @ mu)).ravel()                 # correct by gain x surprise
+>     P = (np.eye(2) - K @ C) @ P                          # belief tightens
+>     est.append(mu)
+> est = np.array(est)
+> rmse = lambda e: np.sqrt(np.mean(e**2))
+> print("raw sensor position RMSE:", round(rmse(xs[:, 0] - zs[:, 0]), 2))
+> print("Kalman position RMSE:    ", round(rmse(est[10:, 0] - zs[10:, 0]), 2), "(after 10-step burn-in)")
+> print("Kalman velocity RMSE:    ", round(rmse(est[10:, 1] - zs[10:, 1]), 2), "(never measured directly!)")
+> print("final gain K:", K.ravel().round(3))
+> ```
+
+## From Kalman to S4 and Mamba
+
+Deep-learning state-space layers start from a continuous-time linear system \( h'(t) = A h(t) + B x(t) \), \( y(t) = C h(t) \), discretize it with step \( \Delta \) (zero-order hold gives \( \bar A = e^{\Delta A} \), \( \bar B = (\Delta A)^{-1}(e^{\Delta A} - I)\,\Delta B \)), and run
+
+$$
+h_t = \bar A\, h_{t-1} + \bar B\, x_t, \qquad y_t = C\, h_t + D\, x_t
+$$
+
+This is the Kalman predict equation without noise and without a covariance. S4 (Gu, Goel and Ré, 2021) learned fixed \( A, B, C \) with a special initialization (HiPPO) so the state compresses long histories. Mamba (Gu and Dao, 2023) made \( B, C \) and the step \( \Delta \) functions of the current input, so the layer can choose what to remember or forget, much as a Kalman gain decides how much to trust each new measurement. Mamba-2 (Dao and Gu, 2024) restricted \( A \) to a scalar times identity, which exposes a duality with linear attention and lets training run as matrix multiplies.
+
+```diagram
+{"type":"compare","title":"Same recurrence, different job","cols":[
+ {"title":"Kalman filter","points":["State is a belief: mean + covariance","Parameters A, C, Q, R come from physics or EM","Gain computed from uncertainties","Exact Bayesian posterior for linear-Gaussian models"],"verdict":"Inference"},
+ {"title":"S4 / Mamba layer","points":["State is a deterministic feature vector","Parameters learned by backprop","Mamba: input-dependent B, C, step size (selection)","Stacked with MLPs; trained as a sequence model"],"verdict":"Representation","hl":true}]}
+```
+
+> [!PITFALL] "Mamba is a Kalman filter" is wrong
+> Both are linear recurrences, and both can be computed with a parallel associative scan, but a Mamba layer carries no covariance, has no noise model and computes no posterior. The honest statement: SSM layers borrow the control-theory state-space form, and their input-dependent gating plays a role loosely similar to an adaptive gain.
+
+> [!DEEP] Derivation, smoothing, nonlinear filters and engineering practice
+> **Gain from Gaussian conditioning.** Before seeing \( x_t \), the pair \( (z_t, x_t) \) is jointly Gaussian with \( \operatorname{Cov}(z_t, x_t) = P^- C^\top \) and \( \operatorname{Var}(x_t) = C P^- C^\top + R = S \). The Gaussian conditioning formula \( \mathbb{E}[z \mid x] = \mu_z + \Sigma_{zx}\Sigma_{xx}^{-1}(x - \mu_x) \) gives the update directly, with \( K = \Sigma_{zx}\Sigma_{xx}^{-1} \). Without the Gaussian assumption the same filter is still the best **linear** estimator in mean-squared error (Kalman 1960).
+>
+> **Smoothing.** The Rauch-Tung-Striebel smoother (1965) runs a backward pass over the stored filtered beliefs to compute \( p(z_t \mid x_{1:T}) \), the continuous analogue of forward-backward. Learning \( A, C, Q, R \) uses EM with the RTS smoother as the E-step (Shumway and Stoffer 1982) or direct gradient ascent on the innovations log-likelihood \( \sum_t \log \mathcal{N}(r_t; 0, S_t) \).
+>
+> **Numerics.** \( P = (I - KC)P^- \) can lose symmetry and positive definiteness in float32. The Joseph form \( P = (I-KC)P^-(I-KC)^\top + KRK^\top \) or square-root filters (propagating a Cholesky factor) are standard in flight software. Tune \( Q \) and \( R \) by checking that innovations are white and that the normalised innovation squared \( r^\top S^{-1} r \) averages to \( m \).
+>
+> **Nonlinear systems.** The extended Kalman filter linearizes \( f \) and \( h \) with Jacobians at the current mean (used in Apollo-era navigation and countless robots). The unscented filter (Julier and Uhlmann 1997) pushes \( 2d+1 \) sigma points through the nonlinearity and refits a Gaussian, usually more accurate with no Jacobians. Particle filters (Gordon, Salmond and Smith 1993) represent the belief by weighted samples and resample: they handle multimodal beliefs but need particles exponential in effective dimension.
+>
+> **Parallel time.** Filtering looks inherently sequential, but the predict-update map composes associatively, so Kalman filtering and RTS smoothing can run in \( O(\log T) \) parallel depth (Särkkä and García-Fernández 2021). Mamba's selective scan uses the same associative-scan idea for its (simpler, deterministic) recurrence.
+>
+> **Learned filters.** Deep Kalman filters (Krishnan, Shalit and Sontag 2015) and Kalman VAEs put neural networks in the emission or transition and train with an ELBO, merging this lesson with variational inference.
+
+> [!REMEMBER]
+> - Linear dynamics + Gaussian noise makes the posterior exactly Gaussian: track only \( \mu \) and \( P \).
+> - Predict inflates uncertainty by \( Q \); update shrinks it, moving the mean by gain x innovation.
+> - S4/Mamba share the linear recurrence but are deterministic learned layers, not Bayesian filters.
+
+### Check yourself
+- Write the predict step for mean and covariance. :: \( \mu^- = A\mu \), \( P^- = APA^\top + Q \).
+- What is the Kalman gain and what happens as \( R \to 0 \)? :: \( K = P^-C^\top(CP^-C^\top+R)^{-1} \); with a perfect sensor the update trusts the measurement completely.
+- In 1-D with \( P^- = 5, R = 4 \), prior mean 0 and measurement 2, what is the posterior? :: \( K = 5/9 \), mean 1.11, variance 2.22.
+- How does a Mamba layer differ from a Kalman filter? :: It runs a learned deterministic linear recurrence with input-dependent parameters; no covariance, noise model or posterior.
+- What do you use when dynamics are nonlinear? :: EKF (linearize), UKF (sigma points) or particle filters (weighted samples).
+
+### Flashcards
+- Linear-Gaussian SSM :: \( z_t = Az_{t-1}+w_t \), \( x_t = Cz_t + v_t \), with Gaussian noises \( Q \) and \( R \).
+- Kalman update :: \( \mu = \mu^- + K(x - C\mu^-) \), \( P = (I-KC)P^- \).
+- Kalman gain intuition :: Weight on the measurement: prior uncertainty divided by total uncertainty (1-D: \( P^-/(P^-+R) \)).
+- Steady-state Kalman filter :: For time-invariant models the gain converges; the filter becomes a fixed exponential smoother.
+- RTS smoother :: Backward pass giving \( p(z_t \mid x_{1:T}) \); continuous analogue of forward-backward.
+- EKF vs UKF vs particle filter :: Jacobian linearization vs sigma points vs weighted samples with resampling.
+- Mamba's selection mechanism :: \( B \), \( C \) and step size \( \Delta \) depend on the input, so the recurrence chooses what to keep.
+
+# Bayesian deep learning and uncertainty: MC dropout, ensembles, calibration
+<!-- mins: 18 | tags: uncertainty, epistemic, aleatoric, MC dropout, deep ensembles, Laplace, calibration, temperature scaling, conformal -->
+
+> [!TLDR]
+> A network's softmax score is not a trustworthy probability: modern nets are overconfident and say nothing about inputs unlike their training data. Bayesian deep learning averages predictions over plausible weights to capture **epistemic** uncertainty (what the model does not know), on top of **aleatoric** noise (what cannot be known). In practice: deep ensembles are the strong baseline, MC dropout and Laplace are cheap approximations, temperature scaling fixes calibration, and conformal prediction gives guaranteed coverage.
+
+## The problem
+
+A skin-lesion classifier says "benign, 0.98" on a photo taken with a new camera. Should a doctor trust it? Guo et al. (2017) showed that deep nets like ResNets are systematically overconfident: among predictions made with 0.95 confidence, far fewer than 95% are correct. Worse, a single network trained by SGD reports high confidence even far from its training data, because nothing in maximum likelihood penalizes it for that.
+
+Decisions need both a good guess and a calibrated sense of when the guess is unreliable: deferral to humans, active learning, safe RL exploration, out-of-distribution detection.
+
+## The intuition
+
+Many different weight settings fit the training data almost equally well. On inputs near the training data they agree; far away they disagree wildly. The disagreement is the epistemic uncertainty. A single trained net is one arbitrary member of that crowd, so it cannot see the disagreement.
+
+```diagram
+{"type":"plot","title":"Plausible functions agree on data, diverge away from it","x":[-3,3],"y":[-3,3],"xlabel":"input x","series":[
+ {"label":"model 1","fn":"sin(2*x)"},
+ {"label":"model 2","fn":"sin(2*x)+0.5*max(0,abs(x)-1)^2"},
+ {"label":"model 3","fn":"sin(2*x)-0.4*max(0,x-1)^2+0.6*max(0,-x-1)^2","style":"dashed"}],
+ "marks":[{"x":-1,"label":"data"},{"x":1,"label":"data"}],
+ "caption":"Inside [-1, 1] every model fits the data; outside, the spread between them is the epistemic uncertainty a single net hides."}
+```
+
+> [!ANALOGY]
+> Ask one expert and you get one confident answer. Ask a panel: when they agree you can relax; when they disagree you have learned that the question is outside their shared experience. Aleatoric uncertainty is when every expert agrees the answer is a coin flip.
+
+## How it works
+
+**The Bayesian predictive.** With weights \( w \), data \( \mathcal{D} \) and test input \( x \):
+
+$$
+p(y \mid x, \mathcal{D}) = \int p(y \mid x, w)\, p(w \mid \mathcal{D})\, dw \;\approx\; \frac{1}{M} \sum_{m=1}^{M} p(y \mid x, w_m), \quad w_m \sim q(w)
+$$
+
+\( p(w \mid \mathcal{D}) \) is the weight posterior (intractable for millions of weights) and \( q(w) \) is whatever approximation we can sample from. Every method below is a choice of \( q \).
+
+**Splitting the uncertainty.** The entropy of the averaged prediction decomposes exactly:
+
+$$
+\underbrace{\mathbb{H}\big[\bar p(y \mid x)\big]}_{\text{total}} = \underbrace{\mathbb{E}_{q(w)}\, \mathbb{H}\big[p(y \mid x, w)\big]}_{\text{aleatoric}} + \underbrace{\mathbb{I}\big[y; w \mid x, \mathcal{D}\big]}_{\text{epistemic}}
+$$
+
+\( \mathbb{H} \) is entropy and \( \bar p \) the averaged predictive. Aleatoric is the average uncertainty each member admits; epistemic is the mutual information between the label and the weights, i.e. how much members disagree. Epistemic shrinks with more data; aleatoric does not.
+
+**The methods.**
+
+- **Deep ensembles** (Lakshminarayanan, Pritzel and Blundell 2017): train \( M \approx 5 \) nets from different random inits. Each lands in a different basin, giving genuinely different functions.
+- **MC dropout** (Gal and Ghahramani 2016): keep dropout on at test time and average \( T \) stochastic forward passes. Interpreted as variational inference with a Bernoulli \( q(w) \).
+- **Laplace approximation** (MacKay 1992; "Laplace Redux", Daxberger et al. 2021): fit a Gaussian at the trained weights, \( q(w) = \mathcal{N}(w_{\text{MAP}}, H^{-1}) \), where \( H \) is the Hessian of the negative log posterior (usually a Kronecker-factored or last-layer approximation). Post hoc: no retraining.
+- **Variational BNNs** (Bayes by Backprop, Blundell et al. 2015) and **SWAG** (Maddox et al. 2019, a Gaussian fitted to the SGD trajectory).
+
+**Calibration.** A model is calibrated if, among predictions with confidence \( c \), a fraction \( c \) are correct. Bin predictions by confidence and measure the gap:
+
+$$
+\text{ECE} = \sum_{b=1}^{B} \frac{n_b}{n}\, \big|\text{acc}(b) - \text{conf}(b)\big|
+$$
+
+\( n_b \) is the number of predictions in bin \( b \), \( \text{acc}(b) \) their accuracy and \( \text{conf}(b) \) their mean confidence. **Temperature scaling** (Guo et al. 2017) fixes most of it: divide logits by a single scalar \( T > 0 \), \( \operatorname{softmax}(z/T) \), and fit \( T \) by minimizing NLL on a validation set. Accuracy is unchanged because the argmax is unchanged.
+
+```diagram
+{"type":"compare","title":"Practical uncertainty methods","cols":[
+ {"title":"Deep ensemble","points":["M full trainings","Best under dataset shift","Captures multiple modes"],"verdict":"Gold standard","hl":true},
+ {"title":"MC dropout","points":["One training, T passes","Needs dropout in the net","Often underestimates spread"],"verdict":"Cheap"},
+ {"title":"Laplace","points":["Post hoc on a trained net","Gaussian around one mode","Last-layer version is fast"],"verdict":"Retrofit"}]}
+```
+
+## Worked example
+
+**Decomposition.** Three ensemble members give \( p(y=1 \mid x) = 0.9, 0.5, 0.1 \). The average is 0.5, so total entropy is \( \mathbb{H}(0.5) = \ln 2 = 0.693 \) nats. Member entropies: \( \mathbb{H}(0.9) = \mathbb{H}(0.1) = 0.325 \) and \( \mathbb{H}(0.5) = 0.693 \), mean 0.448. Aleatoric = 0.448, epistemic = 0.693 - 0.448 = 0.245 nats.
+
+If instead all three said 0.5, total would still be 0.693, but aleatoric would be 0.693 and epistemic 0. Same predictive, opposite meaning: the first case says "collect more data here", the second says "this label is genuinely noisy".
+
+**ECE.** 100 predictions in three bins: 50 at mean confidence 0.95 with accuracy 0.80; 30 at 0.75 with accuracy 0.70; 20 at 0.55 with accuracy 0.55. ECE = 0.5 x 0.15 + 0.3 x 0.05 + 0.2 x 0 = 0.09. The model is overconfident at the top end, the usual pattern.
+
+```diagram
+{"type":"plot","title":"Reliability diagram for the example","x":[0.5,1],"y":[0.5,1],"xlabel":"confidence","ylabel":"accuracy","series":[
+ {"label":"perfect calibration","fn":"x","style":"dashed"},
+ {"label":"model","points":[[0.55,0.55],[0.75,0.7],[0.95,0.8]],"kind":"line"}],
+ "marks":[{"at":[0.95,0.8],"label":"gap 0.15"}],
+ "caption":"Points below the diagonal mean overconfidence; temperature scaling with T > 1 pulls them towards it."}
+```
+
+> [!TRY]
+> An ensemble of bootstrap fits shows epistemic uncertainty exploding outside the training range.
+>
+> ```python
+> import numpy as np
+> rng = np.random.default_rng(0)
+> x = rng.uniform(-1, 1, 40); y = np.sin(3 * x) + rng.normal(0, 0.1, 40)  # data only in [-1, 1]
+> members = []
+> for m in range(10):                          # 10 members, each on a bootstrap resample
+>     idx = rng.integers(0, 40, 40)
+>     members.append(np.polyfit(x[idx], y[idx], deg=5))
+> for x0 in [0.0, 0.9, 1.5, 2.5]:
+>     preds = np.array([np.polyval(c, x0) for c in members])
+>     print(f"x={x0:4.1f}  mean={preds.mean():7.2f}  ensemble std={preds.std():7.2f}")
+> # Inside the data the members agree (std ~ noise level); outside they disagree by orders of magnitude.
+> ```
+
+> [!TRY]
+> Temperature scaling on simulated overconfident logits: ECE drops, accuracy does not change.
+>
+> ```python
+> import numpy as np
+> rng = np.random.default_rng(1)
+> n, k = 5000, 10
+> true_logits = rng.normal(0, 1.5, (n, k))                       # (n, k) the "real" uncertainty
+> p_true = np.exp(true_logits); p_true /= p_true.sum(1, keepdims=True)
+> y = np.array([rng.choice(k, p=p) for p in p_true])             # labels drawn from it
+> logits = 2.5 * true_logits                                     # an overconfident model
+>
+> def softmax(z): e = np.exp(z - z.max(1, keepdims=True)); return e / e.sum(1, keepdims=True)
+> def nll(z): return -np.log(softmax(z)[np.arange(n), y]).mean()
+> def ece(p, bins=15):
+>     conf, pred = p.max(1), p.argmax(1); acc = pred == y; out = 0.0
+>     for lo in np.linspace(0, 1, bins, endpoint=False):
+>         m = (conf > lo) & (conf <= lo + 1 / bins)
+>         if m.any(): out += m.mean() * abs(acc[m].mean() - conf[m].mean())
+>     return out
+>
+> val, test = slice(0, 2500), slice(2500, n)   # fit T on validation only
+> Ts = np.linspace(0.5, 5, 91)
+> T = Ts[np.argmin([-np.log(softmax(logits[val] / t)[np.arange(2500), y[val]]).mean() for t in Ts])]
+> for name, z in [("before", logits), (f"after T={T:.2f}", logits / T)]:
+>     p = softmax(z)
+>     print(f"{name:14s} NLL={nll(z):.3f}  ECE={ece(p):.3f}  acc={(p.argmax(1) == y).mean():.3f}")
+> ```
+
+> [!PITFALL] Three common mistakes
+> 1. Treating max-softmax probability as epistemic uncertainty. A single net can be confidently wrong on far out-of-distribution inputs; ReLU nets provably become arbitrarily confident far from the data (Hein et al. 2019).
+> 2. Reporting only ECE. It depends on binning, can be gamed (always predict the base rate), and is not a proper scoring rule. Report NLL or Brier score alongside it.
+> 3. Calibrating on the test set, or assuming calibration survives distribution shift. Ovadia et al. (2019) found every method degrades under shift; ensembles degrade least.
+
+> [!DEEP] What experts argue about
+> **Why ensembles win.** Fort, Hu and Lakshminarayanan (2019) showed that independently initialized nets land in different modes whose functions disagree substantially, while samples around one mode (dropout, Laplace, SWAG) explore a much narrower function set. So ensembles approximate a multimodal posterior better than any single-mode method, even though they are not "Bayesian" by construction. MultiSWAG (Wilson and Izmailov 2020) combines both: an ensemble of local Gaussians.
+>
+> **MC dropout critique.** The implied approximate posterior has a fixed dropout rate, so its spread does not shrink properly as data grows (Osband 2016 called this conflating risk and uncertainty). It is still useful as a cheap signal, but tune the rate and do not read its variances literally.
+>
+> **The cold posterior effect.** Wenzel et al. (2020) found that Bayesian neural nets predict better when the posterior is sharpened, \( p(w \mid \mathcal{D})^{1/T} \) with \( T < 1 \), which suggests misspecified priors (an isotropic Gaussian on weights is not a sensible prior over functions) or that data augmentation breaks the likelihood. Full-batch HMC on ResNets (Izmailov et al. 2021) gives strong accuracy and calibration in-distribution but is extremely costly and can be brittle under shift.
+>
+> **Distance-aware single models.** SNGP (Liu et al. 2020) adds spectral normalization and a GP output layer so uncertainty grows with distance from the training data, approaching ensemble quality in one forward pass. Evidential deep learning predicts Dirichlet parameters directly but has been criticized for not producing genuine epistemic uncertainty.
+>
+> **Conformal prediction.** A distribution-free wrapper: on a held-out calibration set compute nonconformity scores (e.g. \( 1 - p_\theta(y_i \mid x_i) \)), take the \( \lceil (n+1)(1-\alpha) \rceil / n \) quantile \( \hat q \), and output every label with score \( \le \hat q \). If calibration and test data are exchangeable, the set contains the true label with probability at least \( 1 - \alpha \), for any model (Vovk et al. 2005; Angelopoulos and Bates 2021). The guarantee is marginal, not per-input.
+>
+> **LLMs.** Pretrained LLMs are fairly well calibrated on multiple-choice token probabilities, and RLHF-style post-training tends to hurt that (OpenAI GPT-4 technical report, 2023; Kadavath et al. 2022 "Language models (mostly) know what they know"). For free-form answers, token probabilities measure phrasing rather than meaning; semantic entropy (Kuhn, Gal and Farquhar 2023; Farquhar et al., Nature 2024) samples several answers, clusters them by meaning, and uses entropy over clusters to flag likely confabulations. This is the ensemble idea applied to samples instead of weights.
+
+> [!REMEMBER]
+> - Predictive = average over plausible weights; disagreement between them is epistemic uncertainty, the average member entropy is aleatoric.
+> - Deep ensembles are the strong baseline; MC dropout and Laplace are cheap approximations around one mode.
+> - Calibrate with temperature scaling on validation data; report NLL/Brier with ECE; use conformal prediction when you need a guarantee.
+
+### Check yourself
+- Distinguish aleatoric and epistemic uncertainty. :: Aleatoric is irreducible noise in the labels; epistemic is uncertainty about the model, which shrinks with more data.
+- How do you compute epistemic uncertainty from an ensemble? :: Entropy of the mean prediction minus the mean of member entropies (the mutual information between label and weights).
+- Why does temperature scaling not change accuracy? :: Dividing all logits by the same positive \( T \) preserves their order, so the argmax is unchanged.
+- Why do deep ensembles usually beat MC dropout? :: Independent inits reach different modes with different functions; dropout samples only around one mode.
+- What does split conformal prediction guarantee? :: Prediction sets containing the true label with probability at least \( 1-\alpha \), marginally, assuming exchangeability.
+
+### Flashcards
+- Bayesian predictive :: \( p(y\mid x,\mathcal{D}) = \int p(y\mid x,w)p(w\mid\mathcal{D})dw \approx \frac1M\sum_m p(y\mid x,w_m) \).
+- Uncertainty decomposition :: Total entropy = expected member entropy (aleatoric) + mutual information \( \mathbb{I}[y;w] \) (epistemic).
+- MC dropout :: Keep dropout on at test time and average many stochastic passes (Gal and Ghahramani 2016).
+- Deep ensembles :: Train about 5 nets from different seeds and average; strongest practical baseline, best under shift.
+- Laplace approximation :: \( \mathcal{N}(w_{\text{MAP}}, H^{-1}) \) around trained weights; post hoc, often last-layer only.
+- ECE :: \( \sum_b \frac{n_b}{n}|\text{acc}(b)-\text{conf}(b)| \); binned calibration gap.
+- Temperature scaling :: \( \operatorname{softmax}(z/T) \) with one \( T \) fitted by validation NLL; fixes overconfidence, keeps accuracy.
+- Semantic entropy :: Entropy over meaning-clusters of sampled LLM answers; flags confabulation.
+
+# Probabilistic programming: PyMC and NumPyro
+<!-- mins: 17 | tags: probabilistic programming, PyMC, NumPyro, NUTS, hierarchical models, eight schools, diagnostics, Bayesian workflow -->
+
+> [!TLDR]
+> A probabilistic programming language (PPL) lets you write the generative story as ordinary code and get inference for free: NUTS for accurate posteriors, variational inference for speed. Your job shifts from deriving updates to building and criticizing models: priors, parameterization (centered vs non-centered), and diagnostics (R-hat, effective sample size, divergences, posterior predictive checks).
+
+## The problem
+
+Every lesson so far derived inference by hand: conjugate updates, EM steps, Kalman equations. Change the model slightly (a Student-t likelihood, one more level of hierarchy, a missing-data mechanism) and the derivation breaks. Scientists, analysts and ML engineers need to iterate on models in minutes, not re-derive math for days.
+
+## The intuition
+
+Separate **what** from **how**. The model is a program that samples latent variables and scores observed data. An inference engine runs that program many times in special modes: recording the random choices, swapping them for proposals, or computing gradients of the log joint through them.
+
+```diagram
+{"type":"flow","title":"What a PPL does with your model","nodes":[
+ {"id":"m","label":"Model program","sub":"sample(...) and obs=...","col":0,"row":0},
+ {"id":"lj","label":"log p(x, z)","sub":"traced + autodiff","col":1,"row":0,"hl":true},
+ {"id":"n","label":"NUTS / HMC","sub":"accurate, slower","col":2,"row":0},
+ {"id":"v","label":"SVI / ADVI","sub":"fast, approximate","col":2,"row":1},
+ {"id":"s","label":"Posterior samples","col":1,"row":1},
+ {"id":"d","label":"Diagnostics + PPC","sub":"R-hat, ESS, divergences","col":0,"row":1}],
+ "edges":[{"from":"m","to":"lj","label":"interpret"},{"from":"lj","to":"n","label":"gradients"},{"from":"lj","to":"v"},
+ {"from":"n","to":"s"},{"from":"v","to":"s","style":"dashed"},{"from":"s","to":"d"},{"from":"d","to":"m","label":"revise","style":"dashed"}],
+ "caption":"You write the model once; the engine turns it into a differentiable log density and runs inference on it."}
+```
+
+> [!ANALOGY]
+> SQL lets you declare what rows you want and leaves the query plan to the database. A PPL lets you declare the generative story and leaves the inference plan to the engine. Like SQL, you still need to know enough about the engine to avoid slow or wrong plans.
+
+## How it works
+
+**The running example: eight schools** (Rubin 1981). Eight schools ran the same coaching program; each reports an estimated effect \( y_j \) with known standard error \( \sigma_j \):
+
+| School | A | B | C | D | E | F | G | H |
+|---|---|---|---|---|---|---|---|---|
+| \( y_j \) | 28 | 8 | -3 | 7 | -1 | 1 | 18 | 12 |
+| \( \sigma_j \) | 15 | 10 | 16 | 11 | 9 | 11 | 10 | 18 |
+
+**The hierarchical model.** Each school has a true effect \( \theta_j \); the true effects share a population distribution:
+
+$$
+y_j \sim \mathcal{N}(\theta_j, \sigma_j^2), \qquad \theta_j \sim \mathcal{N}(\mu, \tau^2), \qquad \mu \sim \mathcal{N}(0, 5^2), \qquad \tau \sim \text{HalfCauchy}(5)
+$$
+
+\( \mu \) is the average effect across schools and \( \tau \) the between-school spread. \( \tau = 0 \) means "all schools identical" (complete pooling); \( \tau \to \infty \) means "schools unrelated" (no pooling). The data decide where between the two to land.
+
+**Shrinkage.** Given \( \mu \) and \( \tau \), each school's posterior mean is a precision-weighted compromise:
+
+$$
+\mathbb{E}[\theta_j \mid \mu, \tau, y_j] = \frac{y_j/\sigma_j^2 + \mu/\tau^2}{1/\sigma_j^2 + 1/\tau^2}
+$$
+
+Noisy schools (large \( \sigma_j \)) are pulled hardest towards \( \mu \). This is partial pooling, and it is why hierarchical models beat both extremes.
+
+**The funnel.** When \( \tau \) is small, all \( \theta_j \) must sit in a narrow band around \( \mu \); when \( \tau \) is large, they spread widely. The posterior over \( (\log\tau, \theta_j) \) is a funnel: a step size that suits the mouth is far too big for the neck. HMC reports **divergences** when its simulated trajectory blows up in the neck, and its samples are then biased.
+
+**Non-centered fix.** Sample a standardized effect and scale it:
+
+$$
+\eta_j \sim \mathcal{N}(0, 1), \qquad \theta_j = \mu + \tau\, \eta_j
+$$
+
+Same model, but the sampler now explores independent unit Gaussians, and the funnel moves into a deterministic transform.
+
+```diagram
+{"type":"plot","title":"Why the centered posterior is a funnel","x":[-3,2.5],"y":[-25,25],"xlabel":"log tau","ylabel":"theta_j - mu","series":[
+ {"label":"+2 tau","fn":"2*exp(x)"},{"label":"-2 tau","fn":"-2*exp(x)"}],
+ "marks":[{"at":[-2.5,0],"label":"neck: tiny steps needed"},{"at":[1.8,0],"label":"mouth"}],
+ "caption":"theta_j lives within about 2 tau of mu, so the plausible width shrinks exponentially as log tau decreases."}
+```
+
+**The two leading Python PPLs.**
+
+- **PyMC** (v5, PyTensor backend): context-manager model syntax, NUTS by default, ADVI, SMC, and tight ArviZ integration. The natural choice for applied statistics.
+- **NumPyro** (JAX backend, from the Pyro team at Uber AI): models are plain Python functions; inference is composable effect handlers (trace, condition, substitute, reparam); JIT-compiled NUTS is very fast and vectorizes chains. Pyro (PyTorch) focuses on SVI with neural guides. Stan remains the reference for careful HMC.
+
+## Worked example
+
+Fitting the model with NumPyro NUTS (4 chains x 2000 draws), checked against an exact grid computation:
+
+1. **Complete pooling** (\( \tau = 0 \)): precision-weighted mean of all eight, \( 7.7 \pm 4.1 \).
+2. **No pooling** (\( \tau = \infty \)): school A's effect is its raw \( 28 \pm 15 \).
+3. **Partial pooling** (posterior means): \( \mu \approx 4.4 \), \( \tau \approx 3.6 \), \( \theta_A \approx 6.3 \). School A's eye-catching 28 is mostly noise; its estimate is shrunk almost all the way to the group. (The \( \mathcal{N}(0, 5^2) \) prior on \( \mu \) pulls the group mean below 7.7; with a flat prior on \( \mu \) you get \( \theta_A \approx 9.3 \).)
+4. **Diagnostics.** Centered parameterization: 243 divergent transitions out of 8000 draws, a red flag even though the means look plausible. Non-centered: 0 divergences, R-hat 1.00, effective sample sizes above 7000 for every parameter.
+
+> [!KEY]
+> Divergences mean "the sampler could not explore part of the posterior", not "add more samples". The fix is almost always reparameterization (non-centering), stronger priors, or a higher target acceptance rate.
+
+## In code
+
+NumPyro (tested with numpyro 0.22 / JAX 0.12; `pip install numpyro`):
+
+```python
+import numpy as np, jax, numpyro, numpyro.distributions as dist
+from numpyro.infer import MCMC, NUTS
+from numpyro.infer.reparam import LocScaleReparam
+
+y = np.array([28., 8., -3., 7., -1., 1., 18., 12.])
+sigma = np.array([15., 10., 16., 11., 9., 11., 10., 18.])
+
+def model(sigma, y=None):
+    mu = numpyro.sample("mu", dist.Normal(0, 5))
+    tau = numpyro.sample("tau", dist.HalfCauchy(5))
+    with numpyro.plate("school", len(sigma)):          # 8 conditionally independent schools
+        theta = numpyro.sample("theta", dist.Normal(mu, tau))
+        numpyro.sample("obs", dist.Normal(theta, sigma), obs=y)   # obs= marks data
+
+# Non-centering without rewriting the model: an effect handler rewrites the site.
+nc_model = numpyro.handlers.reparam(model, config={"theta": LocScaleReparam(centered=0)})
+mcmc = MCMC(NUTS(nc_model, target_accept_prob=0.9), num_warmup=1000, num_samples=2000, num_chains=4)
+mcmc.run(jax.random.PRNGKey(0), sigma, y=y)
+mcmc.print_summary()                                   # mean, sd, n_eff, r_hat per parameter
+```
+
+PyMC equivalent, written non-centered by hand (`pip install pymc`):
+
+```python
+import numpy as np, pymc as pm, arviz as az
+
+y = np.array([28., 8., -3., 7., -1., 1., 18., 12.])
+sigma = np.array([15., 10., 16., 11., 9., 11., 10., 18.])
+
+with pm.Model() as eight_schools:
+    mu = pm.Normal("mu", mu=0, sigma=5)
+    tau = pm.HalfCauchy("tau", beta=5)
+    eta = pm.Normal("eta", mu=0, sigma=1, shape=8)
+    theta = pm.Deterministic("theta", mu + tau * eta)  # theta_j = mu + tau * eta_j
+    pm.Normal("obs", mu=theta, sigma=sigma, observed=y)
+    idata = pm.sample(2000, tune=1000, chains=4, target_accept=0.9)
+    idata.extend(pm.sample_posterior_predictive(idata))  # for posterior predictive checks
+
+print(az.summary(idata, var_names=["mu", "tau", "theta"]))
+```
+
+> [!TRY]
+> What a PPL does under the hood, in 25 lines: an effect handler intercepts `sample` calls. Latent sites draw from the prior; observed sites add their log-likelihood to a weight. That is likelihood-weighted importance sampling, compared here with the exact Beta posterior.
+>
+> ```python
+> import numpy as np
+> rng = np.random.default_rng(0)
+>
+> class Handler:                               # decides what sample() means on this run
+>     def __init__(self): self.trace, self.log_w = {}, 0.0
+>     def sample(self, name, dist, obs=None):
+>         if obs is None:                      # latent: draw a value and record it
+>             v = dist["draw"](); self.trace[name] = v; return v
+>         self.log_w += dist["logp"](obs)      # observed: score the data
+>         return obs
+>
+> def Beta(a, b): return {"draw": lambda: rng.beta(a, b)}
+> def Bernoulli(p): return {"logp": lambda x: np.log(p if x else 1 - p)}
+>
+> def model(h, data):                          # the generative story, as plain code
+>     p = h.sample("p", Beta(2, 2))
+>     for i, x in enumerate(data):
+>         h.sample(f"x{i}", Bernoulli(p), obs=x)
+>
+> data = [1, 1, 1, 0, 1, 1, 0, 1]              # 6 heads, 2 tails
+> N = 20000; ps, lw = np.empty(N), np.empty(N)
+> for n in range(N):
+>     h = Handler(); model(h, data); ps[n], lw[n] = h.trace["p"], h.log_w
+> w = np.exp(lw - lw.max()); w /= w.sum()      # self-normalised importance weights
+> print("PPL posterior mean of p :", round((w * ps).sum(), 4))
+> print("exact Beta(8, 4) mean   :", round(8 / 12, 4))
+> print("effective sample size   :", round(1 / (w ** 2).sum()), "of", N)
+> ```
+
+> [!TRY]
+> Verify the NumPyro numbers without a PPL: the eight-schools posterior over \( (\mu, \tau) \) is 2-D, so a brute-force grid is exact enough.
+>
+> ```python
+> import numpy as np
+> y = np.array([28., 8., -3., 7., -1., 1., 18., 12.])
+> s = np.array([15., 10., 16., 11., 9., 11., 10., 18.])
+> mu = np.linspace(-20, 30, 501)[:, None]      # (501, 1)
+> tau = np.linspace(0.01, 40, 800)[None, :]    # (1, 800)
+> v = s[:, None, None] ** 2 + tau ** 2         # (8, 1, 800): theta_j integrated out
+> loglik = (-0.5 * np.log(v) - 0.5 * (y[:, None, None] - mu) ** 2 / v).sum(0)  # (501, 800)
+> logprior = -0.5 * (mu / 5) ** 2 - np.log1p((tau / 5) ** 2)   # N(0,5^2) and HalfCauchy(5)
+> post = np.exp(loglik + logprior - (loglik + logprior).max()); post /= post.sum()
+> shrunk_A = (y[0] / s[0] ** 2 + mu / tau ** 2) / (1 / s[0] ** 2 + 1 / tau ** 2)  # E[theta_A | mu, tau]
+> print("E[mu]      =", round((post * mu).sum(), 2))
+> print("E[tau]     =", round((post * tau).sum(), 2))
+> print("E[theta_A] =", round((post * shrunk_A).sum(), 2), " (raw estimate was 28)")
+> ```
+
+> [!PITFALL] Trusting a run that "finished"
+> NUTS almost always returns numbers. Before reading them, check: R-hat below 1.01 for every parameter (Vehtari et al. 2021), bulk and tail ESS in the hundreds at least, zero (or a handful of explained) divergences, and a posterior predictive check showing simulated data that look like the real data. Also run a prior predictive check: priors like \( \mathcal{N}(0, 100^2) \) on a logistic-regression coefficient imply absurd data.
+
+> [!DEEP] Engines, workflow and amortization
+> **How NUTS works in one paragraph.** HMC simulates a particle sliding on the surface \( -\log p(z \mid x) \) with random momentum, using leapfrog steps, then accepts with Metropolis. NUTS (Hoffman and Gelman 2014) chooses the trajectory length automatically by doubling it until the path starts to turn back on itself, and warmup adapts the step size (dual averaging to a target acceptance, default 0.8) and a diagonal mass matrix (the inverse posterior variances). A divergence is a leapfrog step whose energy error explodes, which happens where curvature changes faster than the step size can handle.
+>
+> **What the engine needs.** Gradient-based samplers need a differentiable log density over unconstrained reals. PPLs automatically transform constrained parameters (log for positive scales, logit for probabilities, stick-breaking for simplices) and add the log-Jacobian. Discrete latents cannot be handled by HMC: PyMC uses compound steps (Gibbs/Metropolis for the discrete part), while NumPyro and Stan prefer to marginalize them out by enumeration (sum over cluster labels in a mixture), which is also statistically more efficient (Rao-Blackwellization).
+>
+> **Effect handlers.** NumPyro and Pyro implement inference as a stack of handlers around the model: `seed` supplies randomness, `trace` records sites, `condition` fixes values, `substitute` injects parameters, `reparam` rewrites sites, `block` hides them. SVI, NUTS, predictive sampling and enumeration are all built from these pieces, which is why the TRY above captures the real architecture.
+>
+> **Variational options.** `AutoNormal` / ADVI (Kucukelbir et al. 2017) fit a mean-field Gaussian in unconstrained space; `AutoMultivariateNormal` adds correlations; normalizing-flow guides go further. VI underestimates posterior variance (see the VI lesson) but scales to millions of data points with minibatching. Pathfinder (Zhang et al. 2022) is a quasi-Newton variational method often used to initialize NUTS.
+>
+> **The Bayesian workflow** (Gelman et al. 2020): prior predictive checks, fit, computational diagnostics, posterior predictive checks, model comparison with PSIS-LOO (Vehtari, Gelman and Gabry 2017, which also flags influential points via Pareto \( \hat k > 0.7 \)), then expand the model. Simulation-based calibration (Talts et al. 2018) tests that the whole inference pipeline recovers known parameters.
+>
+> **Where this meets deep learning.** Amortized inference (VAEs) is a PPL pattern with a neural guide; Pyro was built for exactly that. Simulation-based inference (neural posterior estimation) trains a network to map simulated data to posteriors when the likelihood is only available as a simulator, as in particle physics and cosmology. Industry uses include marketing-mix models (Google's Meridian, PyMC-Marketing) and A/B-test analysis with hierarchical shrinkage across experiments.
+
+> [!REMEMBER]
+> - A PPL turns a generative program into a differentiable log density; NUTS or VI then does inference.
+> - Hierarchical models partially pool: noisy groups shrink towards the population mean.
+> - Divergences signal a geometry problem (often a funnel); non-center, then check R-hat, ESS and posterior predictive checks before believing results.
+
+### Check yourself
+- What do latent and observed `sample` sites do differently? :: Latent sites draw or receive values from the inference engine; observed sites (with `obs=`) add their log-likelihood to the joint.
+- Why does the centered eight-schools model produce divergences? :: The posterior is a funnel in \( (\log\tau, \theta) \); a step size tuned for the wide part fails in the narrow neck.
+- Write the non-centered parameterization. :: \( \eta_j \sim \mathcal{N}(0,1) \), \( \theta_j = \mu + \tau\eta_j \).
+- What does partial pooling do to school A's estimate of 28? :: Shrinks it heavily towards the group mean (to about 6 to 9 depending on the prior on \( \mu \)) because its standard error is large.
+- Name four diagnostics to check before trusting MCMC output. :: R-hat < 1.01, adequate bulk/tail ESS, no divergences, and posterior (plus prior) predictive checks.
+
+### Flashcards
+- Probabilistic programming :: Write the generative model as code; a generic engine (NUTS, VI) performs inference.
+- PyMC vs NumPyro :: PyMC: PyTensor backend, context-manager models, ArviZ-centric; NumPyro: JAX, effect handlers, fast JIT NUTS.
+- Partial pooling :: \( \mathbb{E}[\theta_j] \) is a precision-weighted mix of \( y_j \) and \( \mu \); noisy groups shrink most.
+- Funnel geometry :: Hierarchical scale \( \tau \) controls the width of group effects, creating a neck HMC cannot step through.
+- Non-centered parameterization :: \( \theta = \mu + \tau\eta \), \( \eta \sim \mathcal{N}(0,1) \); removes the funnel from the sampled space.
+- Divergence (HMC) :: A leapfrog trajectory whose energy error blows up; indicates biased exploration.
+- R-hat :: Between-chain vs within-chain variance ratio; want < 1.01.
+- NUTS :: HMC that picks trajectory length by doubling until the path U-turns; adapts step size and mass matrix in warmup.
+
+# Causal inference basics: DAGs, confounders, do-calculus, A/B tests vs observational data
+<!-- mins: 20 | tags: causal inference, do-calculus, confounding, backdoor, Simpson's paradox, propensity score, IPW, A/B testing -->
+
+> [!TLDR]
+> Probabilistic models answer "what do I expect to see if I observe X?"; decisions need "what happens if I **do** X?". The two differ whenever something causes both treatment and outcome (a confounder). Causal DAGs plus Pearl's do-operator say exactly when and how observational data can answer the interventional question (backdoor adjustment, do-calculus); randomized A/B tests answer it by design.
+
+## The problem
+
+Patients who received treatment A recovered 78% of the time; patients who received B recovered 83%. Should hospitals switch to B? A recommender's clicks went up after a launch; did the launch cause it? Users who enable a feature churn less; should we force-enable it?
+
+Each question asks about an **intervention**, but the data are **observations** of a system where people chose their treatments for reasons. Any model trained on that data, however accurate, learns \( p(y \mid x) \), which can point the wrong way.
+
+## The intuition
+
+Draw who-causes-what as a DAG. Observing \( T = t \) filters the population to people who happened to get \( t \), dragging along whatever made them get it. **Doing** \( T = t \) reaches into the system and sets it for everyone, cutting every arrow into \( T \). The causal effect is what flows from \( T \) to \( Y \) along forward paths only; backdoor paths (into \( T \)) carry spurious association.
+
+```diagram
+{"type":"graph","title":"Seeing vs doing: graph surgery","nodes":[
+ {"id":"Z","label":"Stone size","x":1.5,"y":0},{"id":"T","label":"Treatment","x":0,"y":1.5},{"id":"Y","label":"Recovery","x":3,"y":1.5}],
+ "edges":[{"from":"Z","to":"T","directed":true},{"from":"Z","to":"Y","directed":true},{"from":"T","to":"Y","directed":true}],
+ "steps":[
+  {"hlEdges":[["T","Y"]],"note":"Causal path T -> Y: the effect we want."},
+  {"hl":["Z"],"hlEdges":[["Z","T"],["Z","Y"]],"note":"Backdoor path T <- Z -> Y: doctors give A to large stones, and large stones recover less. This mixes into p(Y | T)."},
+  {"edges":[{"from":"Z","to":"T","directed":true,"dim":true,"style":"dashed"},{"from":"Z","to":"Y","directed":true},{"from":"T","to":"Y","directed":true,"hl":true}],"note":"do(T = t) deletes every arrow into T. Randomization does this physically; the adjustment formula does it mathematically."}]}
+```
+
+> [!ANALOGY]
+> A barometer reading predicts storms perfectly, but forcing the needle down with your finger does not make the weather fine. Seeing the needle low and setting it low are different events; that difference is the do-operator.
+
+## How it works
+
+**Structural causal model.** Each variable is a function of its parents and independent noise, \( X_i = f_i(\text{pa}_i, U_i) \). The intervention \( \text{do}(T = t) \) replaces \( T \)'s equation with the constant \( t \) and leaves every other mechanism unchanged. The **average treatment effect** is
+
+$$
+\text{ATE} = \mathbb{E}[Y \mid \text{do}(T=1)] - \mathbb{E}[Y \mid \text{do}(T=0)]
+$$
+
+**Backdoor criterion.** A set \( Z \) is a valid adjustment set for \( T \to Y \) if (1) no node in \( Z \) is a descendant of \( T \), and (2) \( Z \) blocks every path between \( T \) and \( Y \) that starts with an arrow into \( T \). Then
+
+$$
+p(y \mid \text{do}(t)) = \sum_{z} p(y \mid t, z)\, p(z)
+$$
+
+Compare with plain conditioning, \( p(y \mid t) = \sum_z p(y \mid t, z)\, p(z \mid t) \). The only difference is \( p(z) \) versus \( p(z \mid t) \): adjustment averages the stratum-specific effects over the **whole** population instead of over the people who happened to choose \( t \).
+
+**Inverse propensity weighting (IPW).** With propensity \( e(z) = p(T = 1 \mid z) \), the same quantity is
+
+$$
+\mathbb{E}[Y \mid \text{do}(T=1)] = \mathbb{E}\!\left[\frac{T\, Y}{e(Z)}\right], \qquad \mathbb{E}[Y \mid \text{do}(T=0)] = \mathbb{E}\!\left[\frac{(1-T)\, Y}{1-e(Z)}\right]
+$$
+
+Each treated unit is up-weighted by how unlikely its treatment was, recreating a pseudo-population where treatment is independent of \( Z \). Requires **positivity**: \( 0 < e(z) < 1 \) for every \( z \).
+
+**Why A/B tests work.** Randomizing \( T \) (a coin, not a person, decides) removes every arrow into \( T \), measured or not. So \( p(y \mid \text{do}(t)) = p(y \mid t) \) and a difference in means is unbiased. Observational methods need the stronger, untestable assumption that **all** confounders are measured (no unmeasured confounding, a.k.a. ignorability).
+
+```diagram
+{"type":"compare","title":"Good and bad controls","cols":[
+ {"title":"Confounder: T <- Z -> Y","points":["Causes both treatment and outcome","Opens a backdoor path","Adjust for it"],"verdict":"Control","hl":true},
+ {"title":"Mediator: T -> M -> Y","points":["Lies on the causal path","Adjusting removes part of the effect","Only for direct-effect questions"],"verdict":"Usually not"},
+ {"title":"Collider: T -> C <- Y","points":["Caused by both","Conditioning opens a spurious path","Includes selection on C"],"verdict":"Never"}]}
+```
+
+## Worked example: Simpson's paradox in kidney stones
+
+Charig et al. (1986), the 700 patients who received open surgery or percutaneous nephrolithotomy:
+
+| | Treatment A (open surgery) | Treatment B (PCNL) |
+|---|---|---|
+| Small stones | 81/87 = 93.1% | 234/270 = 86.7% |
+| Large stones | 192/263 = 73.0% | 55/80 = 68.8% |
+| All | 273/350 = 78.0% | **289/350 = 82.6%** |
+
+A wins in **both** strata but loses overall. Stone size is a confounder: large stones are harder to treat and doctors gave them A.
+
+1. Population stone mix: \( p(\text{small}) = 357/700 = 0.51 \), \( p(\text{large}) = 0.49 \).
+2. \( p(\text{recover} \mid \text{do}(A)) = 0.931 \cdot 0.51 + 0.730 \cdot 0.49 = 0.833 \).
+3. \( p(\text{recover} \mid \text{do}(B)) = 0.867 \cdot 0.51 + 0.688 \cdot 0.49 = 0.779 \).
+4. Causal effect of A over B: about +5.4 points, the opposite sign of the naive -4.6.
+
+The adjustment is valid only because stone size is a pre-treatment cause of both and (by assumption) the only one. If the third variable had been a **consequence** of treatment, the aggregated numbers would be the right ones. The data alone cannot tell you which; the DAG can.
+
+```diagram
+{"type":"bars","title":"Recovery rate: naive vs adjusted","unit":"%","items":[
+ {"label":"A observed","value":78.0},{"label":"B observed","value":82.6},
+ {"label":"A, do(A) adjusted","value":83.3,"hl":true},{"label":"B, do(B) adjusted","value":77.9}]}
+```
+
+> [!TRY]
+> Simulate a confounded world with a known effect (+0.10) and compare estimators.
+>
+> ```python
+> import numpy as np
+> rng = np.random.default_rng(0)
+> n = 200_000
+> z = rng.random(n) < 0.5                            # severity (confounder)
+> t = rng.random(n) < np.where(z, 0.8, 0.2)          # severe patients get treated more
+> y = rng.random(n) < 0.3 + 0.10 * t + 0.4 * (~z)    # true effect of t is +0.10; severity hurts
+>
+> naive = y[t].mean() - y[~t].mean()
+> adj = sum((y[t & (z == v)].mean() - y[~t & (z == v)].mean()) * (z == v).mean() for v in [0, 1])
+> e = np.where(z, t[z].mean(), t[~z].mean())         # propensity p(T=1 | z), estimated
+> ipw = np.mean(t * y / e) - np.mean((1 - t) * y / (1 - e))
+> t_rct = rng.random(n) < 0.5                        # randomized: coin decides treatment
+> y_rct = rng.random(n) < 0.3 + 0.10 * t_rct + 0.4 * (~z)
+> rct = y_rct[t_rct].mean() - y_rct[~t_rct].mean()
+> for name, v in [("naive difference", naive), ("backdoor adjustment", adj), ("IPW", ipw), ("randomized trial", rct)]:
+>     print(f"{name:20s} {v:+.3f}")
+> # The naive estimate even has the wrong sign; adjustment, IPW and the RCT recover +0.10.
+> ```
+
+> [!PITFALL] Controlling for everything
+> "Add every available variable as a control" is wrong. Adjusting for a mediator erases part of the effect you want; adjusting for a collider (or selecting your sample on one, such as "users who were still active") manufactures a spurious association (Berkson's paradox from the graphical models lesson). Choose controls from the DAG, not from the spreadsheet.
+
+> [!KEY]
+> Correlation is \( p(y \mid t) \); causation is \( p(y \mid \text{do}(t)) \). They coincide when there are no open backdoor paths, which randomization guarantees and observational studies can only argue for.
+
+> [!DEEP] do-calculus, identification and the modern toolbox
+> **The three rules** (Pearl 1995). Let \( G_{\overline{X}} \) delete arrows into \( X \) and \( G_{\underline{Z}} \) delete arrows out of \( Z \).
+> 1. Insert/delete observations: \( p(y \mid \text{do}(x), z, w) = p(y \mid \text{do}(x), w) \) if \( Y \perp Z \mid X, W \) in \( G_{\overline{X}} \).
+> 2. Exchange action and observation: \( p(y \mid \text{do}(x), \text{do}(z), w) = p(y \mid \text{do}(x), z, w) \) if \( Y \perp Z \mid X, W \) in \( G_{\overline{X}\underline{Z}} \).
+> 3. Insert/delete actions: \( p(y \mid \text{do}(x), \text{do}(z), w) = p(y \mid \text{do}(x), w) \) if \( Y \perp Z \mid X, W \) in \( G_{\overline{X}\,\overline{Z(W)}} \), where \( Z(W) \) are the \( Z \)-nodes that are not ancestors of any \( W \)-node in \( G_{\overline{X}} \).
+>
+> An effect is **identifiable** if repeated rule use removes every do. The rules are complete: if they cannot, no method can without extra assumptions (Shpitser and Pearl 2006; Huang and Valtorta 2006).
+>
+> **Front-door.** If an unmeasured \( U \) confounds \( X \) and \( Y \) but \( X \) affects \( Y \) only through a fully observed mediator \( M \) that \( U \) does not touch: \( p(y \mid \text{do}(x)) = \sum_m p(m \mid x) \sum_{x'} p(y \mid m, x')\, p(x') \). Backdoor adjustment is impossible here, yet the effect is identified.
+>
+> **Potential outcomes** (Neyman 1923, Rubin 1974) phrase the same ideas as \( Y(1), Y(0) \) per unit, with SUTVA (no interference, one version of treatment), ignorability \( Y(t) \perp T \mid Z \), and positivity. The fundamental problem: you never see both outcomes for one unit. Pearl's SCMs and Rubin's framework are logically equivalent for most purposes; DAGs make assumptions visible, potential outcomes make estimands precise.
+>
+> **Estimation toolbox.** Outcome regression, IPW and matching each fail when their one model is wrong; doubly robust estimators (AIPW) are consistent if either the propensity or the outcome model is right. Double/debiased ML (Chernozhukov et al. 2018) plugs flexible ML models into an orthogonalized score with cross-fitting to keep valid confidence intervals. For heterogeneous effects (CATE, uplift): S-, T-, X-learners (Künzel et al. 2019) and causal forests (Wager and Athey 2018).
+>
+> **When confounders are unmeasured.** Instrumental variables (a variable that moves \( T \) but affects \( Y \) only through \( T \)), difference-in-differences (parallel trends), regression discontinuity (treatment assigned by a threshold), and synthetic control. Each trades the unmeasured-confounding assumption for a different, argued one. Sensitivity analysis (E-values) asks how strong an unmeasured confounder would need to be to explain the effect away.
+>
+> **A/B testing in practice.** CUPED (Deng et al. 2013) subtracts a pre-experiment covariate \( \theta X \) from the metric, cutting variance by the factor \( 1 - \rho^2 \) without bias. Check for sample ratio mismatch (assignment bugs), avoid peeking at fixed-horizon p-values (use sequential tests), and watch for interference in marketplaces and social networks (switchback or cluster randomization).
+>
+> **The ladder of causation and ML.** Pearl's three rungs: association (\( p(y \mid x) \)), intervention (\( p(y \mid \text{do}(x)) \)), counterfactuals ("would this patient have recovered without treatment?", computed by abduction, action, prediction on an SCM). Standard ML lives on rung one, which is why models latch onto spurious features (the background of a cow photo) and fail under distribution shift. Causal discovery (PC, GES, NOTEARS by Zheng et al. 2018) recovers DAGs only up to Markov equivalence without interventions.
+
+> [!REMEMBER]
+> - \( p(y \mid \text{do}(t)) \neq p(y \mid t) \) when a backdoor path is open; do means "cut arrows into T".
+> - Backdoor adjustment: \( \sum_z p(y \mid t, z)p(z) \) with a pre-treatment set \( Z \) blocking all backdoor paths; IPW is the weighting equivalent.
+> - Randomization closes every backdoor, measured or not; observational studies must assume no unmeasured confounding. Never control for colliders or (usually) mediators.
+
+### Check yourself
+- What does the do-operator do to the causal graph? :: Removes every arrow into the intervened variable and fixes its value, leaving other mechanisms unchanged.
+- State the backdoor adjustment formula and its conditions. :: \( p(y\mid\text{do}(t))=\sum_z p(y\mid t,z)p(z) \), where \( Z \) has no descendants of \( T \) and blocks all backdoor paths.
+- In the kidney stone data, why does B look better overall? :: B was mostly given to easy small stones; stone size confounds the comparison and adjustment shows A is better.
+- Why is an A/B test unbiased without measuring confounders? :: Random assignment makes treatment independent of all causes of the outcome, closing every backdoor path.
+- Why not control for a collider? :: Conditioning on a common effect opens a non-causal path between treatment and outcome, creating spurious association.
+
+### Flashcards
+- do-operator :: \( \text{do}(T=t) \): set \( T \) by intervention, deleting arrows into \( T \).
+- Backdoor adjustment :: \( p(y\mid\text{do}(t))=\sum_z p(y\mid t,z)\,p(z) \).
+- Confounder vs mediator vs collider :: Common cause (adjust) vs on the causal path (usually not) vs common effect (never).
+- IPW estimator :: \( \mathbb{E}[TY/e(Z)] - \mathbb{E}[(1-T)Y/(1-e(Z))] \), with propensity \( e(z)=p(T=1\mid z) \).
+- Simpson's paradox :: A trend in every subgroup reverses in the aggregate because of a confounder.
+- Positivity :: Every stratum must have both treated and untreated units: \( 0<e(z)<1 \).
+- CUPED :: Variance reduction for A/B tests using a pre-period covariate; variance shrinks by \( 1-\rho^2 \).
+- Front-door criterion :: Identifies effects through a fully observed mediator even with an unmeasured confounder.
+
+# Probabilistic ML rapid-fire: questions you will get in the room
+<!-- mins: 15 | tags: interview, rapid-fire, review, bayesian, inference -->
+
+> [!TLDR]
+> A spoken-answer review of the whole track. For each question give the one-line answer first, then one equation or number, then the caveat. If you can do that for every item below, you can hold your own with a Bayesian statistician, a robotics engineer and an ML researcher in the same meeting.
+
+## How to use this lesson
+
+Cover the answer, say yours out loud in under 30 seconds, then compare. The strongest answers name the assumption that makes a method work and the failure mode when it does not.
+
+```diagram
+{"type":"compare","title":"Which inference tool, when","cols":[
+ {"title":"Exact","points":["Conjugate pairs","Gaussian: GP, Kalman","Discrete chains: HMM"],"verdict":"Use when structure allows"},
+ {"title":"Optimize","points":["MAP, Laplace","EM for latent variables","VI / amortized VI"],"verdict":"Fast, biased","hl":true},
+ {"title":"Sample","points":["Importance sampling","Gibbs, MH","HMC / NUTS"],"verdict":"Slow, asymptotically exact"}]}
+```
+
+## Foundations
+
+- **MLE vs MAP vs full Bayes?** MLE maximizes \( p(\mathcal{D} \mid \theta) \); MAP adds a log prior (a regularizer: Gaussian prior = L2, Laplace prior = L1); full Bayes keeps the whole posterior and averages predictions over it. Caveat: MAP is not invariant to reparameterization; the posterior mode moves under nonlinear transforms.
+- **Why is the posterior hard?** The evidence \( p(x) = \int p(x \mid z)p(z)\,dz \) is a high-dimensional integral.
+- **What is a conjugate prior?** One whose posterior stays in the same family, so updating is adding sufficient statistics to prior pseudo-counts (Beta-Binomial: \( \alpha + \text{heads}, \beta + \text{tails} \)).
+- **Why does Bayesian linear regression give wider error bars far from data?** Predictive variance is \( \sigma^2 + \phi(x)^\top S_N \phi(x) \); the second (epistemic) term grows where the features are poorly constrained by data.
+- **What makes the exponential family special?** Fixed-size sufficient statistics, conjugate priors, convex log-partition whose gradient gives the mean, and MLE equals moment matching.
+
+## Latent variables and approximate inference
+
+- **What does EM maximize and why does it never decrease the likelihood?** The ELBO; the E-step makes the bound tight by setting \( q(z) = p(z \mid x, \theta) \), the M-step raises the bound, so the likelihood cannot drop.
+- **ELBO in one line?** \( \log p(x) = \text{ELBO}(q) + \text{KL}(q \,\|\, p(z \mid x)) \), with \( \text{ELBO} = \mathbb{E}_q[\log p(x,z)] + \mathbb{H}[q] \).
+- **Why does standard VI underestimate variance?** It minimizes reverse KL \( \text{KL}(q \| p) \), which is mode-seeking: \( q \) is punished for putting mass where \( p \) has little, so it hugs one mode and shrinks.
+- **What is the reparameterization trick?** Write \( z = \mu + \sigma \epsilon \), \( \epsilon \sim \mathcal{N}(0, I) \), so gradients flow through \( \mu, \sigma \); lower variance than the score-function (REINFORCE) estimator.
+- **When does importance sampling fail?** When the proposal has lighter tails than the target; weights become dominated by a few samples. Check effective sample size \( (\sum w)^2 / \sum w^2 \).
+- **Why does MCMC work?** The chain is built to have the posterior as its stationary distribution (detailed balance), and only needs the unnormalized density, so the evidence cancels.
+- **Why HMC over random-walk MH?** Gradients let it make long, distant moves with high acceptance; random-walk cost scales badly with dimension.
+- **Gibbs sampling weakness?** Highly correlated variables make it crawl, since it moves one coordinate at a time.
+
+## Functions, structure and time
+
+- **GP in one sentence?** A prior directly over functions where any finite set of values is jointly Gaussian with covariance given by a kernel; the posterior is exact but costs \( O(n^3) \).
+- **How do you choose GP hyperparameters?** Maximize the log marginal likelihood, which balances data fit against a complexity penalty \( -\tfrac12 \log|K| \).
+- **Collider vs chain?** Observing the middle of a chain or fork blocks the path; observing a collider (or its descendant) opens it (explaining away).
+- **HMM complexity and the three problems?** \( O(TK^2) \): evaluation (forward), decoding (Viterbi), learning (Baum-Welch).
+- **Kalman gain in one line?** The weight on the innovation, \( K = P^-C^\top(CP^-C^\top + R)^{-1} \): prior uncertainty over total uncertainty.
+- **Is Mamba a Kalman filter?** No: it shares the linear recurrence form but is a learned deterministic layer with input-dependent parameters, no covariance and no posterior.
+
+## Practice and causality
+
+- **Epistemic vs aleatoric?** Model uncertainty (shrinks with data, seen as ensemble disagreement) vs data noise (irreducible, seen as each member's own entropy).
+- **Best practical uncertainty baseline?** Deep ensembles of about 5 independently initialized nets; most robust under dataset shift.
+- **How do you fix an overconfident classifier?** Temperature scaling on a validation set; it does not change accuracy.
+- **What do divergences in NUTS mean?** The sampler cannot explore a high-curvature region (often a hierarchical funnel); non-center the model rather than drawing more samples.
+- **Correlation vs causation, formally?** \( p(y \mid t) \) vs \( p(y \mid \text{do}(t)) \); equal when no backdoor path is open.
+- **Why does an A/B test identify causal effects?** Randomization removes every arrow into treatment, measured or unmeasured.
+- **What is Simpson's paradox?** A relationship that holds in every subgroup reverses in the aggregate because a confounder is unevenly distributed across treatments.
+
+> [!INTERVIEW] The questions to ask back
+> - "What is latent here, and how is the posterior approximated?"
+> - "Is that uncertainty calibrated on held-out data, and under shift?"
+> - "Which way is the KL, and does the approximation over- or under-cover?"
+> - "Did the sampler converge: R-hat, ESS, divergences?"
+> - "Is this effect observational? What is the DAG, and what could confound it?"
+
+> [!REMEMBER]
+> - Every method is a choice of model plus a way to approximate \( p(z \mid x) \): exact, optimize, or sample.
+> - Name the assumption and the failure mode: reverse KL under-covers, importance weights degenerate, Gibbs crawls on correlations, HMC diverges in funnels.
+> - Uncertainty and causality are where probabilistic thinking beats pure prediction.
+
+### Check yourself
+- What are the three families of inference and their trade-off? :: Exact (when structure allows), optimization (fast, biased), sampling (slow, asymptotically exact).
+- Why does reverse-KL VI under-cover the posterior? :: It penalizes \( q \) for mass where \( p \) is small, so \( q \) becomes mode-seeking and too narrow.
+- What do forward-backward and the RTS smoother have in common? :: Both are a forward filtering pass plus a backward pass that adds future evidence to get \( p(z_t \mid x_{1:T}) \).
+- How do you separate epistemic from aleatoric uncertainty with an ensemble? :: Epistemic = entropy of the mean prediction minus the mean member entropy; aleatoric = mean member entropy.
+- When does \( p(y\mid t) \) equal \( p(y\mid\text{do}(t)) \)? :: When no backdoor path between treatment and outcome is open, e.g. under randomization.
+
+### Flashcards
+- MAP as regularization :: Gaussian prior = L2 (ridge); Laplace prior = L1 (lasso).
+- ELBO identity :: \( \log p(x) = \text{ELBO}(q) + \text{KL}(q\,\|\,p(z\mid x)) \).
+- Forward vs reverse KL :: Forward \( \text{KL}(p\|q) \) is mass-covering; reverse \( \text{KL}(q\|p) \) is mode-seeking.
+- Importance sampling ESS :: \( (\sum_i w_i)^2 / \sum_i w_i^2 \); small ESS means a bad proposal.
+- GP cost :: \( O(n^3) \) time, \( O(n^2) \) memory for exact inference; sparse/inducing points reduce it.
+- HMM vs Kalman :: Same chain structure; discrete states with sums vs continuous Gaussian states with closed-form updates.
+- Deep ensembles vs MC dropout :: Ensembles span multiple modes and are more reliable; dropout is cheaper but narrower.
+- Randomization :: Closes all backdoor paths, so the difference in means is an unbiased causal effect.

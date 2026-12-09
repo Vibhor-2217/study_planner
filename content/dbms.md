@@ -3473,11 +3473,39 @@ query "fast laptop" -> intersect/union postings, score by relevance
 # SQL vs NoSQL: a decision framework
 <!-- mins: 8 | tags: nosql, sql, system-design -->
 
+> [!TLDR]
+> "SQL or NoSQL?" is answered by requirements, not slogans: **invariants and transactions**, **how ad hoc the queries are**, **data shape**, **write scale**, and **team/operations**, in that order. Default to a relational database; reach for a specialized store when a specific access pattern or scale limit demands it, and often run both (polyglot persistence).
+
 ## The problem
 
 "Should we use SQL or NoSQL?" is a trap if answered with slogans ("NoSQL scales, SQL doesn't"). Modern Postgres handles tens of thousands of transactions per second on one box and scales reads with replicas; modern NoSQL stores offer transactions. The right answer comes from **data shape, access patterns, consistency needs, and scale**.
 
+> [!ANALOGY] Filing cabinet vs lunchboxes
+> A relational database is a well-indexed filing cabinet with cross-references: any new question can be answered by pulling and combining folders. A NoSQL store is a row of pre-packed lunchboxes: grabbing "Monday's lunch" is instant, but asking "which lunches contain cheese?" means opening every box, unless you packed a second set of boxes for that question.
+
+> [!KEY] Requirements first, product second
+> Ask the five questions below in order. The first one that gives a strong answer usually decides; later ones refine. "It scales" is never the first reason.
+
 ## Ask these questions, in order
+
+```diagram
+{"type":"flow","title":"Choosing a primary datastore","gap":[180,84],"nodes":[
+ {"id":"q1","label":"Multi-entity invariants?","sub":"money, stock, bookings","col":0,"row":0},
+ {"id":"q2","label":"Ad hoc / evolving queries?","sub":"reports, admin, new features","col":0,"row":1},
+ {"id":"q3","label":"Special data shape?","sub":"graph, text, time, nested","col":0,"row":2},
+ {"id":"q4","label":"Writes beyond one leader?","sub":"100k+/s, many TB","col":0,"row":3},
+ {"id":"sql","label":"Relational ACID","sub":"Postgres, MySQL","col":1,"row":0.5,"hl":true},
+ {"id":"spec","label":"Specialized store","sub":"Neo4j, ES, Influx, JSONB","col":1,"row":2},
+ {"id":"wide","label":"Wide-column / KV","sub":"Cassandra, DynamoDB","col":1,"row":3},
+ {"id":"dsql","label":"Distributed SQL","sub":"Spanner, CockroachDB","col":2,"row":3},
+ {"id":"pg","label":"Postgres + replicas + cache","col":1,"row":4}],
+ "edges":[{"from":"q1","to":"sql","label":"yes","hl":true},{"from":"q1","to":"q2","label":"no"},
+ {"from":"q2","to":"sql","label":"yes"},{"from":"q2","to":"q3","label":"no"},
+ {"from":"q3","to":"spec","label":"yes"},{"from":"q3","to":"q4","label":"no"},
+ {"from":"q4","to":"wide","label":"yes"},{"from":"wide","to":"dsql","label":"also need ACID","style":"dashed"},
+ {"from":"q4","to":"pg","label":"no"}],
+ "caption":"Most paths end at a relational database; specialized stores win only on a specific shape or scale need."}
+```
 
 **1. What are the consistency and transaction requirements?**
 Money, inventory, bookings, anything with invariants across multiple rows or entities: strongly prefer a relational database with ACID transactions. Re-implementing multi-entity transactions on top of an eventually consistent store is a common source of bugs.
@@ -3522,19 +3550,43 @@ Team expertise, managed offerings available, tooling, cost. A boring, well-under
 - **Search bar**: Elasticsearch fed from the primary DB via CDC.
 - **Analytics dashboard over years of events**: column-store warehouse (BigQuery, Snowflake, ClickHouse).
 
+```diagram
+{"type":"compare","title":"Product catalog with per-category attributes","cols":[
+ {"title":"MongoDB documents","points":["Each product is one document with any fields","Secondary indexes on nested fields","Joins to orders via $lookup or app code","Multi-document transactions cost extra"],"verdict":"Shape-first, few joins"},
+ {"title":"Postgres + JSONB","points":["Fixed columns for price, sku; JSONB for the rest","GIN index answers attrs @> '{\"color\":\"red\"}'","Same ACID transaction as orders and stock","Constraints and joins still available"],"verdict":"Keeps relational guarantees","hl":true}],
+ "caption":"Both handle variable attributes; Postgres wins when the catalog must join and transact with orders."}
+```
+
+> [!EXAMPLE] Saying it out loud
+> "Orders need multi-row transactions and ad hoc reporting, so Postgres. The catalog has category-specific attributes, so a JSONB column with a GIN index in the same database. Search goes to Elasticsearch via CDC. Sessions go to Redis with TTLs."
+
 ## Polyglot persistence
 
 Large systems commonly use several stores, each for what it does best: Postgres as the system of record, Redis as a cache, Elasticsearch for search, a warehouse for analytics, Kafka moving changes between them. The cost is keeping them in sync (CDC, outbox pattern) and operational complexity.
 
 ## Pitfalls
 
+> [!PITFALL] "NoSQL for scale" on a dataset that fits on one machine
+> A single modern Postgres node with a few TB of SSD and read replicas covers the vast majority of products. Picking a partitioned store early costs you joins, constraints and transactions for scale you do not have.
+
 - Choosing NoSQL "for scale" when the dataset fits comfortably on one machine.
 - Choosing a document store and then needing many cross-document joins and transactions.
 - Forgetting that NoSQL schema flexibility means old and new document shapes coexist; the code must handle both.
 
-### Interview angle
+> [!INTERVIEW] Requirements, then the pick
+> State requirements first, then pick: "Because orders need multi-row transactions and ad hoc reporting, I'd use Postgres; for the activity feed, which is write-heavy and read by user and time, I'd use Cassandra." Mentioning distributed SQL (Spanner, CockroachDB) when both scale and transactions are needed shows breadth. Avoid "NoSQL is faster".
 
-State requirements first, then pick: "Because orders need multi-row transactions and ad hoc reporting, I'd use Postgres; for the activity feed, which is write-heavy and read by user and time, I'd use Cassandra." Mentioning distributed SQL (Spanner, CockroachDB) when both scale and transactions are needed shows breadth. Avoid "NoSQL is faster".
+> [!DEEP] What experts weigh that slogans miss
+> - **Single-node headroom**: one well-tuned Postgres or MySQL box (64+ cores, NVMe, hundreds of GB of RAM) sustains tens of thousands of write transactions per second; most "we outgrew SQL" stories are missing indexes, N+1 queries, or no caching. Postgres native partitioning, Citus (sharded Postgres) and Vitess (sharded MySQL, YouTube/PlanetScale) extend SQL further before a rewrite is needed.
+> - **JSONB internals**: Postgres stores JSONB as a decomposed binary tree (keys sorted, fast field access). A GIN index with `jsonb_path_ops` is smaller and faster for `@>` containment. Caveat: an update rewrites the whole JSONB value, and values over ~2 KB are TOASTed (compressed, stored out of line), so large, frequently-updated documents are expensive.
+> - **Distributed SQL cost**: CockroachDB and YugabyteDB replicate each key range with Raft and use 2PC-style commits across ranges, so a cross-range write pays at least one consensus round trip per involved range. Spanner adds **commit wait** (about the TrueTime uncertainty, a few ms) to make timestamps externally consistent. You buy horizontal scale with ACID, and pay in write latency and in schema design to avoid hot ranges.
+> - **Keeping polyglot stores in sync**: the **transactional outbox** writes the business row and an event row in one local transaction; a relay (or CDC tool such as Debezium reading the WAL/binlog) publishes the event to Kafka. This avoids the dual-write problem where the DB commit succeeds but the message publish fails (or vice versa).
+> - **DynamoDB single-table design** inverts the relational habit: list every access pattern first, then overload a generic partition key and sort key (`PK=USER#7`, `SK=ORDER#2026-12-01`) so each pattern is one `Query`. Adding an unanticipated pattern later can require a new GSI or a backfill.
+
+> [!REMEMBER]
+> - Decide by invariants, query flexibility, data shape, write scale, then team: in that order.
+> - Relational is the default system of record; specialized stores serve specific access patterns.
+> - Need both horizontal scale and ACID: distributed SQL. Keep polyglot stores in sync with outbox/CDC.
 
 ### Check yourself
 - First question to ask when choosing SQL vs NoSQL? :: What transactional and consistency guarantees the data needs (multi-entity invariants favour SQL)
@@ -3554,9 +3606,15 @@ State requirements first, then pick: "Because orders need multi-row transactions
 # CAP, PACELC and consistency models
 <!-- mins: 12 | tags: distributed, cap, consistency -->
 
+> [!TLDR]
+> When replicas cannot talk (a **partition**), a store must either refuse some requests (**CP**, stay linearizable) or answer with possibly stale data (**AP**, stay available); that is all CAP says. **PACELC** adds that even without partitions, stronger consistency costs **latency**. Between "linearizable" and "eventual" sits a ladder of models (sequential, causal, session guarantees) that let you pay only for what correctness needs.
+
 ## The problem
 
 Once data is copied across machines (for availability or scale), copies can disagree. Networks drop or delay messages. You need precise language for **what a client is guaranteed to see**, and a way to reason about what is impossible.
+
+> [!ANALOGY] Two bank branches, phone line cut
+> Two branches share one account ledger by phone. The line goes dead. A customer withdraws at branch 1; another asks branch 2 for the balance. Branch 2 can quote the old balance (available, maybe wrong) or say "come back later" (correct, unavailable). No clever trick gives both.
 
 ## CAP theorem, precisely
 
@@ -3573,6 +3631,20 @@ Why, in one example: nodes N1 and N2 replicate key x = 1. The link between them 
 
 There is no third option. That is the whole theorem.
 
+```diagram
+{"type":"sequence","title":"The CAP choice in one partition","actors":["Writer","N1","N2","Reader"],"reveal":true,"messages":[
+ {"note":"Both nodes hold x = 1","over":["N1","N2"],"why":"Start fully replicated."},
+ {"from":"Writer","to":"N1","label":"write x = 2","why":"N1 accepts and applies the write locally."},
+ {"from":"N1","to":"N2","label":"replicate x = 2  ✗","style":"dashed","why":"The link is partitioned: N2 never hears about x = 2."},
+ {"from":"Reader","to":"N2","label":"read x","why":"N2 must answer now, without contacting N1."},
+ {"from":"N2","to":"Reader","label":"AP: x = 1 (stale)","why":"Available: every non-failing node answers, but the read is not linearizable."},
+ {"divider":"or"},
+ {"from":"N2","to":"Reader","label":"CP: error / wait","hl":true,"why":"Consistent: N2 refuses rather than risk returning stale data, so it is not available."}]}
+```
+
+> [!KEY] CAP is a statement about partitions only
+> Partitions are not optional, so CAP reduces to: **during a partition, give up linearizability or give up availability.** When the network is healthy, a system can be both; the remaining trade-off is latency (PACELC).
+
 - **CP systems** refuse some requests during partitions: e.g. ZooKeeper, etcd, HBase, a single-leader RDBMS whose minority side cannot accept writes, MongoDB with majority write/read concerns.
 - **AP systems** keep answering and reconcile later: e.g. Cassandra and DynamoDB-style stores at low consistency levels, CouchDB, DNS.
 
@@ -3581,6 +3653,9 @@ Common misconceptions:
 - CAP's C is not ACID's C.
 - CAP's A is a strong formal property (every non-failing node answers); many "CP" systems are still highly available in practice.
 - Many systems are tunable per request, so labelling an entire product CP or AP is a simplification.
+
+> [!PITFALL] "CA systems"
+> A "CA" system would be one that never experiences partitions. On a real network that only means "a single node", or "a cluster that behaves unpredictably when the network splits". Do not list CA as a design option in an interview.
 
 ## PACELC
 
@@ -3592,7 +3667,26 @@ Even without partitions, strong consistency requires coordination (waiting for r
 - **PC/EC**: Spanner, HBase, VoltDB: consistent always, pay latency.
 - **PA/EC**: MongoDB has sometimes been classified this way, depending on settings.
 
+```diagram
+{"type":"compare","title":"PACELC: two common corners","cols":[
+ {"title":"PA / EL","points":["Partition: keep answering, reconcile later","Normal: reply after 1 replica (low latency)","Stale reads possible; conflicts resolved by LWW or merge","Cassandra, DynamoDB (default settings)"],"verdict":"Fast and always up"},
+ {"title":"PC / EC","points":["Partition: minority side refuses writes/reads","Normal: wait for a majority or the leader","Reads see the latest committed write","Spanner, HBase, etcd, ZooKeeper"],"verdict":"Correct and pays latency","hl":true}],
+ "caption":"The E-half matters every day; the P-half only during failures."}
+```
+
 ## Consistency models (strongest to weakest)
+
+```diagram
+{"type":"stack","title":"Consistency ladder (stronger at the top)","layers":[
+ {"label":"Linearizable","sub":"real-time order, one copy","tag":"strong"},
+ {"label":"Sequential","sub":"one agreed order, not real time"},
+ {"label":"Causal","sub":"cause before effect, everywhere","hl":true},
+ {"label":"Session guarantees","sub":"RYW, monotonic reads/writes"},
+ {"label":"Eventual","sub":"converge when writes stop","tag":"weak"}],
+ "side":[{"label":"Needs coordination","from":0,"to":1},{"label":"Sticky-available","from":2,"to":3},{"label":"Always available","from":4,"to":4}]}
+```
+
+Causal is highlighted because it is (roughly) the strongest model a system can keep while partitioned, provided each client keeps talking to the same replica ("sticky" availability; Mahajan, Alvisi and Dahlin, 2011; Bailis et al., Highly Available Transactions, 2013). Everything above it needs coordination.
 
 **Linearizability (strong consistency)**: operations appear to take effect atomically at a single point between their start and end, in real-time order. Once a write completes, every subsequent read (by anyone) sees it or something newer. Needed for leader election, locks, unique usernames, account balances.
 
@@ -3617,15 +3711,39 @@ Asha posts, then Ravi comments on it.
 - Read-your-writes: Asha refreshes after posting and sees her post even if other users do not yet.
 - Linearizable: once Asha's post call returns, anyone anywhere sees it on their next read.
 
+```diagram
+{"type":"sequence","title":"Why causal consistency matters","actors":["Asha, Ravi","Replica 1","Replica 2","Meera"],"reveal":true,"messages":[
+ {"from":"Asha, Ravi","to":"Replica 1","label":"post P, then comment C","why":"C is a reply to P, so C causally depends on P."},
+ {"from":"Replica 1","to":"Replica 2","label":"C arrives first","style":"dashed","why":"Replication messages can be reordered or delayed; P is still in flight."},
+ {"from":"Meera","to":"Replica 2","label":"read thread","why":"Meera happens to be routed to the replica that has C but not P."},
+ {"from":"Replica 2","to":"Meera","label":"eventual: C without P","why":"Allowed under eventual consistency: an answer before its question."},
+ {"divider":"with causal consistency"},
+ {"from":"Replica 2","to":"Replica 2","label":"hold C until P is applied","why":"C carries its dependency (P); the replica delays making C visible."},
+ {"from":"Replica 1","to":"Replica 2","label":"P arrives","style":"dashed","why":"Now the dependency is satisfied."},
+ {"from":"Replica 2","to":"Meera","label":"P, then C","hl":true,"why":"Everyone sees cause before effect, without any global coordination."}]}
+```
+
 ## Choosing
 
 - Use linearizability where correctness depends on a single up-to-date value (uniqueness, locks, balances, inventory decrement).
 - Use weaker models where staleness is tolerable (like counts, feeds, product views) for lower latency and higher availability.
 - Session guarantees often fix the user-visible problems cheaply (route a user's reads to the leader for a short time after they write).
 
-### Interview angle
+> [!INTERVIEW] Beat the "pick two" answer
+> "Explain CAP" is common; most candidates say "pick two of three". Say instead: partitions are inevitable, so during a partition you choose linearizability or availability; give the two-node example; add PACELC for the normal-case latency trade-off. Then classify: "for a bank balance I'd want CP; for a like counter AP is fine." Know read-your-writes, since replication lag questions lead straight to it.
 
-"Explain CAP" is common; most candidates say "pick two of three". Say instead: partitions are inevitable, so during a partition you choose linearizability or availability; give the two-node example; add PACELC for the normal-case latency trade-off. Then classify: "for a bank balance I'd want CP; for a like counter AP is fine." Know read-your-writes, since replication lag questions lead straight to it.
+> [!DEEP] Precise definitions and the research behind them
+> - **History**: Brewer stated CAP as a conjecture (PODC keynote, 2000); Gilbert and Lynch proved it (2002) for a single read/write register in an asynchronous network. Abadi proposed PACELC (IEEE Computer, 2012). Brewer's "CAP Twelve Years Later" (2012) stresses that the choice is made per operation and only during partitions.
+> - **Linearizability vs serializability**: linearizability (Herlihy and Wing, 1990) is about single operations on single objects respecting real time, and it composes (if each object is linearizable, the whole system is). Serializability is about multi-object **transactions** being equivalent to some serial order, with no real-time requirement. Both together is **strict serializability**, which Spanner calls external consistency.
+> - **Spanner TrueTime**: `TT.now()` returns an interval `[earliest, latest]` whose width \( \varepsilon \) (typically a few ms) comes from GPS and atomic clocks in each datacenter. A transaction picks commit timestamp \( s \ge \) `TT.now().latest`, then **commit-waits** until `TT.now().earliest > s` before releasing locks and acknowledging. Any transaction starting afterwards therefore gets a larger timestamp, so timestamp order matches real-time order. Spanner is CP; Brewer (2017) argues it is "effectively CA" because Google's private network makes partitions rare.
+> - **Consensus is the CP engine**: Raft and Paxos commit when a majority acknowledges, so a minority partition cannot make progress (unavailable) and two majorities cannot both exist (no split brain). With \( 2f + 1 \) replicas they tolerate \( f \) failures.
+> - **Linearizable reads are not free**: a Raft leader must confirm it is still leader before serving a read (a round of heartbeats, "ReadIndex"), or rely on time-bounded **leases**, which are only safe if clock drift is bounded. etcd serves linearizable reads by default and offers cheaper "serializable" (possibly stale) reads.
+> - **Testing reality**: Kyle Kingsbury's Jepsen analyses have repeatedly found databases violating their advertised guarantees under partitions and clock skew; treat vendor claims as hypotheses until tested.
+
+> [!REMEMBER]
+> - CAP: during a partition, choose linearizability or availability; P is not optional.
+> - PACELC: else, choose latency or consistency; this trade-off is paid on every request.
+> - Ladder: linearizable > sequential > causal > session guarantees > eventual; use the weakest that keeps the invariant.
 
 ### Check yourself
 - State CAP precisely :: During a network partition, a replicated store must choose between linearizability (C) and every non-failing node responding (A)
@@ -3647,6 +3765,9 @@ Asha posts, then Ravi comments on it.
 # Replication
 <!-- mins: 13 | tags: distributed, replication -->
 
+> [!TLDR]
+> Replication keeps copies of the same data on several machines for availability, read scale, latency and durability. Three designs: **single-leader** (one write path, failover risk), **multi-leader** (local writes, conflicts), and **leaderless** quorums (`R + W > N`, tunable). The hard parts are replication **lag** (stale reads) and **failover** (lost writes, split brain).
+
 ## Why replicate
 
 Keeping copies of the same data on multiple machines gives:
@@ -3656,6 +3777,9 @@ Keeping copies of the same data on multiple machines gives:
 - **Durability**: data survives a machine or disk loss.
 
 The hard part is not copying data once; it is handling **changes** to replicated data.
+
+> [!ANALOGY] One editor, many printed copies
+> A newspaper has one editor who approves every change (the leader). Printing presses in each city receive the edits and print copies (followers). A reader in a far city may hold yesterday's edition (lag). If the editor vanishes, someone must be promoted, and any edits they never saw are gone.
 
 ## 1. Leader-follower (single-leader, primary-replica)
 
@@ -3670,11 +3794,37 @@ reads  ---------> any node (followers may be stale)
 
 Used by Postgres streaming replication, MySQL replication, MongoDB replica sets, Redis replication.
 
+```diagram
+{"type":"flow","title":"Single-leader replication","nodes":[
+ {"id":"w","label":"Writer","kind":"actor","col":0,"row":0},
+ {"id":"r","label":"Reader","kind":"actor","col":0,"row":1.5},
+ {"id":"l","label":"Leader","sub":"all writes, WAL","kind":"store","col":1,"row":0,"hl":true},
+ {"id":"f1","label":"Follower 1","sub":"sync","kind":"store","col":2,"row":0},
+ {"id":"f2","label":"Follower 2","sub":"async, may lag","kind":"store","col":2,"row":1.5}],
+ "edges":[{"from":"w","to":"l","label":"INSERT/UPDATE"},
+ {"from":"l","to":"f1","label":"WAL stream","hl":true},{"from":"l","to":"f2","label":"WAL stream","style":"dashed"},
+ {"from":"r","to":"f2","label":"SELECT"}],
+ "caption":"One ordered change log flows out of the leader; reads served by an async follower can be stale."}
+```
+
+> [!KEY] One order of writes
+> Single-leader replication is simple because the leader defines **one total order** of writes and every follower replays the same log. No conflicts are possible; the price is that the leader is a write bottleneck and a single point to fail over.
+
 ### Synchronous vs asynchronous
 
 - **Synchronous**: leader waits for the follower to confirm before acknowledging the commit. Follower is guaranteed up to date; but if that follower is slow or down, **writes block**.
 - **Asynchronous**: leader acknowledges immediately; followers catch up later. Fast and writes never wait on followers; but if the leader dies, **recent acknowledged writes can be lost**.
 - **Semi-synchronous**: one follower synchronous, others async (MySQL semi-sync; Postgres `synchronous_standby_names` with a quorum). Guarantees at least two up-to-date copies without blocking on every follower.
+
+```diagram
+{"type":"sequence","title":"Async replication loses an acknowledged write","actors":["Client","Leader","Follower"],"reveal":true,"messages":[
+ {"from":"Client","to":"Leader","label":"COMMIT order #42","why":"The leader writes the change to its own WAL and flushes it."},
+ {"from":"Leader","to":"Client","label":"OK","why":"Async mode: the leader acknowledges without waiting for any follower."},
+ {"from":"Leader","to":"Follower","label":"WAL for #42  ✗","style":"dashed","why":"The leader crashes before shipping this part of the log."},
+ {"divider":"failover"},
+ {"from":"Follower","to":"Follower","label":"promoted to leader","why":"Heartbeats time out; the most up-to-date follower is promoted, but it never saw #42."},
+ {"from":"Client","to":"Follower","label":"SELECT #42 → not found","hl":true,"why":"A write the client was told succeeded is gone. Sync or semi-sync replication closes this gap at the cost of commit latency."}]}
+```
 
 ### Replication lag problems
 
@@ -3728,6 +3878,16 @@ R = 2: read from B, C -> gets v2 (B) and v1 (C) -> return v2 (newer version)
 Any 2 of 3 overlaps any other 2 of 3.
 ```
 
+```diagram
+{"type":"array","title":"Quorum overlap: N = 3, W = 2, R = 2","rows":[{"label":"replica","cells":["A","B","C"]},{"label":"version","cells":["v1","v1","v1"]}],
+ "note":"All three replicas start at v1.",
+ "steps":[
+  {"rows":[{"label":"replica","cells":["A","B","C"]},{"label":"version","cells":["v1","v1","v1"]}],"note":"All three replicas start at v1."},
+  {"rows":[{"label":"replica","cells":["A","B","C"],"dim":[2]},{"label":"version","cells":["v2","v2","v1"],"ok":[0,1],"bad":[2]}],"window":{"row":1,"from":0,"to":1,"label":"W = 2 acks"},"note":"Write v2 is acknowledged by A and B; C is down and keeps v1."},
+  {"rows":[{"label":"replica","cells":["A","B","C"]},{"label":"version","cells":["v2","v2","v1"],"ok":[1],"bad":[2]}],"window":{"row":1,"from":1,"to":2,"label":"R = 2 reads"},"note":"A read contacts B and C. B overlaps the write set, so v2 is seen and wins (newer version)."},
+  {"rows":[{"label":"replica","cells":["A","B","C"]},{"label":"version","cells":["v2","v2","v2"],"ok":[2]}],"note":"Read repair: the reader writes v2 back to stale C. Since R + W = 4 > 3, every read set meets every write set."}]}
+```
+
 Typical: N = 3, W = 2, R = 2. Tuning:
 - `W = N, R = 1`: fast reads, writes fail if any replica is down.
 - `W = 1, R = N`: fast writes, slow reads.
@@ -3756,14 +3916,29 @@ Quorums are **not** full linearizability: concurrent writes, sloppy quorums, and
 
 ## Pitfalls
 
+> [!PITFALL] Quorums are not linearizability
+> `R + W > N` guarantees overlap, not order. Two concurrent writes can land in different orders on different replicas; a write that fails after reaching one replica may still be read later; sloppy quorums break the overlap entirely. Cassandra resolves concurrent writes by timestamp, so clock skew can silently discard the "later" write.
+
 - Reading from replicas for data the user just wrote.
 - Assuming async replication with failover never loses writes.
 - Believing `R + W > N` gives strong consistency in all cases.
 - Using wall-clock timestamps for conflict resolution across machines with clock skew.
 
-### Interview angle
+> [!INTERVIEW] High availability, lag and quorums
+> "How do you make the database highly available?" Leader-follower with automatic failover; discuss sync vs async (data loss vs write availability), split brain and fencing. "Users don't see their updates after saving": replication lag, fix with read-your-writes routing. For Cassandra-flavoured questions, explain `R + W > N` with N = 3, R = W = 2.
 
-"How do you make the database highly available?" Leader-follower with automatic failover; discuss sync vs async (data loss vs write availability), split brain and fencing. "Users don't see their updates after saving": replication lag, fix with read-your-writes routing. For Cassandra-flavoured questions, explain `R + W > N` with N = 3, R = W = 2.
+> [!DEEP] How real systems replicate
+> - **Postgres physical replication** streams WAL records byte-for-byte; standbys are read-only replicas of the whole cluster. `synchronous_commit` controls how long a commit waits: `local` (own WAL only), `remote_write` (standby received it), `on` (standby flushed it), `remote_apply` (standby applied it, so a read there sees the write). **Replication slots** make the primary retain WAL until a consumer has it, which prevents gaps but can fill the disk if a replica dies. `hot_standby_feedback` stops the primary vacuuming rows that standby queries still need, trading bloat for fewer query cancellations.
+> - **Logical replication / CDC** decodes WAL (Postgres) or the row-based binlog (MySQL) into row-level change events, enabling cross-version upgrades, partial replication and feeding Kafka via Debezium. MySQL **GTIDs** give every transaction a global ID so a promoted replica knows exactly which transactions it has.
+> - **Consensus-replicated databases** (etcd, CockroachDB, TiDB, Spanner) use Raft or Paxos: a write commits when a majority of the replica group has it in its log, so failover loses nothing and split brain is impossible by construction; the cost is a majority round trip per write.
+> - **Amazon Aurora** (Verbitski et al., SIGMOD 2017) ships only redo log records to a storage layer with 6 copies across 3 availability zones, using a write quorum of 4/6 and read quorum of 3/6. It keeps accepting writes after losing a whole AZ, and loses no data even if an AZ plus one more node fail; "the log is the database": storage nodes materialize pages from the log themselves.
+> - **Version vectors**: Dynamo (DeCandia et al., SOSP 2007) attached a vector of per-replica counters to each value. If neither vector dominates the other, the writes were concurrent and both "siblings" are returned for the application to merge (the shopping-cart union). Cassandra chose per-cell timestamps with LWW instead: simpler, but concurrent updates are silently dropped.
+> - **Deletes in leaderless stores** are written as **tombstones** so that anti-entropy does not resurrect the old value from a replica that missed the delete; tombstones are purged only after `gc_grace_seconds` (default 10 days), so a replica down longer than that must be rebuilt.
+
+> [!REMEMBER]
+> - Single-leader: one write order, but async failover can lose acknowledged writes; fence old leaders to avoid split brain.
+> - Replication lag breaks read-your-writes and monotonic reads; fix by routing (leader reads, sticky replicas, log positions).
+> - Leaderless: `R + W > N` makes reads and writes overlap; read repair, Merkle-tree anti-entropy and hinted handoff heal replicas.
 
 ### Check yourself
 - Trade-off between synchronous and asynchronous replication? :: Sync: no loss of acknowledged writes but writes block if a follower is slow/down. Async: fast, but recent writes can be lost on leader failure
@@ -3785,11 +3960,17 @@ Quorums are **not** full linearizability: concurrent writes, sloppy quorums, and
 # Partitioning and sharding
 <!-- mins: 13 | tags: distributed, sharding, partitioning -->
 
+> [!TLDR]
+> Sharding splits data so each node owns a subset, to scale beyond one machine's storage or write capacity. The core decisions are the **shard key** and the **strategy** (range, hash, directory); **consistent hashing** or fixed slots keep rebalancing cheap. Everything that crosses shards (secondary indexes, joins, transactions via 2PC) gets slower, so design to keep hot paths on one shard, and shard only after simpler options run out.
+
 ## The problem
 
 Replication copies the **same** data. When the data or write load is too big for one machine, you must **split** it: each node holds a subset. This is **partitioning**; when partitions live on different servers it is usually called **sharding**. Each record belongs to exactly one partition (which is itself usually replicated).
 
 Goals: spread data and load evenly, and route each query to as few partitions as possible.
+
+> [!ANALOGY] A library split across buildings
+> Range partitioning is "authors A to F in building 1": finding all of one author's books is easy, but if everyone suddenly wants authors starting with "S", one building is mobbed. Hash partitioning is "building = a scrambled code of the title": crowds spread out, but "all books by authors A to F" means visiting every building.
 
 ## Strategies
 
@@ -3808,6 +3989,14 @@ Partition = `hash(key) mod number_of_partitions`, or by ranges of the hash value
 - Pros: spreads keys uniformly, avoiding sequential-key hotspots.
 - Cons: **range queries scatter** to all shards; adjacent keys are no longer together.
 - Pitfall with plain `mod N`: change N from 4 to 5 and almost every key moves (`hash mod 4` and `hash mod 5` agree for only about 1 in 5 keys). That makes adding a node extremely expensive.
+
+```diagram
+{"type":"array","title":"Adding a 5th node with hash mod N","rows":[{"label":"hash","cells":[3,8,14,20,27,31,46,55,66,77]},{"label":"mod 4","cells":[3,0,2,0,3,3,2,3,2,1]}],
+ "note":"With 4 nodes each key lives on node hash mod 4.",
+ "steps":[
+  {"note":"With 4 nodes each key lives on node hash mod 4."},
+  {"rows":[{"label":"hash","cells":[3,8,14,20,27,31,46,55,66,77]},{"label":"mod 4","cells":[3,0,2,0,3,3,2,3,2,1]},{"label":"mod 5","cells":[3,3,4,0,2,1,1,0,1,2],"ok":[0,3],"bad":[1,2,4,5,6,7,8,9]}],"note":"Add one node: 8 of these 10 keys change owner (about 4 in 5 in general). Consistent hashing would move only about 1 in 5."}]}
+```
 
 ### Directory (lookup) based
 
@@ -3835,6 +4024,23 @@ Place both nodes and keys on a hash ring (0 to 2^32 - 1). A key belongs to the f
 - **Virtual nodes (vnodes)**: each physical node appears at many points on the ring (e.g. 100-256). This evens out load, lets a new node take small slices from many nodes, and lets stronger machines take more vnodes.
 - Used by Dynamo, Cassandra, Riak, many distributed caches.
 
+```diagram
+{"type":"graph","title":"Consistent hashing: adding node N4","nodes":[
+ {"id":"N1","x":2.5,"y":0.4},{"id":"K1","x":3.91,"y":0.99},{"id":"N2","x":4.5,"y":2.4},{"id":"K2","x":3.5,"y":4.13},
+ {"id":"N3","x":1.82,"y":4.28},{"id":"K3","x":0.97,"y":3.69},{"id":"K4","x":1.21,"y":0.87}],
+ "edges":[{"from":"N1","to":"K1","directed":true},{"from":"K1","to":"N2","directed":true},{"from":"N2","to":"K2","directed":true},{"from":"K2","to":"N3","directed":true},
+ {"from":"N3","to":"K3","directed":true},{"from":"K3","to":"K4","directed":true},{"from":"K4","to":"N1","directed":true}],
+ "steps":[
+  {"hl":["N1","N2","N3"],"note":"Nodes N1, N2, N3 are hashed onto a ring; arrows point clockwise."},
+  {"hl":["K3","K4","N1"],"hlEdges":[["K3","K4"],["K4","N1"]],"notes":{"K1":"→ N2","K2":"→ N3","K3":"→ N1","K4":"→ N1"},"note":"Each key walks clockwise to the first node it meets: K3 and K4 both belong to N1."},
+  {"nodes":[{"id":"N1","x":2.5,"y":0.4},{"id":"K1","x":3.91,"y":0.99},{"id":"N2","x":4.5,"y":2.4},{"id":"K2","x":3.5,"y":4.13},{"id":"N3","x":1.82,"y":4.28},{"id":"K3","x":0.97,"y":3.69},{"id":"N4","x":0.5,"y":2.4},{"id":"K4","x":1.21,"y":0.87}],
+   "edges":[{"from":"N1","to":"K1","directed":true},{"from":"K1","to":"N2","directed":true},{"from":"N2","to":"K2","directed":true},{"from":"K2","to":"N3","directed":true},{"from":"N3","to":"K3","directed":true},{"from":"K3","to":"N4","directed":true},{"from":"N4","to":"K4","directed":true},{"from":"K4","to":"N1","directed":true}],
+   "hl":["N4","K3"],"hlEdges":[["K3","N4"]],"notes":{"K1":"→ N2","K2":"→ N3","K3":"→ N4","K4":"→ N1"},"note":"Insert N4: only K3 (between N3 and N4) moves, from N1 to N4. K1, K2, K4 stay put."}]}
+```
+
+> [!KEY] Why the ring works
+> Ownership depends only on a key's **neighbour** on the ring, not on the total node count. Adding or removing a node therefore changes ownership only in the arc next to it: about \( K/N \) of \( K \) keys move, instead of almost all of them with `mod N`.
+
 An alternative used in practice: a **fixed number of partitions** much larger than the node count (e.g. 1024 slots; Redis Cluster uses 16384 hash slots). Keys map to slots by hash; slots are assigned to nodes; rebalancing moves whole slots, never re-hashing keys.
 
 ## Hotspots
@@ -3846,6 +4052,9 @@ Mitigations:
 - **Caching** hot reads in front of the database.
 - **Isolating** a hot tenant onto a dedicated shard (directory approach).
 - Choosing a better shard key: high cardinality, even distribution, aligned with access patterns. Bad keys: country, status, boolean, monotonically increasing ids with range partitioning.
+
+> [!PITFALL] Monotonic keys on range partitions
+> Auto-increment ids or timestamps as a range shard key send **every new write to the last range**: one hot shard, the rest idle. Hash the key, prefix it with a hashed bucket, or use a non-monotonic id (UUIDv4, or reversed bits) when writes must spread.
 
 ## Resharding (rebalancing)
 
@@ -3878,6 +4087,13 @@ Data is sharded by primary key (say `user_id`), but you query by `city`.
 - Writes must update index shards on other nodes, usually **asynchronously**, so the index can lag; synchronous updates need distributed transactions.
 - Used by DynamoDB global secondary indexes.
 
+```diagram
+{"type":"compare","title":"Query by city when data is sharded by user_id","cols":[
+ {"title":"Local index","points":["Each shard indexes its own rows","Write touches one shard","Read: ask every shard, merge (scatter-gather)","Latency = slowest shard"],"verdict":"Cheap writes, costly reads"},
+ {"title":"Global index","points":["Index partitioned by city value","Write also updates a remote index shard","Read: one index shard, then fetch rows","Index usually lags (async)"],"verdict":"Cheap reads, lagging index","hl":true}],
+ "caption":"You pay for the non-shard-key query either on every write (global) or on every read (local)."}
+```
+
 ## Cross-shard queries and transactions
 
 - **Joins across shards** are expensive. Design so that data queried together shares a shard key (co-location: shard `orders` and `order_items` both by `customer_id`). Replicate small reference tables (countries, currencies) to every shard.
@@ -3885,13 +4101,38 @@ Data is sharded by primary key (say `user_id`), but you query by `city`.
 - **Cross-shard transactions** need **two-phase commit (2PC)**: a coordinator asks all participants to *prepare* (durably promise they can commit), then tells them all to *commit*. It is atomic but slow, holds locks across the network round trips, and blocks if the coordinator fails after prepare. Alternatives: avoid them by design, or use **sagas** (sequence of local transactions with compensating actions).
 - Globally unique IDs: auto-increment per shard collides; use UUIDs, Snowflake-style IDs (timestamp + machine + sequence), or ranges allocated per shard.
 
+```diagram
+{"type":"sequence","title":"Two-phase commit across two shards","actors":["Coordinator","Shard A","Shard B"],"reveal":true,"messages":[
+ {"divider":"phase 1: prepare"},
+ {"from":"Coordinator","to":"Shard A","label":"PREPARE T1","why":"Shard A takes its locks, writes T1's changes and a prepare record to its WAL."},
+ {"from":"Shard A","to":"Coordinator","label":"YES (prepared)","why":"A has promised it can commit even after a crash; it can no longer decide on its own."},
+ {"from":"Coordinator","to":"Shard B","label":"PREPARE T1","why":"Same for Shard B. Any NO vote would make the coordinator abort everywhere."},
+ {"from":"Shard B","to":"Coordinator","label":"YES (prepared)","why":"Both voted yes."},
+ {"divider":"phase 2: commit"},
+ {"from":"Coordinator","to":"Coordinator","label":"log COMMIT T1","hl":true,"why":"The commit point: the decision is durable in the coordinator's log."},
+ {"from":"Coordinator","to":"Shard A","label":"COMMIT","why":"A commits and releases locks."},
+ {"from":"Coordinator","to":"Shard B","label":"COMMIT","why":"If the coordinator crashed before this, B would stay prepared, holding locks, unable to commit or abort: the blocking problem."}]}
+```
+
 ## Before sharding
 
 Sharding adds major complexity. Exhaust simpler options first: better indexes and queries, caching, read replicas, vertical scaling, partitioning tables within one server (Postgres declarative partitioning, which also makes dropping old data cheap), and archiving cold data.
 
-### Interview angle
+> [!INTERVIEW] Shard key, hotspots, non-key queries
+> In system design: pick a shard key and justify it (cardinality, even distribution, matches main query); mention hotspots and how you would handle a celebrity key; explain consistent hashing with virtual nodes; describe how a query by a non-shard-key attribute works (scatter-gather vs global index). Mention 2PC's blocking problem and prefer designs that keep transactions single-shard.
 
-In system design: pick a shard key and justify it (cardinality, even distribution, matches main query); mention hotspots and how you would handle a celebrity key; explain consistent hashing with virtual nodes; describe how a query by a non-shard-key attribute works (scatter-gather vs global index). Mention 2PC's blocking problem and prefer designs that keep transactions single-shard.
+> [!DEEP] Sharding as practised at scale
+> - **Hash functions in production**: Cassandra's default Murmur3Partitioner maps keys to 64-bit tokens; `num_tokens` (vnodes per node) dropped from 256 to 16 in Cassandra 4.0 with a smarter token allocator, because hundreds of vnodes made repair and availability calculations worse. Redis Cluster uses `CRC16(key) mod 16384`; a **hash tag** such as `user:{42}:cart` hashes only `42`, forcing related keys into one slot so multi-key commands work.
+> - **Alternatives to the ring**: **rendezvous (highest-random-weight) hashing** gives each key to the node with the highest `hash(key, node)`, with no ring to maintain; **jump consistent hash** (Lamping and Veach, Google, 2014) maps a key to one of N buckets in a few lines of code with no memory, moving the minimum \( 1/(N+1) \) of keys when a bucket is added (buckets can only be added or removed at the end).
+> - **2PC's real cost**: prepared participants hold locks across at least two network round trips plus forced log writes; if the coordinator dies after prepare, they are "in doubt" until it recovers. Three-phase commit avoids blocking only under synchronous-network assumptions, so practice instead makes the coordinator itself fault-tolerant: Spanner runs 2PC where each participant and the coordinator is a Paxos group, so no single machine failure blocks the protocol.
+> - **Shard-aware middleware**: Vitess (MySQL, from YouTube) routes queries through VTGate using a "vindex" per table, and performs online resharding by copying, then streaming the binlog, then a brief cutover. Citus (Postgres) distributes tables by a column and co-locates tables with the same distribution column so joins stay local.
+> - **Snowflake IDs** (Twitter, 2010): 41 bits of milliseconds since a custom epoch (~69 years), 10 bits of machine id, 12 bits of per-millisecond sequence (4096 ids per ms per machine). They are roughly time-sortable, which helps B-tree locality, but rely on clocks not going backwards.
+> - **Range auto-splitting**: CockroachDB splits a range when it exceeds a size threshold (512 MiB by default in recent versions) or becomes hot by load, and rebalances replicas by load; Bigtable and HBase split tablets/regions similarly. This is how range partitioning stays balanced without manual ranges.
+
+> [!REMEMBER]
+> - Shard key: high cardinality, even spread, matches the main query; avoid monotonic keys on range partitions.
+> - Consistent hashing (with vnodes) or fixed slots make adding nodes move ~K/N keys, not almost all.
+> - Cross-shard work (scatter-gather, global indexes, 2PC) is slow; co-locate data and keep transactions single-shard.
 
 ### Check yourself
 - Range vs hash partitioning trade-off? :: Range keeps scans efficient but risks hotspots on sequential keys; hash spreads load but scatters range queries
@@ -3913,7 +4154,13 @@ In system design: pick a shard key and justify it (cardinality, even distributio
 # Practical database engineering
 <!-- mins: 12 | tags: dbms, orm, pagination, migrations -->
 
+> [!TLDR]
+> Most production database incidents are not exotic: too many connections, ORM **N+1** queries, slow deep **OFFSET** pages, soft-delete leaks, and migrations that lock a hot table. The fixes are known: a small **connection pool** (plus PgBouncer), **eager/batch loading**, **keyset pagination**, **partial unique indexes**, and **expand-and-contract** migrations.
+
 These topics come up in SDE-1/SDE-2 interviews because they cause real production incidents.
+
+> [!KEY] Count round trips and locks
+> Almost every item here is about one of two costs: **network round trips** (N+1, connection setup) or **work/locks the database does that you didn't need** (discarded OFFSET rows, table rewrites, ACCESS EXCLUSIVE locks). Ask "how many trips, and what does it lock?" of any data access code.
 
 ## Connection pooling
 
@@ -3925,6 +4172,17 @@ These topics come up in SDE-1/SDE-2 interviews because they cause real productio
 - External poolers: **PgBouncer**, RDS Proxy. Needed when many app instances (or serverless functions) would together open too many connections. PgBouncer's **transaction mode** assigns a server connection only for the duration of a transaction, multiplexing thousands of clients onto a few dozen connections (session-level features such as session variables and some prepared-statement usage are restricted in this mode).
 
 **Sizing**: more connections is not better. The DB has limited CPU cores and disks; beyond a point, connections contend for locks and CPU, and throughput drops. A commonly cited starting point is roughly `cores x 2 + effective spindles` per database, then measure. With 20 app instances each holding a pool of 10, the DB sees 200 connections; plan pools globally.
+
+```diagram
+{"type":"flow","title":"Multiplexing clients with PgBouncer","nodes":[
+ {"id":"a","label":"20 app pods","sub":"pool of 10 each","col":0,"row":0},
+ {"id":"s","label":"Serverless fns","sub":"bursty, many","col":0,"row":1},
+ {"id":"b","label":"PgBouncer","sub":"transaction mode","col":1,"row":0.5,"hl":true},
+ {"id":"db","label":"Postgres","sub":"~40 server conns","kind":"store","col":2,"row":0.5}],
+ "edges":[{"from":"a","to":"b","label":"200 client conns"},{"from":"s","to":"b","label":"hundreds"},
+ {"from":"b","to":"db","label":"few, reused","hl":true}],
+ "caption":"Clients hold cheap connections to the pooler; a real server connection is lent only for the length of a transaction."}
+```
 
 Pitfalls: connection leaks (not returning connections, so the pool starves and requests time out); long transactions holding pooled connections; setting pool size to hundreds "to be safe".
 
@@ -3938,6 +4196,16 @@ for p in posts:
 ```
 
 The ORM lazily loads `author` per post: **1 + N queries**. Each is fast, but 51 network round trips add up (50 x 2 ms = 100 ms), and under load it hammers the database.
+
+```diagram
+{"type":"sequence","title":"N+1 vs select_related","actors":["App","Database"],"reveal":true,"messages":[
+ {"from":"App","to":"Database","label":"SELECT * FROM post LIMIT 50","why":"One query for the list."},
+ {"from":"App","to":"Database","label":"SELECT * FROM author WHERE id = 7","why":"Touching p.author triggers a lazy load for the first post."},
+ {"from":"App","to":"Database","label":"SELECT * FROM author WHERE id = 3","why":"And again for the second post..."},
+ {"note":"... 48 more identical-shape queries ...","over":["App","Database"],"why":"51 round trips total; latency grows linearly with page size."},
+ {"divider":"with select_related('author')"},
+ {"from":"App","to":"Database","label":"SELECT post.*, author.* FROM post JOIN author ... LIMIT 50","hl":true,"why":"One round trip; the JOIN fetches authors with their posts."}]}
+```
 
 Fixes:
 - **Eager loading with a join**: `select_related('author')` (Django), `JOIN FETCH` (JPA), `includes`/`eager_load` (Rails). One query.
@@ -3959,6 +4227,15 @@ Problems:
 - **Unstable** under concurrent writes: if a new post is inserted while the user pages, items shift; the user sees a duplicate or misses one.
 
 Advantages: simple, can jump to page 37, easy total-page counts.
+
+```diagram
+{"type":"array","title":"Page 4 (size 2) over an index on created_at DESC","rows":[{"label":"index","cells":["r1","r2","r3","r4","r5","r6","r7","r8","r9","r10"]}],
+ "note":"Rows in index order, newest first.",
+ "steps":[
+  {"note":"Rows in index order, newest first."},
+  {"rows":[{"label":"index","cells":["r1","r2","r3","r4","r5","r6","r7","r8","r9","r10"],"bad":[0,1,2,3,4,5],"ok":[6,7]}],"window":{"row":0,"from":0,"to":5,"label":"OFFSET 6: read and thrown away"},"note":"OFFSET walks and discards 6 rows before returning 2; page k costs O(k × size)."},
+  {"rows":[{"label":"index","cells":["r1","r2","r3","r4","r5","r6","r7","r8","r9","r10"],"dim":[0,1,2,3,4,5],"ok":[6,7]}],"pointers":[{"row":0,"at":6,"label":"seek past r6"}],"note":"Keyset: descend the B+ tree straight to the cursor and read 2 rows. Cost is O(log n + size) on any page."}]}
+```
 
 **Keyset (cursor / seek) pagination**: remember the last row's sort key and ask for rows after it.
 
@@ -4007,6 +4284,30 @@ Renaming column `name` to `full_name`:
 4. Stop writing `name`.
 5. **Contract**: drop `name` in a later release.
 
+```diagram
+{"type":"timeline","title":"Renaming name → full_name with zero downtime","lanes":["name col","full_name col","writes go to","reads from"],"spans":[
+ {"lane":"name col","start":0,"end":5,"label":"live"},
+ {"lane":"full_name col","start":1,"end":2,"label":"added","kind":"idle"},
+ {"lane":"full_name col","start":2,"end":3,"label":"backfill","hl":true},
+ {"lane":"full_name col","start":3,"end":6,"label":"live"},
+ {"lane":"writes go to","start":0,"end":1,"label":"name"},
+ {"lane":"writes go to","start":1,"end":4,"label":"both","hl":true},
+ {"lane":"writes go to","start":4,"end":6,"label":"full_name"},
+ {"lane":"reads from","start":0,"end":3,"label":"name"},
+ {"lane":"reads from","start":3,"end":6,"label":"full_name"}],
+ "max":6,"tick":1,"unit":"release","markers":[{"at":1,"label":"expand"},{"at":3,"label":"switch reads"},{"at":5,"label":"contract"}],
+ "caption":"At every release boundary the old and the new app version both find the columns they need."}
+```
+
+> [!EXAMPLE] Safe Postgres DDL session
+> ```sql
+> SET lock_timeout = '3s';                       -- give up instead of queueing everyone behind us
+> ALTER TABLE users ADD COLUMN full_name text;   -- metadata-only, instant
+> CREATE INDEX CONCURRENTLY users_full_name_idx ON users (full_name);  -- no write block
+> ALTER TABLE users ADD CONSTRAINT full_name_nn CHECK (full_name IS NOT NULL) NOT VALID;
+> ALTER TABLE users VALIDATE CONSTRAINT full_name_nn;  -- scans without blocking writes
+> ```
+
 Operational hazards:
 - Some DDL takes heavy locks. In Postgres, `ALTER TABLE` needs an ACCESS EXCLUSIVE lock; while it waits behind a long transaction, all later queries queue behind it. Set `lock_timeout` and retry.
 - Adding a column with a volatile default or changing a column type may **rewrite the whole table** (Postgres 11+ adds columns with a constant default instantly).
@@ -4014,9 +4315,24 @@ Operational hazards:
 - Adding `NOT NULL` or a FK on a big table: add it as `NOT VALID` first, then `VALIDATE CONSTRAINT` separately (Postgres), which avoids a long blocking scan.
 - Make migrations backward compatible and avoid destructive changes in the same release as the code change.
 
-### Interview angle
+> [!PITFALL] The lock queue outage
+> A harmless-looking `ALTER TABLE` waits for an ACCESS EXCLUSIVE lock behind one long-running `SELECT`. Every new query on that table now queues **behind the ALTER**, the connection pool fills, and the app goes down, even though the ALTER itself would take milliseconds. Always set `lock_timeout` for DDL and retry.
 
-"Your API's page 5000 is slow" (keyset pagination). "An endpoint makes 300 queries" (N+1; eager or batch loading). "Database ran out of connections after scaling app pods" (pool sizing, PgBouncer). "How do you rename a column with zero downtime?" (expand and contract). These are high-signal practical questions for SDE-2.
+> [!INTERVIEW] High-signal practical questions
+> "Your API's page 5000 is slow" (keyset pagination). "An endpoint makes 300 queries" (N+1; eager or batch loading). "Database ran out of connections after scaling app pods" (pool sizing, PgBouncer). "How do you rename a column with zero downtime?" (expand and contract). These are high-signal practical questions for SDE-2.
+
+> [!DEEP] What experienced operators know
+> - **Pool sizing with Little's law**: concurrent connections needed \( \approx \lambda \times W \), where \( \lambda \) is transactions per second and \( W \) is average time a transaction holds a connection. 2,000 tx/s at 5 ms each needs only about 10 busy connections; a pool of hundreds just adds contention. The `cores x 2 + spindles` rule comes from the PostgreSQL wiki and is popularized by HikariCP's "About Pool Sizing".
+> - **Why Postgres hates many connections**: each backend is an OS process with its own memory (catalog caches, `work_mem` per sort/hash node), and snapshot creation historically scanned every backend's state, so idle connections still cost CPU (much improved in Postgres 14). PgBouncer transaction mode historically broke protocol-level prepared statements; PgBouncer 1.21 (2023) added `max_prepared_statements` to track them. Session state (`SET`, advisory locks, `LISTEN`, temp tables) still does not survive across transactions there.
+> - **Exact counts are expensive**: `SELECT count(*)` for "page 1 of N" scans the table (or an index plus visibility checks) under MVCC. Use estimates (`pg_class.reltuples`, `EXPLAIN` row estimates), cap counts ("1000+"), or drop totals for infinite scroll.
+> - **Keyset edge cases**: the sort columns must be `NOT NULL` (or the predicate must treat NULLs explicitly); mixed directions (`a DESC, b ASC`) cannot use a single row-value comparison and need the expanded `OR` form; the cursor should be opaque and signed if it encodes data users must not tamper with.
+> - **Fast defaults**: since Postgres 11, `ADD COLUMN ... DEFAULT <constant>` stores the default in the catalog (`attmissingval`) and returns it for old rows, so no rewrite occurs; a volatile default such as `random()` or `clock_timestamp()` still rewrites the table. MySQL 8.0 offers `ALGORITHM=INSTANT` for adding columns.
+> - **Backfills and MVCC**: every updated row creates a new version, so a single huge `UPDATE` doubles the table's dead tuples, bloats indexes and holds a long transaction that blocks vacuum. Batch by primary-key range (for example 5,000 rows per transaction), sleep between batches, and watch replication lag.
+
+> [!REMEMBER]
+> - Pools: small and global; PgBouncer transaction mode when many clients share one DB.
+> - N+1: eager join or batch `IN (...)`; deep pages: keyset on an indexed `(sort_key, id)`.
+> - Migrations: expand, backfill in batches, switch, contract; `lock_timeout` and `CONCURRENTLY` for DDL.
 
 ### Check yourself
 - Why is a connection pool needed? :: Opening connections is expensive (handshake, auth, Postgres process per connection) and DBs have connection limits; pools reuse open connections
@@ -4038,7 +4354,23 @@ Operational hazards:
 # DBMS interview rapid-fire
 <!-- mins: 10 | tags: dbms, revision, interview -->
 
+> [!TLDR]
+> One-line answers to the DBMS questions interviewers ask most, grouped by topic, plus the classic traps. Say each answer aloud in under 30 seconds; if you cannot explain the **why** behind a line, revisit its lesson.
+
 Short answers to the questions that come up most. Read them aloud; each should take under 30 seconds to say.
+
+> [!KEY] The four-beat answer
+> For any one-liner, be ready to expand in four beats: **definition** ("MVCC keeps multiple row versions"), **mechanism** ("readers use a snapshot of committed versions"), **trade-off** ("no read locks, but vacuum and write skew"), **example** ("Postgres, InnoDB undo log"). The one-liner gets you in; the four beats show depth.
+
+```diagram
+{"type":"mindmap","center":"DBMS interview","branches":[
+ {"label":"Modelling & SQL","items":["Keys, FKs, M:N","Logical order","Joins, NULLs","Window functions"]},
+ {"label":"Design","items":["2NF, 3NF, BCNF","Denormalize when"]},
+ {"label":"Indexes","items":["B+ tree","Leftmost prefix","Covering","EXPLAIN ANALYZE"]},
+ {"label":"Transactions","items":["ACID mechanisms","Isolation anomalies","MVCC vs 2PL","Deadlocks"],"hl":true},
+ {"label":"Storage","items":["WAL, ARIES","Row vs column","LSM + Bloom"]},
+ {"label":"Distributed","items":["CAP, PACELC","Replication lag","Quorums","Sharding, 2PC"]}]}
+```
 
 ## Modelling and SQL
 
@@ -4125,6 +4457,22 @@ Short answers to the questions that come up most. Read them aloud; each should t
 - "Does Repeatable Read prevent phantoms?" Not by the standard; Postgres's snapshot does, InnoDB does for locking reads via next-key locks.
 - "Is CAP pick-any-two?" No; P is mandatory.
 - "Does R + W > N guarantee linearizability?" No.
+
+> [!PITFALL] Answering the slogan, not the question
+> The traps above all punish a memorized slogan ("indexes make queries fast", "pick two of CAP", "RR prevents phantoms"). When a question sounds too easy, name the exception: **when** does the slogan fail?
+
+> [!DEEP] Follow-ups that separate strong candidates
+> - "Why B+ tree and not a hash index?" Range scans, ordering and prefix matches; hash indexes serve only equality (Postgres has them, WAL-logged since 10, but rarely wins).
+> - "How does Postgres avoid read locks yet stay consistent?" Each row version carries `xmin`/`xmax` transaction ids; a snapshot decides visibility; VACUUM reclaims dead versions and freezes old xids to prevent 32-bit **transaction id wraparound**.
+> - "How does InnoDB prevent phantoms at RR?" Locking reads take **next-key locks** (record lock plus the gap before it), so inserts into the scanned range block.
+> - "How is Serializable implemented without 2PL?" Postgres **SSI** (Cahill et al., 2008; Ports and Grittner, 2012) tracks read-write dependencies and aborts a transaction that would close a dangerous cycle.
+> - "What happens after a crash?" **ARIES**: analysis rebuilds dirty-page and active-transaction tables from the last checkpoint, redo repeats history for all logged changes, undo rolls back losers writing compensation log records.
+> - "Why are LSM writes fast but reads and space costly?" Sequential flushes; compaction rewrites data many times (write amplification, often 10x or more with leveled compaction), reads may check several levels (Bloom filters help).
+
+> [!REMEMBER]
+> - Answer in four beats: definition, mechanism, trade-off, example.
+> - Know the traps: NULL logic, index misuse, snapshot isolation is not serializable, CAP is not pick-two, quorums are not linearizable.
+> - If a one-liner has no "why" behind it for you, reread that lesson.
 
 ### Check yourself
 - Name the four ACID properties and one mechanism each :: Atomicity: undo log; Consistency: constraints + correct app logic; Isolation: locks/MVCC; Durability: WAL flushed at commit

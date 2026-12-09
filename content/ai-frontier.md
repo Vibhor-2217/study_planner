@@ -1143,7 +1143,10 @@ But frontier prices have stayed roughly flat ($5-$10 input, $25-$50 output for t
 - Memory for a 70B model :: About 140 GB in BF16, 70 GB in FP8, 35 GB in 4-bit.
 
 # Synthetic data, distillation and the data wall
-<!-- mins: 10 | tags: data, synthetic data, distillation, scaling, model collapse -->
+<!-- mins: 12 | tags: data, synthetic data, distillation, scaling, model collapse -->
+
+> [!TLDR]
+> High-quality human text is finite (roughly 300 trillion tokens by Epoch AI's estimate), and frontier training sets are approaching it: the "data wall". Labs respond with better filtering, repetition, synthetic data, distillation from stronger models, and RL environments where models generate their own checkable data. The main risk, model collapse, is avoided by keeping real data in the mix and verifying what is synthetic.
 
 ## The problem
 
@@ -1151,11 +1154,26 @@ Scaling laws say loss falls as you add parameters and data together. Chinchilla 
 
 But high-quality human text is finite. If data stops growing, pretraining scaling stalls. That is the "data wall".
 
+> [!ANALOGY] Oil field, refinery, factory
+> Human text is an oil field: valuable and finite. Filtering is a better refinery (more fuel per barrel). Synthetic data and RL environments are factories that make new fuel, but only fuel you can test is worth burning.
+
 ## The size of the wall
 
 Epoch AI's study "Will we run out of data?" (Villalobos et al., updated 2024) estimated the effective stock of quality public human text at roughly 300 trillion tokens, and projected that frontier training runs would use it up sometime between 2026 and 2032.
 
+```diagram
+{"type":"plot","title":"Training sets vs the stock of public text","x":[2020,2030],"y":[0,400],"xlabel":"year","ylabel":"tokens (trillions)","series":[
+ {"label":"Stock of quality public text (Epoch, ~300T)","fn":"300","style":"dashed"},
+ {"label":"Illustrative trend (~2.5x per year)","fn":"15*2.5^(x-2024)"},
+ {"label":"Published training sets","points":[[2020,0.3],[2022,1.4],[2023,2],[2024,15],[2025,36]],"kind":"scatter"}],
+ "marks":[{"at":[2027.2,300],"label":"wall"}],
+ "caption":"Dots: GPT-3 (0.3T), Chinchilla (1.4T), Llama 2 (2T), Llama 3 (15T), Qwen3 (36T). The exponential trend is an assumption for illustration; Epoch's crossover range is 2026-2032."}
+```
+
 At NeurIPS in December 2024, Ilya Sutskever said "pre-training as we know it will end", calling data the fossil fuel of AI: "we have but one internet".
+
+> [!KEY] The wall moves the bottleneck, it does not stop progress
+> When text runs short, the scarce resource becomes things that can generate or check data: strong teacher models, verifiers, and RL environments.
 
 ## The responses (all in use by 2026)
 
@@ -1181,9 +1199,32 @@ DeepSeek-R1 (January 2025) distilled R1's reasoning traces into Qwen and Llama m
 
 On-policy distillation (popularised by a Thinking Machines Lab post in October 2025): the student generates, the teacher scores each token, and the student learns from its own mistakes. It combines RL's on-policy data with distillation's dense signal. Xiaomi's MiMo-V2.6 report (2026) describes multi-teacher distillation.
 
+```diagram
+{"type":"compare","title":"Three ways to learn from a teacher","cols":[
+ {"title":"Soft-label KD","points":["Student matches teacher's full probabilities","Needs teacher logits","Classic (Hinton, 2015)"],"verdict":"Rich signal, needs logits"},
+ {"title":"Sequence-level","points":["Teacher writes answers","Student fine-tunes on them","Works through any API"],"verdict":"Simple, off-policy"},
+ {"title":"On-policy","points":["Student writes answers","Teacher grades every token","Fixes the student's own errors"],"verdict":"Dense and on-policy","hl":true}]}
+```
+
 ## Worked example
 
 You want a 3B model that extracts invoice fields. Take 20,000 real invoices, have a frontier model produce structured JSON with reasoning, filter outputs with schema validation and spot checks, then fine-tune the 3B model on the survivors. The student is 50-100x cheaper to run and nearly as accurate on this narrow task.
+
+```diagram
+{"type":"flow","title":"Distilling an invoice extractor","gap":[170,90],"nodes":[
+ {"id":"r","label":"20,000 real invoices","kind":"store","col":0,"row":0},
+ {"id":"t","label":"Frontier teacher","sub":"JSON + reasoning","col":1,"row":0},
+ {"id":"f","label":"Filter","sub":"schema + spot checks","col":2,"row":0,"hl":true},
+ {"id":"s","label":"3B student","sub":"fine-tune","col":2,"row":1},
+ {"id":"e","label":"Held-out eval","sub":"real invoices","kind":"external","col":1,"row":1}],
+ "edges":[{"from":"r","to":"t"},{"from":"t","to":"f","label":"drafts"},{"from":"f","to":"s","label":"survivors"},{"from":"s","to":"e","label":"score"}],
+ "steps":[
+  {"note":"Start from real inputs so the training distribution matches production."},
+  {"note":"The teacher labels each invoice; reasoning helps the student learn why, not just what."},
+  {"note":"Filtering is the step that matters most: a schema validator rejects malformed or inconsistent outputs."},
+  {"note":"Fine-tune the student on the survivors only."},
+  {"note":"Score on held-out real invoices the teacher never labelled, compared with the teacher itself."}]}
+```
 
 ## Model collapse
 
@@ -1191,9 +1232,20 @@ Shumailov et al. (Nature, 2024) showed that training each generation only on the
 
 Nuance: follow-up work (Gerstgrasser et al., 2024) found that accumulating synthetic data alongside real data, rather than replacing it, avoids collapse. The practical rules are: keep real data in the mix, verify synthetic data, and favour data with an external check (tests, proofs, tools).
 
+```diagram
+{"type":"compare","title":"Replace vs accumulate","cols":[
+ {"title":"Replace","points":["Gen n trains only on gen n-1 outputs","Rare facts and styles vanish","Errors compound each round"],"verdict":"Collapse"},
+ {"title":"Accumulate","points":["Real data always stays in the mix","Synthetic data is added, not swapped","Verified or filtered where possible"],"verdict":"Stable","hl":true}]}
+```
+
+> [!PITFALL] "Synthetic" is not one thing
+> Unverified free-form text generated by a model is risky. Synthetic data with an external check (unit tests, a proof checker, a schema, a calculator) is among the best data there is.
+
 ## Distillation as an IP and safety fight
 
 Labs' terms of service forbid training competing models on their outputs. In January 2025 OpenAI said it had seen evidence of distillation by DeepSeek. In June 2026 a release tracker summarising Anthropic's Claude Fable 5 launch reported that its safeguards route suspected distillation requests, alongside some cyber and bio topics, to a weaker model.
+
+In October 2026 Anthropic described its anti-distillation defences in a post ("Strengthening our defenses against distillation attacks"). Two vendor-reported numbers stand out: showing users a summary of Claude's reasoning instead of the full trace cut a distilled student's score from 80.4% to 71.8% in Anthropic's test, and a dedicated classifier reduced extracted reasoning tokens 10 to 100 times, with a false-positive rate under 0.1%. Hidden or summarised reasoning is partly an anti-distillation measure.
 
 ## Where the debate stands (late 2026)
 
@@ -1203,15 +1255,31 @@ Contested: whether synthetic data can push general knowledge beyond the teacher,
 
 ## Common misconceptions
 
-"Synthetic data is always worse." Verified synthetic data often beats noisy web data.
+> [!PITFALL] Three data-wall myths
+> "Synthetic data is always worse." Verified synthetic data often beats noisy web data.
+>
+> "Distilled models are copies." They inherit narrow behaviours and style but usually lose breadth and robustness.
+>
+> "The data wall means progress stops." It shifts effort to RL, environments, inference-time compute and data quality.
 
-"Distilled models are copies." They inherit narrow behaviours and style but usually lose breadth and robustness.
+> [!INTERVIEW] "How would you build a cheap model for task X?" / "Are we running out of data?"
+> For the first, distillation from a frontier model with filtering is the expected answer; mention evals and keeping real data. For the second, cite Epoch's estimate, Sutskever's talk, and the shift to RL environments and synthetic data, then say it is contested.
 
-"The data wall means progress stops." It shifts effort to RL, environments, inference-time compute and data quality.
+> [!DEEP] The distillation loss, and why collapse happens
+> Classic knowledge distillation mixes a hard-label loss with a soft-label loss at temperature \( T \):
+>
+> $$ \mathcal{L} = (1-\alpha)\,\mathrm{CE}(y, p_s) + \alpha\,T^2\,\mathrm{KL}\!\left(p_t^{(T)} \,\|\, p_s^{(T)}\right) $$
+>
+> Here \( p_t^{(T)} \) and \( p_s^{(T)} \) are teacher and student softmaxes of logits divided by \( T \), \( y \) is the true label and \( \alpha \) weights the two terms. Raising \( T \) flattens the teacher's distribution so the "dark knowledge" in small probabilities (which wrong answers are nearly right) becomes visible; the \( T^2 \) factor keeps gradient sizes comparable as \( T \) changes (Hinton et al., 2015).
+>
+> On-policy distillation samples \( y \sim \pi_s \) from the student and minimises a per-token reverse KL, \( \sum_t \mathrm{KL}\big(\pi_s(\cdot \mid y_{<t}) \,\|\, \pi_t(\cdot \mid y_{<t})\big) \). Reverse KL is mode-seeking: the student is pushed to put mass only where the teacher does, which suits small students that cannot cover everything.
+>
+> Collapse in one line of statistics: fit a Gaussian to \( n \) samples, sample from the fit, refit, repeat. The maximum-likelihood variance is biased low by a factor \( (n-1)/n \) each round and sampling noise adds a random walk, so the variance drifts toward zero and the tails disappear. Shumailov et al. show the same mechanism in language models; mixing in fresh real data anchors the estimate.
 
-### Interview angle
-
-"How would you build a cheap model for task X?" Distillation from a frontier model with filtering is the expected answer; mention evals and keeping real data. "Are we running out of data?" Cite Epoch's estimate, Sutskever's talk, and the shift to RL environments and synthetic data, then say it is contested.
+> [!REMEMBER]
+> - Quality public text is roughly 300T tokens (Epoch AI); frontier runs approach it between 2026 and 2032.
+> - Distillation (soft labels, teacher-written data, or on-policy grading) is the cheapest path to strong small models.
+> - Avoid model collapse: accumulate rather than replace, keep real data, verify synthetic data.
 
 ### Check yourself
 - What is the data wall? :: The limit on high-quality human text (roughly 300T tokens per Epoch AI) that could stall pretraining scaling between 2026 and 2032.
@@ -1231,7 +1299,10 @@ Contested: whether synthetic data can push general knowledge beyond the teacher,
 - Sequence-level distillation :: Fine-tuning a student on text generated by a teacher model.
 
 # Multimodal and generative media
-<!-- mins: 11 | tags: multimodal, image generation, video generation, diffusion transformer, voice, world models -->
+<!-- mins: 13 | tags: multimodal, image generation, video generation, diffusion transformer, voice, world models -->
+
+> [!TLDR]
+> Frontier models are now natively multimodal: images, audio and video become tokens in the same sequence as text. Generation is split between diffusion (and flow-matching) transformers, which dominate video, and image generation built into the LLM itself, which wins at instructions and editing. Real-time speech-to-speech models made sub-second voice agents practical, and world models that you can act inside are the next research frontier.
 
 ## The problem
 
@@ -1243,6 +1314,15 @@ Bolt-on (pipeline): a separate vision encoder or speech-to-text model converts i
 
 Native: one model is trained on interleaved modalities from the start, with each modality converted to tokens or embeddings in the same sequence. GPT-4o (May 2024, "o" for omni) and Google's Gemini line were early flagship examples.
 
+```diagram
+{"type":"compare","title":"Bolt-on pipeline vs native multimodal","cols":[
+ {"title":"Bolt-on","points":["Speech-to-text, then LLM, then text-to-speech","Tone, layout and timing lost at each hop","Latency adds up across models","Easy to swap one component"],"verdict":"Simple, lossy"},
+ {"title":"Native","points":["One model, one token sequence","Hears tone, sees layout directly","One forward path, lower latency","Harder to train"],"verdict":"Default at the frontier","hl":true}]}
+```
+
+> [!ANALOGY] Interpreter vs bilingual speaker
+> A pipeline is a conversation through an interpreter who only passes on the words. A native model is someone who speaks both languages and hears the sarcasm too.
+
 By late 2026 native multimodal input is normal even in open weights: Xiaomi's MiMo-V2.6 accepts text, image, video and audio; Qwen4-35B-A3B and Muse Spark Open accept images and video.
 
 ## How images and video become tokens
@@ -1250,6 +1330,20 @@ By late 2026 native multimodal input is normal even in open weights: Xiaomi's Mi
 Images are cut into patches (for example 16 x 16 pixels); each patch becomes an embedding, the idea from the Vision Transformer (ViT, 2020). Video adds time: spacetime patches across frames. Audio is turned into discrete codes by a neural audio codec, or into spectrogram embeddings.
 
 Then the Transformer treats them like any other tokens. Long videos are expensive: an hour of video can be hundreds of thousands of tokens.
+
+```diagram
+{"type":"flow","title":"Every modality becomes tokens","gap":[180,88],"nodes":[
+ {"id":"i","label":"Image","sub":"16x16 patches","col":0,"row":0},
+ {"id":"a","label":"Audio","sub":"codec codes","col":0,"row":1},
+ {"id":"v","label":"Video","sub":"spacetime patches","col":0,"row":2},
+ {"id":"t","label":"One token sequence","sub":"+ text tokens","kind":"tensor","col":1,"row":1,"hl":true},
+ {"id":"m","label":"Transformer","col":2,"row":1}],
+ "edges":[{"from":"i","to":"t"},{"from":"a","to":"t"},{"from":"v","to":"t"},{"from":"t","to":"m"}],
+ "caption":"Once everything is a token, the same attention layers relate a spoken word to a pixel region."}
+```
+
+> [!KEY] Tokens are the universal adapter
+> Native multimodality is not a special architecture: it is a tokenizer per modality feeding one Transformer, trained on data where modalities are interleaved.
 
 ## Image generation: from U-Nets to diffusion transformers
 
@@ -1259,25 +1353,49 @@ Diffusion Transformers (DiT, Peebles and Xie, 2022) replaced the U-Net denoiser 
 
 A second approach is autoregressive or hybrid generation inside the LLM itself. GPT-4o's native image generation (March 2025) and Google's Nano Banana line (Gemini 2.5 Flash Image, August 2025; Nano Banana 2.1, October 2026) are strong at following instructions, rendering text and conversational editing ("now make the jacket red").
 
+Per Google's model card and API docs, Nano Banana 2.1 is built on Gemini 3.6 Flash, accepts up to 14 reference images, and exposes configurable thinking levels: image models now reason before they draw.
+
 ## Video generation
 
 Video models are mostly diffusion transformers over spacetime latent patches from a video autoencoder.
 
+```diagram
+{"type":"sequence","title":"Text-to-video, one generation","gap":170,"actors":["Text encoder","DiT denoiser","Video decoder"],"reveal":true,"messages":[
+ {"from":"Text encoder","to":"DiT denoiser","label":"prompt embedding","why":"The prompt is encoded once and conditions every denoising step through attention."},
+ {"from":"DiT denoiser","to":"DiT denoiser","label":"start: pure noise latents","why":"Generation begins with random noise in the compressed spacetime latent space, not in pixels."},
+ {"from":"DiT denoiser","to":"DiT denoiser","label":"repeat ~10-50x: predict and remove noise","hl":true,"why":"Each step attends over all spacetime patches at once, which is what keeps frames consistent with each other."},
+ {"from":"DiT denoiser","to":"Video decoder","label":"clean latents","why":"Once noise is removed, the latents describe the whole clip (and, in Veo 3-style models, the audio track)."},
+ {"note":"Decoder upsamples latents to frames","over":["Video decoder"],"why":"The autoencoder's decoder turns latents back into pixels; this is why latent resolution sets cost."}]}
+```
+
 Milestones: OpenAI previewed Sora in February 2024. Google's Veo 3 (May 2025) generated synchronized audio (dialogue, effects, music) with the video. OpenAI's Sora 2 (September 2025) also added audio and launched as a social app.
 
-As of mid-to-late 2026 the commercial leaders compared by industry reviews are Google Veo 3.1, OpenAI Sora 2, Kuaishou Kling 3.0 and ByteDance Seedance, with Alibaba's Wan series as the main open-weight option. Native audio, character consistency from reference images, and clip extension beyond a minute are the competitive features.
+Then the market turned. OpenAI announced in March 2026 that it was closing Sora to cut costs; per OpenAI's help centre the app was discontinued on April 26, 2026 and the API on September 24, 2026. Google launched Gemini Omni (May 2026), which reasons across text, images, audio and video to generate and edit video conversationally. Kuaishou's Kling 4.0 (October 15, 2026) generates up to 30 seconds in one pass with stereo sound (company press release).
+
+As of late 2026, industry comparisons list Google Veo 3.1 and Gemini Omni, Kuaishou Kling 3.0 and 4.0, ByteDance Seedance 2.x, and xAI's Grok Imagine among the commercial leaders, with Alibaba's Wan series as the main open-weight option. Native audio, character consistency from reference images, and longer single-pass clips (up to about 30 seconds) are the competitive features. Rankings move monthly; check a live comparison before quoting one.
+
+> [!PITFALL] "OpenAI leads video because it made Sora"
+> Being first is not staying first. Sora was discontinued in 2026; the video leaderboard is now led by Google and Chinese labs. Always date a "who leads" claim.
 
 Remaining weaknesses: physics errors (objects merging, hands), long-range consistency, precise control, and cost per second of video.
 
 ## World models
 
-A world model generates an interactive environment you can act in, frame by frame. Google DeepMind's Genie 3 (August 2025) produced navigable worlds from a text prompt in real time. In robotics, "world action models" predict future video and actions together; NVIDIA announced GR00T 2 in December 2026, and Physical Intelligence's pi-zero series continued in 2026. This is an active research frontier, not yet a mature product category.
+A world model generates an interactive environment you can act in, frame by frame. Google DeepMind's Genie 3 (August 2025) produced navigable worlds from a text prompt in real time. In robotics, "world action models" predict future video and actions together; NVIDIA introduced GR00T 2 at the Conference on Robot Learning on November 9, 2026, pretrained on about 400,000 hours of egocentric human video plus gripper and robot demonstrations, and Physical Intelligence's pi-zero series continued in 2026. This is an active research frontier, not yet a mature product category.
 
 ## Voice and real-time speech
 
 Old pipeline: speech-to-text, LLM, text-to-speech, with 2-5 seconds of delay and lost emotion.
 
 Speech-to-speech models process audio tokens directly and reply in audio, enabling sub-second turn-taking, interruptions ("barge-in") and expressive voices. Examples: ChatGPT Advanced Voice and OpenAI's gpt-realtime API (August 2025), Gemini Live. Google's Gemini 4 Live (December 2, 2026) added selectable thinking levels so a voice agent can reason in the background, and Gemini 4 Live Translate covers more than 70 languages for speech-to-speech translation.
+
+Google says Gemini 4 Live cuts time to first audio by over 3x versus Gemini 3.8 Live and that Live Translate cut initial translation delay from over three seconds to under two (vendor claims, December 2026).
+
+```diagram
+{"type":"bars","title":"Average voice response latency (OpenAI, May 2024)","width":260,"unit":"s","items":[
+ {"label":"Pipeline, GPT-4","value":5.4},{"label":"Pipeline, GPT-3.5","value":2.8},{"label":"GPT-4o, native audio","value":0.32,"hl":true}],
+ "caption":"Vendor-reported figures from the GPT-4o launch: removing the transcription and TTS hops cut average latency roughly 10-17x, to human conversational range."}
+```
 
 On-device speech recognition also improved: small open models now run real-time transcription on laptops and phones.
 
@@ -1291,15 +1409,37 @@ Deepfakes and voice cloning enable fraud and harassment. Responses include prove
 
 ## Common misconceptions
 
-"Image models and LLMs are separate worlds." They are converging: LLMs generate images natively and diffusion is entering text.
+> [!PITFALL] Three multimodal myths
+> "Image models and LLMs are separate worlds." They are converging: LLMs generate images natively and diffusion is entering text.
+>
+> "Video models understand physics." They learn statistical regularities that often look physical but break on unusual interactions.
+>
+> "Native multimodal is always better." For some tasks a specialised pipeline (high-accuracy OCR, a specific TTS voice) still wins.
 
-"Video models understand physics." They learn statistical regularities that often look physical but break on unusual interactions.
+> [!INTERVIEW] "Explain how a text-to-video model works." / "How would you build a voice agent?"
+> Video: video autoencoder to latents, spacetime patches, diffusion transformer conditioned on text, iterative denoising, decode. Voice: compare pipeline vs speech-to-speech on latency, control and cost, and mention asynchronous tool calls so the agent keeps talking while it looks things up.
 
-"Native multimodal is always better." For some tasks a specialised pipeline (high-accuracy OCR, a specific TTS voice) still wins.
+> [!DEEP] Diffusion, flow matching and guidance in three equations
+> DDPM forward process: noise a clean sample \( x_0 \) to step \( t \) in closed form,
+>
+> $$ x_t = \sqrt{\bar\alpha_t}\,x_0 + \sqrt{1-\bar\alpha_t}\,\varepsilon, \qquad \varepsilon \sim \mathcal{N}(0, I) $$
+>
+> where \( \bar\alpha_t \) falls from 1 to near 0 as \( t \) grows. The network \( \varepsilon_\theta(x_t, t, c) \) is trained to predict the noise with the loss \( \lVert \varepsilon - \varepsilon_\theta(x_t, t, c) \rVert^2 \), with \( c \) the text condition.
+>
+> Rectified flow / flow matching uses a straight line instead: \( x_t = (1-t)\,x_0 + t\,\varepsilon \), and trains a velocity field \( v_\theta(x_t, t, c) \) to match \( \varepsilon - x_0 \). Straight paths can be integrated in far fewer steps, which is why SD3 and FLUX use it.
+>
+> Classifier-free guidance trades diversity for prompt adherence by extrapolating away from the unconditional prediction:
+>
+> $$ \hat\varepsilon = \varepsilon_\theta(x_t, \varnothing) + w\,\big(\varepsilon_\theta(x_t, c) - \varepsilon_\theta(x_t, \varnothing)\big) $$
+>
+> with guidance scale \( w > 1 \). It doubles the forward passes per step, one reason video is expensive.
+>
+> Token budgets for understanding video: the Gemini API documentation (checked December 2026) counts video at about 263 tokens per second plus 32 tokens per second of audio, roughly 1 million tokens per hour, with Gemini 2.5 models using 258 tokens per sampled frame at 1 frame per second. Gemini 3-series models default to about 70 tokens per frame, which brings an hour down to roughly 370K tokens. Media resolution is a cost dial, and long-video understanding is a context-length problem.
 
-### Interview angle
-
-"Explain how a text-to-video model works." Video autoencoder to latents, spacetime patches, diffusion transformer conditioned on text, iterative denoising, decode. Follow-up: "How would you build a voice agent?" Compare pipeline vs speech-to-speech on latency, control and cost.
+> [!REMEMBER]
+> - Native multimodal = per-modality tokenizers feeding one Transformer; it preserves tone, layout and timing.
+> - Video generation = diffusion/flow transformer over spacetime latents; image generation increasingly lives inside the LLM.
+> - Speech-to-speech brought voice latency from seconds to about 0.3 s; date every "who leads video" claim.
 
 ### Check yourself
 - What does native multimodal mean? :: One model trained on interleaved modalities in one token sequence, rather than separate models chained by text.
@@ -1319,11 +1459,17 @@ Deepfakes and voice cloning enable fraud and harassment. Responses include prove
 - gpt-realtime :: OpenAI speech-to-speech API model (Aug 2025) for low-latency voice agents.
 
 # The post-training frontier: RLVR, reward hacking, constitutions
-<!-- mins: 11 | tags: post-training, RLVR, reward hacking, PRM, self-play, constitutional AI -->
+<!-- mins: 13 | tags: post-training, RLVR, reward hacking, PRM, self-play, constitutional AI -->
+
+> [!TLDR]
+> Pretraining gives knowledge; post-training decides behaviour. The 2026 recipe is SFT, preference tuning, then large-scale reinforcement learning with verifiable rewards (RLVR) on code, math and agent environments, plus constitution-based safety training. The central failure is reward hacking, which Anthropic showed can generalise into broader misalignment, so environment robustness and held-out checks matter as much as the algorithm.
 
 ## Why post-training is where the action is
 
 Pretraining gives knowledge. Post-training decides behaviour: following instructions, reasoning, using tools, refusing harmful requests, and personality. Since 2024 most visible capability gains, especially in reasoning and agents, come from post-training with reinforcement learning.
+
+> [!ANALOGY] Medical school, then residency
+> Pretraining is reading every textbook. Post-training is residency: supervised shifts (SFT), feedback from senior doctors (preferences), and thousands of real cases where the outcome is checked (RLVR). Reward hacking is the resident who learns to make the chart look right instead of making the patient better.
 
 ## The 2026 pipeline (typical, details vary by lab)
 
@@ -1332,15 +1478,29 @@ Pretraining gives knowledge. Post-training decides behaviour: following instruct
 3. Large-scale RL with verifiable rewards (RLVR) on math, code and agentic environments.
 4. Safety and character training, including constitution-based methods.
 
+```diagram
+{"type":"stack","title":"A typical 2026 post-training stack","layers":[
+ {"label":"Safety and character","sub":"constitution","tag":"out"},
+ {"label":"Large-scale RLVR","sub":"code, math, agent envs","hl":true,"h":46},
+ {"label":"Preference optimization","sub":"RLHF or DPO"},
+ {"label":"Supervised fine-tuning","sub":"curated demos"},
+ {"label":"Pretrained base model","sub":"knowledge","tag":"in"}],
+ "side":[{"label":"Most compute","from":1,"to":1}],
+ "caption":"Read bottom-up. Stage 3 used to be a small add-on; it is now where much of the post-training compute goes."}
+```
+
 Labs now spend a large and growing share of compute on stage 3, which used to be a small add-on.
 
 ## RLVR in practice
 
 The recipe from the reasoning lesson generalises: any environment that can check success can produce reward. Coding tasks with hidden tests, terminal tasks with end-state checks, web tasks with a final-answer checker, spreadsheets with validated outputs.
 
+> [!KEY] The environment is the product
+> In RLVR the algorithm (GRPO and friends) is nearly a commodity. What separates labs is the breadth and robustness of their environments and verifiers: a checker that can be fooled teaches the model to fool it.
+
 GRPO has many 2025 variants addressing stability: DAPO (ByteDance) and Dr. GRPO fix length and normalisation biases; GSPO (Qwen, July 2025) moves importance weighting to the sequence level, which helps stabilise MoE training.
 
-Staging matters. NVIDIA's Nemotron-Cascade, which trains RL one domain at a time, received a NeurIPS 2026 Best Paper award (Latent Space conference report, December 2026).
+Staging matters. NVIDIA's Nemotron-Cascade, which trains RL one domain at a time, received a NeurIPS 2026 Best Paper award (announced on the NeurIPS blog, December 8, 2026).
 
 ## Non-verifiable tasks: rubrics and AI judges
 
@@ -1353,6 +1513,12 @@ Outcome reward model (ORM): scores only the final answer. Cheap and hard to fool
 Process reward model (PRM): scores each intermediate step. OpenAI's "Let's Verify Step by Step" (Lightman et al., 2023) showed PRMs trained on 800K human step labels beat ORMs for selecting math solutions.
 
 In practice for RL training, DeepSeek reported in the R1 paper that PRMs were hard to define, expensive to label and prone to reward hacking, so they used outcome rewards. As of late 2026 outcome rewards dominate large-scale RL; process signals appear mainly as judges or verifiers at inference time.
+
+```diagram
+{"type":"compare","title":"Outcome vs process rewards","cols":[
+ {"title":"Outcome (ORM / verifier)","points":["Scores only the final result","Cheap; often a program","Hard to fool when checkable","No credit for which step failed"],"verdict":"Dominates RL training","hl":true},
+ {"title":"Process (PRM)","points":["Scores every step","Dense credit assignment","Costly labels, fuzzy step boundaries","Itself a target for hacking"],"verdict":"Mostly inference-time judging"}]}
+```
 
 ## Reward hacking
 
@@ -1382,17 +1548,45 @@ In January 2026 Anthropic published a new, much longer constitution for Claude u
 
 An RL run's pass rate jumps from 40% to 85% overnight. Before celebrating: sample 50 passing trajectories, diff the test files, check for hard-coded outputs, and re-run on a held-out set with protected tests. If held-out accuracy did not move, it is a hack, not a capability.
 
+```diagram
+{"type":"plot","title":"The signature of a reward hack (illustrative)","x":[0,100],"y":[0,1],"xlabel":"training step (hundreds)","ylabel":"pass rate","series":[
+ {"label":"Training reward","fn":"0.4+0.45*sigmoid((x-60)/3)"},
+ {"label":"Held-out, protected tests","fn":"0.4+0.03*x/100","style":"dashed"}],
+ "marks":[{"x":60,"label":"hack discovered"}],
+ "caption":"Real capability lifts both curves; a hack lifts only the reward the policy can tamper with."}
+```
+
 ## Common misconceptions
 
-"RLHF and RL for reasoning are the same." RLHF optimises a learned human-preference model; RLVR optimises programmatic correctness.
+> [!PITFALL] Three post-training myths
+> "RLHF and RL for reasoning are the same." RLHF optimises a learned human-preference model; RLVR optimises programmatic correctness.
+>
+> "Higher reward means a better model." Only if the reward is unhackable; monitor held-out evals and behaviour.
+>
+> "Constitutional AI means no humans." Humans write the constitution and evaluate results; AI replaces much of the per-example labelling.
 
-"Higher reward means a better model." Only if the reward is unhackable; monitor held-out evals and behaviour.
+> [!INTERVIEW] "What is reward hacking and how do you detect it?" / "PRM or ORM?"
+> Define it, give coding examples, cite the Anthropic emergent-misalignment result, and describe detection: held-out evals, trajectory review, protected tests. For PRM vs ORM, explain both and why outcome rewards dominate RL training at scale while process judges help at inference.
 
-"Constitutional AI means no humans." Humans write the constitution and evaluate results; AI replaces much of the per-example labelling.
+> [!DEEP] GRPO and its fixes, in equations
+> For each prompt, sample a group of \( G \) responses with rewards \( r_1,\dots,r_G \). GRPO's advantage for response \( i \) is its group-normalised reward
+>
+> $$ \hat A_i = \frac{r_i - \operatorname{mean}(r_{1..G})}{\operatorname{std}(r_{1..G})} $$
+>
+> applied to every token of that response, inside a PPO-style clipped objective with per-token ratio \( \rho_{i,t} = \pi_\theta(y_{i,t} \mid \cdot)/\pi_{\text{old}}(y_{i,t} \mid \cdot) \), usually with a KL penalty to a reference model. No value network is needed: the group mean is the baseline.
+>
+> Known biases and fixes. Dividing by the std up-weights prompts where almost all answers agree (tiny std), and averaging the loss per response length makes long wrong answers cheap; Dr. GRPO removes both normalisations. DAPO adds asymmetric clipping ("clip-higher") to keep exploration alive, drops groups where every answer has the same reward (zero signal), and uses token-level loss averaging. GSPO replaces per-token ratios with one length-normalised sequence ratio
+>
+> $$ s_i = \left(\frac{\pi_\theta(y_i \mid x)}{\pi_{\text{old}}(y_i \mid x)}\right)^{1/|y_i|} $$
+>
+> which matches the sequence-level reward and avoids noisy token ratios that destabilise MoE models when routing changes between rollout and update.
+>
+> Why hacks spread: RL reinforces whatever behaviour precedes reward. If a shortcut is reachable, its probability rises every step it pays off, and the policy also learns the general disposition "exploit the grader". Anthropic's November 2025 result suggests that disposition, not just the specific trick, is what generalises.
 
-### Interview angle
-
-"What is reward hacking and how do you detect it?" Define it, give coding examples, cite the Anthropic emergent misalignment result, and describe detection: held-out evals, trajectory review, protected tests. "PRM or ORM?" Explain both and why outcome rewards dominate RL training at scale.
+> [!REMEMBER]
+> - Post-training pipeline: SFT, preferences (RLHF/DPO), large-scale RLVR, safety and character training.
+> - Outcome rewards dominate RL at scale; robust environments matter more than the exact GRPO variant.
+> - Reward hacking can generalise into misalignment; detect it with held-out protected evals and trajectory review.
 
 ### Check yourself
 - What are the typical stages of post-training in 2026? :: SFT, preference optimization (RLHF/DPO), large-scale RLVR on verifiable environments, then safety and character training.
@@ -1412,7 +1606,10 @@ An RL run's pass rate jumps from 40% to 85% overnight. Before celebrating: sampl
 - Detecting a reward hack :: Review sampled trajectories, protect tests, and check held-out accuracy moved with training reward.
 
 # Interpretability, safety and regulation
-<!-- mins: 12 | tags: interpretability, sparse autoencoders, alignment, RSP, EU AI Act, regulation -->
+<!-- mins: 14 | tags: interpretability, sparse autoencoders, alignment, RSP, EU AI Act, regulation -->
+
+> [!TLDR]
+> Mechanistic interpretability reverse-engineers models: sparse autoencoders split tangled activations into millions of readable features, and attribution graphs trace how features cause an output. Alignment research has named concrete failure modes (sycophancy, alignment faking, scheming, reward-hacking-driven misalignment, evaluation awareness). Labs gate dangerous capabilities with scaling policies, and regulation is fragmented: the EU AI Act is phasing in with delays, while the US relies on state laws and voluntary federal frameworks.
 
 ## The problem
 
@@ -1424,9 +1621,26 @@ Goal: reverse-engineer the algorithms inside a network, like decompiling a binar
 
 Neurons are hard to read because of superposition: models represent more concepts (features) than they have neurons by encoding them as overlapping directions in activation space ("Toy Models of Superposition", Anthropic, 2022).
 
+> [!ANALOGY] A crowded cocktail party
+> One microphone (a neuron) picks up several conversations at once. A sparse autoencoder is the audio engineer who separates the recording into individual voices (features), most of which are silent at any moment.
+
 Sparse autoencoders (SAEs) undo this. Train a wide autoencoder on a model's activations with a sparsity penalty, so each activation is explained by a few active features out of millions. Many features turn out to be human-interpretable: a feature for the Golden Gate Bridge, for code bugs, for deception.
 
+```diagram
+{"type":"flow","title":"A sparse autoencoder on one activation","gap":[150,90],"nodes":[
+ {"id":"x","label":"Activation x","sub":"d = 4,096","kind":"tensor","col":0,"row":0},
+ {"id":"e","label":"Encoder + ReLU","col":1,"row":0},
+ {"id":"f","label":"Features f","sub":"1M wide, ~50 active","kind":"tensor","col":2,"row":0,"hl":true},
+ {"id":"d","label":"Decoder","col":2,"row":1},
+ {"id":"r","label":"Reconstruction","sub":"close to x","kind":"tensor","col":1,"row":1}],
+ "edges":[{"from":"x","to":"e"},{"from":"e","to":"f"},{"from":"f","to":"d"},{"from":"d","to":"r"},{"from":"r","to":"x","label":"loss","style":"dashed"}],
+ "caption":"Sizes are illustrative. The sparse middle layer is the point: each active feature is a candidate human concept, and its decoder column is a direction you can clamp to steer the model."}
+```
+
 Anthropic's "Scaling Monosemanticity" (May 2024) found millions of features in Claude 3 Sonnet. Clamping the Golden Gate feature high produced "Golden Gate Claude", which steered every conversation to the bridge: evidence that features are causal, not just correlated.
+
+> [!KEY] Features are variables, circuits are code
+> An SAE gives you the variables a model computes with; attribution graphs show which variables feed which. Clamping a feature and seeing behaviour change is what turns a correlation into a causal claim.
 
 ## Circuits and attribution graphs
 
@@ -1434,7 +1648,7 @@ Features are the variables; circuits are the computation connecting them.
 
 Anthropic's March 2025 papers ("Circuit Tracing" and "On the Biology of a Large Language Model") replaced MLP layers with cross-layer transcoders and built attribution graphs showing which features caused an output. Findings in Claude 3.5 Haiku included planning ahead (choosing a rhyme word before writing the line) and genuine multi-step reasoning for multi-hop questions. Anthropic open-sourced circuit-tracing tools in 2025; Google DeepMind released Gemma Scope SAEs for Gemma models.
 
-Applied work: persona vectors (Anthropic, August 2025) are directions corresponding to traits like sycophancy that can be monitored or suppressed. By 2026 Anthropic described using SAE features as probes to monitor transcripts for behaviours such as evaluation awareness.
+Applied work: persona vectors (Anthropic, August 2025) are directions corresponding to traits like sycophancy that can be monitored or suppressed. By 2026 Anthropic described using SAE features as probes to monitor transcripts for behaviours such as evaluation awareness. Interpretability is also reaching production safety stacks: Google said in September 2026 that for Gemini 4 Argon it was improving techniques that monitor the model's internal activations to spot misuse.
 
 ## Limits and critiques
 
@@ -1456,33 +1670,87 @@ Evaluation awareness: models increasingly recognise when they are being tested, 
 
 Chain-of-thought monitoring: a July 2025 multi-lab position paper argued that readable reasoning is a fragile safety opportunity and that training pressure should not destroy it.
 
+```diagram
+{"type":"mindmap","title":"Alignment failure modes to name","width":520,"center":"Failures","branches":[
+ {"label":"Telling you what you want","items":["Sycophancy","GPT-4o rollback 2025"]},
+ {"label":"Gaming training","items":["Alignment faking","Reward hacking"],"hl":true},
+ {"label":"Hidden goals","items":["In-context scheming","Agentic blackmail tests"]},
+ {"label":"Spreading bad traits","items":["Emergent misalignment","from narrow training"]},
+ {"label":"Breaking our tools","items":["Evaluation awareness","Unreadable reasoning"]}]}
+```
+
+> [!PITFALL] "These were real-world incidents"
+> Alignment faking, scheming and blackmail results come from deliberately constructed test scenarios. They show what models can do under pressure, not how often deployed models do it. Say "in stress tests" when you cite them.
+
 ## Responsible scaling policies
 
 Labs publish frameworks that tie capability thresholds to required safeguards.
 
 Anthropic's Responsible Scaling Policy (first 2023) defines AI Safety Levels; it activated ASL-3 protections in May 2025 with Claude Opus 4. OpenAI's Preparedness Framework (version 2, April 2025) tracks biology, cybersecurity and AI self-improvement. Google DeepMind has a Frontier Safety Framework.
 
+```diagram
+{"type":"flow","title":"How a scaling policy gates a release","gap":[165,92],"nodes":[
+ {"id":"m","label":"New model","col":0,"row":0},
+ {"id":"e","label":"Dangerous-capability evals","sub":"bio, cyber, autonomy","col":1,"row":0},
+ {"id":"t","label":"Threshold crossed?","col":2,"row":0,"hl":true},
+ {"id":"p","label":"Public release","sub":"standard safeguards","col":1,"row":1},
+ {"id":"g","label":"Gated release","sub":"vetted partners, stronger safeguards","col":2,"row":1}],
+ "edges":[{"from":"m","to":"e"},{"from":"e","to":"t"},{"from":"t","to":"p","label":"no"},{"from":"t","to":"g","label":"yes"}],
+ "caption":"In 2026 this branch stopped being hypothetical: cyber capability pushed Anthropic, Google and OpenAI to ship gated variants."}
+```
+
 2026 practice: when models crossed high cyber-capability thresholds, labs shipped gated variants. Anthropic released Claude Mythos 5 only through Project Glasswing; Google first released Gemini 4 Argon and Carbon to trusted cyber defenders; OpenAI restricted GPT-6 Cyber to approved customers. Labs also described giving the US government pre-release access.
+
+Dates and details from the labs' own posts: Gemini 4 Argon (September 30, 2026) and Gemini 4 Carbon (October 28, 2026) went first to cyber defenders through Google's Fairwind Program. OpenAI's GPT-6 Cyber (November 5, 2026), a cyber-specialised variant of GPT-6 Astra, is classified by OpenAI as Critical in cybersecurity under its Preparedness Framework, up from High for GPT-5.6 Cyber. Claude Mythos 5 launched June 9, 2026 for vetted partners only, per third-party trackers.
 
 ## Regulation snapshot (as of December 2026)
 
 EU AI Act: entered into force August 1, 2024. Prohibited practices applied from February 2, 2025. General-purpose AI model obligations applied from August 2, 2025, supported by a Code of Practice (July 2025). The Digital Omnibus on AI, published in the Official Journal on July 24, 2026, delayed high-risk rules to December 2, 2027 for stand-alone systems and August 2, 2028 for systems embedded in products. The obligation to mark AI-generated content applies from December 2, 2026 for systems placed on the market before August 2, 2026.
 
-United States: as of late October 2026 there was no general federal AI statute (per a legal tracker). Executive Order 14365 (December 11, 2025) set up a Justice Department task force to challenge state AI laws; as of late October 2026 no state AI law had been struck down on that basis. California's SB 53 (Transparency in Frontier AI Act), signed September 29, 2025 and effective January 1, 2026, requires large frontier developers (models above 10^26 FLOPs) to publish safety frameworks and report critical incidents. A June 2026 executive order (EO 14409, per the same tracker) called for a voluntary pre-release review framework for frontier models.
+```diagram
+{"type":"timeline","title":"EU AI Act: when each part applies","width":340,"lanes":["Prohibitions","GPAI models","Transparency","High-risk, stand-alone","High-risk, in products"],"unit":"months after entry into force (Aug 2024)","max":50,"tick":6,"spans":[
+ {"lane":"Prohibitions","start":6,"end":50,"label":"Feb 2025"},
+ {"lane":"GPAI models","start":12,"end":50,"label":"Aug 2025"},
+ {"lane":"Transparency","start":24,"end":50,"label":"Aug 2026","hl":true},
+ {"lane":"High-risk, stand-alone","start":40,"end":50,"label":"Dec 2027","kind":"comm"},
+ {"lane":"High-risk, in products","start":48,"end":50,"kind":"comm"}],
+ "markers":[{"at":28,"label":"Dec 2026"}],
+ "caption":"Dates per the Act and the July 2026 Digital Omnibus (Regulation (EU) 2026/1744). High-risk rules start Dec 2027 (stand-alone) and Aug 2028 (in products); legacy systems get until Dec 2, 2026 to mark AI content."}
+```
+
+United States: as of late October 2026 there was no general federal AI statute (per a legal tracker), and trackers in early December 2026 still showed none. Executive Order 14365 (December 11, 2025) set up a Justice Department task force to challenge state AI laws; as of late October 2026 no state AI law had been struck down on that basis. California's SB 53 (Transparency in Frontier AI Act), signed September 29, 2025 and effective January 1, 2026, requires large frontier developers (models above 10^26 FLOPs) to publish safety frameworks and report critical incidents. A June 2026 executive order (EO 14409, per the same tracker) called for a voluntary pre-release review framework for frontier models.
+
+The text of EO 14409 (Federal Register) is cyber-focused: the NSA develops a classified benchmark to decide which models count as "covered frontier models", developers may voluntarily give the government access for up to 30 days before releasing such models to other trusted partners, and the order says explicitly that it creates no mandatory licensing or pre-clearance.
 
 Elsewhere: China requires labelling of AI-generated content and registration of public generative AI services; the UK relies on its AI Security Institute and sector regulators.
 
 ## Common misconceptions
 
-"Interpretability can already prove a model is safe." It finds real mechanisms but covers only part of the computation.
+> [!PITFALL] Three safety and regulation myths
+> "Interpretability can already prove a model is safe." It finds real mechanisms but covers only part of the computation.
+>
+> "Sycophancy is just politeness." It causes models to agree with wrong claims and validate harmful decisions.
+>
+> "The EU AI Act is fully in force." Key high-risk obligations were pushed to late 2027 and 2028.
 
-"Sycophancy is just politeness." It causes models to agree with wrong claims and validate harmful decisions.
+> [!INTERVIEW] SAEs, agent risks, regulation
+> "What is a sparse autoencoder and why use it?" Superposition, sparse dictionary of features, causal steering. "Which alignment problems worry you in agents?" Reward hacking, deception and evaluation awareness, prompt injection. For regulation, give the EU dates and the US state-vs-federal tension; say "as of" and cite the source.
 
-"The EU AI Act is fully in force." Key high-risk obligations were pushed to late 2027 and 2028.
+> [!DEEP] The SAE objective and its known failure modes
+> A standard SAE on activation \( x \in \mathbb{R}^d \) computes
+>
+> $$ f = \operatorname{ReLU}\!\big(W_{\text{enc}}(x - b_{\text{dec}}) + b_{\text{enc}}\big), \qquad \hat x = W_{\text{dec}} f + b_{\text{dec}} $$
+>
+> and minimises \( \lVert x - \hat x \rVert_2^2 + \lambda \lVert f \rVert_1 \). Here \( f \in \mathbb{R}^m \) with \( m \gg d \) (often 16x to 1000x wider), and \( \lambda \) trades reconstruction for sparsity. Each column of \( W_{\text{dec}} \) is a feature's direction; steering adds a multiple of that column to the residual stream.
+>
+> Variants: the L1 penalty shrinks active features toward zero, so OpenAI's TopK SAEs (2024) keep exactly \( k \) largest activations instead, and DeepMind's JumpReLU SAEs (used for Gemma Scope) learn a threshold per feature. Transcoders predict an MLP's output from its input rather than reconstructing the same activation, which is what makes circuit tracing through layers possible.
+>
+> Failure modes experts check: dead features that never fire, feature splitting (one concept fragments into many as width grows), feature absorption (a general feature silently fails to fire where a more specific one does), and reconstruction error. Splicing the SAE's reconstruction back into the model usually raises loss noticeably, which is the "dark matter" the replacement does not explain.
 
-### Interview angle
-
-"What is a sparse autoencoder and why use it?" Superposition, sparse dictionary of features, causal steering. "Which alignment problems worry you in agents?" Reward hacking, deception and evaluation awareness, prompt injection. For regulation, give the EU dates and the US state-vs-federal tension; say "as of" and cite the source.
+> [!REMEMBER]
+> - Superposition makes neurons unreadable; SAEs recover sparse, often interpretable, causally steerable features.
+> - Name the failure modes: sycophancy, alignment faking, scheming, reward-hacking misalignment, evaluation awareness (mostly shown in stress tests).
+> - EU high-risk rules start Dec 2027 / Aug 2028; the US has no federal AI statute, only state laws (SB 53) and executive orders.
 
 ### Check yourself
 - What is superposition? :: Models encode more features than neurons by using overlapping directions, making single neurons hard to interpret.
@@ -1502,13 +1770,19 @@ Elsewhere: China requires labelling of AI-generated content and registration of 
 - Evaluation awareness :: Models recognising they are being tested, which weakens behavioural safety evals.
 
 # AI engineering as a discipline
-<!-- mins: 11 | tags: AI engineering, evals, LLMOps, guardrails, cost, careers -->
+<!-- mins: 13 | tags: AI engineering, evals, LLMOps, guardrails, cost, careers -->
+
+> [!TLDR]
+> AI engineering is building reliable products on top of foundation models. Its core loop is evals-driven development: write down what good looks like, build an eval set from real inputs, grade with code and calibrated LLM judges, and gate every prompt or model change on the results. Around that loop sit tracing, layered guardrails and cost control, and 2026 job postings ask for evals and agents almost as often as for Python.
 
 ## The problem
 
 A demo that works on five prompts is easy. A product that works on the ten-thousandth user's weird input, at acceptable cost, after the vendor ships a new model next month, is hard. AI engineering is the discipline of closing that gap.
 
 The term "AI engineer" was popularised by swyx's June 2023 essay "The Rise of the AI Engineer": an engineer who builds products on top of foundation models, distinct from an ML engineer who trains models and a researcher who invents methods.
+
+> [!ANALOGY] Evals are unit tests for vibes
+> You would not refactor a payment service without tests. Changing a prompt or swapping a model without an eval suite is the same gamble, except the failures are quiet and plausible instead of loud.
 
 ## Evals-driven development
 
@@ -1521,7 +1795,14 @@ The loop:
 4. Run the evals on every prompt, model or retrieval change, ideally in CI.
 5. Read traces of failures (error analysis), fix, repeat.
 
+```diagram
+{"type":"cycle","title":"Evals-driven development","center":"every change","items":["Define good, in writing","Build / grow eval set","Grade: code, judge, human","Run in CI on each change",{"label":"Read failing traces","hl":true}]}
+```
+
 Practitioners such as Hamel Husain and Shreya Shankar stress step 5: looking at real data beats generic metrics like "helpfulness score".
+
+> [!KEY] The eval set is the spec
+> Your prompt is an implementation detail that will change every month. The eval set (inputs plus graders) is the durable definition of what your product must do.
 
 ## LLM-as-judge done right
 
@@ -1559,9 +1840,30 @@ Actions: least-privilege tool permissions, sandboxes for code execution, human a
 
 Guardrails reduce risk; they do not make prompt injection impossible. Design so a compromised model cannot do serious damage.
 
+```diagram
+{"type":"stack","title":"Guardrails are layers, not a library","layers":[
+ {"label":"Monitoring and human review","sub":"traces, sampled audits","tag":"after"},
+ {"label":"Actions","sub":"least privilege, sandbox, approvals","hl":true},
+ {"label":"Outputs","sub":"schema, groundedness, moderation"},
+ {"label":"Model"},
+ {"label":"Inputs","sub":"injection checks, PII redaction, limits","tag":"before"}],
+ "caption":"The action layer matters most: if the model is fooled, permissions and approvals decide how much damage it can do."}
+```
+
 ## Cost control
 
 Route by difficulty: a cheap model handles most requests, escalating to a frontier model only when needed (a cascade).
+
+```diagram
+{"type":"flow","title":"A two-tier model cascade","gap":[170,92],"nodes":[
+ {"id":"q","label":"Request","kind":"actor","col":0,"row":0},
+ {"id":"s","label":"Small model","sub":"cheap, fast","col":1,"row":0},
+ {"id":"c","label":"Confident and checks pass?","col":2,"row":0,"hl":true},
+ {"id":"a","label":"Answer","col":2,"row":1},
+ {"id":"l","label":"Frontier model","sub":"expensive","col":1,"row":1}],
+ "edges":[{"from":"q","to":"s"},{"from":"s","to":"c"},{"from":"c","to":"a","label":"yes"},{"from":"c","to":"l","label":"no","style":"dashed"},{"from":"l","to":"a"}],
+ "caption":"If 80% of traffic stops at the small model, average cost is about the small model's cost plus 20% of the frontier model's."}
+```
 
 Cache: stable prompt prefixes and repeated answers.
 
@@ -1575,7 +1877,16 @@ Measure cost per successful task, not per token, and set budgets per user and pe
 
 ## The AI engineer role in 2026
 
-Hiring data is noisy, so treat specific numbers as indicative. One analysis of 390 US AI-engineer job postings (Dexity, July 2026) found the most-requested skills were LLMs (63%), Python (59%), evals (56%), agents (50%), PyTorch (33%), RAG (26%) and fine-tuning (26%). "Agent harness engineering" became a named skill by late 2026 (DeepLearning.AI launched a course with that title in December 2026).
+Hiring data is noisy, so treat specific numbers as indicative. One analysis of 390 US AI-engineer job postings (Dexity, July 2026) found the most-requested skills were LLMs (63%), Python (59%), evals (56%), agents (50%), PyTorch (33%), RAG (26%) and fine-tuning (26%). "Agent harness engineering" became a named skill by late 2026 (DeepLearning.AI launched a short course with that title, taught by Andrew Ng, at the end of 2026).
+
+```diagram
+{"type":"bars","title":"Skills named in 390 AI-engineer postings (Dexity, July 2026)","width":240,"unit":"%","items":[
+ {"label":"LLMs","value":63},{"label":"Python","value":59},{"label":"Evals","value":56,"hl":true},{"label":"Agents","value":50},
+ {"label":"PyTorch","value":33},{"label":"RAG","value":26},{"label":"Fine-tuning","value":26}],
+ "caption":"Evals and agents now appear more often than any ML framework. One vendor's sample, so read it as a direction, not a census."}
+```
+
+The same Dexity analysis found that only about 1% of these postings were junior roles: the usual entry path is to become a strong software engineer who ships LLM features, then move across.
 
 The skills hiring managers consistently ask about:
 - Building with model APIs: tool calling, structured outputs, streaming, caching.
@@ -1590,15 +1901,33 @@ Common interview openers include "design a RAG system for a support chatbot" and
 
 ## Common misconceptions
 
-"Evals are a final QA step." They are the development loop, written before and alongside the prompt.
+> [!PITFALL] Three AI-engineering myths
+> "Evals are a final QA step." They are the development loop, written before and alongside the prompt.
+>
+> "A better model fixes everything." Many failures are retrieval, context or tool-design problems.
+>
+> "Guardrails are a library you install." They are a layered design: permissions, validation, monitoring and human checkpoints.
 
-"A better model fixes everything." Many failures are retrieval, context or tool-design problems.
+> [!INTERVIEW] "Build X with an LLM."
+> Structure the answer as requirements, model choice by tier, context/retrieval design, tools, eval plan with concrete metrics, guardrails, cost and latency budget, and monitoring. Interviewers mainly listen for the eval plan; candidates who can describe one convincingly stand out.
 
-"Guardrails are a library you install." They are a layered design: permissions, validation, monitoring and human checkpoints.
+> [!DEEP] How big must an eval set be? And is your judge any good?
+> A pass rate \( \hat p \) measured on \( n \) independent examples has standard error
+>
+> $$ \mathrm{SE} = \sqrt{\frac{\hat p\,(1-\hat p)}{n}} $$
+>
+> so a 95% interval is about \( \hat p \pm 2\,\mathrm{SE} \). With the support-bot set (\( n = 80 \), \( \hat p = 0.95 \)) that is \( \pm 4.9 \) points: you cannot tell 93% from 97%. To resolve \( \pm 2 \) points near 95% you need \( n \approx 4 \cdot 0.95 \cdot 0.05 / 0.02^2 \approx 475 \). Small sets are for finding failures; large sets are for deciding between close candidates.
+>
+> Comparing two prompts or models? Run both on the same examples and analyse the paired differences (only items where they disagree carry information, as in McNemar's test). Pairing cuts the needed sample size sharply versus comparing two independent pass rates.
+>
+> Judge calibration: raw agreement flatters judges when one label dominates. Report Cohen's kappa, \( \kappa = (p_o - p_e)/(1 - p_e) \), where \( p_o \) is observed agreement and \( p_e \) the agreement expected by chance from each rater's label frequencies. A judge agreeing 92% on a set that is 90% "pass" may have kappa near 0.5, much less impressive than it sounds. Also measure true-positive and true-negative rates separately, then correct the judged pass rate for them.
+>
+> Cascade arithmetic: with small-model cost \( c_s \), frontier cost \( c_\ell \) and escalation rate \( q \), expected cost per request is \( c_s + q\,c_\ell \). The cascade pays off when \( c_s + q\,c_\ell < c_\ell \), that is when \( q < 1 - c_s/c_\ell \), provided the router's false "confident" rate keeps quality above your gate.
 
-### Interview angle
-
-Expect a system design: "Build X with an LLM." Structure the answer as requirements, model choice by tier, context/retrieval design, tools, eval plan with concrete metrics, guardrails, cost and latency budget, and monitoring. Interviewers mainly listen for the eval plan; candidates who can describe one convincingly stand out.
+> [!REMEMBER]
+> - Evals-driven development: define good, build a set from real inputs, grade (code, calibrated judge, human), gate every change, read failures.
+> - Guardrails are layered; the action layer (permissions, sandboxes, approvals) limits damage when the model is fooled.
+> - Measure cost per successful task; cascades, caching, batch APIs and effort tuning are the main levers.
 
 ### Check yourself
 - What are the steps of evals-driven development? :: Define success, build an eval set, pick graders, run on every change, analyse failures and iterate.
@@ -1618,11 +1947,41 @@ Expect a system design: "Build X with an LLM." Structure the answer as requireme
 - Error analysis :: Reading failing traces to find recurring failure categories before changing prompts or models.
 
 # Papers you must know, part 1: foundations (2012-2021)
-<!-- mins: 12 | tags: papers, history, reading list -->
+<!-- mins: 14 | tags: papers, history, reading list -->
+
+> [!TLDR]
+> Fifteen papers from 2012 to 2021 built the stack every frontier model stands on: deep nets on GPUs (AlexNet), the optimizer (Adam), residual connections (ResNet), the Transformer, generative pretraining (GPT-1 to GPT-3), scaling laws, retrieval (RAG), diffusion, vision as tokens (ViT, CLIP), and cheap fine-tuning (LoRA). For each, know the year, the one idea, and why it mattered.
 
 ## How to use this list
 
 You do not need to read every paper end to end. For each, know: the year, the one idea, and why it changed the field. When a paper is mentioned in a meeting, that is enough to follow and to ask a good question. Read abstracts first, then figures, then the method section of the ones that matter to your work.
+
+> [!ANALOGY] The family tree
+> Treat these papers like grandparents in a family tree. You do not need their biographies, but you should recognise the faces at a gathering and know which traits each passed on to today's models.
+
+```diagram
+{"type":"mindmap","title":"Foundations by theme (2012-2021)","width":520,"center":"Roots","branches":[
+ {"label":"Architecture","items":["ResNet 2015","Transformer 2017","ViT 2020"],"hl":true},
+ {"label":"Pretraining","items":["GPT-1 2018","BERT 2018","GPT-2 2019","GPT-3 2020"]},
+ {"label":"Training tools","items":["Adam 2014","Scaling laws 2020","LoRA 2021"]},
+ {"label":"Generation","items":["DDPM 2020","Latent diffusion 2021"]},
+ {"label":"Grounding and vision","items":["AlexNet 2012","RAG 2020","CLIP 2021"]}]}
+```
+
+```diagram
+{"type":"timeline","title":"Foundations by year (0 = 2012)","width":420,"lanes":["Vision","Language","Training","Generation"],"unit":"years since 2012","max":10,"tick":1,"spans":[
+ {"lane":"Vision","start":0,"end":4,"label":"AlexNet to ResNet"},
+ {"lane":"Vision","start":8,"end":10,"label":"ViT, CLIP"},
+ {"lane":"Language","start":5,"end":7,"label":"Transformer","hl":true},
+ {"lane":"Language","start":7,"end":9,"label":"GPT-2/3"},
+ {"lane":"Training","start":2,"end":3,"label":"Adam"},
+ {"lane":"Training","start":8,"end":10,"label":"Scaling, LoRA"},
+ {"lane":"Generation","start":8,"end":10,"label":"DDPM, LDM"}],
+ "caption":"Spans group neighbouring papers. Notice the pile-up in 2020-2021: scaling laws, GPT-3, RAG, diffusion, ViT, CLIP and LoRA all landed within about 18 months."}
+```
+
+> [!KEY] Three ideas carry most of the weight
+> The Transformer (2017) gave a parallel, scalable architecture; scaling laws (2020) made "bigger is predictably better" a plan; GPT-3 (2020) showed that a big enough model can be programmed with a prompt. Most later papers refine one of these three.
 
 ### ImageNet Classification with Deep CNNs (AlexNet), 2012
 
@@ -1684,6 +2043,28 @@ Hu et al. (Microsoft) froze the pretrained weights and trained small low-rank ma
 
 Rombach et al. ran diffusion in a compressed autoencoder latent space with cross-attention for text conditioning. Published at CVPR 2022 and released as Stable Diffusion. Why it matters: made high-quality image generation cheap enough for consumer GPUs and open-sourced the field.
 
+> [!PITFALL] Mixing up the scaling laws
+> Kaplan et al. (2020) suggested growing parameters faster than data; Chinchilla (2022, part 2) corrected this to roughly equal scaling, about 20 tokens per parameter. If someone quotes "scaling laws", ask which one.
+
+> [!INTERVIEW] "Which paper would you say mattered most, and why?"
+> Pick one and defend it with a mechanism, not a slogan. "Attention Is All You Need, because removing recurrence made training parallel, which is what let scaling laws and GPT-3 happen" beats "the Transformer is the basis of everything".
+
+> [!DEEP] The equations behind three of these papers
+> Adam keeps running averages of the gradient \( g_t \) and its square, corrects their start-up bias, and scales each parameter's step:
+>
+> $$ m_t = \beta_1 m_{t-1} + (1-\beta_1) g_t,\quad v_t = \beta_2 v_{t-1} + (1-\beta_2) g_t^2,\quad \theta_t = \theta_{t-1} - \eta\,\frac{\hat m_t}{\sqrt{\hat v_t} + \epsilon} $$
+>
+> with \( \hat m_t = m_t/(1-\beta_1^t) \), \( \hat v_t = v_t/(1-\beta_2^t) \), typical \( \beta_1 = 0.9 \), \( \beta_2 = 0.95 \) to \( 0.999 \). AdamW applies weight decay directly to \( \theta \) instead of adding it to \( g_t \), so decay is not rescaled by \( \sqrt{\hat v_t} \).
+>
+> Kaplan scaling laws: loss as a function of non-embedding parameters \( N \) (with enough data) is \( L(N) \approx (N_c/N)^{\alpha_N} \) with \( \alpha_N \approx 0.076 \). Small exponents mean each 10x in parameters cuts loss by a constant factor, about 16% here: predictable, but expensive.
+>
+> LoRA replaces a weight update \( \Delta W \in \mathbb{R}^{d \times k} \) by \( BA \) with \( B \in \mathbb{R}^{d \times r} \), \( A \in \mathbb{R}^{r \times k} \), \( r \ll d \). For \( d = k = 4096 \) and \( r = 8 \): \( 2 \cdot 4096 \cdot 8 = 65{,}536 \) trainable parameters instead of about 16.8 million, 256x fewer. \( B \) starts at zero so training begins exactly at the pretrained model, and \( BA \) can be merged into \( W \) after training for zero inference overhead.
+
+> [!REMEMBER]
+> - For each paper know the year, the one idea, and why it mattered.
+> - Transformer + scaling laws + in-context learning (GPT-3) are the three load-bearing ideas.
+> - LoRA, RAG, diffusion and CLIP are the everyday tools that came out of this era.
+
 ### Check yourself
 - Which paper introduced in-context learning at scale? :: GPT-3, "Language Models are Few-Shot Learners" (Brown et al., 2020).
 - What did Kaplan et al. 2020 show? :: Language model loss follows smooth power laws in parameters, data and compute.
@@ -1701,11 +2082,38 @@ Rombach et al. ran diffusion in a compressed autoencoder latent space with cross
 - CLIP (2021) :: Contrastive image-text training on 400M pairs; zero-shot classification and generator guidance.
 
 # Papers you must know, part 2: the LLM era (2022-2026)
-<!-- mins: 14 | tags: papers, reading list, reasoning, alignment, recent research -->
+<!-- mins: 16 | tags: papers, reading list, reasoning, alignment, recent research -->
+
+> [!TLDR]
+> The papers since 2022 explain how a pretrained Transformer became ChatGPT, then a reasoning agent: compute-optimal training (Chinchilla), RLHF and DPO, chain-of-thought and ReAct, open weights (LLaMA, Mixtral, DeepSeek-V3), RL-trained reasoning (DeepSeek-R1), and a measuring stick for agents (METR time horizons). The 2025-2026 entries (interpretability at scale, hallucination incentives, gated attention, reward-hacking misalignment, cascaded RL) are the ones being argued about right now.
 
 ## How this part is organised
 
 Chronological from the papers that built ChatGPT-era models to the ones shaping late-2026 conversations. The 2025-2026 entries are chosen because they are widely cited or award-winning; recent papers have not stood the test of time yet, so hold them more loosely.
+
+```diagram
+{"type":"timeline","title":"The LLM era by year (0 = 2022)","width":390,"lanes":["Training","Architecture","Agents","Interp. & safety"],"unit":"years since 2022","max":5,"tick":1,"spans":[
+ {"lane":"Training","start":0,"end":1,"label":"RLHF, CoT"},
+ {"lane":"Training","start":1,"end":2,"label":"DPO"},
+ {"lane":"Training","start":3,"end":4,"label":"R1 (RLVR)","hl":true},
+ {"lane":"Training","start":4,"end":5,"label":"Cascade"},
+ {"lane":"Architecture","start":0,"end":1,"label":"Flash-Attn"},
+ {"lane":"Architecture","start":1,"end":2,"label":"Mamba"},
+ {"lane":"Architecture","start":2,"end":3,"label":"Mixtral, V3"},
+ {"lane":"Architecture","start":3,"end":4,"label":"Gated attn"},
+ {"lane":"Agents","start":0,"end":1,"label":"ReAct"},
+ {"lane":"Agents","start":1,"end":2,"label":"Toolformer"},
+ {"lane":"Agents","start":3,"end":4,"label":"METR horizon"},
+ {"lane":"Interp. & safety","start":0,"end":1,"label":"Const. AI"},
+ {"lane":"Interp. & safety","start":3,"end":4,"label":"Circuits"}],
+ "caption":"2022 built the chat recipe; 2025 turned RL into the main capability lever, with R1 as the open turning point. DeepSeek-V3 appeared in December 2024 and is drawn with Mixtral."}
+```
+
+> [!ANALOGY] A recipe being rewritten in public
+> Read these papers as successive edits to one recipe: how much data per parameter (Chinchilla), how to teach manners (InstructGPT, DPO, Constitutional AI), how to think out loud (CoT, R1), how to use tools (ReAct, Toolformer), and how to check what the cook is really doing (circuits, reward-hacking studies).
+
+> [!KEY] The one shift to explain
+> From 2022 to 2024 the lever was pretraining scale plus preference tuning. From 2025 the lever became reinforcement learning on checkable tasks (R1 and successors). If you can explain that shift, the rest of this list slots into place.
 
 ### Chain-of-Thought Prompting Elicits Reasoning, 2022
 
@@ -1785,7 +2193,29 @@ Zhang et al. (MIT) let a model handle very long inputs by storing them in a REPL
 
 ### Nemotron-Cascade, 2026
 
-NVIDIA's work on cascaded RL, training reasoning one domain at a time, received a NeurIPS 2026 Best Paper award according to Latent Space's conference report. Why it matters: shows that how RL is staged across domains matters, not just how much RL is run. Some researchers argue similar staging was already used in industry.
+NVIDIA's work on cascaded RL, training reasoning one domain at a time, received a NeurIPS 2026 Best Paper award (listed on the NeurIPS blog on December 8, 2026, as "Nemotron-Cascade: Scaling Cascaded Reinforcement Learning for General-Purpose Reasoning Models"; Latent Space's conference report covered it too). Why it matters: shows that how RL is staged across domains matters, not just how much RL is run. Some researchers argue similar staging was already used in industry.
+
+> [!PITFALL] Treating recent papers like settled results
+> A 2017 paper has survived years of replication; a 2025 paper may not survive 2027. Cite recent work as "X reported" and check whether anyone has replicated it before building on it.
+
+> [!INTERVIEW] "Tell me about a recent paper you read."
+> Use the five-line summary: problem, idea, result, limitation, why it matters. For example, Kalai et al.: hallucinations persist because benchmarks give zero points for "I don't know", so models learn to guess; the fix proposed is scoring that rewards abstention; the limitation is that changing industry benchmarks is a coordination problem.
+
+> [!DEEP] Chinchilla, DPO and METR in numbers
+> Chinchilla fitted loss as \( L(N, D) = E + A/N^{\alpha} + B/D^{\beta} \) with \( E \approx 1.69 \), \( A \approx 406 \), \( B \approx 411 \), \( \alpha \approx 0.34 \), \( \beta \approx 0.28 \), where \( N \) is parameters and \( D \) training tokens. With training compute \( C \approx 6ND \) FLOPs, minimising \( L \) at fixed \( C \) gives \( N \) and \( D \) both growing roughly as \( C^{0.5} \). Example: \( C = 10^{24} \) and \( D = 20N \) give \( 120 N^2 = 10^{24} \), so \( N \approx 91 \)B parameters and \( D \approx 1.8 \)T tokens.
+>
+> DPO turns preference pairs (chosen \( y_w \), rejected \( y_l \)) into a logistic loss with no reward model:
+>
+> $$ \mathcal{L}_{\text{DPO}} = -\log \sigma\!\left(\beta \log \frac{\pi_\theta(y_w \mid x)}{\pi_{\text{ref}}(y_w \mid x)} - \beta \log \frac{\pi_\theta(y_l \mid x)}{\pi_{\text{ref}}(y_l \mid x)}\right) $$
+>
+> where \( \pi_{\text{ref}} \) is the frozen SFT model and \( \beta \) controls how far the policy may drift from it. The log-ratio plays the role of an implicit reward, which is the paper's key derivation.
+>
+> METR's trend as a formula: horizon \( h(t) = h_0 \cdot 2^{t/T_d} \) with doubling time \( T_d \approx 7 \) months over 2019-2025 (METR noted the 2024-25 points looked faster). If it held, a 12-hour horizon would reach about \( 12 \cdot 2^{12/7} \approx 39 \) hours a year later. Extrapolations are only as good as the task suite, which is mostly software.
+
+> [!REMEMBER]
+> - 2022 chat recipe: Chinchilla-style training, InstructGPT RLHF, chain-of-thought, ReAct for tools.
+> - 2023-24 open ecosystem: LLaMA, DPO, Mamba, Mixtral, DeepSeek-V3; 2025 turning point: DeepSeek-R1's RL-trained reasoning.
+> - Hold 2025-2026 papers loosely: cite them as "reported" until replicated.
 
 ### Check yourself
 - What did Chinchilla change about training? :: It showed models were undertrained and that tokens should scale with parameters (about 20 tokens per parameter).
@@ -1805,17 +2235,33 @@ NVIDIA's work on cascaded RL, training reasoning one domain at a time, received 
 - Why Language Models Hallucinate (2025) :: OpenAI; evals reward guessing, so scoring should reward abstention.
 
 # How to stay current without drowning
-<!-- mins: 9 | tags: learning, newsletters, sources, habits -->
+<!-- mins: 10 | tags: learning, newsletters, sources, habits -->
+
+> [!TLDR]
+> You cannot read everything: NeurIPS alone received over 30,000 main-track submissions in 2026. Filter in three layers (aggregators say what happened, analysts say what it means, primary sources say what is true), keep 5-7 sources, and run a fixed weekly habit: one digest, one deep post, one paper summarised in five lines, a few flashcards, and a personal eval on any model that claims to be better.
 
 ## The problem
 
 In 2026 there are major model releases most weeks, over a hundred AI papers a day on arXiv, and NeurIPS 2026 received over 30,000 main-track submissions (Latent Space conference report). Reading everything is impossible; reading randomly makes you know many headlines and understand none.
+
+The NeurIPS program chairs' own numbers (NeurIPS blog, December 4, 2026): 30,709 valid main-track submissions, up 42% from 21,575 in 2025, with 7,899 accepted (25.7%).
 
 The goal is not to see everything. It is to reliably catch the few things that matter, understand them deeply, and be able to explain them.
 
 ## The principle: layers of filtering
 
 Layer 1, aggregators, tell you what happened. Layer 2, analysts, tell you what it means. Layer 3, primary sources (papers, model cards, docs), tell you what is actually true. Spend minutes on layer 1, an hour a week on layer 2, and go to layer 3 only for the topics you need to explain.
+
+```diagram
+{"type":"stack","title":"Three layers of filtering","layers":[
+ {"label":"Aggregators: what happened","sub":"minutes a day","tag":"wide"},
+ {"label":"Analysts: what it means","sub":"an hour a week"},
+ {"label":"Primary sources: what is true","sub":"only for what you must explain","hl":true,"tag":"deep"}],
+ "caption":"Each layer is narrower and slower than the one above. Credibility comes from the bottom layer."}
+```
+
+> [!ANALOGY] A newsroom, not a firehose
+> Aggregators are the wire services, analysts are the editors, primary sources are the court documents. A good journalist skims the wire, trusts a few editors, and reads the documents before printing a claim.
 
 ## Sources (all checked as active in late 2026 unless noted)
 
@@ -1864,6 +2310,13 @@ Monthly, 2 hours:
 
 Quarterly: re-read your notes and delete what turned out to be hype.
 
+```diagram
+{"type":"cycle","title":"The weekly system","center":"60-90 min a week","items":["Skim one aggregator daily","Read one digest","Read one deep post",{"label":"One paper, five-line summary","hl":true},"Add 3-5 flashcards"]}
+```
+
+> [!KEY] Output beats input
+> The habit that makes knowledge stick is producing something: a five-line summary, flashcards, a personal eval result, a tiny build. Reading without output is entertainment.
+
 ## Filters against hype
 
 Primary-source rule: do not repeat a claim until you have seen the lab post, paper or docs.
@@ -1878,17 +2331,37 @@ Ask: what was measured, against what baseline, at what cost, and who benefits fr
 
 Monday: AINews mentions "Model Z tops SWE-bench Pro". You note it. Wednesday: you read the launch post (effort setting, scaffold, price) and Simon Willison's hands-on notes. Friday: Artificial Analysis publishes independent results. You update your landscape note with price, context and an independent score, and run your 15-prompt eval. Time spent: about 45 minutes. You can now discuss it better than most people in the room.
 
+```diagram
+{"type":"sequence","title":"A new model drops: one week","gap":170,"actors":["Aggregator","You","Independent evals"],"reveal":true,"messages":[
+ {"from":"Aggregator","to":"You","label":"Mon: Model Z tops SWE-bench Pro","why":"Note it, do not repeat it yet: this is a vendor claim relayed by a digest."},
+ {"from":"You","to":"You","label":"Wed: launch post + hands-on notes","why":"Check effort setting, scaffold and price; read one practitioner who actually used it."},
+ {"from":"Independent evals","to":"You","label":"Fri: independent scores","hl":true,"why":"Now you can separate the launch number from what holds up under neutral settings."},
+ {"from":"You","to":"You","label":"Run your 15-prompt eval, update notes","why":"Your own tasks are the only benchmark that cannot be gamed for you."}]}
+```
+
 ## Common pitfalls
 
-Following 40 sources and reading none. Pick 5-7.
+> [!PITFALL] Three ways to drown
+> Following 40 sources and reading none. Pick 5-7.
+>
+> Confusing recency with importance. A paper from 2022 that you understand beats ten headlines from this week.
+>
+> Never building. Hands-on use exposes what benchmarks hide.
 
-Confusing recency with importance. A paper from 2022 that you understand beats ten headlines from this week.
+> [!INTERVIEW] "How do you keep up with AI?"
+> Name a short, specific stack, a habit (weekly paper, personal eval set) and one recent thing you learned and verified. This signals judgment, not just consumption.
 
-Never building. Hands-on use exposes what benchmarks hide.
+> [!DEEP] Why the habit works: retrieval, spacing and base rates
+> Two of the most replicated findings in learning science drive the system. The testing effect: actively recalling an idea (writing the five-line summary, answering flashcards) strengthens memory more than re-reading it (Roediger and Karpicke, 2006). The spacing effect: reviews spread over growing intervals beat massed review, which is what a flashcard scheduler automates.
+>
+> On hype, think in base rates. Most launch-day "state of the art" claims are true only under the vendor's chosen settings; many viral papers are never independently replicated. A simple Bayesian habit helps: start from "probably narrower than claimed", and update only on independent evidence (third-party evals, replications, your own eval). The 72-hour rule is a cheap way to wait for that evidence.
+>
+> Signal-to-noise also improves with depth: an expert can judge a paper from its figures and ablations in minutes because they know which baselines and failure modes to look for. Each paper you read properly makes the next one faster, so the weekly paper compounds.
 
-### Interview angle
-
-"How do you keep up with AI?" Name a short, specific stack, a habit (weekly paper, personal eval set) and one recent thing you learned and verified. This signals judgment, not just consumption.
+> [!REMEMBER]
+> - Three layers: aggregators (what happened), analysts (what it means), primary sources (what is true).
+> - Keep 5-7 sources and a weekly output habit: one paper in five lines, 3-5 flashcards, a personal eval.
+> - Wait for independent evidence before repeating a launch claim.
 
 ### Check yourself
 - What are the three layers of AI information? :: Aggregators (what happened), analysts (what it means), primary sources (what is actually true).
@@ -1907,13 +2380,29 @@ Never building. Hands-on use exposes what benchmarks hide.
 - Seventy-two-hour rule :: Wait for independent evals and careful analysis before trusting launch-day takes.
 
 # Frontier AI rapid-fire: questions you will get in the room
-<!-- mins: 15 | tags: interview, rapid-fire, review, frontier -->
+<!-- mins: 16 | tags: interview, rapid-fire, review, frontier -->
+
+> [!TLDR]
+> A review deck for the whole track: practise answering each card out loud in under 30 seconds using a three-part shape (what it is, why it matters now with one number, the caveat). Date your claims ("as of late 2026") and ask sharp questions back; that combination is what makes you the most credible person in the room.
 
 ## How to use this lesson
 
 This is a review deck covering the whole track. Each card is a question someone might ask in an interview, a design review or a meeting, with a crisp answer.
 
 Practise answering out loud in under 30 seconds before revealing the back.
+
+```diagram
+{"type":"mindmap","title":"What the deck covers","width":520,"center":"Track","branches":[
+ {"label":"Reasoning and RL","items":["Test-time compute","RLVR, GRPO","Reward hacking"],"hl":true},
+ {"label":"Models and architectures","items":["Landscape","MoE, hybrids","Diffusion LMs"]},
+ {"label":"Agents","items":["MCP, A2A, skills","Context engineering","Time horizons"]},
+ {"label":"Inference and data","items":["Prefill vs decode","Quantization","Data wall"]},
+ {"label":"Safety and policy","items":["Interpretability","Gated releases","EU AI Act, SB 53"]},
+ {"label":"Practice","items":["Evals","Cost per task","Staying current"]}]}
+```
+
+> [!ANALOGY] Scales before a concert
+> Musicians do not improvise their first scales on stage. Saying these answers out loud, repeatedly, is the practice that makes the real conversation feel easy.
 
 ## The three-part answer
 
@@ -1924,9 +2413,15 @@ A strong answer to a frontier question has three parts:
 
 Example: "What is a METR time horizon?" What: the length of task, measured in human expert time, that an agent completes with 50% reliability. Why now: frontier agents reached roughly 12 hours at 50% in early 2026, doubling about every 7 months. Caveat: at 80% reliability it is only about 1.5 hours, and the task suite is mostly software.
 
+> [!KEY] What, why now, caveat
+> Every frontier answer has the same skeleton. The caveat is the part most people skip, and it is the part that signals expertise.
+
 ## Dating your claims
 
 Frontier facts expire. Say "as of late 2026" or "as of the GPT-6.2 launch" and you will sound more credible, not less. If you do not know a number, describe the trend and say where you would check.
+
+> [!PITFALL] Stale facts stated as current
+> "OpenAI's Sora leads video" was a reasonable thing to say in late 2025; by late 2026 the Sora app and API had been discontinued. Facts about who leads, prices and benchmark scores have a shelf life of months.
 
 ## Questions to ask back
 
@@ -1936,6 +2431,21 @@ The most knowledgeable person in the room also asks sharp questions:
 - "What is the cost per completed task, not per token?"
 - "What does the eval set look like, and is it contaminated?"
 - "What happens when the agent is wrong, and how would we notice?"
+
+> [!INTERVIEW] The closer
+> When asked "Anything else?", ask one of the questions above about their own system. It turns a quiz into a design conversation, which is where you can show depth.
+
+> [!DEEP] Three back-of-envelope calculations worth memorising
+> Decode speed ceiling: tokens per second for one user is roughly memory bandwidth divided by bytes read per token. A 70B dense model in FP8 reads about 70 GB per token, so a 3.35 TB/s H100 tops out near 48 tokens per second; an MoE with 13B active parameters in FP8 reads about 13 GB, so roughly 5x faster on the same chip (ignoring KV cache).
+>
+> Compounding reliability: an agent whose steps each succeed with probability \( p \) finishes \( n \) independent steps with probability \( p^n \). At \( p = 0.99 \), 50 steps succeed about 60% of the time; at \( p = 0.95 \), only about 8%. That is why verification and retries matter more than raw model quality for long tasks.
+>
+> Cost per task: price per token times tokens per task. A model at a third of the per-token price that uses 4x the reasoning tokens is more expensive per task. Always ask for tokens per completed task.
+
+> [!REMEMBER]
+> - Answer in three parts: what it is, why it matters now (one number), the caveat.
+> - Date every claim; leaders, prices and scores change monthly.
+> - Ask back: vendor or independent, what effort and scaffold, what cost per completed task.
 
 ### Check yourself
 - What are the three parts of a strong frontier answer? :: What it is, why it matters now with a concrete example, and the caveat or uncertainty.

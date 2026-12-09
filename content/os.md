@@ -2258,11 +2258,17 @@ Recovery options:
 # OS 11: Memory basics, address translation and fragmentation
 <!-- mins: 11 | tags: os, memory, fragmentation -->
 
+> [!TLDR]
+> Programs use **logical (virtual) addresses**; the **MMU** hardware translates each one to a **physical** RAM address on every access and traps if it is out of bounds. Giving each process one contiguous block (base + limit) is simple but causes **external fragmentation** (free memory chopped into useless holes); fixed-size units cause **internal fragmentation** instead. That tension is why paging exists.
+
 ## The problem
 
 Many programs must share one RAM. Each program was compiled assuming addresses like 0x400000, but they cannot all live at the same physical place. And a buggy program must not overwrite someone else's memory.
 
 So the OS needs two things: **relocation** (put a program anywhere in RAM) and **protection** (keep it inside its own area).
+
+> [!KEY]
+> Relocation and protection are both solved by one trick: never let a program touch physical addresses directly. Every address it emits goes through a hardware translator that the kernel controls.
 
 ## The memory hierarchy
 
@@ -2278,6 +2284,17 @@ Fast memory is small and expensive; big memory is slow and cheap. Typical latenc
 | NVMe SSD | TBs | about 10-100 microseconds |
 | HDD | TBs | about 5-10 ms |
 
+```diagram
+{"type":"bars","title":"How far away is your data? (log scale)","unit":"ns","log":true,"items":[
+ {"label":"Register","value":0.3},{"label":"L1 cache","value":1},{"label":"L2 cache","value":4},
+ {"label":"L3 cache","value":15},{"label":"DRAM","value":100,"hl":true},
+ {"label":"NVMe SSD read","value":20000},{"label":"HDD seek","value":7000000}],
+ "caption":"Each step down is roughly 3-100x slower; a disk access costs as much as ~70,000 DRAM accesses."}
+```
+
+> [!ANALOGY] Desk, shelf, library, warehouse
+> Registers are what is in your hand, L1 is your desk, DRAM is the bookshelf across the room, an SSD is the library down the street and an HDD is a warehouse in another city. You keep what you are using close and fetch in bulk from far away.
+
 Everything in OS memory management exploits **locality**: **temporal** (recently used data is used again soon) and **spatial** (nearby addresses are used together). Caches, TLBs and paging work because real programs have locality.
 
 ## Logical vs physical addresses
@@ -2286,7 +2303,8 @@ Everything in OS memory management exploits **locality**: **temporal** (recently
 - **Physical address**: the actual location in RAM chips.
 - The **MMU (Memory Management Unit)** is hardware that translates every logical address to a physical one at run time.
 
-Analogy: your seat number on a ticket ("Row F, Seat 12") is logical; the theatre maps it to a physical seat. Move the show to another theatre and the tickets still work.
+> [!ANALOGY]
+> Analogy: your seat number on a ticket ("Row F, Seat 12") is logical; the theatre maps it to a physical seat. Move the show to another theatre and the tickets still work.
 
 ## The simplest MMU: base and limit registers
 
@@ -2303,6 +2321,20 @@ logical addr L --> [ L < limit ? ] --no--> trap: addressing error
 ```
 
 Example: base = 14000, limit = 3000. Logical 346 maps to physical 14346. Logical 3500 traps. Only the kernel can change these registers.
+
+```diagram
+{"type":"flow","title":"Base + limit translation (base 14000, limit 3000)","gap":[170,96],"nodes":[
+ {"id":"cpu","label":"CPU","sub":"logical 346","kind":"actor","col":0,"row":0},
+ {"id":"cmp","label":"346 < 3000 ?","sub":"limit check","col":1,"row":0},
+ {"id":"add","label":"14000 + 346","sub":"add base","col":2,"row":0},
+ {"id":"ram","label":"RAM","sub":"physical 14346","kind":"store","col":2,"row":1},
+ {"id":"trap","label":"Trap to kernel","sub":"addressing error","kind":"external","col":1,"row":1}],
+ "edges":[{"from":"cpu","to":"cmp"},{"from":"cmp","to":"add","label":"yes"},{"from":"add","to":"ram"},{"from":"cmp","to":"trap","label":"no","style":"dashed"}],
+ "steps":[
+  {"nodes":[{"id":"cpu","label":"CPU","sub":"logical 346","kind":"actor","col":0,"row":0},{"id":"cmp","label":"346 < 3000 ?","sub":"limit check","col":1,"row":0,"hl":true},{"id":"add","label":"14000 + 346","sub":"add base","col":2,"row":0},{"id":"ram","label":"RAM","sub":"physical 14346","kind":"store","col":2,"row":1},{"id":"trap","label":"Trap to kernel","sub":"addressing error","kind":"external","col":1,"row":1}],"note":"The program loads from logical address 346. The MMU first compares it with the limit register."},
+  {"nodes":[{"id":"cpu","label":"CPU","sub":"logical 346","kind":"actor","col":0,"row":0},{"id":"cmp","label":"346 < 3000 ?","sub":"limit check","col":1,"row":0},{"id":"add","label":"14000 + 346","sub":"add base","col":2,"row":0},{"id":"ram","label":"RAM","sub":"physical 14346","kind":"store","col":2,"row":1,"hl":true},{"id":"trap","label":"Trap to kernel","sub":"addressing error","kind":"external","col":1,"row":1}],"note":"In range, so the base is added: physical 14346. The program never sees this number."},
+  {"nodes":[{"id":"cpu","label":"CPU","sub":"logical 3500","kind":"actor","col":0,"row":0},{"id":"cmp","label":"3500 < 3000 ?","sub":"limit check","col":1,"row":0},{"id":"add","label":"14000 + L","sub":"add base","col":2,"row":0},{"id":"ram","label":"RAM","sub":"untouched","kind":"store","col":2,"row":1},{"id":"trap","label":"Trap to kernel","sub":"addressing error","kind":"external","col":1,"row":1,"hl":true}],"note":"Logical 3500 fails the check: the CPU traps to the kernel, which usually kills the process (segfault)."}]}
+```
 
 ## Address binding time
 
@@ -2322,6 +2354,16 @@ With base/limit, each process needs one contiguous hole in memory. Over time mem
 
 Simulations show first fit and best fit beat worst fit in utilization; first fit is usually fastest.
 
+```diagram
+{"type":"array","title":"Placing a 212 KB request (free holes in KB, in address order)","rows":[{"label":"holes","cells":[100,500,200,300,600]}],
+ "note":"Five free holes. Which one does each strategy pick for 212 KB?",
+ "steps":[
+  {"rows":[{"label":"holes","cells":[100,500,200,300,600],"dim":[0]}],"note":"Every strategy skips the 100 KB hole: too small."},
+  {"rows":[{"label":"holes","cells":[100,500,200,300,600],"ok":[1],"marks":{"1":"first fit"}}],"pointers":[{"at":1,"label":"pick"}],"note":"First fit stops at the first hole that fits: 500 KB, leaving a 288 KB hole. Only 2 holes examined."},
+  {"rows":[{"label":"holes","cells":[100,500,200,300,600],"ok":[3],"marks":{"3":"best fit"}}],"pointers":[{"at":3,"label":"pick"}],"note":"Best fit scans all and takes the tightest: 300 KB, leaving an 88 KB sliver that may never be usable."},
+  {"rows":[{"label":"holes","cells":[100,500,200,300,600],"ok":[4],"marks":{"4":"worst fit"}}],"pointers":[{"at":4,"label":"pick"}],"note":"Worst fit takes the largest: 600 KB, leaving 388 KB. Sounds clever, but it destroys the big holes large requests need."}]}
+```
+
 ## Fragmentation
 
 **External fragmentation**: enough total free memory exists, but it is split into non-adjacent holes, so a large request fails.
@@ -2329,6 +2371,12 @@ Simulations show first fit and best fit beat worst fit in utilization; first fit
 ```text
 | P1 | free 3K | P2 | free 2K | P3 | free 4K |
 Request 8K fails although 9K is free in total.
+```
+
+```diagram
+{"type":"array","title":"External fragmentation: 9K free, 8K request fails","rows":[{"label":"RAM","cells":["P1","3K","P2","2K","P3","4K"],"ok":[1,3,5],"dim":[0,2,4]},
+ {"label":"compacted","cells":["P1","P2","P3","9K free"],"ok":[3],"indices":false}],
+ "caption":"Top: the free space (green) exists but in three pieces. Bottom: after compaction it is one 9K hole and the request fits."}
 ```
 
 Statistical result (the **50-percent rule**): with first fit, for N allocated blocks about 0.5N blocks are lost to fragmentation, so up to one third of memory may be unusable.
@@ -2354,13 +2402,26 @@ When RAM is full, the OS can move an entire process (or, with paging, individual
 
 ## Pitfalls
 
-- Confusing internal and external fragmentation; remember "internal = inside the block I was given".
-- Saying paging has no fragmentation: paging eliminates external fragmentation but has internal fragmentation (half a page per allocation on average).
-- Thinking a pointer value is a physical address.
+> [!PITFALL]
+> - Confusing internal and external fragmentation; remember "internal = inside the block I was given".
+> - Saying paging has no fragmentation: paging eliminates external fragmentation but has internal fragmentation (half a page per allocation on average).
+> - Thinking a pointer value is a physical address.
+
+> [!DEEP] What the simple picture leaves out
+> - **Cache lines, not bytes.** Caches move 64-byte lines. Two threads writing different variables in the same line ping-pong it between cores (**false sharing**); padding hot per-thread counters to 64 bytes can give multi-x speedups.
+> - **NUMA.** On multi-socket servers each CPU has its own memory controller. Local DRAM is ~80-100 ns, remote DRAM via the interconnect is ~1.5-2x slower. Linux allocates a page on the node of the thread that **first touches** it, so a single thread initialising a big array puts all of it on one node. Tools: `numactl --hardware`, `numastat`, `numactl --interleave=all`.
+> - **ASLR.** Because translation is per process, the kernel randomises where the stack, heap, libraries and (for PIE binaries) code are placed, which makes memory-corruption exploits much harder to aim.
+> - **Fragmentation never disappears, it moves.** Paging removes external fragmentation of *physical* RAM, but user-space allocators (malloc, jemalloc) and the kernel's buddy allocator still fragment, which is why the kernel compacts memory to build huge pages (`/proc/sys/vm/compact_memory`).
 
 ### Interview angle
 
-"What is the difference between internal and external fragmentation?" is a common quick question; give one example each and the fix (paging for external, smaller units for internal). "What does the MMU do?" Translate virtual to physical addresses and enforce protection on every access. Latency numbers (cache vs RAM vs disk) help in system design discussions too.
+> [!INTERVIEW]
+> "What is the difference between internal and external fragmentation?" is a common quick question; give one example each and the fix (paging for external, smaller units for internal). "What does the MMU do?" Translate virtual to physical addresses and enforce protection on every access. Latency numbers (cache vs RAM vs disk) help in system design discussions too.
+
+> [!REMEMBER]
+> - The MMU translates every virtual address and traps on illegal ones; pointers are never physical addresses.
+> - External fragmentation = holes between blocks (fix: compaction, paging); internal = waste inside a block (fix: smaller units).
+> - DRAM ~100 ns, SSD ~tens of µs, HDD ~ms: locality is what makes the hierarchy work.
 
 ### Check yourself
 - What does the MMU do? :: Translates every logical (virtual) address to a physical address at run time and enforces protection, trapping on invalid access.
@@ -2381,13 +2442,17 @@ When RAM is full, the OS can move an entire process (or, with paging, individual
 # OS 12: Paging, page tables and the TLB
 <!-- mins: 14 | tags: os, memory, paging, tlb -->
 
+> [!TLDR]
+> **Paging** chops virtual memory into fixed-size **pages** (usually 4 KB) and RAM into same-size **frames**; a per-process **page table** maps page → frame, so a process can be scattered anywhere in RAM with no external fragmentation. Tables are **multi-level** to stay small, and the **TLB** caches recent translations so most accesses skip the table walk entirely.
+
 ## The problem
 
 Contiguous allocation causes external fragmentation. What if a process's memory could be scattered in small fixed-size pieces anywhere in RAM, while the program still sees one continuous address space?
 
 ## Intuition
 
-A book (the program) is chopped into numbered pages and stored on whatever shelf slots are free in a library. A catalogue (page table) records "page 7 is in slot 213". Readers ask for "page 7, line 30" and the librarian looks up the slot. Any free slot works, so no gaps are wasted.
+> [!ANALOGY] A library with a catalogue
+> A book (the program) is chopped into numbered pages and stored on whatever shelf slots are free in a library. A catalogue (page table) records "page 7 is in slot 213". Readers ask for "page 7, line 30" and the librarian looks up the slot. Any free slot works, so no gaps are wasted.
 
 ## Mechanism
 
@@ -2406,6 +2471,9 @@ A virtual address is split into two parts:
 
 The offset never changes; only the page number is replaced by a frame number.
 
+> [!KEY]
+> Translation is a table lookup on the high bits and a copy of the low bits. Because pages and frames are the same size, the position inside the page (the offset) is the position inside the frame.
+
 ## Worked example: translation
 
 Page size 4 KB = 2^12, so the offset is 12 bits (3 hex digits).
@@ -2415,6 +2483,17 @@ Virtual address 0x3A7F: page number = 0x3, offset = 0xA7F. Suppose `page_table[3
 Physical address = 0x9 followed by 0xA7F = **0x9A7F**.
 
 In decimal: 0x3A7F = 14975 = 3 * 4096 + 2687. Physical = 9 * 4096 + 2687 = 39551 = 0x9A7F.
+
+```diagram
+{"type":"array","title":"Translating 0x3A7F with 4 KB pages","rows":[
+ {"label":"virtual","cells":["3","A","7","F"],"indices":false},
+ {"label":"page table","cells":[5,2,7,9,1]},
+ {"label":"physical","cells":["?","?","?","?"],"indices":false}],
+ "steps":[
+  {"rows":[{"label":"virtual","cells":["3","A","7","F"],"hl":[0],"ok":[1,2,3],"marks":{"0":"page","2":"offset"},"indices":false},{"label":"page table","cells":[5,2,7,9,1]},{"label":"physical","cells":["?","?","?","?"],"indices":false}],"note":"4 KB = 2^12, so the low 12 bits (3 hex digits, A7F) are the offset; the rest (3) is the page number."},
+  {"rows":[{"label":"virtual","cells":["3","A","7","F"],"hl":[0],"ok":[1,2,3],"indices":false},{"label":"page table","cells":[5,2,7,9,1],"hl":[3],"marks":{"3":"frame"}},{"label":"physical","cells":["?","?","?","?"],"indices":false}],"note":"Index the page table with 3: entry 3 says frame 9 (and its present bit is 1)."},
+  {"rows":[{"label":"virtual","cells":["3","A","7","F"],"hl":[0],"ok":[1,2,3],"indices":false},{"label":"page table","cells":[5,2,7,9,1],"hl":[3]},{"label":"physical","cells":["9","A","7","F"],"hl":[0],"ok":[1,2,3],"indices":false}],"note":"Replace the page number with the frame number, copy the offset: physical 0x9A7F."}]}
+```
 
 ## Page table entries
 
@@ -2453,6 +2532,18 @@ Example: a process uses 8 MB at the bottom (code, heap) and a little stack at th
 
 x86-64 uses **4 levels** (9 + 9 + 9 + 9 bits + 12-bit offset = 48-bit virtual addresses), with 5-level paging (57 bits) on newer CPUs. Cost: a miss needs up to 4 memory accesses to walk the tables. That is why the TLB matters.
 
+```diagram
+{"type":"flow","title":"x86-64 page walk (48-bit address)","gap":[134,90],"nodes":[
+ {"id":"cr3","label":"CR3","sub":"root of tables","col":0,"row":0},
+ {"id":"l4","label":"PML4","sub":"bits 47-39","col":1,"row":0},
+ {"id":"l3","label":"PDPT","sub":"bits 38-30","col":2,"row":0},
+ {"id":"l2","label":"PD","sub":"bits 29-21","col":3,"row":0},
+ {"id":"l1","label":"PT","sub":"bits 20-12","col":3,"row":1},
+ {"id":"f","label":"Frame + offset","sub":"bits 11-0","kind":"store","col":2,"row":1,"hl":true}],
+ "edges":[{"from":"cr3","to":"l4"},{"from":"l4","to":"l3","label":"9 bits"},{"from":"l3","to":"l2","label":"9 bits"},{"from":"l2","to":"l1","label":"9 bits"},{"from":"l1","to":"f","label":"9 bits"}],
+ "caption":"Each level is one 4 KB table of 512 entries; a TLB miss costs up to four dependent memory reads before the data read itself."}
+```
+
 Other designs: **hashed page tables** (hash the virtual page number) and **inverted page tables** (one entry per physical frame, used by some PowerPC/IA-64 systems) save space but make lookup and sharing harder.
 
 ## The TLB
@@ -2463,6 +2554,19 @@ Without help, every memory access needs one or more extra accesses to read the p
 virtual addr -> TLB lookup --hit--> frame -> physical access
                    |
                   miss -> walk page table in memory -> load into TLB -> retry
+```
+
+```diagram
+{"type":"flow","title":"TLB hit vs miss","gap":[175,96],"nodes":[
+ {"id":"cpu","label":"CPU","sub":"virtual address","kind":"actor","col":0,"row":0},
+ {"id":"tlb","label":"TLB","sub":"~1 cycle","kind":"cache","col":1,"row":0},
+ {"id":"ram","label":"RAM","sub":"read the data","kind":"store","col":2,"row":0},
+ {"id":"pt","label":"Page tables","sub":"walk in memory","kind":"store","col":1,"row":1}],
+ "edges":[{"from":"cpu","to":"tlb"},{"from":"tlb","to":"ram","label":"hit: frame"},{"from":"tlb","to":"pt","label":"miss","style":"dashed"},{"from":"pt","to":"tlb","label":"fill","style":"dashed","bend":30}],
+ "steps":[
+  {"edges":[{"from":"cpu","to":"tlb","hl":true},{"from":"tlb","to":"ram","label":"hit: frame","hl":true},{"from":"tlb","to":"pt","label":"miss","style":"dashed"},{"from":"pt","to":"tlb","label":"fill","style":"dashed","bend":30}],"note":"Hit (over 99% of accesses): the TLB returns the frame at once and only the data read touches RAM."},
+  {"edges":[{"from":"cpu","to":"tlb","hl":true},{"from":"tlb","to":"ram","label":"hit: frame"},{"from":"tlb","to":"pt","label":"miss","style":"dashed","hl":true},{"from":"pt","to":"tlb","label":"fill","style":"dashed","bend":30}],"note":"Miss: the hardware walker reads up to 4 levels of page table from memory (often from cache)."},
+  {"edges":[{"from":"cpu","to":"tlb"},{"from":"tlb","to":"ram","label":"hit: frame","hl":true},{"from":"tlb","to":"pt","label":"miss","style":"dashed"},{"from":"pt","to":"tlb","label":"fill","style":"dashed","bend":30,"hl":true}],"note":"The translation is installed in the TLB (evicting an old one) and the access retried; it now hits. If the PTE was not present, it is a page fault instead."}]}
 ```
 
 - Typically 64 to a few thousand entries, with L1/L2 levels; hit time about 1 cycle.
@@ -2485,6 +2589,21 @@ With a 98% hit ratio: 0.98 * 120 + 0.02 * 220 = 117.6 + 4.4 = **122 ns**.
 
 Many textbooks treat TLB lookup time as negligible: then EAT = 0.8 * 100 + 0.2 * 200 = 120 ns. State your assumption. With a k-level page table, a miss costs k extra memory accesses.
 
+The general formula:
+
+$$
+\text{EAT} = h\,(t_{\text{TLB}} + t_{\text{mem}}) + (1-h)\,\big(t_{\text{TLB}} + (k+1)\,t_{\text{mem}}\big)
+$$
+
+Here \( h \) is the TLB hit ratio, \( t_{\text{TLB}} \) the TLB lookup time, \( t_{\text{mem}} \) one memory access, and \( k \) the number of page-table levels read on a miss (plus 1 for the data itself).
+
+```diagram
+{"type":"plot","title":"EAT vs TLB hit ratio (mem 100 ns, TLB 20 ns)","x":[0.5,1],"y":[100,280],"xlabel":"hit ratio h","ylabel":"ns","series":[
+ {"label":"1-level table","fn":"x*120+(1-x)*220"},{"label":"4-level table","fn":"x*120+(1-x)*520","style":"dashed"}],
+ "marks":[{"at":[0.8,140],"label":"140 ns"},{"at":[0.98,122],"label":"122 ns"}],
+ "caption":"With deep tables, every point of hit ratio matters; at 99%+ the overhead nearly vanishes."}
+```
+
 ## Sharing via paging
 
 Two processes running the same program (or using the same shared library like libc) can map their pages to the **same frames**, read-only. Only one copy of the code sits in RAM. Shared memory IPC works the same way with writable pages.
@@ -2499,13 +2618,27 @@ Page size trade-off: larger pages mean smaller tables and better TLB reach but m
 
 ## Pitfalls
 
-- Forgetting the offset bits are copied unchanged.
-- Computing page table size with the wrong number of bits: entries = 2^(virtual address bits - offset bits).
-- Thinking the TLB is a data cache: it caches translations, not data.
+> [!PITFALL]
+> - Forgetting the offset bits are copied unchanged.
+> - Computing page table size with the wrong number of bits: entries = 2^(virtual address bits - offset bits).
+> - Thinking the TLB is a data cache: it caches translations, not data.
+
+> [!DEEP] TLBs in real systems
+> - **Huge pages.** x86-64 supports 2 MB and 1 GB pages by stopping the walk early (a PD or PDPT entry points straight at a big frame). Linux offers explicit **hugetlbfs** (reserved up front, never swapped) and **Transparent Huge Pages** (khugepaged merges 4 KB pages in the background). THP can cause latency spikes from compaction and memory bloat, which is why Redis and many databases recommend `transparent_hugepage=madvise` or `never`.
+> - **TLB shootdowns.** When the kernel unmaps or changes a PTE (munmap, mprotect, page migration), other cores may still cache the old translation. The kernel sends inter-processor interrupts so each core invalidates it (`INVLPG`). On many-core machines shootdowns are a real scalability cost of `munmap`-heavy allocators.
+> - **PCID and Meltdown.** Tagging TLB entries with a process-context ID avoids flushing on every switch. After Meltdown (2018), KPTI gave user and kernel separate page tables, so every syscall switches CR3; PCID is what keeps that from flushing the TLB each time.
+> - **Page-walk caches.** CPUs cache upper-level page-table entries separately, so most misses read only the last one or two levels, and those reads usually hit L1/L2.
+> - **Virtualization doubles the walk.** With nested paging (EPT/NPT), each guest table reference is itself translated by host tables: up to 24 memory references for one miss on 4-level/4-level, which is why huge pages matter even more in VMs.
 
 ### Interview angle
 
-"What is paging and why do we need it?", "What is a TLB and what happens on a TLB miss?", "Why multi-level page tables?" and numeric questions: page table size or EAT. A crisp TLB answer: "a hardware cache of virtual-to-physical translations; a hit avoids walking the page table; misses cost several memory accesses; it is flushed or ASID-tagged on process switches".
+> [!INTERVIEW]
+> "What is paging and why do we need it?", "What is a TLB and what happens on a TLB miss?", "Why multi-level page tables?" and numeric questions: page table size or EAT. A crisp TLB answer: "a hardware cache of virtual-to-physical translations; a hit avoids walking the page table; misses cost several memory accesses; it is flushed or ASID-tagged on process switches".
+
+> [!REMEMBER]
+> - Virtual address = page number + offset; the page table swaps the page number for a frame number, offset copied.
+> - Multi-level tables allocate inner tables only for used regions; x86-64 walks 4 levels.
+> - The TLB caches translations; EAT = h(TLB + mem) + (1 − h)(TLB + (k+1)·mem); huge pages multiply TLB reach.
 
 ### Check yourself
 - How is a virtual address split under paging? :: Into a page number (high bits) and an offset (low log2(page size) bits); the page number is mapped to a frame, the offset copied.
@@ -2527,13 +2660,17 @@ Page size trade-off: larger pages mean smaller tables and better TLB reach but m
 # OS 13: Segmentation and segmentation with paging
 <!-- mins: 8 | tags: os, memory, segmentation -->
 
+> [!TLDR]
+> **Segmentation** splits memory into variable-size logical units (code, data, heap, stack), each with its own **base, limit and permissions**; an address is (segment, offset) and offsets past the limit trap, which is where "segmentation fault" comes from. It brings back external fragmentation, so real systems paged each segment (Multics, x86-32), and x86-64 now uses a flat model where paging does all the protection.
+
 ## The problem
 
 Paging cuts memory into equal pieces that mean nothing to the programmer. But programmers think in logical units: code, global data, heap, stack, a big array. Each has its own size, growth pattern and permissions. **Segmentation** models memory the way programmers see it.
 
 ## Intuition
 
-Paging is cutting a book into equal 4-page booklets regardless of chapters. Segmentation is splitting the book by chapters: each chapter has its own length, and you can lend out or protect one chapter on its own.
+> [!ANALOGY] Chapters vs booklets
+> Paging is cutting a book into equal 4-page booklets regardless of chapters. Segmentation is splitting the book by chapters: each chapter has its own length, and you can lend out or protect one chapter on its own.
 
 ## Mechanism
 
@@ -2566,6 +2703,28 @@ Each process has a **segment table**; each entry has:
 - (0, 1222): 1222 >= 1000, **trap**: addressing error.
 
 This is the origin of the term **segmentation fault**. Today a "segfault" on Linux is almost always a page-level protection violation (unmapped page or wrong permission), but the name stuck.
+
+```diagram
+{"type":"matrix","title":"Segment table lookups","rows":["seg 0","seg 1","seg 2","seg 3","seg 4"],"cols":["Base","Limit"],
+ "values":[[1400,1000],[6300,400],[4300,400],[3200,1100],[4700,1000]],
+ "steps":[
+  {"hl":[[2,1]],"note":"(2, 53): index row 2, check 53 < limit 400. OK."},
+  {"hl":[[2,0]],"note":"Add base: 4300 + 53 = 4353."},
+  {"hl":[[3,0],[3,1]],"note":"(3, 852): 852 < 1100, so 3200 + 852 = 4052."},
+  {"hl":[[0,1]],"note":"(0, 1222): 1222 ≥ limit 1000. The hardware traps before touching memory: a segmentation fault."}]}
+```
+
+```diagram
+{"type":"stack","title":"Physical memory for the table above (address grows down)","layers":[
+ {"label":"seg 0 (1000)","tag":"1400"},
+ {"label":"free 800","tag":"2400","hl":true},
+ {"label":"seg 3 (1100)","tag":"3200"},
+ {"label":"seg 2 (400)","tag":"4300"},
+ {"label":"seg 4 (1000)","tag":"4700"},
+ {"label":"free 600","tag":"5700","hl":true},
+ {"label":"seg 1 (400)","tag":"6300"}],
+ "caption":"Variable-size segments leave variable-size holes: 1400 free in total, but an 1100-unit segment cannot be placed. External fragmentation is back."}
+```
 
 ## Pros and cons
 
@@ -2606,6 +2765,17 @@ logical (segment, offset)
 
 Used by **Multics** and by **Intel x86 in 32-bit protected mode**: a logical address goes through segmentation to a **linear address**, then through paging to a physical address.
 
+```diagram
+{"type":"flow","title":"x86-32: segmentation, then paging","gap":[180,96],"nodes":[
+ {"id":"l","label":"Logical address","sub":"(selector, offset)","kind":"tensor","col":0,"row":0},
+ {"id":"s","label":"Segment unit","sub":"base + offset, limit check","col":1,"row":0},
+ {"id":"lin","label":"Linear address","sub":"32 bits","kind":"tensor","col":2,"row":0},
+ {"id":"p","label":"Paging unit","sub":"page table walk","col":2,"row":1},
+ {"id":"ph","label":"Physical address","kind":"store","col":1,"row":1,"hl":true}],
+ "edges":[{"from":"l","to":"s"},{"from":"s","to":"lin"},{"from":"lin","to":"p"},{"from":"p","to":"ph"}],
+ "caption":"Segments give logical protection; paging gives allocation in fixed frames, so no external fragmentation."}
+```
+
 No external fragmentation (segments are paged), but you keep per-segment protection.
 
 ## What modern systems actually do
@@ -2614,15 +2784,31 @@ On **x86-64**, segmentation is essentially disabled: code and data segments have
 
 The logical segments (text, data, heap, stack) still exist, but they are implemented as regions of the virtual address space (Linux calls them VMAs, virtual memory areas) with page-level permissions. So "segments" today is a software concept, enforced by paging.
 
+> [!KEY]
+> The idea of segmentation (named regions with their own permissions) survived; the hardware mechanism did not. Run `cat /proc/self/maps` to see a process's "segments" as VMAs.
+
 ## Pitfalls
 
-- Saying modern Linux uses segmentation for memory protection: it uses paging; segmentation is vestigial on x86-64.
-- Mixing up which scheme has which fragmentation: segmentation is external, paging is internal.
-- Forgetting the limit check is what produces the trap.
+> [!PITFALL]
+> - Saying modern Linux uses segmentation for memory protection: it uses paging; segmentation is vestigial on x86-64.
+> - Mixing up which scheme has which fragmentation: segmentation is external, paging is internal.
+> - Forgetting the limit check is what produces the trap.
+
+> [!DEEP] Where segment registers still matter
+> - **Thread-local storage.** On x86-64 Linux, user-space FS base points at the current thread's TLS block, so `thread_local int x` compiles to `mov %fs:offset, %eax`. Setting it is `arch_prctl(ARCH_SET_FS)` or the `WRFSBASE` instruction (FSGSBASE, enabled in Linux 5.9).
+> - **Per-CPU kernel data.** The kernel uses GS for per-CPU variables. On syscall entry it runs `SWAPGS` to swap the user GS base with the kernel one; getting this wrong was the root of several security bugs (e.g. the 2019 SWAPGS speculative-execution variant).
+> - **Stack canaries** read the guard value from `%fs:0x28` on x86-64 glibc, again via the TLS segment.
+> - **Protection keys (MPK/PKU)** are the modern echo of per-segment protection: each page gets a 4-bit key and a per-thread register (PKRU) can disable access to all pages with a key without changing page tables, useful for isolating secrets inside one process.
 
 ### Interview angle
 
-Usually asked as "paging vs segmentation" or "what is a segmentation fault?". Give the table differences and then the modern twist: x86-64 uses a flat model and segfaults are really page-protection violations, reported to the process as SIGSEGV.
+> [!INTERVIEW]
+> Usually asked as "paging vs segmentation" or "what is a segmentation fault?". Give the table differences and then the modern twist: x86-64 uses a flat model and segfaults are really page-protection violations, reported to the process as SIGSEGV.
+
+> [!REMEMBER]
+> - Segmentation: (segment, offset); offset < limit, then base + offset; variable sizes cause external fragmentation.
+> - Segmentation with paging (x86-32): logical → linear via segments, linear → physical via pages.
+> - x86-64 is flat; FS/GS remain for TLS and per-CPU data; segfaults are page-permission faults.
 
 ### Check yourself
 - What is a logical address under segmentation? :: A pair (segment number, offset), translated with the segment's base and checked against its limit.
@@ -2641,13 +2827,17 @@ Usually asked as "paging vs segmentation" or "what is a segmentation fault?". Gi
 # OS 14: Virtual memory, demand paging, page faults and copy-on-write
 <!-- mins: 13 | tags: os, memory, virtual-memory, page-fault -->
 
+> [!TLDR]
+> **Virtual memory** gives every process a huge private address space; RAM acts as a cache of it. Pages load only when touched (**demand paging**): touching a non-present page raises a **page fault**, the kernel fetches or maps the page and restarts the instruction. **Copy-on-write** makes `fork` cheap by sharing pages read-only until someone writes. Faults are normal; only *invalid* accesses become segfaults.
+
 ## The problem
 
 Programs want more memory than is physically present, each wants a private clean address space, and most of a program's code (error handlers, rarely used features) is never touched in a given run. Loading everything upfront wastes RAM and startup time.
 
 ## Intuition
 
-A streaming service does not download the whole movie before playing; it fetches the parts you are about to watch. Virtual memory does the same with a program: pages are fetched from disk only when touched. RAM acts as a cache for the full address space, whose backing store is the disk.
+> [!ANALOGY] Streaming, not downloading
+> A streaming service does not download the whole movie before playing; it fetches the parts you are about to watch. Virtual memory does the same with a program: pages are fetched from disk only when touched. RAM acts as a cache for the full address space, whose backing store is the disk.
 
 ## Virtual memory
 
@@ -2686,6 +2876,17 @@ Pages are loaded only when first accessed. A page that is not in RAM has its PTE
 
 Instruction restart is essential: the hardware must be able to re-execute the faulting instruction as if nothing happened.
 
+```diagram
+{"type":"sequence","title":"A major page fault, step by step","actors":["Process","Kernel","Disk"],"gap":170,"reveal":true,"messages":[
+ {"from":"Process","to":"Process","label":"load [0x7f3a1000]","why":"The MMU finds the PTE with present = 0 and raises a page-fault trap; the instruction has not completed."},
+ {"from":"Process","to":"Kernel","label":"#PF, address in CR2","why":"The CPU switches to kernel mode and runs the fault handler with the faulting address."},
+ {"from":"Kernel","to":"Kernel","label":"VMA valid? perms ok?","hl":true,"why":"If the address is not in any mapped region (or the access breaks its permissions), the kernel sends SIGSEGV instead."},
+ {"from":"Kernel","to":"Kernel","label":"free frame or evict","why":"If no frame is free, page replacement picks a victim; a dirty victim is written out first."},
+ {"from":"Kernel","to":"Disk","label":"read page from swap / file","why":"The process is blocked; the scheduler runs someone else during the I/O."},
+ {"from":"Disk","to":"Kernel","label":"I/O complete interrupt","why":"The kernel fills in the PTE: frame number, present = 1."},
+ {"from":"Kernel","to":"Process","label":"return; restart instruction","why":"The process is made ready; when it runs, the same load executes again and now succeeds."}]}
+```
+
 **Minor vs major faults**:
 
 - **Minor (soft)**: page is already in RAM (e.g. in the page cache or shared by another process), just not mapped yet. Microseconds.
@@ -2698,10 +2899,19 @@ Memory access 200 ns, page fault service time 8 ms (8,000,000 ns), fault probabi
 
 EAT = (1 - p) * 200 + p * 8,000,000
 
+$$
+\text{EAT} = (1-p)\,t_{\text{mem}} + p\,t_{\text{fault}}
+$$
+
+Here \( p \) is the probability that an access page-faults, \( t_{\text{mem}} \) is a normal memory access and \( t_{\text{fault}} \) the full fault service time (trap, disk read, restart).
+
 - p = 1/1000: EAT = 199.8 + 8000 = about **8.2 microseconds**, a 40x slowdown.
 - To keep slowdown under 10% (EAT < 220 ns): 200 + 7,999,800 p < 220, so p < 2.5 * 10^-6, i.e. fewer than **one fault per 400,000 accesses**.
 
 Lesson: major faults must be extremely rare. Running out of RAM is catastrophic for performance.
+
+> [!KEY]
+> A major fault costs about as much as 40,000 memory accesses. Virtual memory only works because locality keeps the fault rate in the parts-per-million range.
 
 ## Copy-on-write (COW)
 
@@ -2722,6 +2932,19 @@ child writes:    parent PT ----- frame 42
                  child  PT ----- frame 77 (private copy, writable)
 ```
 
+```diagram
+{"type":"flow","title":"Copy-on-write after fork()","gap":[180,90],"nodes":[
+ {"id":"p","label":"Parent page table","col":0,"row":0},
+ {"id":"c","label":"Child page table","col":0,"row":1},
+ {"id":"f42","label":"Frame 42","sub":"read-only, refcount 2","kind":"store","col":1,"row":0.5},
+ {"id":"f77","label":"Frame 77","sub":"not yet used","kind":"store","col":2,"row":1,"dim":true}],
+ "edges":[{"from":"p","to":"f42","label":"R"},{"from":"c","to":"f42","label":"R"}],
+ "steps":[
+  {"note":"fork() copied only the page tables. Both point at frame 42, marked read-only in both, refcount 2."},
+  {"nodes":[{"id":"p","label":"Parent page table","col":0,"row":0},{"id":"c","label":"Child page table","sub":"write → protection fault","col":0,"row":1,"hl":true},{"id":"f42","label":"Frame 42","sub":"read-only, refcount 2","kind":"store","col":1,"row":0.5},{"id":"f77","label":"Frame 77","sub":"not yet used","kind":"store","col":2,"row":1}],"note":"The child writes. The MMU sees a read-only PTE and faults; the kernel recognises a COW page, not a real violation."},
+  {"nodes":[{"id":"p","label":"Parent page table","col":0,"row":0},{"id":"c","label":"Child page table","col":0,"row":1},{"id":"f42","label":"Frame 42","sub":"refcount 1","kind":"store","col":1,"row":0.5},{"id":"f77","label":"Frame 77","sub":"private copy, RW","kind":"store","col":2,"row":1,"hl":true}],"edges":[{"from":"p","to":"f42","label":"R"},{"from":"c","to":"f77","label":"RW","hl":true}],"note":"Kernel copies the page into frame 77, maps it writable for the child and restarts the write. The parent's page is untouched (it becomes writable again on its next write fault, since refcount is now 1)."}]}
+```
+
 Only pages actually written get copied. Redis uses this for background snapshots: it forks, and the child writes a consistent snapshot while the parent keeps serving; memory grows only by the pages modified meanwhile.
 
 `vfork()` and `posix_spawn()` go further by not even copying page tables when the child will immediately exec.
@@ -2735,13 +2958,28 @@ Only pages actually written get copied. Redis uses this for background snapshots
 
 ## Pitfalls
 
-- "Virtual memory means using disk as RAM." That is just swapping, one use of it. Virtual memory is the address translation layer; it exists even with no swap configured.
-- "A page fault is an error." Most page faults are normal and expected (demand paging, COW). Only invalid accesses become segfaults.
-- `malloc` success does not guarantee the memory is backed by RAM on Linux (overcommit).
+> [!PITFALL]
+> - "Virtual memory means using disk as RAM." That is just swapping, one use of it. Virtual memory is the address translation layer; it exists even with no swap configured.
+> - "A page fault is an error." Most page faults are normal and expected (demand paging, COW). Only invalid accesses become segfaults.
+> - `malloc` success does not guarantee the memory is backed by RAM on Linux (overcommit).
+
+> [!DEEP] Page faults as a production engineer sees them
+> - **Measure them.** `ps -o min_flt,maj_flt -p PID`, `/usr/bin/time -v`, or `perf stat -e page-faults,major-faults`. A service with steady major faults is short of RAM even if `free` looks fine.
+> - **Overcommit modes.** `vm.overcommit_memory` = 0 (heuristic, default), 1 (always say yes), 2 (strict: commit limit = swap + `overcommit_ratio`% of RAM). Strict mode makes `malloc` fail cleanly instead of the OOM killer firing later. Containers hit the **cgroup** memory limit first: the cgroup OOM killer acts even when the host has free RAM.
+> - **Fault-around.** On a file-backed read fault Linux maps up to 16 neighbouring pages already in the page cache, turning many future minor faults into none.
+> - **Avoid faults on hot paths.** Latency-critical programs call `mlockall(MCL_CURRENT | MCL_FUTURE)` and pre-touch memory at start-up; `MAP_POPULATE` pre-faults an mmap; `madvise(MADV_DONTNEED)` returns memory, `MADV_WILLNEED` prefetches.
+> - **COW pitfalls.** Redis's fork snapshot can double memory if the write rate is high, and Transparent Huge Pages make it worse (one write copies 2 MB instead of 4 KB), which is why Redis warns when THP is enabled.
+> - **userfaultfd** lets a user-space thread handle faults for a region; it powers post-copy live migration of VMs (QEMU) and CRIU process restore.
 
 ### Interview angle
 
-"What happens on a page fault?" is a top OS question: give the 7 steps, mention valid vs invalid check and instruction restart. "How does fork stay fast?" COW. "What is virtual memory and why do we need it?" Isolation, larger-than-RAM programs, sharing, simpler programming. Bonus: minor vs major faults, OOM killer.
+> [!INTERVIEW]
+> "What happens on a page fault?" is a top OS question: give the 7 steps, mention valid vs invalid check and instruction restart. "How does fork stay fast?" COW. "What is virtual memory and why do we need it?" Isolation, larger-than-RAM programs, sharing, simpler programming. Bonus: minor vs major faults, OOM killer.
+
+> [!REMEMBER]
+> - Page fault = trap on a non-present/forbidden PTE; kernel validates, loads or maps, restarts the instruction; invalid → SIGSEGV.
+> - Major faults cost milliseconds; EAT = (1 − p)·mem + p·fault, so p must be in the parts-per-million.
+> - COW: fork shares frames read-only and copies a page only on its first write.
 
 ### Check yourself
 - What is demand paging? :: Loading a page into RAM only when it is first accessed, triggered by a page fault on a not-present PTE.
@@ -2763,13 +3001,17 @@ Only pages actually written get copied. Redis uses this for background snapshots
 # OS 15: Page replacement and thrashing
 <!-- mins: 14 | tags: os, memory, page-replacement, thrashing -->
 
+> [!TLDR]
+> When RAM is full, a page fault must **evict** a page. **OPT** (evict the page used farthest in the future) is optimal but needs clairvoyance; **LRU** approximates it using the past; **FIFO** is simple but can suffer **Belady's anomaly** (more frames, more faults). Real kernels use cheap LRU approximations (**clock**, active/inactive lists). If working sets do not fit, the system **thrashes**: all paging, no work.
+
 ## The problem
 
 On a page fault with no free frame, the OS must evict some page. Choose badly and you evict a page needed a moment later, causing another fault. The goal: **minimize page faults**.
 
 ## Intuition
 
-Your desk holds 3 books; the rest are on a shelf across the room. When you need a fourth, which book goes back? The one you will not need for the longest time is ideal, but you cannot see the future. The one you have not touched for the longest time is a good guess.
+> [!ANALOGY] Three books on a desk
+> Your desk holds 3 books; the rest are on a shelf across the room. When you need a fourth, which book goes back? The one you will not need for the longest time is ideal, but you cannot see the future. The one you have not touched for the longest time is a good guess.
 
 ## The algorithms
 
@@ -2819,6 +3061,23 @@ fault:  F  F  F  F  .  .  F  .  .  F  F  .
 
 At 4: future uses of 1, 2, 3 are at positions 5, 6, 10; evict 3 (farthest). At 5: 1, 2, 4 next used at 8, 9, 11; evict 4. At 3: 1 and 2 are never used again, evict either. **7 faults**, the minimum.
 
+```diagram
+{"type":"array","title":"Same string, 3 frames: FIFO vs LRU vs OPT","rows":[{"label":"FIFO (1 F)","cells":[1,"",""],"indices":false,"bad":[0]},{"label":"LRU (1 F)","cells":[1,"",""],"indices":false,"bad":[0]},{"label":"OPT (1 F)","cells":[1,"",""],"indices":false,"bad":[0]}],
+ "steps":[
+  {"rows":[{"label":"FIFO (1 F)","cells":[1,"",""],"indices":false,"bad":[0]},{"label":"LRU (1 F)","cells":[1,"",""],"indices":false,"bad":[0]},{"label":"OPT (1 F)","cells":[1,"",""],"indices":false,"bad":[0]}],"note":"Ref 1 of 12 = page 1. Frames start empty, so the first 3 refs are compulsory faults for every policy (red = fault, green = hit)."},
+  {"rows":[{"label":"FIFO (2 F)","cells":[1,2,""],"indices":false,"bad":[1]},{"label":"LRU (2 F)","cells":[1,2,""],"indices":false,"bad":[1]},{"label":"OPT (2 F)","cells":[1,2,""],"indices":false,"bad":[1]}],"note":"Ref 2 of 12 = page 2: FIFO fault, LRU fault, OPT fault."},
+  {"rows":[{"label":"FIFO (3 F)","cells":[1,2,3],"indices":false,"bad":[2]},{"label":"LRU (3 F)","cells":[1,2,3],"indices":false,"bad":[2]},{"label":"OPT (3 F)","cells":[1,2,3],"indices":false,"bad":[2]}],"note":"Ref 3 of 12 = page 3: FIFO fault, LRU fault, OPT fault."},
+  {"rows":[{"label":"FIFO (4 F)","cells":[4,2,3],"indices":false,"bad":[0]},{"label":"LRU (4 F)","cells":[4,2,3],"indices":false,"bad":[0]},{"label":"OPT (4 F)","cells":[1,2,4],"indices":false,"bad":[2]}],"note":"Ref 4 = page 4: FIFO and LRU evict 1 (oldest / least recent); OPT looks ahead (1 at ref 5, 2 at ref 6, 3 at ref 10) and evicts 3."},
+  {"rows":[{"label":"FIFO (5 F)","cells":[4,1,3],"indices":false,"bad":[1]},{"label":"LRU (5 F)","cells":[4,1,3],"indices":false,"bad":[1]},{"label":"OPT (4 F)","cells":[1,2,4],"indices":false,"ok":[0]}],"note":"Ref 5 of 12 = page 1: FIFO evicts 2, LRU evicts 2, OPT hit."},
+  {"rows":[{"label":"FIFO (6 F)","cells":[4,1,2],"indices":false,"bad":[2]},{"label":"LRU (6 F)","cells":[4,1,2],"indices":false,"bad":[2]},{"label":"OPT (4 F)","cells":[1,2,4],"indices":false,"ok":[1]}],"note":"Ref 6 of 12 = page 2: FIFO evicts 3, LRU evicts 3, OPT hit."},
+  {"rows":[{"label":"FIFO (7 F)","cells":[5,1,2],"indices":false,"bad":[0]},{"label":"LRU (7 F)","cells":[5,1,2],"indices":false,"bad":[0]},{"label":"OPT (5 F)","cells":[1,2,5],"indices":false,"bad":[2]}],"note":"Ref 7 of 12 = page 5: FIFO evicts 4, LRU evicts 4, OPT evicts 4."},
+  {"rows":[{"label":"FIFO (7 F)","cells":[5,1,2],"indices":false,"ok":[1]},{"label":"LRU (7 F)","cells":[5,1,2],"indices":false,"ok":[1]},{"label":"OPT (5 F)","cells":[1,2,5],"indices":false,"ok":[0]}],"note":"Ref 8 of 12 = page 1: FIFO hit, LRU hit, OPT hit."},
+  {"rows":[{"label":"FIFO (7 F)","cells":[5,1,2],"indices":false,"ok":[2]},{"label":"LRU (7 F)","cells":[5,1,2],"indices":false,"ok":[2]},{"label":"OPT (5 F)","cells":[1,2,5],"indices":false,"ok":[1]}],"note":"Ref 9 of 12 = page 2: FIFO hit, LRU hit, OPT hit."},
+  {"rows":[{"label":"FIFO (8 F)","cells":[5,3,2],"indices":false,"bad":[1]},{"label":"LRU (8 F)","cells":[3,1,2],"indices":false,"bad":[0]},{"label":"OPT (6 F)","cells":[3,2,5],"indices":false,"bad":[0]}],"note":"Ref 10 = page 3: FIFO evicts 1 (oldest arrival), LRU evicts 5 (least recently used), OPT evicts 1 (never used again)."},
+  {"rows":[{"label":"FIFO (9 F)","cells":[5,3,4],"indices":false,"bad":[2]},{"label":"LRU (9 F)","cells":[3,4,2],"indices":false,"bad":[1]},{"label":"OPT (7 F)","cells":[3,4,5],"indices":false,"bad":[1]}],"note":"Ref 11 of 12 = page 4: FIFO evicts 2, LRU evicts 1, OPT evicts 2."},
+  {"rows":[{"label":"FIFO (9 F)","cells":[5,3,4],"indices":false,"ok":[0]},{"label":"LRU (10 F)","cells":[3,4,5],"indices":false,"bad":[2]},{"label":"OPT (7 F)","cells":[3,4,5],"indices":false,"ok":[2]}],"note":"Final: FIFO 9, LRU 10, OPT 7 faults. OPT is the floor; LRU losing to FIFO here is a quirk of this adversarial string."}]}
+```
+
 ## Belady's anomaly
 
 Intuition says more frames means fewer faults. With FIFO, not always. Same string with **4 frames**:
@@ -2829,6 +3088,13 @@ fault:  F  F  F  F  .  .  F  F  F  F  F  F
 ```
 
 Frames fill with 1 2 3 4; at 5 FIFO evicts 1, then 1 evicts 2, 2 evicts 3, 3 evicts 4, 4 evicts 5, 5 evicts 1: **10 faults** with 4 frames vs 9 with 3.
+
+```diagram
+{"type":"bars","title":"FIFO faults on 1 2 3 4 1 2 5 1 2 3 4 5","items":[
+ {"label":"1 frame","value":12},{"label":"2 frames","value":12},{"label":"3 frames","value":9},
+ {"label":"4 frames","value":10,"hl":true,"note":"more frames, more faults"},{"label":"5 frames","value":5}],
+ "caption":"The curve should only go down as frames are added; FIFO's bump at 4 frames is Belady's anomaly."}
+```
 
 LRU and OPT never show this anomaly. They are **stack algorithms**: the set of pages in memory with n frames is always a subset of the set with n + 1 frames.
 
@@ -2846,6 +3112,15 @@ On replacement:
 ```
 
 Recently used pages survive one sweep. If all bits are 1, it degenerates to FIFO after one full rotation.
+
+```diagram
+{"type":"array","title":"Clock: page E faults in, all 4 frames full","rows":[{"label":"page","cells":["A","B","C","D"]},{"label":"ref bit","cells":[1,0,1,1]}],
+ "pointers":[{"row":0,"at":0,"label":"hand"}],
+ "steps":[
+  {"rows":[{"label":"page","cells":["A","B","C","D"],"hl":[0]},{"label":"ref bit","cells":[1,0,1,1],"hl":[0]}],"pointers":[{"row":0,"at":0,"label":"hand"}],"note":"Hand at A: ref bit 1, so A was used recently. Give it a second chance."},
+  {"rows":[{"label":"page","cells":["A","B","C","D"],"hl":[1]},{"label":"ref bit","cells":[0,0,1,1],"hl":[1]}],"pointers":[{"row":0,"at":1,"label":"hand"}],"note":"A's bit is cleared to 0 and the hand advances. B has ref bit 0: not used since the last sweep."},
+  {"rows":[{"label":"page","cells":["A","E","C","D"],"ok":[1]},{"label":"ref bit","cells":[0,1,1,1],"ok":[1]}],"pointers":[{"row":0,"at":2,"label":"hand"}],"note":"Evict B, load E in its frame with ref bit 1, advance the hand. A will be evicted next time unless it is touched before the hand returns."}]}
+```
 
 **Enhanced clock** also considers the dirty bit, preferring (ref 0, dirty 0) victims because clean pages need no write-back.
 
@@ -2872,6 +3147,16 @@ util  |        ____
 
 A naive OS sees low CPU utilization and admits more processes, making it worse.
 
+```diagram
+{"type":"plot","title":"Thrashing: CPU utilization vs processes in memory","x":[0,14],"y":[0,100],"xlabel":"degree of multiprogramming","ylabel":"CPU %","series":[
+ {"label":"CPU utilization","fn":"100*(1-exp(-x/2))*exp(-pow(max(0,x-6)/3,2))"}],
+ "marks":[{"x":6,"label":"working sets stop fitting"},{"at":[10,17],"label":"thrashing"}],
+ "caption":"Past the knee, each extra process steals frames others need, so everyone faults and the CPU waits on the disk."}
+```
+
+> [!KEY]
+> Thrashing is a memory problem that looks like an idle CPU. The cure is fewer processes or more RAM, never "admit more work to use the idle CPU".
+
 Symptoms: very high page-fault rate, disk constantly busy, CPU mostly idle, everything slow.
 
 ## Working set model
@@ -2887,13 +3172,28 @@ Practical fixes: add RAM, run fewer processes, reduce memory footprint, fix memo
 
 ## Pitfalls
 
-- Saying LRU always beats FIFO: usually, not always.
-- Saying Belady's anomaly affects LRU: it does not; only non-stack algorithms like FIFO.
-- Confusing thrashing with high CPU load; thrashing usually shows low CPU utilization and high disk I/O.
+> [!PITFALL]
+> - Saying LRU always beats FIFO: usually, not always.
+> - Saying Belady's anomaly affects LRU: it does not; only non-stack algorithms like FIFO.
+> - Confusing thrashing with high CPU load; thrashing usually shows low CPU utilization and high disk I/O.
+
+> [!DEEP] How Linux actually reclaims memory
+> - **Two kinds of pages.** File-backed pages (page cache, executables) can simply be dropped if clean, since the file is the backing copy; anonymous pages (heap, stack) must go to swap. `vm.swappiness` (0-200) biases reclaim between the two.
+> - **Active/inactive lists.** Classic Linux keeps per-type LRU lists; a page must be referenced twice to be promoted to active, which resists **scan pollution** (one big sequential read flushing the cache). The same idea appears in databases as LRU-K, 2Q and ARC.
+> - **MGLRU** (Linux 6.1, from Google) replaces the two lists with several generations aged by scanning page tables, cutting reclaim CPU cost and improving tail latency on Android and ChromeOS.
+> - **Watermarks.** `kswapd` reclaims in the background when free memory drops below the *low* watermark; below *min*, allocating threads do **direct reclaim** themselves, which shows up as latency spikes. Watch `/proc/vmstat` (`pgscan`, `pgsteal`, `allocstall`) and **PSI** (`/proc/pressure/memory`).
+> - **Thrashing today** rarely looks like the textbook graph because servers often run without swap: instead, the page cache shrinks until executables themselves are evicted and re-read, and the box freezes before the OOM killer fires. User-space daemons like **systemd-oomd** and Meta's **oomd** kill early using PSI instead.
+> - **Database buffer pools** (InnoDB, PostgreSQL) do their own replacement: InnoDB uses a midpoint-insertion LRU, PostgreSQL a clock-sweep with usage counts, both to survive large scans.
 
 ### Interview angle
 
-Expect a reference string and a frame count: count faults under FIFO, LRU and OPT. Then "What is Belady's anomaly?" and "What is thrashing and how do you fix it?" Many interviewers link this to "design an LRU cache", so mention the hash map + doubly linked list implementation.
+> [!INTERVIEW]
+> Expect a reference string and a frame count: count faults under FIFO, LRU and OPT. Then "What is Belady's anomaly?" and "What is thrashing and how do you fix it?" Many interviewers link this to "design an LRU cache", so mention the hash map + doubly linked list implementation.
+
+> [!REMEMBER]
+> - OPT = evict farthest next use (the minimum, a benchmark); LRU = evict least recently used; FIFO = evict oldest arrival.
+> - Belady's anomaly: FIFO can fault more with more frames; stack algorithms (LRU, OPT) cannot.
+> - Thrashing = sum of working sets > RAM; fix by reducing multiprogramming or adding memory.
 
 ### Check yourself
 - Which algorithm gives the minimum number of page faults and why is it not used? :: OPT (evict the page used farthest in future); it needs future knowledge, so it is a benchmark.
@@ -2915,13 +3215,31 @@ Expect a reference string and a frame count: count faults under FIFO, LRU and OP
 # OS 16: Stack vs heap, malloc internals, leaks and stack overflow
 <!-- mins: 12 | tags: os, memory, stack, heap -->
 
+> [!TLDR]
+> The **stack** holds call frames: allocation is one pointer move, freeing is automatic on return, but it is small (about 8 MB) and per thread. The **heap** holds anything with a run-time size or lifetime: flexible and shared by threads, but managed by an allocator (malloc) and by you, so it brings leaks, use-after-free and fragmentation. Knowing what lives where explains most memory bugs.
+
 ## The problem
 
 Programs need two kinds of memory: short-lived data tied to a function call, and data whose lifetime and size are only known at run time. The **stack** and the **heap** serve these two needs with very different trade-offs.
 
 ## Intuition
 
-The stack is a pile of plates: you only add or remove at the top, so it is instant and automatic, but you cannot pull a plate from the middle. The heap is a warehouse: you can rent a space of any size for as long as you like, but someone has to find a free spot and you must remember to return it.
+> [!ANALOGY] Plates and a warehouse
+> The stack is a pile of plates: you only add or remove at the top, so it is instant and automatic, but you cannot pull a plate from the middle. The heap is a warehouse: you can rent a space of any size for as long as you like, but someone has to find a free spot and you must remember to return it.
+
+```diagram
+{"type":"stack","title":"A Linux process's virtual address space","layers":[
+ {"label":"Kernel space","sub":"kernel only","tag":"high"},
+ {"label":"Stack (main thread)","sub":"grows down ↓","hl":true},
+ {"label":"Memory-mapped region","sub":"libs, mmap, thread stacks"},
+ {"label":"(unmapped gap)","sub":"room to grow"},
+ {"label":"Heap","sub":"grows up ↑ via brk","hl":true},
+ {"label":"BSS","sub":"zeroed globals"},
+ {"label":"Data","sub":"initialised globals"},
+ {"label":"Text","sub":"code, read-only + exec","tag":"low"}],
+ "side":[{"label":"Dynamic","from":1,"to":4},{"label":"From the ELF file","from":5,"to":7}],
+ "caption":"Stack and heap grow toward each other through a huge unmapped gap; ASLR randomises where each region starts."}
+```
 
 ## The stack
 
@@ -2941,6 +3259,16 @@ v grows downward
 ```
 
 Allocation is just moving the stack pointer: O(1), no fragmentation, freed automatically on return. The stack is also cache-friendly because it is hot and contiguous.
+
+```diagram
+{"type":"stack","title":"Call stack: main → foo → bar → return","layers":[
+ {"label":"main's frame","sub":"locals of main","tag":"high"}],
+ "steps":[
+  {"layers":[{"label":"main's frame","sub":"locals of main","tag":"high","hl":true}],"note":"main is running; SP points at the bottom of its frame."},
+  {"layers":[{"label":"main's frame","sub":"locals of main","tag":"high"},{"label":"foo's frame","sub":"ret addr → main, saved rbp, locals","hl":true,"tag":"SP"}],"note":"main calls foo: call pushes the return address, foo's prologue saves rbp and subtracts from SP for its locals. That is the whole allocation."},
+  {"layers":[{"label":"main's frame","sub":"locals of main","tag":"high"},{"label":"foo's frame","sub":"ret addr → main, saved rbp, locals"},{"label":"bar's frame","sub":"ret addr → foo, saved rbp, locals","hl":true,"tag":"SP"}],"note":"foo calls bar: another frame below. Each frame records where to return."},
+  {"layers":[{"label":"main's frame","sub":"locals of main","tag":"high"},{"label":"foo's frame","sub":"ret addr → main, saved rbp, locals","hl":true,"tag":"SP"}],"note":"bar returns: SP moves back up and ret jumps to the saved address. bar's locals are gone; a pointer to them now dangles."}]}
+```
 
 Limits: fixed maximum size. Linux main-thread default is usually **8 MB** (`ulimit -s`); other threads get a size set at creation (glibc default typically 8 MB too); Windows defaults to 1 MB. Each thread has its own stack.
 
@@ -2963,6 +3291,15 @@ The allocator is a user-space library; it gets big chunks from the kernel and ca
 ```text
 heap:  [hdr|  used 32  ][hdr| free 64 ][hdr| used 128 ][hdr| free 16 ]
                               ^ in a free list, may be split or coalesced
+```
+
+```diagram
+{"type":"array","title":"Heap chunks: split and coalesce","rows":[{"label":"chunks","cells":["used 32","free 64","used 128","free 16"],"ok":[1,3]}],
+ "steps":[
+  {"rows":[{"label":"chunks","cells":["used 32","free 64","used 128","free 16"],"ok":[1,3]}],"note":"Each chunk starts with a header holding its size. Free chunks (green) sit in size-class bins."},
+  {"rows":[{"label":"chunks","cells":["used 32","used 48","free 16","used 128","free 16"],"hl":[1],"ok":[2,4]}],"note":"malloc(40) rounds up to a 48-byte chunk (header + alignment) and splits the free 64 into used 48 + free 16."},
+  {"rows":[{"label":"chunks","cells":["used 32","used 48","free 16","free 128","free 16"],"ok":[2,3,4],"hl":[3]}],"note":"free() on the 128 chunk: the allocator reads its size from the header, just before the pointer you passed."},
+  {"rows":[{"label":"chunks","cells":["used 32","used 48","free 160"],"ok":[2]}],"note":"Neighbours are free too, so they are coalesced into one 160-byte chunk that can serve a bigger request. (Small chunks often sit in tcache/fast bins first and are merged later.)"}]}
 ```
 
 Consequences:
@@ -3030,13 +3367,27 @@ Note: "heap" the memory region is unrelated to "heap" the priority-queue data st
 
 ## Pitfalls
 
-- Thinking each thread has its own heap: the heap is shared (allocators may use per-thread caches internally).
-- Assuming `free` lowers the process's memory usage immediately.
-- Believing garbage collection prevents all leaks.
+> [!PITFALL]
+> - Thinking each thread has its own heap: the heap is shared (allocators may use per-thread caches internally).
+> - Assuming `free` lowers the process's memory usage immediately.
+> - Believing garbage collection prevents all leaks.
+
+> [!DEEP] Allocators and stacks in production
+> - **Why RSS stays high.** glibc can only shrink the brk heap from the top, so one live chunk at the end pins everything below it. `malloc_trim(0)` releases free pages (via `madvise`) and `MALLOC_ARENA_MAX` limits per-thread arenas, a classic fix for Java/Python services whose native memory balloons with many threads.
+> - **jemalloc / tcmalloc / mimalloc** use size classes with per-thread or per-CPU caches and slab-like runs, so most `malloc`/`free` calls touch no lock and fragmentation is bounded. They return memory with `MADV_DONTNEED` or the lazier `MADV_FREE` (Linux 4.5), which lets the kernel reclaim pages only under pressure.
+> - **Stack clash (Qualys, 2017).** A large `alloca` or VLA could jump straight over the single 4 KB guard page into the heap. Linux widened the guard gap to 256 pages and GCC added `-fstack-clash-protection`, which probes every page as the stack grows.
+> - **Growable stacks.** Go starts each goroutine with a 2 KB stack and, when a function prologue detects overflow, copies the whole stack to one twice the size and fixes up pointers. That is how a Go program can run a million goroutines; an OS thread reserves 8 MB of virtual stack each.
+> - **Escape analysis.** The JVM and Go compiler put an object on the stack (or in registers) when they can prove it does not outlive the function, so "new means heap" is not literally true in managed languages.
 
 ### Interview angle
 
-"Stack vs heap?" is extremely common: give the table, then the consequences (stack is fast and automatic but small; heap is flexible but slower and error-prone). Follow-ups: "What causes a stack overflow?", "How does free know the size?" (chunk header), "How can a Java program leak memory?" (reachable but unused references). In coding rounds, mention recursion depth risk for DFS on large inputs.
+> [!INTERVIEW]
+> "Stack vs heap?" is extremely common: give the table, then the consequences (stack is fast and automatic but small; heap is flexible but slower and error-prone). Follow-ups: "What causes a stack overflow?", "How does free know the size?" (chunk header), "How can a Java program leak memory?" (reachable but unused references). In coding rounds, mention recursion depth risk for DFS on large inputs.
+
+> [!REMEMBER]
+> - Stack: per-thread frames, O(1) pointer bump, auto-freed, ~8 MB; overflow hits a guard page → SIGSEGV.
+> - Heap: shared, allocator-managed (brk for small, mmap ≥ 128 KB); size lives in a chunk header; free rarely returns memory to the OS.
+> - Leaks in GC languages are reachable-but-useless objects; in C/C++ use RAII to free on every path.
 
 ### Check yourself
 - What does a stack frame hold? :: Return address, saved frame pointer and registers, local variables, and spilled arguments.
@@ -3058,13 +3409,17 @@ Note: "heap" the memory region is unrelated to "heap" the priority-queue data st
 # OS 17: File systems, inodes and links
 <!-- mins: 13 | tags: os, file-system, inode -->
 
+> [!TLDR]
+> A file system turns a disk's numbered blocks into named files. Each file's metadata and block map live in an **inode**; the **name** lives only in a **directory entry** (name → inode number), which is why one file can have several names (**hard links**) and why `rm` just drops a name. **Journaling** logs changes before applying them so a crash needs seconds of replay, not an hours-long fsck.
+
 ## The problem
 
 A disk is just a giant array of numbered blocks. Humans want named files in folders, with permissions, that grow and shrink, and survive crashes. The **file system** builds that abstraction on top of raw blocks.
 
 ## Intuition
 
-A library: the shelves are disk blocks, each book's catalogue card (inode) says who owns it, how long it is, and which shelves hold its pages. The directory is the alphabetical index mapping titles to card numbers. Note the title is in the index, not on the card; that is why one card can have several titles (hard links).
+> [!ANALOGY] A library catalogue
+> A library: the shelves are disk blocks, each book's catalogue card (inode) says who owns it, how long it is, and which shelves hold its pages. The directory is the alphabetical index mapping titles to card numbers. Note the title is in the index, not on the card; that is why one card can have several titles (hard links).
 
 ## Files and file operations
 
@@ -3080,6 +3435,18 @@ per-process fd table  -> system-wide open file table  -> inode (in-memory)
 ```
 
 The file **offset** lives in the open file table entry, so two fds from separate `open` calls have independent offsets, while fds shared via `fork` or `dup` share an offset.
+
+```diagram
+{"type":"flow","title":"Three tables between an fd and the data","gap":[185,90],"nodes":[
+ {"id":"pa","label":"Parent fd 3","sub":"per-process table","col":0,"row":0},
+ {"id":"ch","label":"Child fd 3","sub":"inherited by fork","col":0,"row":1},
+ {"id":"pb","label":"Other process fd 5","sub":"separate open()","col":0,"row":2},
+ {"id":"o1","label":"Open file entry","sub":"offset 4096, O_RDWR","col":1,"row":0.5,"hl":true},
+ {"id":"o2","label":"Open file entry","sub":"offset 0, O_RDONLY","col":1,"row":2},
+ {"id":"in","label":"inode 1234","sub":"size, blocks, mode","kind":"store","col":2,"row":1.25}],
+ "edges":[{"from":"pa","to":"o1"},{"from":"ch","to":"o1"},{"from":"pb","to":"o2"},{"from":"o1","to":"in"},{"from":"o2","to":"in"}],
+ "caption":"Parent and child share one open file entry, hence one offset; a separate open() gets its own offset to the same inode."}
+```
 
 ## Inodes
 
@@ -3111,6 +3478,24 @@ hard:  "a.txt" ---\
        "b.txt" ---/
 
 soft:  "c.lnk" --> inode 5678 (content: "/home/u/a.txt") --> path lookup --> inode 1234
+```
+
+```diagram
+{"type":"flow","title":"Hard links, a symlink, and rm a.txt","gap":[185,90],"nodes":[
+ {"id":"a","label":"\"a.txt\"","sub":"dir entry","col":0,"row":0},
+ {"id":"b","label":"\"b.txt\"","sub":"dir entry","col":0,"row":1},
+ {"id":"c","label":"\"c.lnk\" → inode 5678","sub":"content: /home/u/a.txt","col":0,"row":2},
+ {"id":"i","label":"inode 1234","sub":"link count 2","col":1,"row":0.5,"hl":true},
+ {"id":"d","label":"Data blocks","kind":"store","col":2,"row":0.5}],
+ "edges":[{"from":"a","to":"i"},{"from":"b","to":"i"},{"from":"i","to":"d"},{"from":"c","to":"a","label":"path lookup","style":"dashed"}],
+ "steps":[
+  {"note":"Two names, one inode: a.txt and b.txt are equal peers, neither is 'the original'. The symlink stores a path, not an inode number."},
+  {"nodes":[{"id":"a","label":"(entry removed)","sub":"rm a.txt","kind":"external","col":0,"row":0},{"id":"b","label":"\"b.txt\"","sub":"dir entry","col":0,"row":1},{"id":"c","label":"\"c.lnk\" → inode 5678","sub":"content: /home/u/a.txt","col":0,"row":2,"hl":true},{"id":"i","label":"inode 1234","sub":"link count 1","col":1,"row":0.5,"hl":true},{"id":"d","label":"Data blocks","kind":"store","col":2,"row":0.5}],
+   "edges":[{"from":"b","to":"i"},{"from":"i","to":"d"},{"from":"c","to":"a","label":"dangling","style":"dashed"}],
+   "note":"rm a.txt = unlink: the entry disappears and the link count drops to 1. Data survives via b.txt, but c.lnk now points at a path that does not exist."},
+  {"nodes":[{"id":"a","label":"(entry removed)","kind":"external","col":0,"row":0},{"id":"b","label":"(entry removed)","sub":"rm b.txt","kind":"external","col":0,"row":1},{"id":"c","label":"\"c.lnk\" → inode 5678","sub":"still dangling","col":0,"row":2},{"id":"i","label":"inode 1234","sub":"count 0: freed if not open","col":1,"row":0.5,"hl":true},{"id":"d","label":"Blocks freed","kind":"store","col":2,"row":0.5}],
+   "edges":[{"from":"i","to":"d","style":"dashed"}],
+   "note":"rm b.txt: link count 0. The inode and blocks are freed, unless some process still has the file open; then only at its last close()."}]}
 ```
 
 | | Hard link | Soft link |
@@ -3155,6 +3540,15 @@ Block size 4 KB, pointer size 4 bytes, so one block holds 4096 / 4 = 1024 pointe
 
 Maximum about **4 TB** (plus 4 GB + 4 MB + 48 KB). Small files need only direct pointers, so they are fast; big files cost extra block reads for indirection.
 
+```diagram
+{"type":"tree","title":"Inode block map (4 KB blocks, 1024 pointers per block)","root":{"label":"inode","children":[
+ {"label":"direct ×12","sub":"48 KB"},
+ {"label":"single","sub":"4 MB","children":[{"label":"1024 data"}]},
+ {"label":"double","sub":"4 GB","children":[{"label":"1024 ptrs","children":[{"label":"1024² data"}]}]},
+ {"label":"triple","id":"t","sub":"4 TB","hl":true,"children":[{"label":"1024 ptrs","children":[{"label":"1024² ptrs","children":[{"label":"1024³ data"}]}]}]}]},
+ "caption":"Each extra level multiplies reach by 1024 and costs one more block read; small files never leave the direct pointers."}
+```
+
 ## Free space management
 
 - **Bitmap**: one bit per block (1 = used). Compact, easy to find contiguous runs. Used by ext4.
@@ -3175,6 +3569,19 @@ Old fix: run **fsck** at boot to scan the whole disk. Very slow on large disks.
 
 After a crash, **replay** committed transactions and discard uncommitted ones. Recovery takes seconds.
 
+```diagram
+{"type":"sequence","title":"Journaled file create (and where a crash can hit)","actors":["FS","Journal","Home locations"],"gap":170,"reveal":true,"messages":[
+ {"from":"FS","to":"Journal","label":"TxBegin + metadata blocks","why":"The intended new versions of every metadata block go to the log first, sequentially."},
+ {"divider":"crash here: no commit record, so recovery ignores the partial transaction"},
+ {"from":"FS","to":"Journal","label":"TxCommit (flush)","hl":true,"why":"Once the commit record is durable the transaction is atomic: it will happen, even if we crash now."},
+ {"divider":"crash here: recovery replays the logged blocks to their homes"},
+ {"from":"FS","to":"Home locations","label":"checkpoint: write blocks in place","why":"Lazily copy the logged blocks to their real positions on disk."},
+ {"from":"FS","to":"Journal","label":"free the log space","why":"After the checkpoint the journal entry is no longer needed; the log is circular."}]}
+```
+
+> [!KEY]
+> The commit record is the atomic switch. Before it, the change never happened; after it, the change will be replayed. Databases' write-ahead logs work exactly the same way.
+
 Modes (ext4):
 
 - **Journal (data)**: data and metadata go through the journal; safest, data written twice.
@@ -3189,13 +3596,27 @@ Linux's **Virtual File System** layer gives one API (`open`, `read`, ...) over m
 
 ## Pitfalls
 
-- "The filename is in the inode." It is in the directory entry.
-- `rm` does not necessarily free space (open file handles keep the inode alive).
-- `write()` returning does not mean data is on disk; it is in the page cache until flushed. Use `fsync` for durability (databases do).
+> [!PITFALL]
+> - "The filename is in the inode." It is in the directory entry.
+> - `rm` does not necessarily free space (open file handles keep the inode alive).
+> - `write()` returning does not mean data is on disk; it is in the page cache until flushed. Use `fsync` for durability (databases do).
+
+> [!DEEP] Durability is harder than it looks
+> - **The atomic-replace recipe.** To update a file safely: write `file.tmp`, `fsync(tmp)`, `rename(tmp, file)` (atomic on POSIX), then `fsync` the **directory** so the rename itself is durable. Skipping the directory fsync can lose the new name after a crash.
+> - **fsyncgate (2018).** PostgreSQL discovered that on Linux, if writeback fails, the error is reported to one `fsync` caller and the dirty pages may be dropped; retrying `fsync` then "succeeds" with data lost. Postgres now panics and recovers from its WAL on an fsync error.
+> - **ext4 delayed allocation** picks block locations at writeback time for better contiguity; this once caused zero-length files after crashes for apps that skipped fsync, so ext4 added heuristics for the rename-over pattern.
+> - **Copy-on-write file systems** (ZFS, Btrfs, APFS) never overwrite live blocks, so a crash always leaves the old tree or the new one; checksums on every block detect silent corruption, and snapshots are just kept old roots.
+> - **Inodes in memory.** The kernel caches inodes and dentries; `vfs_cache_pressure` tunes how eagerly they are reclaimed. A path lookup on a hot path is mostly dentry-cache hits, which is why `stat` on millions of files is fast the second time.
 
 ### Interview angle
 
-"What is an inode?", "Hard link vs soft link?" and "What happens when you delete a file that is still open?" are the common ones. Also "How does journaling help?" Strong answers mention link counts and that names live in directories.
+> [!INTERVIEW]
+> "What is an inode?", "Hard link vs soft link?" and "What happens when you delete a file that is still open?" are the common ones. Also "How does journaling help?" Strong answers mention link counts and that names live in directories.
+
+> [!REMEMBER]
+> - Inode = metadata + block map, no name; directory = name → inode number.
+> - Hard link = another name for the same inode (data lives while count > 0 or file open); symlink = a file holding a path (can dangle).
+> - Journaling: log, commit, checkpoint; recovery replays committed transactions only.
 
 ### Check yourself
 - What does an inode store, and what does it not store? :: Type, permissions, owner, size, timestamps, link count, block pointers; it does not store the file name.
@@ -3217,6 +3638,9 @@ Linux's **Virtual File System** layer gives one API (`open`, `read`, ...) over m
 # OS 18: Disks, disk scheduling and I/O hardware
 <!-- mins: 12 | tags: os, disk, io, dma -->
 
+> [!TLDR]
+> HDDs pay milliseconds of **seek + rotation** per random access, so the OS reorders requests (**SSTF, SCAN/elevator, C-SCAN, LOOK**) to cut head movement; SSDs have no seek, so they need little scheduling but bring their own quirks (erase blocks, FTL, write amplification). Devices signal the CPU by **polling** or **interrupts**, and bulk data moves by **DMA** with one interrupt per transfer.
+
 ## The problem
 
 Storage devices are thousands to millions of times slower than RAM, and devices of every kind (disks, NICs, keyboards) must talk to the CPU without wasting it. The OS hides this latency with scheduling, buffering, caching and smart hardware interfaces.
@@ -3230,6 +3654,16 @@ Access time = **seek time** (move arm to track, about 3-10 ms) + **rotational la
 Worked example: 7200 RPM means 120 rotations per second, so one rotation = 8.33 ms. Average rotational latency is half a rotation = **4.17 ms**. With 5 ms average seek, a random 4 KB read costs about 9-10 ms, roughly 100 random I/Os per second (IOPS). Sequential reads avoid seeks and reach 100-200 MB/s.
 
 Moral: on HDDs, random I/O is terrible and sequential I/O is good. This shaped databases (B-trees, log-structured merge trees) and file systems.
+
+```diagram
+{"type":"bars","title":"One random 4 KB read (log scale)","unit":"µs","log":true,"items":[
+ {"label":"HDD: seek","value":5000},{"label":"HDD: rotation (avg)","value":4170},{"label":"HDD: transfer 4 KB","value":30},
+ {"label":"SATA SSD read","value":100},{"label":"NVMe SSD read","value":20,"hl":true},{"label":"DRAM access","value":0.1}],
+ "caption":"On an HDD, mechanics (seek + rotation) are over 99% of the cost; the actual data transfer is almost free."}
+```
+
+> [!ANALOGY] A record player
+> Reading a random sector is like playing one specific second of a song on vinyl: lift the arm to the right groove (seek), wait for the spot to spin round (rotation), then listen (transfer). Playing the album straight through needs no lifting at all.
 
 ## SSDs
 
@@ -3266,6 +3700,17 @@ When many requests queue, the order matters because seeks dominate. Example: cyl
 
 (Whether the C-SCAN return jump counts toward movement varies by textbook; state your convention.)
 
+```diagram
+{"type":"plot","title":"Head position over time (head at 53)","x":[0,10],"y":[0,200],"xlabel":"request served (order)","ylabel":"cylinder","series":[
+ {"label":"FCFS: 640","points":[[0,53],[1,98],[2,183],[3,37],[4,122],[5,14],[6,124],[7,65],[8,67]],"kind":"line"}],
+ "steps":[
+  {"series":[{"label":"FCFS: 640","points":[[0,53],[1,98],[2,183],[3,37],[4,122],[5,14],[6,124],[7,65],[8,67]],"kind":"line"}],"note":"FCFS: the arm swings across the platter again and again. 640 cylinders."},
+  {"series":[{"label":"SSTF: 236","points":[[0,53],[1,65],[2,67],[3,37],[4,14],[5,98],[6,122],[7,124],[8,183]],"kind":"line"}],"note":"SSTF: always the nearest request. 236 cylinders, but 183 waited until last; with a steady stream of nearby requests it could wait forever."},
+  {"series":[{"label":"SCAN: 236","points":[[0,53],[1,37],[2,14],[3,0],[4,65],[5,67],[6,98],[7,122],[8,124],[9,183]],"kind":"line"}],"note":"SCAN toward 0: sweep down to the physical end, then reverse. 236 cylinders and no starvation."},
+  {"series":[{"label":"LOOK: 299","points":[[0,53],[1,65],[2,67],[3,98],[4,122],[5,124],[6,183],[7,37],[8,14]],"kind":"line"}],"note":"LOOK moving up: reverse at the last request (183), not at 199. 299 here only because it started upward; direction matters."},
+  {"series":[{"label":"C-SCAN","points":[[0,53],[1,65],[2,67],[3,98],[4,122],[5,124],[6,183],[7,199]],"kind":"line"},{"label":"return jump","points":[[7,199],[7.5,0]],"kind":"line","style":"dashed"},{"label":"C-SCAN (cont.)","points":[[7.5,0],[8.5,14],[9.5,37]],"kind":"line"}],"note":"C-SCAN: serve only on the way up, jump back to 0 without serving, sweep up again. Waiting time is more uniform across cylinders."}]}
+```
+
 On SSDs there is no seek, so Linux typically uses `none` or `mq-deadline` schedulers; `bfq` favours interactive fairness. Disk firmware also reorders requests itself (NCQ).
 
 ## How the CPU talks to devices
@@ -3286,6 +3731,15 @@ DMA controller <-> device: moves data directly into RAM
 DMA controller -> interrupt: "transfer complete"
 ```
 
+```diagram
+{"type":"sequence","title":"A disk read with DMA","actors":["CPU","DMA / controller","RAM"],"gap":170,"reveal":true,"messages":[
+ {"from":"CPU","to":"DMA / controller","label":"read blk 7 → 0x8000, 4 KB","why":"The driver writes the command, the RAM address and the count into the controller's registers."},
+ {"from":"CPU","to":"CPU","label":"run other threads","why":"The CPU is free; the requesting thread is blocked."},
+ {"from":"DMA / controller","to":"RAM","label":"write 4 KB directly","hl":true,"why":"Data moves device → RAM over the bus without passing through CPU registers."},
+ {"from":"DMA / controller","to":"CPU","label":"interrupt: done","why":"One interrupt for the whole 4 KB, not one per byte or word."},
+ {"from":"CPU","to":"CPU","label":"ISR: wake the reader","why":"The interrupt handler marks the request complete; the blocked thread becomes ready."}]}
+```
+
 | | Polling | Interrupts | DMA |
 |---|---|---|---|
 | CPU involvement | Constant checking | Per event | Setup + one completion interrupt |
@@ -3302,13 +3756,27 @@ The I/O path for a `read()`: syscall -> VFS -> page cache (hit: copy to user, do
 
 ## Pitfalls
 
-- Assuming disk scheduling matters on SSDs as it does on HDDs.
-- Thinking DMA means no interrupts; it means one interrupt per transfer instead of per byte/word.
-- Thinking `write()` means durable; it means in the page cache.
+> [!PITFALL]
+> - Assuming disk scheduling matters on SSDs as it does on HDDs.
+> - Thinking DMA means no interrupts; it means one interrupt per transfer instead of per byte/word.
+> - Thinking `write()` means durable; it means in the page cache.
+
+> [!DEEP] Modern storage stacks
+> - **blk-mq.** Since Linux 3.13 the block layer has per-CPU software queues mapped onto many hardware queues; NVMe exposes up to 64K queues of 64K commands each, so a core can submit without touching a shared lock. That is why the classic single-queue elevators were removed (Linux 5.0) and `none` is common for NVMe.
+> - **Queue depth is throughput.** An NVMe SSD reaches its rated IOPS only with many requests in flight (Little's law: throughput = in-flight / latency). One synchronous thread at 80 µs per read gets ~12.5K IOPS, far below a 1M IOPS rating. Benchmark with `fio --iodepth`.
+> - **Tail latency on SSDs** comes from garbage collection and from reads queued behind slow erases; enterprise drives overprovision spare flash to keep GC cheap. **ZNS** (zoned namespaces) drives expose append-only zones so the host, not the FTL, places data and write amplification drops toward 1.
+> - **Bypassing the page cache.** Databases use `O_DIRECT` to manage their own buffer pool and avoid double caching; **SPDK** goes further and runs the NVMe driver in user space with polling.
+> - **Interrupt coalescing** (NICs and NVMe) fires one interrupt per batch or timeout, trading a few microseconds of latency for far less CPU.
 
 ### Interview angle
 
-Disk scheduling appears in OAs as "compute total head movement". In interviews: "What is DMA and why do we need it?", "Polling vs interrupts?", "Why is SSD random I/O so much faster?". For system design, the HDD vs SSD and sequential vs random numbers justify append-only logs and LSM trees.
+> [!INTERVIEW]
+> Disk scheduling appears in OAs as "compute total head movement". In interviews: "What is DMA and why do we need it?", "Polling vs interrupts?", "Why is SSD random I/O so much faster?". For system design, the HDD vs SSD and sequential vs random numbers justify append-only logs and LSM trees.
+
+> [!REMEMBER]
+> - HDD access = seek + rotational latency (half a turn, 4.17 ms at 7200 RPM) + transfer; random I/O ~100 IOPS.
+> - SSTF can starve; SCAN/C-SCAN/LOOK sweep so everyone gets served; SSDs barely need scheduling.
+> - Polling for very fast devices, interrupts for slow ones, DMA for bulk data with one completion interrupt.
 
 ### Check yourself
 - What are the three components of HDD access time? :: Seek time, rotational latency, transfer time.
@@ -3330,6 +3798,9 @@ Disk scheduling appears in OAs as "compute total head movement". In interviews: 
 # OS 19: Inter-process communication (IPC)
 <!-- mins: 12 | tags: os, ipc, pipes, shared-memory, signals -->
 
+> [!TLDR]
+> Processes are isolated, so the kernel provides channels between them. **Message passing** (pipes, FIFOs, message queues, sockets) copies data through the kernel and synchronizes for you; **shared memory** maps the same frames into both processes: fastest, but you bring the locks. **Signals** are tiny asynchronous notifications (SIGTERM can be caught, SIGKILL cannot).
+
 ## The problem
 
 Processes are isolated by design: separate address spaces. But real systems need cooperation: a shell pipeline, a browser's renderer talking to its main process, a database and its clients. **IPC** mechanisms are kernel-provided ways for isolated processes to exchange data and signals.
@@ -3339,7 +3810,14 @@ Processes are isolated by design: separate address spaces. But real systems need
 - **Message passing**: processes send and receive messages through the kernel (pipes, message queues, sockets). Easy to use and synchronize; each message is copied through the kernel.
 - **Shared memory**: the kernel maps the same physical frames into both address spaces; after setup, communication is plain memory access with no syscalls. Fastest, but you must synchronize yourself.
 
-Analogy: message passing is posting letters through the post office; shared memory is a shared whiteboard in a room both can enter (and you need rules about who writes when).
+> [!ANALOGY] Letters vs a whiteboard
+> Analogy: message passing is posting letters through the post office; shared memory is a shared whiteboard in a room both can enter (and you need rules about who writes when).
+
+```diagram
+{"type":"compare","title":"The two IPC models","cols":[
+ {"title":"Message passing","points":["send/recv go through the kernel","Data copied: user → kernel → user","Kernel blocks readers and writers for you","Pipes, FIFOs, queues, sockets"],"verdict":"Simple and safe"},
+ {"title":"Shared memory","points":["Kernel maps the same frames twice, once","Plain loads and stores afterwards: zero copy","You must add mutexes, semaphores or a lock-free ring","shm_open + mmap, MAP_SHARED files"],"verdict":"Fastest","hl":true}]}
+```
 
 ## Pipes (anonymous)
 
@@ -3375,6 +3853,20 @@ Semantics to remember:
 - Always close unused ends, or the reader never sees EOF.
 
 The shell implements `ls | grep txt` with `pipe`, two `fork`s, and `dup2` to connect stdout of `ls` to stdin of `grep`.
+
+```diagram
+{"type":"flow","title":"How the shell builds ls | grep txt","gap":[185,96],"nodes":[
+ {"id":"sh","label":"Shell","kind":"actor","col":1,"row":0},
+ {"id":"ls","label":"child 1","sub":"(still the shell)","col":0,"row":1},
+ {"id":"p","label":"pipe","sub":"64 KB kernel buffer","kind":"queue","col":1,"row":1},
+ {"id":"gr","label":"child 2","sub":"(still the shell)","col":2,"row":1}],
+ "edges":[],
+ "steps":[
+  {"nodes":[{"id":"sh","label":"Shell","sub":"pipe(fd) → fd 3 read, fd 4 write","kind":"actor","col":1,"row":0,"hl":true},{"id":"p","label":"pipe","sub":"64 KB kernel buffer","kind":"queue","col":1,"row":1}],"edges":[{"from":"sh","to":"p","label":"owns both ends"}],"note":"Step 1: pipe() creates the kernel buffer and two fds in the shell."},
+  {"edges":[{"from":"sh","to":"ls","label":"fork"},{"from":"sh","to":"gr","label":"fork"},{"from":"ls","to":"p","style":"dashed"},{"from":"gr","to":"p","style":"dashed"}],"note":"Step 2: fork twice. Both children inherit both pipe fds."},
+  {"nodes":[{"id":"sh","label":"Shell","sub":"closes 3 and 4, waits","kind":"actor","col":1,"row":0},{"id":"ls","label":"child 1","sub":"dup2(4, 1); close 3, 4","col":0,"row":1,"hl":true},{"id":"p","label":"pipe","sub":"64 KB kernel buffer","kind":"queue","col":1,"row":1},{"id":"gr","label":"child 2","sub":"dup2(3, 0); close 3, 4","col":2,"row":1,"hl":true}],"edges":[{"from":"ls","to":"p","label":"stdout"},{"from":"p","to":"gr","label":"stdin"}],"note":"Step 3: dup2 rewires stdout of child 1 to the write end and stdin of child 2 to the read end; every unused end is closed (or grep never sees EOF)."},
+  {"nodes":[{"id":"sh","label":"Shell","sub":"waitpid both","kind":"actor","col":1,"row":0},{"id":"ls","label":"ls","sub":"exec: writes to fd 1","col":0,"row":1},{"id":"p","label":"pipe","sub":"bytes flow","kind":"queue","col":1,"row":1,"hl":true},{"id":"gr","label":"grep txt","sub":"exec: reads fd 0","col":2,"row":1}],"edges":[{"from":"ls","to":"p","label":"stdout","hl":true},{"from":"p","to":"gr","label":"stdin","hl":true}],"note":"Step 4: each child execs. Neither program knows about pipes; they just use fds 0 and 1. When ls exits, grep reads EOF."}]}
+```
 
 ## Named pipes (FIFOs)
 
@@ -3420,6 +3912,17 @@ Asynchronous notifications to a process, identified by number. A minimal form of
 
 A process can handle a signal with a handler (`sigaction`), ignore it, or take the default action (terminate, core dump, stop, ignore). Handlers run asynchronously, interrupting normal code, so they may only call **async-signal-safe** functions (not `printf` or `malloc`); the common pattern is to set a flag and handle it in the main loop.
 
+```diagram
+{"type":"sequence","title":"Graceful shutdown: kill -TERM vs kill -9","actors":["Server","Kernel","Operator"],"gap":170,"reveal":true,"messages":[
+ {"from":"Operator","to":"Kernel","label":"kill(pid, SIGTERM)","why":"Sending a signal is a syscall; the kernel marks SIGTERM pending on the target."},
+ {"from":"Kernel","to":"Server","label":"deliver on return to user","why":"The kernel diverts the thread into the registered handler before resuming normal code."},
+ {"from":"Server","to":"Server","label":"handler: stop = 1","hl":true,"why":"Async-signal-safe only: set a volatile sig_atomic_t (or atomic) flag and return."},
+ {"from":"Server","to":"Server","label":"drain, flush, exit(0)","why":"The main loop sees the flag, stops accepting, finishes in-flight requests and exits cleanly."},
+ {"divider":"versus"},
+ {"from":"Operator","to":"Kernel","label":"kill(pid, SIGKILL)","why":"SIGKILL cannot be caught, blocked or ignored."},
+ {"from":"Kernel","to":"Server","label":"terminated immediately","why":"No handler runs: no flush, no cleanup. This is why orchestrators send SIGTERM first and SIGKILL only after a grace period."}]}
+```
+
 ## Memory-mapped files
 
 `mmap` a file with `MAP_SHARED` in two processes and both see each other's writes; it doubles as persistent shared memory.
@@ -3436,16 +3939,33 @@ A process can handle a signal with a handler (`sigaction`), ignore it, or take t
 | TCP/UDP socket | Two-way | No | Yes | Stream or datagram | Network-bound |
 | Signal | One-way | No | No | Signal number only | Tiny payload |
 
+> [!KEY]
+> Pick by need: same machine and bulk data → shared memory (plus synchronization); a stream between parent and child → pipe; request/response between unrelated local processes → Unix socket; across machines → TCP; "please stop" → SIGTERM.
+
 ## Pitfalls
 
-- Forgetting to close unused pipe ends, so the reader hangs waiting for EOF.
-- Treating pipes as message-oriented: a reader may get partial or merged writes (only writes of at most `PIPE_BUF`, 4096 bytes on Linux, are atomic).
-- Using shared memory without synchronization.
-- Doing complex work inside a signal handler.
+> [!PITFALL]
+> - Forgetting to close unused pipe ends, so the reader hangs waiting for EOF.
+> - Treating pipes as message-oriented: a reader may get partial or merged writes (only writes of at most `PIPE_BUF`, 4096 bytes on Linux, are atomic).
+> - Using shared memory without synchronization.
+> - Doing complex work inside a signal handler.
+
+> [!DEEP] IPC the way modern Linux systems do it
+> - **Passing fds is a superpower.** Over a Unix socket, `sendmsg` with `SCM_RIGHTS` hands the receiver a duplicate of an open file description. Combined with `memfd_create` (an anonymous in-memory file), this is how Wayland, Chrome and systemd share buffers: create a memfd, mmap it, send the fd, the peer mmaps it too. **File seals** (`F_SEAL_WRITE`) let the receiver trust the sender cannot change it afterwards.
+> - **Process-shared locks** are just futexes in shared memory: a `pthread_mutex_t` with `PTHREAD_PROCESS_SHARED` placed in the mapping works across processes; add `PTHREAD_MUTEX_ROBUST` so a lock held by a crashed process is recoverable (`EOWNERDEAD`).
+> - **Zero-copy pipes.** `splice` and `vmsplice` move page references between a pipe and a file or socket without copying through user space; `sendfile` is the classic file → socket version used by web servers.
+> - **eventfd / signalfd / pidfd** turn notifications into file descriptors so they can sit in an epoll loop: eventfd as a cheap wake-up counter, signalfd to read signals synchronously (no async handler hazards), pidfd (Linux 5.3+) to wait for or signal a specific process without PID-reuse races.
+> - **Android Binder** is an RPC-style IPC with a single copy: the kernel copies the message once directly into a region mapped in the receiver, and carries caller identity for permission checks.
 
 ### Interview angle
 
-"What IPC mechanisms do you know, and which is fastest?" (shared memory, because no kernel copy; but needs synchronization). "How does `ls | grep` work?" (pipe, fork, dup2, exec). "Difference between SIGTERM and SIGKILL?" (TERM can be caught for graceful shutdown; KILL cannot). In system design, Unix sockets vs TCP for sidecars, and shared memory for low latency.
+> [!INTERVIEW]
+> "What IPC mechanisms do you know, and which is fastest?" (shared memory, because no kernel copy; but needs synchronization). "How does `ls | grep` work?" (pipe, fork, dup2, exec). "Difference between SIGTERM and SIGKILL?" (TERM can be caught for graceful shutdown; KILL cannot). In system design, Unix sockets vs TCP for sidecars, and shared memory for low latency.
+
+> [!REMEMBER]
+> - Message passing = kernel copies and synchronizes; shared memory = zero copy, you synchronize.
+> - Pipe: one-way byte stream; close unused ends; write with no reader → SIGPIPE; `ls | grep` = pipe + fork + dup2 + exec.
+> - SIGKILL and SIGSTOP cannot be caught; handlers should only set a flag.
 
 ### Check yourself
 - Message passing vs shared memory trade-off? :: Message passing: simple, kernel-synchronized, but copies data per message. Shared memory: fastest, zero copy after setup, but you must synchronize.
@@ -3467,13 +3987,17 @@ A process can handle a signal with a handler (`sigaction`), ignore it, or take t
 # OS 20: I/O models, select/poll/epoll and event loops
 <!-- mins: 13 | tags: os, io, epoll, event-loop, nodejs -->
 
+> [!TLDR]
+> Every read has two phases: **wait** for data, then **copy** it to user space. Blocking I/O sleeps through both; **I/O multiplexing** (`select`/`poll`/`epoll`) lets one thread wait on thousands of sockets and handle only the ready ones, which is how nginx, Redis and Node.js solve C10K. **epoll** keeps the interest set in the kernel and returns only ready fds; **io_uring** goes fully asynchronous with shared submission/completion rings.
+
 ## The problem
 
 A chat server has 10,000 open connections, most idle at any moment. With **one thread per connection**, you need 10,000 threads: lots of memory for stacks and heavy context switching. This was the famous **C10K problem**. How does one thread handle thousands of sockets?
 
 ## Intuition
 
-A waiter with 50 tables. Bad waiter: stands at table 1 until they order (blocking). Slightly better: runs around asking every table "ready yet?" (non-blocking polling). Good waiter: stands at the station and the tables ring a bell when ready; the waiter serves whoever rang (I/O multiplexing / event loop).
+> [!ANALOGY] The waiter and the bell
+> A waiter with 50 tables. Bad waiter: stands at table 1 until they order (blocking). Slightly better: runs around asking every table "ready yet?" (non-blocking polling). Good waiter: stands at the station and the tables ring a bell when ready; the waiter serves whoever rang (I/O multiplexing / event loop).
 
 ## Two phases of every read
 
@@ -3502,6 +4026,24 @@ multiplexing   [ blocked in epoll ][ blocked in read ]
 async          [ free to do other work ......... ] -> completion notice
 ```
 
+```diagram
+{"type":"timeline","title":"One read, four I/O models (data arrives at t = 6)","lanes":["blocking","non-blocking","multiplexing","async"],"width":420,"unit":"","max":8,"tick":1,"spans":[
+ {"lane":"blocking","start":0,"end":6,"label":"blocked in read","kind":"idle"},
+ {"lane":"blocking","start":6,"end":7,"label":"copy","kind":"comm"},
+ {"lane":"non-blocking","start":0,"end":0.4,"label":"","kind":"comm"},
+ {"lane":"non-blocking","start":0.4,"end":2,"label":"spin","kind":"work"},
+ {"lane":"non-blocking","start":2,"end":2.4,"label":"","kind":"comm"},
+ {"lane":"non-blocking","start":2.4,"end":4,"label":"spin","kind":"work"},
+ {"lane":"non-blocking","start":4,"end":4.4,"label":"","kind":"comm"},
+ {"lane":"non-blocking","start":4.4,"end":6,"label":"spin","kind":"work"},
+ {"lane":"non-blocking","start":6,"end":7,"label":"copy","kind":"comm"},
+ {"lane":"multiplexing","start":0,"end":6,"label":"epoll_wait (all fds)","kind":"idle","hl":true},
+ {"lane":"multiplexing","start":6,"end":7,"label":"read","kind":"comm"},
+ {"lane":"async","start":0,"end":7,"label":"free for other work","kind":"work"}],
+ "markers":[{"at":6,"label":"data ready"},{"at":7,"label":"in user buffer"}],
+ "caption":"Multiplexing still blocks, but one wait covers thousands of sockets; only async (io_uring, IOCP) also hands off the copy."}
+```
+
 Note: blocking vs non-blocking describes whether the call waits; synchronous vs asynchronous describes whether the process does the copy itself. Multiplexing is synchronous I/O (you call `read`) with non-blocking-style concurrency.
 
 ## select, poll, epoll
@@ -3520,6 +4062,20 @@ Note: blocking vs non-blocking describes whether the call waits; synchronous vs 
 - `epoll_wait()`: returns **only the ready fds**. Cost is proportional to the number of ready events, not total fds. The kernel maintains a ready list using callbacks on each socket.
 
 Equivalents: **kqueue** (BSD, macOS), **IOCP** (Windows, completion-based).
+
+```diagram
+{"type":"flow","title":"Inside epoll","gap":[185,96],"nodes":[
+ {"id":"app","label":"Your thread","kind":"actor","col":0,"row":0},
+ {"id":"int","label":"Interest set","sub":"red-black tree of fds","kind":"store","col":1,"row":0},
+ {"id":"rdy","label":"Ready list","sub":"only fds with events","kind":"queue","col":1,"row":1},
+ {"id":"sk","label":"Socket 42","sub":"packet arrives","kind":"external","col":2,"row":1}],
+ "edges":[{"from":"app","to":"int","label":"epoll_ctl ADD"},{"from":"sk","to":"rdy","label":"wake-up callback","style":"dashed"},{"from":"rdy","to":"app","label":"epoll_wait"}],
+ "steps":[
+  {"edges":[{"from":"app","to":"int","label":"epoll_ctl ADD","hl":true}],"note":"Register each fd once; the kernel hooks a callback onto the socket's wait queue. No more passing the whole set on every call."},
+  {"edges":[{"from":"app","to":"int","label":"epoll_ctl ADD"},{"from":"app","to":"rdy","label":"epoll_wait: sleep","style":"dashed"}],"note":"epoll_wait sleeps while the ready list is empty: zero CPU, no matter how many fds are watched."},
+  {"edges":[{"from":"app","to":"int","label":"epoll_ctl ADD"},{"from":"sk","to":"rdy","label":"wake-up callback","hl":true}],"note":"A packet lands on socket 42; the network stack runs the callback, which appends fd 42 to the ready list and wakes the waiter."},
+  {"edges":[{"from":"app","to":"int","label":"epoll_ctl ADD"},{"from":"sk","to":"rdy","label":"wake-up callback"},{"from":"rdy","to":"app","label":"returns [42]","hl":true}],"note":"epoll_wait copies out just the ready events. Cost is O(ready), unlike select/poll which rescan all n fds every call."}]}
+```
 
 ```cpp
 // Sketch of an epoll event loop (error handling omitted)
@@ -3556,6 +4112,13 @@ while (true) {
 
 An event loop is: wait for events, dispatch each to a handler, repeat. Handlers must be short and never block, because while one runs, no other connection is served.
 
+```diagram
+{"type":"cycle","title":"The reactor loop","center":"one thread","items":[{"label":"epoll_wait","hl":true},"Get ready fds","Dispatch handler","Read until EAGAIN","Process + queue writes","Run timers"]}
+```
+
+> [!KEY]
+> An event loop's throughput is bounded by its slowest handler. One 200 ms synchronous call stalls every connection the loop owns for 200 ms.
+
 **Node.js** (libuv):
 
 - One main thread runs your JavaScript and the event loop.
@@ -3563,6 +4126,16 @@ An event loop is: wait for events, dispatch each to a handler, repeat. Handlers 
 - File system operations, DNS lookups (`getaddrinfo`), and some crypto/compression run on a **libuv thread pool** (default 4 threads, `UV_THREADPOOL_SIZE`), because regular file I/O cannot be made non-blocking with epoll.
 - Callbacks/promises resume on the main thread when work completes.
 - Consequence: a CPU-heavy function (big JSON parse, tight loop) freezes every connection. Offload to worker threads or another service.
+
+```diagram
+{"type":"flow","title":"Node.js: one JS thread, many helpers","gap":[175,96],"nodes":[
+ {"id":"js","label":"Main thread","sub":"your JS + event loop","col":1,"row":0,"hl":true},
+ {"id":"ep","label":"epoll / kqueue / IOCP","sub":"sockets, timers","col":0,"row":1},
+ {"id":"tp","label":"libuv thread pool","sub":"4 threads: fs, DNS, crypto","col":2,"row":1},
+ {"id":"k","label":"Kernel","sub":"network stack, disks","kind":"store","col":1,"row":2}],
+ "edges":[{"from":"js","to":"ep","label":"watch fds"},{"from":"ep","to":"js","label":"ready events","bend":30},{"from":"js","to":"tp","label":"submit work"},{"from":"tp","to":"js","label":"completion","bend":-30},{"from":"ep","to":"k","style":"dashed"},{"from":"tp","to":"k","label":"blocking calls","style":"dashed"}],
+ "caption":"Your code is single-threaded; the I/O is not. Callbacks always run back on the main thread."}
+```
 
 **nginx**: a master process plus **one worker process per CPU core**; each worker runs its own epoll event loop handling thousands of connections. Fixed number of processes, no thread per connection, minimal context switching. This is why nginx handles C10K easily with little memory, unlike the classic Apache prefork model (process per connection).
 
@@ -3585,14 +4158,28 @@ Linux 5.1+ interface with two ring buffers shared between user and kernel: a sub
 
 ## Pitfalls
 
-- Blocking calls (sync file reads, sleeps, heavy CPU) inside an event loop.
-- Edge-triggered epoll without draining to `EAGAIN`.
-- Believing Node is entirely single-threaded: JS runs on one thread, but libuv uses a thread pool and the kernel does I/O in parallel.
-- Saying epoll is O(1) overall: `epoll_wait` cost scales with ready events, and `epoll_ctl` is O(log n) (red-black tree of watched fds).
+> [!PITFALL]
+> - Blocking calls (sync file reads, sleeps, heavy CPU) inside an event loop.
+> - Edge-triggered epoll without draining to `EAGAIN`.
+> - Believing Node is entirely single-threaded: JS runs on one thread, but libuv uses a thread pool and the kernel does I/O in parallel.
+> - Saying epoll is O(1) overall: `epoll_wait` cost scales with ready events, and `epoll_ctl` is O(log n) (red-black tree of watched fds).
+
+> [!DEEP] epoll gotchas and io_uring in depth
+> - **epoll watches file descriptions, not fds.** If you `close(fd)` while a `dup`'d copy (or a forked child) still holds the same open file, epoll keeps reporting events for a number you no longer own. Always `EPOLL_CTL_DEL` before closing when fds may be shared.
+> - **Thundering herd.** Many threads blocked in `epoll_wait` on one listening socket can all wake for one connection. Fixes: `EPOLLEXCLUSIVE` (Linux 4.5) wakes one waiter; better, `SO_REUSEPORT` gives each worker its own listening socket and the kernel load-balances (what nginx's `reuseport` does).
+> - **Multithreaded loops** use `EPOLLONESHOT` so an fd is handed to only one thread until it is re-armed with `EPOLL_CTL_MOD`, preventing two threads from reading the same socket.
+> - **io_uring internals.** The app writes submission entries (SQEs) into a ring mapped in its memory and bumps a tail index; the kernel posts completion entries (CQEs) to another ring. One `io_uring_enter` can submit and reap thousands of operations; with `SQPOLL` a kernel thread polls the ring and steady-state I/O needs **zero syscalls**. Registered buffers and fixed files skip per-op pinning and fd lookups; multishot accept/recv keep one SQE producing many completions.
+> - **The catch.** io_uring's large kernel surface produced many privilege-escalation bugs; Google reported that 60% of 2022 kernel exploits submitted to its bug bounty targeted io_uring and disabled it on ChromeOS, Android apps and production servers. Linux 6.6 added the `io_uring_disabled` sysctl. Know it is fast and know why some shops turn it off.
 
 ### Interview angle
 
-"How does Node handle thousands of concurrent requests on a single thread?" (event loop + non-blocking I/O via epoll; thread pool for fs/DNS; do not block the loop). "select vs poll vs epoll?" (limits, O(n) scanning vs ready list, interest set kept in kernel). "Blocking vs non-blocking vs async?" These also anchor system-design talk about scalable servers.
+> [!INTERVIEW]
+> "How does Node handle thousands of concurrent requests on a single thread?" (event loop + non-blocking I/O via epoll; thread pool for fs/DNS; do not block the loop). "select vs poll vs epoll?" (limits, O(n) scanning vs ready list, interest set kept in kernel). "Blocking vs non-blocking vs async?" These also anchor system-design talk about scalable servers.
+
+> [!REMEMBER]
+> - Two phases: wait, then copy. Multiplexing blocks once for many fds; async (io_uring, IOCP) completes both for you.
+> - select/poll rescan all fds every call; epoll registers once and returns only ready fds.
+> - Event loop handlers must never block; Node offloads fs/DNS/crypto to a 4-thread libuv pool.
 
 ### Check yourself
 - What are the two phases of an input operation? :: Waiting for data to be ready in the kernel, and copying it from kernel to user space.
@@ -3614,13 +4201,34 @@ Linux 5.1+ interface with two ring buffers shared between user and kernel: a sub
 # OS 21: The boot process
 <!-- mins: 9 | tags: os, boot, bios, uefi, systemd -->
 
+> [!TLDR]
+> Booting is a relay where each stage loads a smarter one: **firmware** (BIOS reads the 512-byte MBR; UEFI runs a `.efi` file from the EFI System Partition, optionally verified by Secure Boot) → **bootloader** (GRUB loads kernel + initramfs) → **kernel** (paging, drivers, cores, mounts root via initramfs) → **PID 1** (systemd starts services in parallel) → login.
+
 ## The problem
 
 When power comes on, RAM is empty and the CPU knows nothing about disks, file systems or your kernel. Something must bootstrap from nothing to a running OS. Each stage loads a slightly smarter next stage: "pulling yourself up by your bootstraps".
 
 ## Intuition
 
-A relay race. The firmware runner knows only how to find the next runner on a fixed spot. The bootloader runner knows how to read a file system and find the kernel. The kernel runner sets up the whole stadium and hands off to the first user-space process, which starts all services.
+> [!ANALOGY] A relay race
+> A relay race. The firmware runner knows only how to find the next runner on a fixed spot. The bootloader runner knows how to read a file system and find the kernel. The kernel runner sets up the whole stadium and hands off to the first user-space process, which starts all services.
+
+```diagram
+{"type":"flow","title":"The boot relay","gap":[175,96],"nodes":[
+ {"id":"pw","label":"Power on","sub":"CPU at reset vector","kind":"actor","col":0,"row":0},
+ {"id":"fw","label":"Firmware","sub":"BIOS / UEFI","col":1,"row":0},
+ {"id":"bl","label":"Bootloader","sub":"GRUB, systemd-boot","col":2,"row":0},
+ {"id":"k","label":"Kernel","sub":"+ initramfs","col":2,"row":1},
+ {"id":"i","label":"PID 1","sub":"systemd","col":1,"row":1},
+ {"id":"l","label":"Login","sub":"getty, GDM, sshd","kind":"actor","col":0,"row":1}],
+ "edges":[{"from":"pw","to":"fw"},{"from":"fw","to":"bl","label":"MBR / .efi"},{"from":"bl","to":"k","label":"vmlinuz"},{"from":"k","to":"i","label":"exec init"},{"from":"i","to":"l","label":"units"}],
+ "steps":[
+  {"nodes":[{"id":"pw","label":"Power on","sub":"CPU at reset vector","kind":"actor","col":0,"row":0,"hl":true},{"id":"fw","label":"Firmware","sub":"BIOS / UEFI","col":1,"row":0},{"id":"bl","label":"Bootloader","sub":"GRUB, systemd-boot","col":2,"row":0},{"id":"k","label":"Kernel","sub":"+ initramfs","col":2,"row":1},{"id":"i","label":"PID 1","sub":"systemd","col":1,"row":1},{"id":"l","label":"Login","sub":"getty, GDM, sshd","kind":"actor","col":0,"row":1}],"note":"RAM is garbage; the CPU fetches its first instruction from a fixed address wired to the firmware flash chip."},
+  {"nodes":[{"id":"pw","label":"Power on","sub":"CPU at reset vector","kind":"actor","col":0,"row":0},{"id":"fw","label":"Firmware","sub":"POST, init RAM, find boot device","col":1,"row":0,"hl":true},{"id":"bl","label":"Bootloader","sub":"GRUB, systemd-boot","col":2,"row":0},{"id":"k","label":"Kernel","sub":"+ initramfs","col":2,"row":1},{"id":"i","label":"PID 1","sub":"systemd","col":1,"row":1},{"id":"l","label":"Login","sub":"getty, GDM, sshd","kind":"actor","col":0,"row":1}],"note":"Firmware tests and initialises hardware, then loads the MBR sector (BIOS) or a .efi file from the ESP (UEFI)."},
+  {"nodes":[{"id":"pw","label":"Power on","sub":"CPU at reset vector","kind":"actor","col":0,"row":0},{"id":"fw","label":"Firmware","sub":"BIOS / UEFI","col":1,"row":0},{"id":"bl","label":"Bootloader","sub":"reads /boot, loads kernel","col":2,"row":0,"hl":true},{"id":"k","label":"Kernel","sub":"+ initramfs","col":2,"row":1},{"id":"i","label":"PID 1","sub":"systemd","col":1,"row":1},{"id":"l","label":"Login","sub":"getty, GDM, sshd","kind":"actor","col":0,"row":1}],"note":"GRUB understands file systems: it loads vmlinuz and the initramfs into RAM, passes the command line and jumps."},
+  {"nodes":[{"id":"pw","label":"Power on","sub":"CPU at reset vector","kind":"actor","col":0,"row":0},{"id":"fw","label":"Firmware","sub":"BIOS / UEFI","col":1,"row":0},{"id":"bl","label":"Bootloader","sub":"GRUB, systemd-boot","col":2,"row":0},{"id":"k","label":"Kernel","sub":"paging, IDT, SMP, root fs","col":2,"row":1,"hl":true},{"id":"i","label":"PID 1","sub":"systemd","col":1,"row":1},{"id":"l","label":"Login","sub":"getty, GDM, sshd","kind":"actor","col":0,"row":1}],"note":"The kernel decompresses, enables paging, sets up interrupts and the scheduler, starts other cores, mounts initramfs then the real root."},
+  {"nodes":[{"id":"pw","label":"Power on","sub":"CPU at reset vector","kind":"actor","col":0,"row":0},{"id":"fw","label":"Firmware","sub":"BIOS / UEFI","col":1,"row":0},{"id":"bl","label":"Bootloader","sub":"GRUB, systemd-boot","col":2,"row":0},{"id":"k","label":"Kernel","sub":"+ initramfs","col":2,"row":1},{"id":"i","label":"PID 1","sub":"parallel units, targets","col":1,"row":1,"hl":true},{"id":"l","label":"Login","sub":"getty, GDM, sshd","kind":"actor","col":0,"row":1,"hl":true}],"note":"The kernel execs /sbin/init (systemd) as PID 1, which brings up services in dependency order and finally offers a login."}]}
+```
 
 ## Stage 1: firmware (BIOS or UEFI)
 
@@ -3636,6 +4244,18 @@ At power-on the CPU starts executing at a fixed address mapped to firmware store
 
 MBR limits: disks up to 2 TB (32-bit sector addresses with 512-byte sectors), 4 primary partitions, tiny boot code that must chain-load more code.
 
+```diagram
+{"type":"stack","title":"The 512-byte MBR (sector 0)","layers":[
+ {"label":"Boot code","sub":"446 bytes","tag":"0","hl":true,"h":70},
+ {"label":"Partition entry 1","sub":"16 bytes","tag":"446"},
+ {"label":"Partition entry 2","sub":"16 bytes"},
+ {"label":"Partition entry 3","sub":"16 bytes"},
+ {"label":"Partition entry 4","sub":"16 bytes"},
+ {"label":"Signature 0x55 0xAA","sub":"2 bytes","tag":"510"}],
+ "side":[{"label":"Partition table (64 B)","from":1,"to":4}],
+ "caption":"446 bytes cannot read a file system, so BIOS boot code just chain-loads a bigger bootloader stage from nearby sectors."}
+```
+
 **UEFI** (modern replacement):
 
 - Runs in 32/64-bit mode with drivers, a shell, and a network stack.
@@ -3643,6 +4263,12 @@ MBR limits: disks up to 2 TB (32-bit sector addresses with 512-byte sectors), 4 
 - Reads a FAT-formatted **EFI System Partition (ESP)** and runs a bootloader file directly (e.g. `\EFI\ubuntu\grubx64.efi` or `shimx64.efi`).
 - **Secure Boot**: firmware verifies cryptographic signatures of the bootloader (and the chain verifies the kernel), blocking bootkits.
 - Boot entries are stored in NVRAM variables rather than "first sector of disk".
+
+```diagram
+{"type":"compare","title":"BIOS vs UEFI","cols":[
+ {"title":"Legacy BIOS","points":["16-bit real mode, 1 MB addressable","Runs 446 bytes of MBR boot code","MBR: 2 TB, 4 primary partitions","No signature checks"],"verdict":"Legacy"},
+ {"title":"UEFI","points":["32/64-bit, drivers, shell, network","Runs a .efi file from the FAT ESP","GPT: huge disks, 128+ partitions","Secure Boot verifies the chain"],"verdict":"Modern default","hl":true}]}
+```
 
 ## Stage 2: bootloader
 
@@ -3678,6 +4304,20 @@ PID 1 is special: it is the ancestor of all user processes, adopts orphans and r
 - Supervises services: restarts on failure, tracks them with cgroups so no child escapes, collects logs (journald, `journalctl`).
 - Commands: `systemctl start|stop|status|enable nginx`, `systemd-analyze blame` (which units slowed boot).
 
+```diagram
+{"type":"timeline","title":"Serial SysV scripts vs parallel systemd","lanes":["SysV init","systemd A","systemd B","systemd C"],"width":420,"unit":"s","max":9,"tick":1,"spans":[
+ {"lane":"SysV init","start":0,"end":3,"label":"network"},
+ {"lane":"SysV init","start":3,"end":5,"label":"postgres"},
+ {"lane":"SysV init","start":5,"end":6,"label":"sshd"},
+ {"lane":"SysV init","start":6,"end":8,"label":"nginx"},
+ {"lane":"systemd A","start":0,"end":3,"label":"network"},
+ {"lane":"systemd B","start":0,"end":2,"label":"postgres","hl":true},
+ {"lane":"systemd C","start":0,"end":1,"label":"sshd"},
+ {"lane":"systemd C","start":3,"end":5,"label":"nginx (After=network)"}],
+ "markers":[{"at":5,"label":"systemd done"},{"at":8,"label":"SysV done"}],
+ "caption":"Independent units start together; only real dependencies (nginx after network) are serialised."}
+```
+
 Finally, login services start: `getty` on text consoles, a display manager for graphical login, or `sshd` for remote access.
 
 ## Summary pipeline
@@ -3700,13 +4340,27 @@ Power on
 
 ## Pitfalls
 
-- Saying the BIOS loads the kernel directly: it loads boot code, which loads the bootloader, which loads the kernel.
-- Mixing up MBR/GPT (partition schemes) with BIOS/UEFI (firmware); UEFI normally uses GPT, BIOS normally MBR, though hybrid setups exist.
-- Forgetting initramfs and why it exists (drivers needed to mount the real root).
+> [!PITFALL]
+> - Saying the BIOS loads the kernel directly: it loads boot code, which loads the bootloader, which loads the kernel.
+> - Mixing up MBR/GPT (partition schemes) with BIOS/UEFI (firmware); UEFI normally uses GPT, BIOS normally MBR, though hybrid setups exist.
+> - Forgetting initramfs and why it exists (drivers needed to mount the real root).
+
+> [!DEEP] Trust, measurement and the first kernel threads
+> - **The Secure Boot chain on Linux.** UEFI trusts Microsoft's key, so distros ship **shim** (signed by Microsoft), which embeds the distro's key and verifies GRUB, which verifies the kernel. Users can enrol their own keys (MOK) for custom kernels. Secure Boot *blocks* unsigned code; **measured boot** instead hashes each stage into **TPM PCRs** so a remote party (or disk-encryption unlock) can check what booted.
+> - **Inside early kernel boot.** `start_kernel()` sets up memory, interrupts, the scheduler and timers, then `rest_init()` creates two threads: `kernel_init`, which becomes **PID 1** after it execs `/sbin/init`, and `kthreadd` (**PID 2**), the parent of every kernel thread (`[kworker/...]` in `ps`).
+> - **Unified kernel images (UKI)** bundle kernel, initramfs and command line into one signed `.efi`, closing the gap where an unsigned initramfs or edited command line could be swapped in.
+> - **kexec** loads a new kernel from a running one and jumps to it, skipping firmware and POST; servers use it for fast reboots and **kdump** uses it to boot a capture kernel after a panic.
+> - **PID 1 in containers.** A container's first process is PID 1 in its namespace and inherits its duties: reaping zombies and signal defaults (the kernel ignores signals PID 1 has no handler for, so a plain app as PID 1 may ignore SIGTERM). Hence `docker run --init` / tini.
 
 ### Interview angle
 
-"What happens when you turn on a computer?" is a classic open question. Walk the four stages with one or two concrete details each (POST, MBR 512 bytes or ESP, GRUB loads kernel + initramfs, kernel starts PID 1 systemd). Follow-ups: "BIOS vs UEFI?", "What is PID 1 and why is it special?", "What is initramfs?".
+> [!INTERVIEW]
+> "What happens when you turn on a computer?" is a classic open question. Walk the four stages with one or two concrete details each (POST, MBR 512 bytes or ESP, GRUB loads kernel + initramfs, kernel starts PID 1 systemd). Follow-ups: "BIOS vs UEFI?", "What is PID 1 and why is it special?", "What is initramfs?".
+
+> [!REMEMBER]
+> - Firmware → bootloader → kernel → PID 1 → login; each stage only knows how to load the next.
+> - BIOS + MBR (512 bytes, 2 TB, 4 partitions) vs UEFI + GPT + ESP + Secure Boot.
+> - initramfs holds the drivers needed to mount the real root; PID 1 (systemd) reaps orphans and its death panics the kernel.
 
 ### Check yourself
 - List the boot stages in order. :: Firmware (BIOS/UEFI) -> bootloader (GRUB) -> kernel initialization -> PID 1 init/systemd -> login services.
@@ -3728,13 +4382,28 @@ Power on
 # OS 22: Virtualization and containers
 <!-- mins: 13 | tags: os, virtualization, containers, docker, cgroups -->
 
+> [!TLDR]
+> A **VM** virtualises hardware: a hypervisor runs whole guest OSes, each with its own kernel, so isolation is strong but each costs GBs and seconds to boot. A **container** is just a process on the **shared host kernel**, fenced in by **namespaces** (what it can see) and **cgroups** (what it can use), started from a layered image: milliseconds and megabytes, with weaker isolation.
+
 ## The problem
 
 Companies want to run many isolated workloads on one physical server: different OSes, different library versions, different customers, without them interfering. They also want to package an app with all its dependencies so it runs the same on a laptop and in production. **Virtual machines** and **containers** solve these at different layers.
 
 ## Intuition
 
-A VM is a separate house built on a shared plot of land: its own foundation, plumbing and walls (its own kernel). A container is an apartment in one building: private rooms and locked doors, but shared foundation and plumbing (the host kernel). Apartments are cheaper and faster to set up; houses are more isolated.
+> [!ANALOGY] Houses vs apartments
+> A VM is a separate house built on a shared plot of land: its own foundation, plumbing and walls (its own kernel). A container is an apartment in one building: private rooms and locked doors, but shared foundation and plumbing (the host kernel). Apartments are cheaper and faster to set up; houses are more isolated.
+
+```diagram
+{"type":"stack","title":"Where the isolation boundary sits","layers":[
+ {"label":"App A | App B","tag":"user"},
+ {"label":"Guest kernel A | Guest kernel B","sub":"one per VM"},
+ {"label":"Hypervisor (KVM, ESXi)","hl":true},
+ {"label":"Hardware","tag":"metal"}],
+ "steps":[
+  {"note":"VMs: each app brings a full guest kernel. The boundary is the hypervisor, enforced by CPU virtualization hardware."},
+  {"layers":[{"label":"App A | App B","sub":"own namespaces + cgroups","tag":"user"},{"label":"Container runtime (runc)","sub":"sets up, then steps aside"},{"label":"One shared host kernel","hl":true},{"label":"Hardware","tag":"metal"}],"note":"Containers: apps are ordinary host processes. The boundary is the kernel's namespace and cgroup checks; a kernel bug is a shared risk."}]}
+```
 
 ## Virtual machines and hypervisors
 
@@ -3766,6 +4435,16 @@ The guest kernel thinks it runs in kernel mode, but it must not really control t
 - **Hardware-assisted virtualization**: Intel **VT-x** and AMD-V add a new privilege dimension (root/non-root mode) so guests run natively and only specific events exit to the hypervisor (VM exits).
 - **Nested paging** (Intel EPT, AMD NPT): hardware translates guest-virtual to guest-physical to host-physical, avoiding software shadow page tables.
 - **Paravirtualization**: the guest OS is modified to call the hypervisor directly (hypercalls), and uses efficient paravirtual drivers (virtio) for disk and network.
+
+```diagram
+{"type":"sequence","title":"A VM exit with VT-x / KVM","actors":["Guest kernel","CPU","KVM"],"gap":170,"reveal":true,"messages":[
+ {"from":"KVM","to":"CPU","label":"VMLAUNCH / VMRESUME","why":"KVM loads the guest state (VMCS) and enters non-root mode."},
+ {"from":"Guest kernel","to":"Guest kernel","label":"runs natively","why":"Ordinary instructions, even most ring-0 ones, execute directly on the CPU; memory goes through EPT."},
+ {"from":"Guest kernel","to":"CPU","label":"out 0x3f8 (write to a device port)","hl":true,"why":"A sensitive operation the guest must not really perform: touching hardware."},
+ {"from":"CPU","to":"KVM","label":"VM exit (reason: I/O)","why":"The CPU saves guest state and switches to the hypervisor in root mode: roughly a microsecond of overhead."},
+ {"note":"emulate the device","over":["KVM"],"why":"KVM (or QEMU in user space) performs the effect on a virtual device."},
+ {"from":"KVM","to":"CPU","label":"VMRESUME","why":"Back to the guest, which never noticed. Paravirtual virtio drivers batch I/O to make these exits rare."}]}
+```
 
 VM benefits: strong isolation (separate kernels), run different OSes (Windows on Linux host), live migration, snapshots. Costs: each VM boots a full OS (seconds to minutes), uses GBs of RAM, and has some I/O overhead.
 
@@ -3799,9 +4478,28 @@ A **container** is a normal process (or group of processes) on the host, running
 
 Short version: **namespaces limit what you can see; cgroups limit what you can use.**
 
+```diagram
+{"type":"mindmap","center":"A container","branches":[
+ {"label":"Namespaces: see","items":["PID: own PID 1","NET: own IPs, ports","MNT: own root fs","UTS, IPC, USER"],"hl":true},
+ {"label":"cgroups: use","items":["cpu.max quota","memory.max","io.max","pids.max"]},
+ {"label":"Image","items":["Read-only layers","OverlayFS merge","Writable top layer"]},
+ {"label":"Hardening","items":["Capabilities dropped","seccomp filter","AppArmor / SELinux"]}]}
+```
+
 ### Images and layered file systems
 
 A container image is a stack of read-only **layers** (each Dockerfile instruction like `RUN` or `COPY` adds one) plus a thin writable layer on top when running. A union file system (**OverlayFS**) merges them into one view; writes trigger copy-up into the writable layer (copy-on-write again). Layers are shared between images and cached, so pulling and building are fast.
+
+```diagram
+{"type":"stack","title":"OverlayFS view of a running container","layers":[
+ {"label":"Merged view","sub":"what the process sees at /","tag":"/"},
+ {"label":"Writable layer","sub":"per container, deleted with it","hl":true,"tag":"upper"},
+ {"label":"COPY app/ /srv","sub":"read-only"},
+ {"label":"RUN pip install -r req.txt","sub":"read-only"},
+ {"label":"FROM python:3.12-slim","sub":"read-only, shared","tag":"base"}],
+ "side":[{"label":"Image layers (lowerdirs)","from":2,"to":4}],
+ "caption":"Editing a file from a lower layer copies it up into the writable layer first; ten containers from one image share every read-only byte."}
+```
 
 ## Docker basics
 
@@ -3831,14 +4529,28 @@ Middle ground for untrusted multi-tenant code: **gVisor** (user-space kernel int
 
 ## Pitfalls
 
-- "Containers are lightweight VMs." They are isolated processes; there is no guest kernel.
-- Running containers as root without user namespaces: root in the container is root on the host if it escapes.
-- Assuming a memory limit in a container is visible to old runtimes; older JVMs read host memory and got OOM-killed (fixed by container-aware JVMs).
-- Storing important data in the container's writable layer.
+> [!PITFALL]
+> - "Containers are lightweight VMs." They are isolated processes; there is no guest kernel.
+> - Running containers as root without user namespaces: root in the container is root on the host if it escapes.
+> - Assuming a memory limit in a container is visible to old runtimes; older JVMs read host memory and got OOM-killed (fixed by container-aware JVMs).
+> - Storing important data in the container's writable layer.
+
+> [!DEEP] What bites people in production
+> - **CPU limits throttle, they do not slow down evenly.** cgroup `cpu.max` is a quota per period (default 100 ms). A pod limited to 1 CPU with 8 busy threads burns its 100 ms of quota in ~12.5 ms of wall time and is frozen for the remaining ~87 ms, giving latency spikes even at low average usage. Watch `nr_throttled` in `cpu.stat`; many teams set CPU *requests* but no CPU *limits*.
+> - **cgroup v2** (one unified hierarchy) is now the default on modern distros and Kubernetes; it adds PSI pressure metrics per cgroup and `memory.high`, a soft limit that throttles and reclaims before `memory.max` triggers the OOM killer.
+> - **Defence in depth.** Docker drops most Linux **capabilities** (e.g. no `CAP_SYS_ADMIN`), applies a default **seccomp** profile blocking ~40+ dangerous syscalls, and can use **rootless** mode with user namespaces. Escapes still happen: CVE-2019-5736 let a malicious container overwrite the host's `runc` binary via `/proc/self/exe`.
+> - **MicroVMs.** Firecracker (AWS, 2018) is a minimal KVM-based VMM in Rust with a handful of virtio devices: ~125 ms boot and under 5 MiB memory overhead per microVM, which is how Lambda gives each customer a hardware boundary at container-like density.
+> - **Live migration** copies a running VM's memory while it runs, re-copying dirtied pages in rounds, then pauses briefly for the last delta (pre-copy); post-copy instead resumes on the target at once and fetches pages on fault (userfaultfd).
 
 ### Interview angle
 
-"VM vs container?" and "How do containers work under the hood?" are very common, especially for backend and DevOps-leaning roles. Hit: shared kernel, namespaces (visibility) and cgroups (resources), layered images with OverlayFS, and the isolation trade-off. Follow-ups: "Type 1 vs type 2 hypervisor?", "Can you run a Windows container on Linux?" (not natively; needs a Windows kernel).
+> [!INTERVIEW]
+> "VM vs container?" and "How do containers work under the hood?" are very common, especially for backend and DevOps-leaning roles. Hit: shared kernel, namespaces (visibility) and cgroups (resources), layered images with OverlayFS, and the isolation trade-off. Follow-ups: "Type 1 vs type 2 hypervisor?", "Can you run a Windows container on Linux?" (not natively; needs a Windows kernel).
+
+> [!REMEMBER]
+> - VM = own kernel on a hypervisor (strong isolation, heavy); container = host process with namespaces + cgroups (light, shared kernel).
+> - Namespaces limit what you see; cgroups limit what you use; images are read-only OverlayFS layers plus a writable top.
+> - Type 1 hypervisors run on bare metal (KVM, ESXi); VT-x/EPT let guests run natively with occasional VM exits.
 
 ### Check yourself
 - Type 1 vs type 2 hypervisor? :: Type 1 runs directly on hardware (ESXi, Hyper-V, Xen, KVM); type 2 runs as an app on a host OS (VirtualBox, VMware Workstation).
@@ -3859,6 +4571,9 @@ Middle ground for untrusted multi-tenant code: **gVisor** (user-space kernel int
 
 # OS 23: Linux essentials for interviews
 <!-- mins: 13 | tags: os, linux, commands, signals, permissions -->
+
+> [!TLDR]
+> The practical Linux toolkit, each command tied to a concept: `ps`/`top` show process states (R, S, **D**, Z), `free` "available" (not "free") is the real headroom, `vmstat`/`iostat` separate CPU, memory and disk trouble, **load average** counts runnable + D-state tasks (compare with core count), and `rwx` permission bits are octal 4/2/1. Debug top-down: load → CPU split → disk or memory → the offending process.
 
 ## Why this lesson
 
@@ -3913,6 +4628,15 @@ Process state letters in `ps`/`top`: `R` running/runnable, `S` interruptible sle
 |   |    |    |
 |  user group others
 type (- file, d dir, l symlink)
+```
+
+```diagram
+{"type":"array","title":"Reading chmod 754 as bits","rows":[{"label":"ls -l","cells":["-","r","w","x","r","-","x","r","-","-"],"indices":false}],
+ "steps":[
+  {"rows":[{"label":"ls -l","cells":["-","r","w","x","r","-","x","r","-","-"],"hl":[0],"marks":{"0":"type"},"indices":false}],"note":"First character is the type: - regular file, d directory, l symlink."},
+  {"rows":[{"label":"ls -l","cells":["-","r","w","x","r","-","x","r","-","-"],"hl":[1,2,3],"marks":{"2":"user = 7"},"indices":false}],"note":"Owner: r(4) + w(2) + x(1) = 7."},
+  {"rows":[{"label":"ls -l","cells":["-","r","w","x","r","-","x","r","-","-"],"hl":[4,5,6],"marks":{"5":"group = 5"},"indices":false}],"note":"Group: r(4) + x(1) = 5."},
+  {"rows":[{"label":"ls -l","cells":["-","r","w","x","r","-","x","r","-","-"],"hl":[7,8,9],"marks":{"8":"others = 4"},"indices":false}],"note":"Others: r(4) only = 4. So chmod 754 = rwxr-xr--."}]}
 ```
 
 - Files: `r` read, `w` modify, `x` execute.
@@ -3973,6 +4697,16 @@ Interpret relative to CPU count (`nproc`):
 - Load 8.0 on 4 cores: on average 4 tasks waiting.
 - 1-min much higher than 15-min: load is rising; the reverse means it is falling.
 
+```diagram
+{"type":"plot","title":"Load jumps from 0 to 8 at t = 0","x":[0,30],"y":[0,9],"xlabel":"minutes","ylabel":"load","series":[
+ {"label":"1-min","fn":"8*(1-exp(-x/1))"},{"label":"5-min","fn":"8*(1-exp(-x/5))"},{"label":"15-min","fn":"8*(1-exp(-x/15))","style":"dashed"}],
+ "marks":[{"y":4,"label":"4 cores fully busy"}],
+ "caption":"The three numbers are damped averages with different time constants: when 1-min is far above 15-min, trouble just started."}
+```
+
+> [!KEY]
+> On Linux, load is not CPU usage. D-state tasks waiting on disk (or NFS) count too, so a load of 40 with an idle CPU points at I/O, not compute.
+
 ## Worked example: debugging a slow server
 
 1. `uptime`: load 12 on an 8-core box and rising.
@@ -3983,16 +4717,41 @@ Interpret relative to CPU count (`nproc`):
 
 Alternative path: high `si/so` in `vmstat` means swapping, i.e. memory pressure (lesson 15 thrashing); `dmesg | grep -i oom` shows OOM kills.
 
+```diagram
+{"type":"flow","title":"Triage: where is the slowness?","gap":[175,96],"nodes":[
+ {"id":"u","label":"uptime","sub":"load vs nproc","kind":"actor","col":1,"row":0},
+ {"id":"t","label":"top / vmstat 1","sub":"us, sy, wa, si/so","col":1,"row":1,"hl":true},
+ {"id":"c","label":"CPU bound","sub":"pidstat 1, perf top","col":0,"row":2},
+ {"id":"d","label":"Disk bound","sub":"iostat -x, iotop","col":1,"row":2},
+ {"id":"m","label":"Memory bound","sub":"free -h, dmesg | grep oom","col":2,"row":2}],
+ "edges":[{"from":"u","to":"t"},{"from":"t","to":"c","label":"high us/sy"},{"from":"t","to":"d","label":"high wa"},{"from":"t","to":"m","label":"si/so > 0"}],
+ "caption":"Split the problem by resource first; only then hunt for the process responsible."}
+```
+
 ## Pitfalls
 
-- Using `kill -9` first; it skips graceful shutdown and can corrupt state.
-- Reading "free" memory instead of "available" and concluding RAM is full (page cache is reclaimable).
-- Treating load average as CPU percentage.
-- Forgetting directory `x` permission when access is denied.
+> [!PITFALL]
+> - Using `kill -9` first; it skips graceful shutdown and can corrupt state.
+> - Reading "free" memory instead of "available" and concluding RAM is full (page cache is reclaimable).
+> - Treating load average as CPU percentage.
+> - Forgetting directory `x` permission when access is denied.
+
+> [!DEEP] The expert's toolbox
+> - **The 60-second checklist** (Brendan Gregg, Netflix): `uptime`, `dmesg | tail`, `vmstat 1`, `mpstat -P ALL 1`, `pidstat 1`, `iostat -xz 1`, `free -m`, `sar -n DEV 1`, `sar -n TCP,ETCP 1`, `top`. It walks the **USE method**: for every resource, check Utilization, Saturation and Errors.
+> - **PSI beats load average.** `/proc/pressure/{cpu,memory,io}` (Linux 4.20+) reports the percentage of time tasks were stalled on each resource over 10 s / 60 s / 300 s windows, directly answering "is anyone waiting, and on what?". Kubernetes, systemd-oomd and Android use it.
+> - **perf and eBPF.** `perf top` / `perf record -g` sample stacks to find hot functions; flame graphs visualise them. eBPF tools (bcc, bpftrace) trace the kernel safely in production: `execsnoop` (short-lived processes), `opensnoop`, `biolatency` (disk latency histogram), `runqlat` (scheduler queueing delay), `tcpretrans`.
+> - **Capabilities over setuid.** Root's power is split into ~40 capabilities; give a binary just `CAP_NET_BIND_SERVICE` (`setcap`) to bind port 80 instead of making it setuid root.
+> - **Steering the OOM killer.** `/proc/<pid>/oom_score` shows the badness score; `oom_score_adj` (-1000 to 1000) biases it; -1000 exempts a process (sshd and critical daemons often use this).
 
 ### Interview angle
 
-Expect scenario questions: "A server is slow; what do you check?", "Disk is full but `du` doesn't add up" (deleted-but-open files: `lsof | grep deleted`), "Too many open files" (ulimit -n, fd leaks), "Difference between kill and kill -9?", "What does chmod 755 mean?", "What is load average?". Answer with commands and what each number tells you.
+> [!INTERVIEW]
+> Expect scenario questions: "A server is slow; what do you check?", "Disk is full but `du` doesn't add up" (deleted-but-open files: `lsof | grep deleted`), "Too many open files" (ulimit -n, fd leaks), "Difference between kill and kill -9?", "What does chmod 755 mean?", "What is load average?". Answer with commands and what each number tells you.
+
+> [!REMEMBER]
+> - Load average = runnable + D-state tasks over 1/5/15 min; compare with `nproc`.
+> - `free -h`: trust "available"; page cache is reclaimable. `vmstat` si/so > 0 means swapping.
+> - Permissions: r 4, w 2, x 1 for user/group/others; deleting needs write on the directory; SIGTERM before SIGKILL.
 
 ### Check yourself
 - What does load average measure on Linux and how do you interpret 8.0 on a 4-core machine? :: Exponentially averaged count of runnable plus uninterruptible (D) tasks over 1/5/15 min; 8.0 on 4 cores means about 4 tasks waiting on average.
@@ -4014,9 +4773,25 @@ Expect scenario questions: "A server is slow; what do you check?", "Disk is full
 # OS 24: OS interview rapid-fire
 <!-- mins: 12 | tags: os, revision, interview -->
 
+> [!TLDR]
+> Thirty-two one-breath answers covering the whole track, a summary table and the traps interviewers set. Say each answer aloud before reading it; when you know the short answer cold, open the bracketed lesson and practise the follow-up.
+
 ## How to use this lesson
 
 Cover the answer, say yours aloud in under 20 seconds, then compare. Each answer is the minimum a strong candidate says; follow with an example if asked. The lesson number in brackets points to the deep dive.
+
+```diagram
+{"type":"mindmap","center":"OS interview","branches":[
+ {"label":"Processes","items":["fork/exec/wait","Zombie vs orphan","Threads share heap","Context switch cost"]},
+ {"label":"Scheduling","items":["SJF min avg wait","RR response time","MLFQ, CFS","Aging vs starvation"]},
+ {"label":"Concurrency","items":["Race, critical section","Mutex vs semaphore","Coffman, lock order","Banker's"],"hl":true},
+ {"label":"Memory","items":["Paging + TLB","Page fault steps","COW fork","FIFO/LRU/OPT"]},
+ {"label":"Storage + I/O","items":["Inode, links","DMA","epoll, event loop"]},
+ {"label":"Isolation","items":["Kernel vs user mode","VM vs container","Namespaces + cgroups"]}]}
+```
+
+> [!KEY] The shape of a strong answer
+> Definition in one sentence, the mechanism in one more, then one concrete example or number ("a TLB miss costs up to 4 memory reads"). Stop there and let the interviewer choose the follow-up.
 
 ## Rapid-fire Q&A
 
@@ -4070,20 +4845,43 @@ Cover the answer, say yours aloud in under 20 seconds, then compare. Each answer
 | I/O | Hide latency, offload CPU | DMA, epoll | Bulk transfer w/o CPU; ready-list multiplexing |
 | Isolation | VMs and containers | VM vs container | Own kernel vs shared kernel with namespaces/cgroups |
 
+```diagram
+{"type":"bars","title":"Numbers worth quoting (log scale)","unit":"ns","log":true,"items":[
+ {"label":"L1 cache hit","value":1},{"label":"Uncontended mutex","value":20},{"label":"DRAM access","value":100},
+ {"label":"Syscall round trip","value":200},{"label":"Minor page fault","value":1000},{"label":"Context switch (direct)","value":3000,"hl":true},
+ {"label":"NVMe read","value":20000},{"label":"HDD seek","value":5000000}],
+ "caption":"Orders of magnitude, not benchmarks: quoting the right power of ten is what convinces an interviewer."}
+```
+
 ## Traps interviewers like
 
-- "A syscall is a context switch" (it is a mode switch).
-- "Threads have separate heaps" (shared heap).
-- "A binary semaphore is the same as a mutex" (no ownership).
-- "A cycle in the resource graph means deadlock" (only with single-instance resources).
-- "LRU suffers Belady's anomaly" (it does not).
-- "Containers are lightweight VMs" (no guest kernel).
-- "kill -9 kills zombies" (zombies are already dead; reap via parent).
-- "Free memory is low, so RAM is full" (check "available"; page cache is reclaimable).
+> [!PITFALL]
+> - "A syscall is a context switch" (it is a mode switch).
+> - "Threads have separate heaps" (shared heap).
+> - "A binary semaphore is the same as a mutex" (no ownership).
+> - "A cycle in the resource graph means deadlock" (only with single-instance resources).
+> - "LRU suffers Belady's anomaly" (it does not).
+> - "Containers are lightweight VMs" (no guest kernel).
+> - "kill -9 kills zombies" (zombies are already dead; reap via parent).
+> - "Free memory is low, so RAM is full" (check "available"; page cache is reclaimable).
+
+> [!DEEP] Follow-ups that separate seniors
+> - **"How is a mutex implemented on Linux?"** A **futex**: an atomic compare-and-swap on a user-space word in the uncontended case (no syscall), and `futex(FUTEX_WAIT/WAKE)` only when threads must sleep or be woken. [8]
+> - **"What does the Linux scheduler do now?"** CFS picked the task with the lowest weighted virtual runtime from a red-black tree; since Linux 6.6 **EEVDF** picks the eligible task with the earliest virtual deadline, giving latency-sensitive tasks shorter slices without heuristics. [6]
+> - **"Why do you need memory barriers if you have locks?"** You do not, while you use locks: lock acquire/release imply acquire/release ordering. Barriers matter for lock-free code because CPUs and compilers reorder independent loads and stores. [8b]
+> - **"Why are huge pages faster?"** One TLB entry covers 2 MB instead of 4 KB, so TLB reach grows 512x and page walks are one level shorter. [12]
+> - **"What is NUMA and why should an app care?"** Memory attached to another socket costs ~1.5-2x more; first-touch allocation and thread pinning keep data local. [11]
+> - **"epoll vs io_uring?"** epoll says *ready*, you still do the syscall; io_uring submits and completes operations through shared rings, batching or even eliminating syscalls. [20]
 
 ### Interview angle
 
-In a rapid-fire round, answer in one or two sentences, then stop and let the interviewer pick a follow-up. Depth questions usually go to synchronization (code a producer-consumer), memory (page fault steps, TLB), or I/O (event loop). If you do not know something, connect it to a principle you do know: locality, isolation, or trading CPU for latency.
+> [!INTERVIEW]
+> In a rapid-fire round, answer in one or two sentences, then stop and let the interviewer pick a follow-up. Depth questions usually go to synchronization (code a producer-consumer), memory (page fault steps, TLB), or I/O (event loop). If you do not know something, connect it to a principle you do know: locality, isolation, or trading CPU for latency.
+
+> [!REMEMBER]
+> - One sentence of definition, one of mechanism, one example or number, then stop.
+> - Most OS answers reduce to three principles: isolation (modes, address spaces), locality (caches, TLB, paging), hiding latency (scheduling, async I/O, DMA).
+> - Know the traps: mode switch is not a context switch, binary semaphore is not a mutex, containers are not VMs.
 
 ### Check yourself
 - In one sentence each: process vs thread, mutex vs semaphore. :: Threads share their process's address space but have private stacks and registers; a mutex is an owned lock for mutual exclusion while a semaphore is an ownerless counter for signalling or limiting N users.

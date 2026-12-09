@@ -2414,3 +2414,2237 @@ print("Adam/AdamW: hand values, decoupling, scale invariance, convergence ok", q
 - Adam invariance? :: Update is (almost) invariant to rescaling the gradient by a constant.
 - Parameters usually excluded from weight decay? :: Biases and normalization gains (often embeddings too).
 - Global gradient-norm clipping? :: Scale all grads by min(1, max_norm / ‖g‖_total) before the optimizer step.
+
+# Drill: scaled dot-product attention with a causal mask
+<!-- mins: 18 | tags: attention, transformers, masking, numpy -->
+
+> [!TLDR]
+> Attention is three lines: scores \( QK^\top/\sqrt{d} \), a masked row-wise softmax, and a weighted sum of \( V \). The interview is won on the details: which axis the softmax runs over, the \( \sqrt{d} \), a causal mask that keeps the diagonal, rows that are fully masked, and a test proving the future cannot leak into the past.
+
+## The task
+
+Write `attention(Q, K, V, mask=None)` in NumPy.
+
+- `Q (B, Tq, d)`, `K (B, Tk, d)`, `V (B, Tk, dv)`; `mask` is boolean, broadcastable to `(B, Tq, Tk)`, **True = may attend**.
+- Return the output `(B, Tq, dv)` and the attention weights `(B, Tq, Tk)`.
+- Write `causal_mask(Tq, Tk)` that also works when `Tq < Tk` (new queries appended after cached keys).
+- A fully masked row must give a zero output, not NaN.
+
+## Think first
+
+$$
+\text{Attention}(Q,K,V) = \operatorname{softmax}\!\left(\frac{QK^\top}{\sqrt{d}} + M\right)V, \qquad M_{ij} = \begin{cases} 0 & \text{query } i \text{ may see key } j \\ -\infty & \text{otherwise} \end{cases}
+$$
+
+Here \( Q, K, V \) are the query, key and value matrices, \( d \) is the query/key width, and \( M \) is the additive mask; the softmax runs along each **row** (over keys), so each query gets a probability distribution over the keys it may see.
+
+> [!KEY] Hints
+> - Scores are `Q @ K.swapaxes(-1, -2)`: shape `(B, Tq, Tk)`. Softmax over the **last** axis (keys).
+> - Causal: query \( i \) sits at absolute position \( i + (T_k - T_q) \), so it sees keys \( j \le i + T_k - T_q \): `np.tril(ones, k=Tk - Tq)`. With \( T_q = T_k \) this keeps the diagonal: a token always sees itself.
+> - Masking with \( -\infty \) then subtracting the row max gives `-inf - (-inf) = NaN` on a fully masked row. Replace a non-finite row max by 0 and guard the zero denominator.
+> - The test that matters: change tokens after position \( t \); outputs at positions \( \le t \) must not move.
+
+```diagram
+{"type":"flow","title":"Attention, with shapes","nodes":[
+ {"id":"q","label":"Q","sub":"(B, Tq, d)","kind":"tensor","col":0,"row":0},
+ {"id":"k","label":"K","sub":"(B, Tk, d)","kind":"tensor","col":0,"row":1},
+ {"id":"v","label":"V","sub":"(B, Tk, dv)","kind":"tensor","col":0,"row":2},
+ {"id":"s","label":"S = QKᵀ/√d","sub":"(B, Tq, Tk)","col":1,"row":0.5},
+ {"id":"m","label":"mask → −∞","sub":"(B, Tq, Tk)","col":2,"row":0.5},
+ {"id":"p","label":"P = softmax(S, axis=−1)","sub":"rows sum to 1","col":2,"row":1.5,"hl":true},
+ {"id":"o","label":"O = P V","sub":"(B, Tq, dv)","col":1,"row":2}],
+ "edges":[{"from":"q","to":"s"},{"from":"k","to":"s"},{"from":"s","to":"m"},{"from":"m","to":"p"},{"from":"p","to":"o"},{"from":"v","to":"o"}],
+ "caption":"Only the softmax is non-linear; it runs over keys (the last axis), once per query row."}
+```
+
+```diagram
+{"type":"matrix","title":"One head, T = 3: scores → masked → weights","rows":["q0","q1","q2"],"cols":["k0","k1","k2"],"digits":2,"scale":"heat",
+ "values":[[1.0,2.0,0.5],[0.0,1.0,3.0],[1.0,1.0,1.0]],
+ "steps":[
+  {"values":[[1.0,2.0,0.5],[0.0,1.0,3.0],[1.0,1.0,1.0]],"note":"Raw scaled scores QKᵀ/√d: every query can see every key."},
+  {"values":[[1.0,null,null],[0.0,1.0,null],[1.0,1.0,1.0]],"hl":[[0,0],[1,1],[2,2]],"note":"Causal mask: keys after the query become −∞ (blank). The diagonal stays: a token sees itself."},
+  {"values":[[1.0,null,null],[0.27,0.73,null],[0.33,0.33,0.33]],"hl":[[1,1]],"note":"Row-wise softmax over the surviving keys: each row sums to 1, masked entries get exactly 0."}],
+ "caption":"Masking happens before the softmax, so masked keys get weight exactly zero and the rest renormalize."}
+```
+
+## Solution
+
+```python
+import numpy as np
+
+def causal_mask(Tq, Tk):
+    """(Tq, Tk) bool, True = may attend. Query i is at absolute position i + Tk - Tq."""
+    return np.tril(np.ones((Tq, Tk), dtype=bool), k=Tk - Tq)
+
+def masked_softmax(S, mask=None):
+    """Softmax over the last axis; masked (False) entries get weight 0; fully masked rows -> all 0."""
+    if mask is not None:
+        S = np.where(mask, S, -np.inf)                      # (B, Tq, Tk)
+    m = S.max(axis=-1, keepdims=True)                       # (B, Tq, 1)
+    m = np.where(np.isfinite(m), m, 0.0)                    # fully masked row: avoid -inf - (-inf) = NaN
+    e = np.exp(S - m)                                       # exp(-inf) = 0 exactly
+    z = e.sum(axis=-1, keepdims=True)                       # (B, Tq, 1)
+    return e / np.where(z == 0, 1.0, z)
+
+def attention(Q, K, V, mask=None):
+    """Q (B, Tq, d), K (B, Tk, d), V (B, Tk, dv), mask bool broadcastable to (B, Tq, Tk), True = keep."""
+    assert Q.shape[-1] == K.shape[-1] and K.shape[-2] == V.shape[-2]
+    d = Q.shape[-1]
+    S = Q @ K.swapaxes(-1, -2) / np.sqrt(d)                 # (B, Tq, Tk)
+    P = masked_softmax(S, mask)                             # (B, Tq, Tk)
+    return P @ V, P                                         # (B, Tq, dv), (B, Tq, Tk)
+```
+
+## Tests
+
+```python
+def attention_loop(Q, K, V, mask):
+    """Slow reference: one query at a time, plain Python softmax over the visible keys."""
+    B, Tq, d = Q.shape
+    out = np.zeros((B, Tq, V.shape[-1]))
+    for b in range(B):
+        for i in range(Tq):
+            keep = [j for j in range(K.shape[1]) if mask[i, j]]
+            if not keep:
+                continue
+            s = np.array([Q[b, i] @ K[b, j] / np.sqrt(d) for j in keep])
+            w = np.exp(s - s.max()); w /= w.sum()
+            out[b, i] = sum(wj * V[b, j] for wj, j in zip(w, keep))
+    return out
+
+# 1. Hand example, d = 1: query 1 sees keys with scores [0, ln 3] -> weights [0.25, 0.75].
+Q = np.array([[[1.0], [1.0]]])                              # (1, 2, 1)
+K = np.array([[[0.0], [np.log(3.0)]]])                      # (1, 2, 1)
+V = np.array([[[1.0], [5.0]]])                              # (1, 2, 1)
+O, P = attention(Q, K, V, causal_mask(2, 2))
+np.testing.assert_allclose(P[0], [[1, 0], [0.25, 0.75]], atol=1e-12)
+np.testing.assert_allclose(O[0, :, 0], [1.0, 4.0], atol=1e-12)      # 0.25*1 + 0.75*5 = 4
+
+# 2. Random batch vs the loop reference, including Tq < Tk (queries after a cache of keys).
+rng = np.random.default_rng(0)
+for Tq, Tk in [(5, 5), (2, 6)]:
+    Q, K, V = rng.normal(size=(3, Tq, 8)), rng.normal(size=(3, Tk, 8)), rng.normal(size=(3, Tk, 4))
+    M = causal_mask(Tq, Tk)
+    O, P = attention(Q, K, V, M)
+    np.testing.assert_allclose(O, attention_loop(Q, K, V, M), atol=1e-12)
+    np.testing.assert_allclose(P.sum(-1), 1.0, atol=1e-12)
+    assert np.all(P[:, ~M] == 0)                            # masked weights are exactly zero
+
+# 3. Causality: changing the future (positions >= 3) leaves outputs at positions < 3 unchanged.
+X = rng.normal(size=(1, 6, 8))
+O1, _ = attention(X, X, X, causal_mask(6, 6))
+X2 = X.copy(); X2[:, 3:] = rng.normal(size=(1, 3, 8))
+O2, _ = attention(X2, X2, X2, causal_mask(6, 6))
+np.testing.assert_allclose(O1[:, :3], O2[:, :3], atol=1e-14)
+assert not np.allclose(O1[:, 3:], O2[:, 3:])
+
+# 4. Stability: huge scores, and a fully masked row (e.g. a query with only padding keys).
+O, P = attention(1e4 * rng.normal(size=(1, 3, 4)), rng.normal(size=(1, 3, 4)), rng.normal(size=(1, 3, 2)))
+assert np.isfinite(O).all()
+pad = np.array([[True, True, False], [False, False, False]])        # row 1 sees nothing
+O, P = attention(rng.normal(size=(1, 2, 4)), rng.normal(size=(1, 3, 4)), rng.normal(size=(1, 3, 2)), pad)
+assert np.isfinite(O).all() and np.all(O[0, 1] == 0) and np.all(P[0, 1] == 0)
+print("attention: hand example, loop reference, causality, stability ok")
+```
+
+## Variations & follow-ups the interviewer will ask
+
+- **"Now the backward pass."** With \( O = PV \) and \( P = \operatorname{softmax}(S) \): \( dV = P^\top dO \), \( dP = dO\,V^\top \), \( dS = P \odot (dP - \operatorname{rowsum}(dP \odot P)) \), \( dQ = dS\,K/\sqrt{d} \), \( dK = dS^\top Q/\sqrt{d} \). Code and gradient check below.
+- **"Why divide by \( \sqrt{d} \)?"** For independent unit-variance entries, \( q\cdot k \) has variance \( d \). Without the scale, large \( d \) pushes the softmax into a near one-hot regime with vanishing gradients (Vaswani et al., 2017).
+- **"Padding plus causal?"** Combine with AND: `mask = causal_mask(T, T)[None] & key_is_real[:, None, :]` giving `(B, T, T)`.
+- **"Complexity?"** \( O(T_q T_k d) \) time and an \( O(T_q T_k) \) score matrix per head; FlashAttention (Dao et al., 2022) avoids materializing it by tiling with an online softmax.
+
+```python
+def attention_backward(Q, K, V, P, dO):
+    """Gradients of O = softmax(QK^T/sqrt(d) + mask) V. P are the saved weights (masked entries are 0)."""
+    d = Q.shape[-1]
+    dV = P.swapaxes(-1, -2) @ dO                            # (B, Tk, dv)
+    dP = dO @ V.swapaxes(-1, -2)                            # (B, Tq, Tk)
+    dS = P * (dP - (dP * P).sum(-1, keepdims=True))         # (B, Tq, Tk) softmax Jacobian-vector product
+    dQ = dS @ K / np.sqrt(d)                                # (B, Tq, d)
+    dK = dS.swapaxes(-1, -2) @ Q / np.sqrt(d)               # (B, Tk, d)
+    return dQ, dK, dV
+
+def num_grad(f, x, eps=1e-6):
+    g = np.zeros_like(x)
+    for i in np.ndindex(x.shape):
+        old = x[i]
+        x[i] = old + eps; fp = f()
+        x[i] = old - eps; fm = f()
+        x[i] = old
+        g[i] = (fp - fm) / (2 * eps)
+    return g
+
+Q, K, V = rng.normal(size=(2, 4, 3)), rng.normal(size=(2, 4, 3)), rng.normal(size=(2, 4, 2))
+R = rng.normal(size=(2, 4, 2))                              # loss = sum(O * R), so dO = R
+M = causal_mask(4, 4)
+O, P = attention(Q, K, V, M)
+dQ, dK, dV = attention_backward(Q, K, V, P, R)
+for name, x, g in [("dQ", Q, dQ), ("dK", K, dK), ("dV", V, dV)]:
+    num = num_grad(lambda: np.sum(attention(Q, K, V, M)[0] * R), x)
+    np.testing.assert_allclose(g, num, atol=1e-7, err_msg=name)
+print("attention backward matches finite differences")
+```
+
+> [!PITFALL] Common bugs
+> - Softmax over axis 0 or 1 instead of the key axis: rows no longer sum to 1, and test 2 fails.
+> - `np.triu(ones, k=1)` used as the **keep** mask (it is the **block** mask), or `tril(..., k=-1)`: each token can no longer see itself.
+> - Mixing mask conventions: here True = keep. PyTorch's `F.scaled_dot_product_attention` also uses True = keep for boolean masks, but `nn.MultiheadAttention` uses True = **block**.
+> - Masking by multiplying weights by 0 **after** the softmax: rows stop summing to 1. Mask scores before.
+> - Using a finite fill like `-1e9` in float16: it overflows to `-inf` anyway; prefer `-inf` plus the NaN guard, or `torch.finfo(dtype).min`.
+
+> [!DEEP] Why the \( dS \) formula, and what FlashAttention changes
+> Each row of \( P \) is a softmax, whose Jacobian is \( \operatorname{diag}(p) - pp^\top \). Multiplying a row gradient \( g = dP_i \) by it gives \( p \odot g - p\,(p^\top g) = p \odot (g - p\cdot g) \): the term subtracted is one scalar per row, which is exactly the `rowsum(dP * P)` in the code. FlashAttention computes the forward pass in key blocks while keeping a running max \( m \) and running sum \( \ell \) per row (the online softmax of Milakov & Gimelshein, 2018), rescaling the partial output whenever the max grows. In the backward pass it recomputes \( P \) blockwise from the saved \( m, \ell \) instead of storing the \( T\times T \) matrix, and it uses \( \operatorname{rowsum}(dP\odot P) = \operatorname{rowsum}(dO \odot O) \), which needs only \( O(T) \) memory. The arithmetic is identical up to rounding; the win is memory traffic.
+
+> [!REMEMBER]
+> - Scores `(B, Tq, Tk)`, scale \( 1/\sqrt{d} \), mask before softmax, softmax over keys (last axis).
+> - Causal keep-mask: `np.tril(ones((Tq, Tk)), k=Tk - Tq)`; the diagonal is kept.
+> - Test causality by perturbing the future; guard fully masked rows against NaN.
+
+### Check yourself
+- What is the shape of the attention score matrix for Q (B, Tq, d) and K (B, Tk, d)? :: (B, Tq, Tk): one row of scores per query, one column per key.
+- Why divide the scores by √d? :: q·k has variance d for unit-variance entries; scaling keeps the softmax out of its saturated, near-one-hot regime.
+- How do you build a causal keep-mask when there are more keys than queries (a KV cache)? :: np.tril(ones((Tq, Tk)), k=Tk − Tq), because query i is at absolute position i + Tk − Tq.
+- How do you test that attention is causal? :: Change inputs at positions ≥ t and assert outputs at positions < t are unchanged.
+- Why can a fully masked row produce NaN, and how do you avoid it? :: The row max is −∞ and −∞ − (−∞) = NaN; replace a non-finite max by 0 and guard the zero sum.
+
+### Flashcards
+- Scaled dot-product attention? :: softmax(QKᵀ/√d + mask) V, softmax over the key axis.
+- Softmax backward (row-wise)? :: dS = P ⊙ (dP − rowsum(dP ⊙ P)).
+- Attention backward: dQ, dK, dV? :: dV = Pᵀ dO, dQ = dS K/√d, dK = dSᵀ Q/√d, with dP = dO Vᵀ.
+- Bool mask meaning in F.scaled_dot_product_attention vs nn.MultiheadAttention? :: SDPA: True = attend; nn.MultiheadAttention: True = blocked.
+- Attention cost per head? :: O(Tq·Tk·d) time, O(Tq·Tk) memory for scores (FlashAttention avoids storing them).
+
+# Drill: multi-head attention in PyTorch
+<!-- mins: 18 | tags: attention, multi-head, pytorch, transformers -->
+
+> [!TLDR]
+> Multi-head attention projects \( x \) to Q, K, V once, **splits the channel dimension into heads** with a reshape plus a transpose, runs attention per head in one batched matmul, then merges the heads and applies an output projection. The bugs live in the reshapes: `view` in the wrong order mixes heads silently.
+
+## The task
+
+Implement `MultiHeadAttention(d_model, n_heads)` as an `nn.Module` without `nn.MultiheadAttention`.
+
+- `forward(x, causal=True, key_padding_mask=None)`: `x (B, T, C)`, `key_padding_mask (B, T)` bool with **True = padding**.
+- One fused `Linear(C, 3C)` for Q, K, V and one `Linear(C, C)` output projection.
+- Prove it matches `torch.nn.MultiheadAttention` with the same weights.
+
+## Think first
+
+$$
+\text{head}_h = \operatorname{softmax}\!\left(\frac{Q_h K_h^\top}{\sqrt{d_h}} + M\right)V_h, \qquad \text{MHA}(x) = \operatorname{concat}(\text{head}_1, \dots, \text{head}_H)\,W_O
+$$
+
+Here \( H \) is the number of heads, \( d_h = C/H \) the width per head, \( Q_h, K_h, V_h \) are the slices of the projections belonging to head \( h \), and \( W_O \) mixes the concatenated heads back into \( C \) channels.
+
+> [!KEY] Hints
+> - Split heads: `(B, T, C) → view(B, T, H, dh) → transpose(1, 2) → (B, H, T, dh)`. The channel axis is split **where it lives** (last), then heads move next to the batch.
+> - Merge: `transpose(1, 2) → (B, T, H, dh) → reshape(B, T, C)`. After a transpose the tensor is not contiguous, so use `reshape` (or `.contiguous().view`).
+> - Masks broadcast as `(1, 1, T, T)` for causal and `(B, 1, 1, T)` for padding.
+> - Parameters: \( 4C^2 + 4C \) (three input projections and one output, each with bias).
+
+```diagram
+{"type":"flow","title":"Multi-head attention, with shapes","nodes":[
+ {"id":"x","label":"x","sub":"(B, T, C)","kind":"tensor","col":0,"row":0},
+ {"id":"qkv","label":"Linear(C, 3C)","sub":"(B, T, 3C)","col":1,"row":0},
+ {"id":"split","label":"split + view + transpose","sub":"3 × (B, H, T, dh)","col":2,"row":0,"hl":true},
+ {"id":"att","label":"softmax(QKᵀ/√dh + M) V","sub":"(B, H, T, dh)","col":2,"row":1},
+ {"id":"merge","label":"transpose + reshape","sub":"(B, T, C)","col":1,"row":1},
+ {"id":"o","label":"Linear(C, C)","sub":"(B, T, C)","col":0,"row":1}],
+ "edges":[{"from":"x","to":"qkv"},{"from":"qkv","to":"split"},{"from":"split","to":"att"},{"from":"att","to":"merge"},{"from":"merge","to":"o"}],
+ "caption":"Heads are just a batch dimension: one batched matmul runs all H heads at once."}
+```
+
+```diagram
+{"type":"array","title":"Channels of one token, C = 6, H = 2","rows":[{"label":"q","cells":["c0","c1","c2","c3","c4","c5"]}],
+ "steps":[
+  {"rows":[{"label":"q","cells":["c0","c1","c2","c3","c4","c5"]}],"note":"The projection gives each token C = 6 query channels."},
+  {"rows":[{"label":"q","cells":["c0","c1","c2","c3","c4","c5"],"hl":[0,1,2]}],"window":{"row":0,"from":0,"to":2,"label":"head 0"},"note":"view(B, T, H, dh): head 0 owns the first dh = 3 contiguous channels..."},
+  {"rows":[{"label":"q","cells":["c0","c1","c2","c3","c4","c5"],"ok":[3,4,5]}],"window":{"row":0,"from":3,"to":5,"label":"head 1"},"note":"...and head 1 the next 3. Then transpose(1, 2) moves H before T."},
+  {"rows":[{"label":"q","cells":["c0","c1","c2","c3","c4","c5"],"bad":[0,1,2,3,4,5]}],"note":"Bug: view(B, H, T, dh) directly reinterprets memory, so a 'head' gets channels from different tokens. No error, wrong model."}],
+ "caption":"A head is a contiguous slice of the channel axis of each token, never a slice across tokens."}
+```
+
+## Solution
+
+```python
+import math
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+class MultiHeadAttention(nn.Module):
+    def __init__(self, d_model, n_heads):
+        super().__init__()
+        assert d_model % n_heads == 0
+        self.h, self.dh = n_heads, d_model // n_heads
+        self.qkv = nn.Linear(d_model, 3 * d_model)          # fused Q, K, V projection
+        self.proj = nn.Linear(d_model, d_model)              # output projection W_O
+
+    def forward(self, x, causal=True, key_padding_mask=None):
+        B, T, C = x.shape                                    # (B, T, C)
+        q, k, v = self.qkv(x).split(C, dim=-1)               # 3 x (B, T, C)
+        q, k, v = (t.view(B, T, self.h, self.dh).transpose(1, 2) for t in (q, k, v))  # (B, H, T, dh)
+        att = q @ k.transpose(-2, -1) / math.sqrt(self.dh)   # (B, H, T, T)
+        keep = torch.ones(T, T, dtype=torch.bool, device=x.device)
+        if causal:
+            keep = keep.tril()                               # (T, T), diagonal kept
+        keep = keep.view(1, 1, T, T)
+        if key_padding_mask is not None:
+            keep = keep & ~key_padding_mask.view(B, 1, 1, T) # (B, 1, T, T); True in kpm = padding
+        att = att.masked_fill(~keep, float("-inf"))
+        att = torch.softmax(att, dim=-1)                     # (B, H, T, T); NaN only for fully masked rows
+        y = att @ v                                          # (B, H, T, dh)
+        y = y.transpose(1, 2).reshape(B, T, C)               # (B, T, C) merge heads
+        return self.proj(y)                                  # (B, T, C)
+```
+
+## Tests
+
+```python
+torch.manual_seed(0)
+B, T, C, H = 2, 5, 12, 3
+mha = MultiHeadAttention(C, H).double()
+x = torch.randn(B, T, C, dtype=torch.float64)
+
+# 1. Matches nn.MultiheadAttention with copied weights (its in_proj packs Q, K, V in the same order).
+ref = nn.MultiheadAttention(C, H, batch_first=True).double()
+with torch.no_grad():
+    ref.in_proj_weight.copy_(mha.qkv.weight); ref.in_proj_bias.copy_(mha.qkv.bias)
+    ref.out_proj.weight.copy_(mha.proj.weight); ref.out_proj.bias.copy_(mha.proj.bias)
+block = torch.ones(T, T, dtype=torch.bool).triu(1)          # nn.MultiheadAttention: True = BLOCKED
+y_ref, _ = ref(x, x, x, attn_mask=block, need_weights=False)
+torch.testing.assert_close(mha(x), y_ref)
+
+# 2. Matches F.scaled_dot_product_attention (bool mask there: True = ATTEND).
+q, k, v = mha.qkv(x).split(C, dim=-1)
+q, k, v = (t.view(B, T, H, C // H).transpose(1, 2) for t in (q, k, v))
+y_sdpa = F.scaled_dot_product_attention(q, k, v, attn_mask=~block)
+torch.testing.assert_close(mha(x), mha.proj(y_sdpa.transpose(1, 2).reshape(B, T, C)))
+torch.testing.assert_close(mha(x), mha.proj(F.scaled_dot_product_attention(q, k, v, is_causal=True).transpose(1, 2).reshape(B, T, C)))
+
+# 3. Per-head loop reference: each head only uses its own dh-channel slice.
+def mha_loop(m, x):
+    q, k, v = m.qkv(x).split(C, dim=-1)
+    heads = []
+    for h in range(H):
+        s = slice(h * m.dh, (h + 1) * m.dh)
+        a = q[..., s] @ k[..., s].transpose(-2, -1) / math.sqrt(m.dh)       # (B, T, T)
+        a = a.masked_fill(block, float("-inf")).softmax(-1)
+        heads.append(a @ v[..., s])                                          # (B, T, dh)
+    return m.proj(torch.cat(heads, dim=-1))
+torch.testing.assert_close(mha(x), mha_loop(mha, x))
+
+# 4. Causality and padding.
+x2 = x.clone(); x2[:, 3:] = torch.randn(B, T - 3, C, dtype=torch.float64)
+torch.testing.assert_close(mha(x)[:, :3], mha(x2)[:, :3])
+pad = torch.tensor([[False] * T, [False, False, False, True, True]])        # batch 1: last 2 are padding
+xp = x.clone(); xp[1, 3:] = 100.0                                            # garbage in the padded slots
+y1, y2 = mha(x, key_padding_mask=pad), mha(xp, key_padding_mask=pad)
+torch.testing.assert_close(y1[1, :3], y2[1, :3])                             # real tokens ignore padding
+
+# 5. Parameter count 4C^2 + 4C.
+assert sum(p.numel() for p in mha.parameters()) == 4 * C * C + 4 * C
+print("MHA: matches nn.MultiheadAttention, SDPA, per-head loop; causal; padding; params ok")
+```
+
+## Variations & follow-ups the interviewer will ask
+
+- **"Use the fused kernel."** Replace the four attention lines with `F.scaled_dot_product_attention(q, k, v, is_causal=True)`; it dispatches to FlashAttention or memory-efficient kernels when available.
+- **"Grouped-query attention (GQA)."** Use `H_kv < H` key/value heads; project K, V to `H_kv * dh`, then `repeat_interleave(H // H_kv, dim=1)` before the matmul (Ainslie et al., 2023). Multi-query attention is \( H_{kv} = 1 \). Both shrink the KV cache by \( H / H_{kv} \).
+- **"Cross-attention."** Q comes from the decoder `x`, K and V from the encoder output `(B, S, C)`; scores become `(B, H, T, S)` and there is no causal mask.
+- **"Return the attention weights."** Keep `att` (`(B, H, T, T)`); note that the fused kernels do not materialize it.
+
+> [!PITFALL] Common bugs
+> - `x.view(B, H, T, dh)` instead of `view(B, T, H, dh).transpose(1, 2)`: same shape, scrambled heads. Test 3 catches it.
+> - `y.transpose(1, 2).view(B, T, C)`: raises "view size is not compatible" because the tensor is not contiguous; `reshape` copies when needed.
+> - Scaling by \( \sqrt{C} \) instead of \( \sqrt{d_h} \): attention becomes too flat as heads get narrower.
+> - Inverting a mask convention when switching between `nn.MultiheadAttention` (True = block) and SDPA (True = attend).
+> - A left-padded row whose query is itself padding has every key masked under causal + padding: softmax gives NaN there. Mask the loss at padded positions, or use a finite fill.
+
+> [!DEEP] Why several heads, and what they cost
+> One head produces a single convex combination of values per query, so it can attend sharply to one thing or blur several. \( H \) heads of width \( C/H \) cost the same FLOPs as one head of width \( C \) (the projections are identical in size, the score matmuls sum to the same total) but give \( H \) independent attention patterns; trained models show heads specialising (previous-token heads, induction heads; Olsson et al., 2022). Many heads can be pruned with little loss (Michel et al., 2019), which motivated MQA (Shazeer, 2019) and GQA: at inference the bottleneck is reading the KV cache from memory, and sharing K/V across query heads divides that traffic. A subtle point when matching PyTorch: `nn.MultiheadAttention` returns head-**averaged** weights by default (`average_attn_weights=True`) and uses `need_weights=True`, which disables the fused fast path.
+
+> [!REMEMBER]
+> - Split: `view(B, T, H, dh).transpose(1, 2)`; merge: `transpose(1, 2).reshape(B, T, C)`.
+> - Scale by \( \sqrt{d_h} \); causal mask `(1, 1, T, T)`, padding mask `(B, 1, 1, T)`.
+> - Test against a per-head loop and against `nn.MultiheadAttention` with copied weights.
+
+### Check yourself
+- How do you split (B, T, C) into heads? :: view(B, T, H, dh) then transpose(1, 2) to get (B, H, T, dh).
+- Why does .view after transpose fail when merging heads? :: The transposed tensor is not contiguous; use reshape or .contiguous().view.
+- How many parameters does an MHA layer with biases have? :: 4C² + 4C (Q, K, V and output projections).
+- What does True mean in a bool mask for nn.MultiheadAttention vs F.scaled_dot_product_attention? :: nn.MultiheadAttention: blocked; SDPA: allowed to attend.
+- What does GQA change and why? :: Fewer K/V heads shared by groups of query heads, shrinking the KV cache and memory traffic at inference.
+
+### Flashcards
+- MHA head split shape sequence? :: (B, T, C) → (B, T, H, dh) → transpose → (B, H, T, dh).
+- MHA scale factor? :: 1/√dh with dh = C/H, not 1/√C.
+- MHA parameter count (with biases)? :: 4C² + 4C.
+- Padding mask broadcast shape in MHA? :: (B, 1, 1, T) over keys.
+- GQA / MQA? :: Share K/V across groups of query heads (MQA: one K/V head); cache shrinks by H/H_kv.
+- Silent MHA reshape bug? :: x.view(B, H, T, dh) without transpose: same shape, heads mix tokens.
+
+# Drill: a transformer decoder block (pre-norm) in PyTorch
+<!-- mins: 20 | tags: transformers, gpt, pytorch, residual, layernorm -->
+
+> [!TLDR]
+> A GPT-style block is two residual sublayers: \( x \leftarrow x + \text{Attn}(\text{LN}(x)) \), then \( x \leftarrow x + \text{MLP}(\text{LN}(x)) \). Stack \( L \) of them between token + position embeddings and a final LayerNorm + tied output head, and you have a language model. Prove it works three ways: initial loss \( \approx \ln V \), strict causality, and overfitting one batch.
+
+## The task
+
+1. `Block(C, H)`: pre-norm causal self-attention + MLP (`C → 4C → C`, GELU), both residual.
+2. `TinyGPT(V, C, H, L, T_max)`: embeddings, `L` blocks, final LayerNorm, output head tied to the token embedding; `forward(idx, targets=None)` returns logits `(B, T, V)` and the mean cross-entropy.
+3. Tests that prove it is a correct causal LM.
+
+## Think first
+
+> [!KEY] Hints
+> - **Pre-norm** (GPT-2 onward): normalize the sublayer **input**, add the output to the untouched residual stream. The stream itself is only normalized once, by the final LayerNorm.
+> - Positions: `pos = arange(T)`, `x = tok_emb(idx) + pos_emb(pos)`: `(B, T, C) + (T, C)` broadcasts.
+> - Next-token loss: logits at position \( t \) predict `idx[t + 1]`. Either the caller passes shifted targets, or you shift inside. Say which.
+> - Sanity numbers: with small init the logits are near 0, so the initial loss is \( \ln V \). A block has \( 12C^2 + 13C \) parameters.
+
+```diagram
+{"type":"stack","title":"Decoder-only LM, bottom to top","layers":[
+ {"label":"logits = LN_f(x) · Eᵀ","sub":"(B, T, V), tied","tag":"out"},
+ {"label":"x = x + MLP(LN₂(x))","sub":"C → 4C → C, GELU"},
+ {"label":"x = x + CausalAttn(LN₁(x))","sub":"H heads","hl":true},
+ {"label":"⋮  L blocks"},
+ {"label":"x = E[idx] + P[0..T−1]","sub":"(B, T, C)","tag":"in"}],
+ "side":[{"label":"one block","from":1,"to":2}],
+ "caption":"The residual stream x flows straight up; each sublayer reads a normalized copy and writes an additive update."}
+```
+
+```diagram
+{"type":"flow","title":"Inside one pre-norm block","nodes":[
+ {"id":"x","label":"x","sub":"(B, T, C)","kind":"tensor","col":0,"row":0},
+ {"id":"ln1","label":"LayerNorm","col":1,"row":0},
+ {"id":"att","label":"causal MHA","sub":"(B, T, C)","col":2,"row":0},
+ {"id":"p1","label":"+","kind":"op","col":2,"row":1,"hl":true},
+ {"id":"ln2","label":"LayerNorm","col":1,"row":1},
+ {"id":"mlp","label":"MLP 4C","col":1,"row":2},
+ {"id":"p2","label":"+","kind":"op","col":2,"row":2},
+ {"id":"y","label":"x'","sub":"(B, T, C)","kind":"tensor","col":0,"row":2}],
+ "edges":[{"from":"x","to":"ln1"},{"from":"ln1","to":"att"},{"from":"att","to":"p1"},{"from":"x","to":"p1","style":"dashed","label":"residual","bend":40},{"from":"p1","to":"ln2"},{"from":"ln2","to":"mlp"},{"from":"mlp","to":"p2"},{"from":"p1","to":"p2","style":"dashed"},{"from":"p2","to":"y"}],
+ "caption":"Dashed lines are the identity paths: gradients reach early layers without passing through any LayerNorm."}
+```
+
+## Solution
+
+```python
+import math
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+class CausalSelfAttention(nn.Module):
+    def __init__(self, C, H):
+        super().__init__()
+        self.H = H
+        self.qkv = nn.Linear(C, 3 * C)
+        self.proj = nn.Linear(C, C)
+
+    def forward(self, x):
+        B, T, C = x.shape
+        q, k, v = (t.view(B, T, self.H, C // self.H).transpose(1, 2)
+                   for t in self.qkv(x).split(C, dim=-1))                  # 3 x (B, H, T, dh)
+        y = F.scaled_dot_product_attention(q, k, v, is_causal=True)       # (B, H, T, dh)
+        return self.proj(y.transpose(1, 2).reshape(B, T, C))              # (B, T, C)
+
+class Block(nn.Module):
+    def __init__(self, C, H):
+        super().__init__()
+        self.ln1, self.ln2 = nn.LayerNorm(C), nn.LayerNorm(C)
+        self.attn = CausalSelfAttention(C, H)
+        self.mlp = nn.Sequential(nn.Linear(C, 4 * C), nn.GELU(), nn.Linear(4 * C, C))
+
+    def forward(self, x):                                                  # (B, T, C)
+        x = x + self.attn(self.ln1(x))                                     # pre-norm residual
+        x = x + self.mlp(self.ln2(x))
+        return x
+
+class TinyGPT(nn.Module):
+    def __init__(self, V, C, H, L, T_max):
+        super().__init__()
+        self.tok = nn.Embedding(V, C)
+        self.pos = nn.Embedding(T_max, C)
+        self.blocks = nn.ModuleList(Block(C, H) for _ in range(L))
+        self.ln_f = nn.LayerNorm(C)
+        self.head = nn.Linear(C, V, bias=False)
+        self.head.weight = self.tok.weight                                 # weight tying: one (V, C) matrix
+        for name, p in self.named_parameters():                            # GPT-2 style init
+            if p.dim() >= 2:
+                std = 0.02 / math.sqrt(2 * L) if name.endswith(("proj.weight", "mlp.2.weight")) else 0.02
+                nn.init.normal_(p, 0.0, std)                               # residual writers scaled down
+            elif name.endswith("bias"):
+                nn.init.zeros_(p)
+
+    def forward(self, idx, targets=None):
+        B, T = idx.shape
+        assert T <= self.pos.num_embeddings
+        x = self.tok(idx) + self.pos(torch.arange(T, device=idx.device))  # (B, T, C)
+        for blk in self.blocks:
+            x = blk(x)                                                     # (B, T, C)
+        logits = self.head(self.ln_f(x))                                   # (B, T, V)
+        loss = None
+        if targets is not None:                                            # targets already shifted: (B, T)
+            loss = F.cross_entropy(logits.reshape(-1, logits.size(-1)), targets.reshape(-1))
+        return logits, loss
+```
+
+## Tests
+
+```python
+torch.manual_seed(0)
+V, C, H, L, T = 20, 32, 4, 2, 16
+
+# 1. Parameter count of one block: 12 C^2 + 13 C.
+blk = Block(C, H)
+assert sum(p.numel() for p in blk.parameters()) == 12 * C * C + 13 * C
+
+# 2. Strict causality via the Jacobian: output at t must not depend on input at t' > t.
+blk = blk.double()
+x = torch.randn(1, 6, C, dtype=torch.float64)
+J = torch.autograd.functional.jacobian(blk, x)                    # (1, 6, C, 1, 6, C)
+dep = J[0, :, :, 0, :, :].abs().sum(dim=(1, 3))                   # (6, 6): [t_out, t_in]
+assert torch.all(dep.triu(1) == 0) and torch.all(dep.diagonal() > 0)
+
+# 3. Initial loss ~ ln V, then overfit one fixed batch (the model can memorize 2 sequences).
+model = TinyGPT(V, C, H, L, T)
+data = torch.randint(0, V, (2, T + 1))
+idx, targets = data[:, :-1], data[:, 1:]                          # shift: predict the next token
+_, loss0 = model(idx, targets)
+assert abs(loss0.item() - math.log(V)) < 0.1, loss0.item()
+opt = torch.optim.AdamW(model.parameters(), lr=3e-3, weight_decay=0.0)
+for step in range(300):
+    _, loss = model(idx, targets)
+    opt.zero_grad(set_to_none=True)
+    loss.backward()
+    opt.step()
+assert loss.item() < 0.05, loss.item()
+
+# 4. Tied head: one shared tensor, and the logits use it.
+assert model.head.weight.data_ptr() == model.tok.weight.data_ptr()
+print(f"block params ok, causal Jacobian ok, loss {loss0.item():.3f} (ln V = {math.log(V):.3f}) -> {loss.item():.4f}")
+```
+
+## Variations & follow-ups the interviewer will ask
+
+- **"Post-norm vs pre-norm?"** The original Transformer used post-norm, `x = LN(x + sublayer(x))`. It needs learning-rate warmup to train deep stacks; pre-norm keeps an identity path from output to input and trains stably (Xiong et al., 2020).
+- **"Make it LLaMA-style."** RMSNorm instead of LayerNorm, RoPE instead of learned positions, SwiGLU MLP `W2(silu(W1 x) * W3 x)` with hidden size about \( \tfrac{8}{3}C \) (keeps parameters equal to the 4C GELU MLP), no biases.
+- **"Add dropout."** After the attention softmax, after each sublayer output (before the residual add), and on the embeddings; call `model.eval()` at inference.
+- **"Generate text."** Loop: crop context to `T_max`, take `logits[:, -1]`, sample, append. Each step recomputes everything; the KV-cache drill removes that cost.
+- **"How many parameters does GPT-2 small have?"** \( L=12, C=768, V=50257, T=1024 \): \( 12\cdot(12C^2+13C) + VC + TC + 2C \approx 124\text{M} \) with the head tied.
+
+```python
+gpt2 = 12 * (12 * 768**2 + 13 * 768) + 50257 * 768 + 1024 * 768 + 2 * 768
+print(f"GPT-2 small parameters: {gpt2 / 1e6:.1f}M")              # 124.4M
+assert 124e6 < gpt2 < 125e6
+```
+
+> [!PITFALL] Common bugs
+> - Not shifting targets: the model learns to copy the current token, the loss drops to ~0, and generation is garbage.
+> - `x = self.ln1(x); x = x + self.attn(x)`: the residual now carries the normalized stream, which is a different (and worse) architecture.
+> - Forgetting the final LayerNorm in a pre-norm model: the residual stream's scale grows with depth and the logits blow up.
+> - Tying weights by copying values (`head.weight.data = tok.weight.data.clone()`) instead of sharing the Parameter: they diverge after one step.
+> - Positions as `arange(T_max)` instead of `arange(T)`: a shape error, or worse, a broadcast when `T_max == 1`.
+
+> [!DEEP] What the residual stream view buys you
+> Because every sublayer only **adds** to \( x \), the final representation is a sum of the embedding and every sublayer's output; the gradient of the loss with respect to any block's output is the same \( \partial L/\partial x_L \) plus contributions from later blocks. This is why pre-norm trains without warmup tricks and why scaling the residual-writing projections by \( 1/\sqrt{2L} \) at init (GPT-2) keeps the stream's variance roughly constant with depth: \( 2L \) additive writes of variance \( \sigma^2 \) give total variance \( 2L\sigma^2 \). The interpretability literature builds on the same view (Elhage et al., 2021): attention heads read from and write to subspaces of a shared stream. The cost of pre-norm is that later layers' contributions get relatively smaller as the stream grows, one motivation for variants such as sandwich norm, DeepNorm (Wang et al., 2022) and QK-norm in large models.
+
+> [!REMEMBER]
+> - Pre-norm block: `x += attn(ln1(x)); x += mlp(ln2(x))`; final LayerNorm before the head.
+> - Block parameters \( 12C^2 + 13C \); initial loss \( \approx \ln V \).
+> - Three tests: causal Jacobian is lower-triangular, initial loss \( \ln V \), loss → 0 when overfitting one batch.
+
+### Check yourself
+- Write the two lines of a pre-norm block. :: x = x + attn(ln1(x)); x = x + mlp(ln2(x)).
+- Why should the initial cross-entropy of a fresh LM be about ln V? :: Small init makes logits near zero, so the prediction is nearly uniform over V tokens.
+- How many parameters are in one GPT block with biases? :: 12C² + 13C (attention 4C² + 4C, MLP 8C² + 5C, two LayerNorms 4C).
+- How do you test causality of a whole block? :: Compute the Jacobian of outputs w.r.t. inputs and check that output t has zero dependence on inputs t' > t.
+- Why is overfitting a single batch a useful test? :: A correct model and training loop can drive the loss near zero on a tiny fixed batch; if it cannot, there is a bug.
+
+### Flashcards
+- Pre-norm vs post-norm? :: Pre: x + f(LN(x)), stable deep training; post: LN(x + f(x)), needs warmup.
+- GPT block parameter count? :: 12C² + 13C.
+- Weight tying? :: Output head shares the (V, C) token-embedding matrix.
+- LLaMA-style block changes? :: RMSNorm, RoPE, SwiGLU MLP (~8/3·C hidden), no biases.
+- GPT-2 residual init trick? :: Scale std of residual-writing projections by 1/√(2L).
+- LM sanity checks? :: Initial loss ≈ ln V; overfit one batch to ~0; causal Jacobian lower-triangular.
+
+# Drill: rotary position embeddings (RoPE)
+<!-- mins: 16 | tags: rope, positional-encoding, transformers, numpy -->
+
+> [!TLDR]
+> RoPE encodes position by **rotating** each pair of query/key channels by an angle proportional to the token's position, with a different frequency per pair. Because rotations compose, the dot product of a rotated query and key depends only on their **relative** offset. Implement it in both common layouts (interleaved and half-split) and prove the relative property with a test.
+
+## The task
+
+Write `rope(x, pos, base=10000)` in NumPy.
+
+- `x (..., T, d)` with `d` even (queries or keys of any batch/head layout), `pos (T,)` integer positions.
+- Use the half-split ("rotate-half") layout used by GPT-NeoX and Hugging Face LLaMA. Also write the interleaved layout of the RoFormer paper, and show the two agree up to a channel permutation.
+
+## Think first
+
+For pair \( i \in \{0, \dots, d/2 - 1\} \) at position \( m \):
+
+$$
+\theta_i = \text{base}^{-2i/d}, \qquad \begin{pmatrix} x'_a \\ x'_b \end{pmatrix} = \begin{pmatrix} \cos m\theta_i & -\sin m\theta_i \\ \sin m\theta_i & \cos m\theta_i \end{pmatrix}\begin{pmatrix} x_a \\ x_b \end{pmatrix}
+$$
+
+Here \( \theta_i \) is the rotation speed of pair \( i \) (pair 0 turns 1 radian per position, the last pair very slowly), and \( (x_a, x_b) \) are the two channels of the pair: \( (x_{2i}, x_{2i+1}) \) in the interleaved layout, \( (x_i, x_{i+d/2}) \) in the half-split layout.
+
+> [!KEY] Hints
+> - Precompute `angles = pos[:, None] * theta[None, :]`: shape `(T, d/2)`; cos and sin of it are the whole "embedding".
+> - Half-split trick: \( x' = x \odot \cos + \operatorname{rotate\_half}(x) \odot \sin \) with `rotate_half(x) = concat(-x2, x1)` and cos/sin repeated as `[c, c]`.
+> - Relative property: \( \langle R_m q, R_n k\rangle = \langle q, R_{n-m} k\rangle \), so shifting both positions by the same amount changes nothing. That is the test.
+> - Apply to Q and K only, never V, after the head split.
+
+```diagram
+{"type":"plot","title":"One query pair rotated at positions m = 0..3","x":[-1.2,1.2],"y":[-1.2,1.2],
+ "series":[{"label":"fast pair θ = 1","points":[[0,0],[1,0]],"kind":"line"},{"label":"slow pair θ = 0.1","points":[[0,0],[1,0]],"kind":"line","style":"dashed"}],
+ "steps":[
+  {"series":[{"label":"fast pair θ = 1","points":[[0,0],[1,0]],"kind":"line"},{"label":"slow pair θ = 0.1","points":[[0,0],[1,0]],"kind":"line","style":"dashed"}],"note":"m = 0: no rotation; RoPE is the identity at position 0."},
+  {"series":[{"label":"fast pair θ = 1","points":[[0,0],[0.540,0.841]],"kind":"line"},{"label":"slow pair θ = 0.1","points":[[0,0],[0.995,0.100]],"kind":"line","style":"dashed"}],"note":"m = 1: the fast pair turns 1 rad, the slow pair 0.1 rad."},
+  {"series":[{"label":"fast pair θ = 1","points":[[0,0],[-0.416,0.909]],"kind":"line"},{"label":"slow pair θ = 0.1","points":[[0,0],[0.980,0.199]],"kind":"line","style":"dashed"}],"note":"m = 2: fast pairs resolve nearby positions, slow pairs barely move."},
+  {"series":[{"label":"fast pair θ = 1","points":[[0,0],[-0.990,0.141]],"kind":"line"},{"label":"slow pair θ = 0.1","points":[[0,0],[0.955,0.296]],"kind":"line","style":"dashed"}],"note":"m = 3: lengths never change; only angles encode position."}],
+ "caption":"Each channel pair is a clock hand turning at its own speed; together they encode position at many scales."}
+```
+
+```diagram
+{"type":"bars","title":"Wavelength 2π/θᵢ of pair i (d = 64, base 10000)","unit":"tokens","log":true,"items":[
+ {"label":"i = 0","value":6.28},{"label":"i = 8","value":62.8},{"label":"i = 16","value":628},{"label":"i = 24","value":6283},{"label":"i = 31","value":47117,"hl":true}],
+ "caption":"Wavelengths span 6 to about 47,000 tokens, a geometric progression like the sinusoidal encoding."}
+```
+
+## Solution
+
+```python
+import numpy as np
+
+def rope_angles(pos, d, base=10000.0):
+    """pos (T,) -> angles (T, d/2) with angles[m, i] = pos[m] * base^(-2i/d)."""
+    assert d % 2 == 0
+    theta = base ** (-np.arange(0, d, 2) / d)              # (d/2,)
+    return np.asarray(pos, dtype=float)[:, None] * theta[None, :]
+
+def rotate_half(x):
+    x1, x2 = np.split(x, 2, axis=-1)                         # (..., d/2) each
+    return np.concatenate([-x2, x1], axis=-1)                # (..., d)
+
+def rope(x, pos, base=10000.0):
+    """Half-split layout (GPT-NeoX / HF LLaMA). x (..., T, d), pos (T,)."""
+    ang = rope_angles(pos, x.shape[-1], base)                # (T, d/2)
+    cos = np.concatenate([np.cos(ang)] * 2, axis=-1)         # (T, d) = [c, c]
+    sin = np.concatenate([np.sin(ang)] * 2, axis=-1)         # (T, d)
+    return x * cos + rotate_half(x) * sin                    # broadcasts over leading dims
+
+def rope_interleaved(x, pos, base=10000.0):
+    """Interleaved layout (RoFormer / Meta LLaMA reference): pairs (2i, 2i+1) as complex numbers."""
+    ang = rope_angles(pos, x.shape[-1], base)                # (T, d/2)
+    xc = x[..., 0::2] + 1j * x[..., 1::2]                    # (..., T, d/2) complex
+    yc = xc * np.exp(1j * ang)                               # rotate each pair by its angle
+    out = np.empty_like(x)
+    out[..., 0::2], out[..., 1::2] = yc.real, yc.imag
+    return out
+```
+
+## Tests
+
+```python
+rng = np.random.default_rng(0)
+
+# 1. Hand example: d = 2 means theta_0 = 1, so position 1 rotates (1, 0) by 1 radian.
+np.testing.assert_allclose(rope(np.array([[1.0, 0.0]]), [1]), [[np.cos(1), np.sin(1)]], atol=1e-15)
+
+# 2. Position 0 is the identity, and norms are preserved everywhere.
+x = rng.normal(size=(2, 4, 7, 16))                           # (B, H, T, d)
+pos = np.arange(7)
+np.testing.assert_allclose(rope(x, pos)[..., 0, :], x[..., 0, :], atol=1e-15)
+np.testing.assert_allclose(np.linalg.norm(rope(x, pos), axis=-1), np.linalg.norm(x, axis=-1), atol=1e-12)
+
+# 3. Matches an explicit block-rotation matrix (the slow reference).
+def rope_matrix(m, d, base=10000.0):
+    R = np.zeros((d, d))
+    for i in range(d // 2):
+        a = m * base ** (-2 * i / d)
+        j, k = i, i + d // 2                                 # half-split pair
+        R[j, j], R[j, k], R[k, j], R[k, k] = np.cos(a), -np.sin(a), np.sin(a), np.cos(a)
+    return R
+v = rng.normal(size=16)
+np.testing.assert_allclose(rope(v[None], [5])[0], rope_matrix(5, 16) @ v, atol=1e-12)
+
+# 4. Relative property: <rope(q, m), rope(k, n)> depends only on n - m.
+q, k = rng.normal(size=16), rng.normal(size=16)
+def score(m, n):
+    return rope(q[None], [m])[0] @ rope(k[None], [n])[0]
+np.testing.assert_allclose(score(3, 10), score(103, 110), atol=1e-10)
+np.testing.assert_allclose(score(3, 10), score(0, 7), atol=1e-10)
+assert not np.isclose(score(3, 10), score(3, 11))
+
+# 5. Interleaved == half-split after permuting channels (even ones first, then odd ones).
+perm = np.concatenate([np.arange(0, 16, 2), np.arange(1, 16, 2)])
+np.testing.assert_allclose(rope_interleaved(x, pos)[..., perm], rope(x[..., perm], pos), atol=1e-12)
+print("RoPE: hand, identity at 0, norms, matrix reference, relative property, layouts ok")
+```
+
+## Variations & follow-ups the interviewer will ask
+
+- **"With a KV cache?"** Rotate each key once, at its absolute position, **before** caching it; a new query at position \( t \) uses `pos = [t]`. Never re-rotate cached keys.
+- **"Extend the context window."** Position interpolation (Chen et al., 2023) divides positions by the extension factor; NTK-aware scaling raises the base; YaRN (Peng et al., 2023) scales frequency bands differently. LLaMA 3 uses base 500,000 for long contexts.
+- **"Loading a checkpoint from the other layout?"** Permute the rows of \( W_Q \) and \( W_K \) per head (what the HF LLaMA conversion script does); outputs are then identical, by test 5.
+- **"Partial rotary?"** Some models (GPT-J, GPT-NeoX) rotate only the first fraction of each head's dims and leave the rest position-free.
+- **"Cost?"** Elementwise, \( O(BHTd) \); cos/sin tables of shape `(T_max, d/2)` are precomputed once and cached.
+
+> [!PITFALL] Common bugs
+> - Mixing layouts: weights trained with interleaved pairs, code that rotates halves. No error, degraded model.
+> - Applying RoPE before the head split with `d = C`: frequencies then span the full width instead of each head's `dh`.
+> - Rotating V, or rotating Q but not K: the relative property disappears.
+> - Positions restarting at 0 for each decoding step with a KV cache: every new token thinks it is first.
+> - Computing angles in float16 for long contexts: `pos * theta` loses precision at large positions; compute in float32 or higher.
+
+> [!DEEP] Why rotations give relative positions
+> Write a pair as a complex number \( z = x_a + i\,x_b \). RoPE maps \( z \mapsto z\,e^{i m\theta} \). The real dot product of two pairs is \( \operatorname{Re}(z_q \bar z_k) \), so after rotation it becomes \( \operatorname{Re}(z_q \bar z_k\, e^{i(m-n)\theta}) \): only the offset \( m - n \) survives (Su et al., 2021, RoFormer). Unlike additive sinusoidal embeddings, nothing is added to the content vector, so the content and position terms do not interfere, and the scheme works unchanged with a KV cache. The frequency spread matters: high-frequency pairs distinguish nearby tokens but alias over long ranges, low-frequency pairs carry coarse long-range position. Context extension methods work by keeping the low-frequency pairs inside the angle range seen in training; extrapolating beyond it presents the model with unseen angles, which is why naive extension fails.
+
+> [!REMEMBER]
+> - \( \theta_i = \text{base}^{-2i/d} \), angle \( = m\theta_i \), rotate each channel pair; norms unchanged.
+> - Half-split: `x*cos + rotate_half(x)*sin`; interleaved: complex multiply on (2i, 2i+1).
+> - Test: identity at position 0, norm preserved, dot product depends only on n − m.
+
+### Check yourself
+- What is the rotation frequency of pair i in RoPE? :: θᵢ = base^(−2i/d), with base usually 10000.
+- Why does RoPE give relative position information? :: Rotations compose, so ⟨Rₘq, Rₙk⟩ = ⟨q, R₍ₙ₋ₘ₎k⟩ depends only on the offset.
+- What does rotate_half do? :: Splits the last dim into halves (x1, x2) and returns concat(−x2, x1).
+- Which tensors does RoPE rotate? :: Queries and keys, per head, after the head split; never values.
+- With a KV cache, which position does a new key use? :: Its absolute position; it is rotated once before being cached.
+
+### Flashcards
+- RoPE formula (half-split)? :: x' = x·cos(mθ) + rotate_half(x)·sin(mθ), cos/sin repeated [c, c].
+- RoPE interleaved layout? :: Pairs (x₂ᵢ, x₂ᵢ₊₁) treated as complex numbers multiplied by e^{imθᵢ}.
+- RoPE key property test? :: score(m, n) == score(m + s, n + s) for any shift s.
+- Position interpolation? :: Divide positions by the context-extension factor so angles stay in the trained range.
+- RoPE preserves what? :: Vector norms (it is a rotation); position 0 is the identity.
+
+# Drill: a byte-level BPE tokenizer (train, encode, decode)
+<!-- mins: 20 | tags: tokenization, bpe, llm, python -->
+
+> [!TLDR]
+> Byte-pair encoding starts from the 256 byte values and repeatedly **merges the most frequent adjacent pair** into a new token, recording each merge. Encoding replays those merges on new text in the order they were learned. Byte-level BPE (GPT-2 onward) can encode any string, so `decode(encode(s)) == s` is the first test.
+
+## The task
+
+Write a class `BPE` in plain Python:
+
+- `train(text, vocab_size)`: learn `vocab_size - 256` merges from UTF-8 bytes.
+- `encode(text) -> list[int]` and `decode(ids) -> str`.
+- Ties between equally frequent pairs: pick the pair seen **first**. Stop early if no pair occurs twice.
+
+## Think first
+
+> [!KEY] Hints
+> - State: `merges: dict[(a, b) -> new_id]` (insertion order = rank) and `vocab: dict[id -> bytes]` with `vocab[new] = vocab[a] + vocab[b]`.
+> - One training step = count all adjacent pairs, take the most frequent, replace every occurrence left to right, record it.
+> - Encoding must apply merges in **rank order**: repeatedly find, among pairs present, the one learned earliest. Not "the most frequent in this text".
+> - The slow reference for encoding: apply every merge in training order to the whole sequence. Both must agree.
+
+```diagram
+{"type":"array","title":"Training on \"aaabdaaabac\" (11 bytes)","rows":[{"label":"ids","cells":["a","a","a","b","d","a","a","a","b","a","c"]}],
+ "steps":[
+  {"rows":[{"label":"ids","cells":["a","a","a","b","d","a","a","a","b","a","c"]}],"note":"Start from raw bytes. Pair counts: (a,a) = 4 is the most frequent."},
+  {"rows":[{"label":"ids","cells":["aa","a","b","d","aa","a","b","a","c"],"hl":[0,4]}],"note":"Merge 256 = (a,a), left to right: 'aaa' becomes [aa, a]. Now (aa,a) and (a,b) both occur twice; (aa,a) was seen first."},
+  {"rows":[{"label":"ids","cells":["aaa","b","d","aaa","b","a","c"],"hl":[0,3]}],"note":"Merge 257 = (aa,a). Now (aaa,b) occurs twice."},
+  {"rows":[{"label":"ids","cells":["aaab","d","aaab","a","c"],"ok":[0,2]}],"note":"Merge 258 = (aaa,b). Every pair now occurs once, so training stops: 11 bytes → 5 tokens."}],
+ "caption":"Each merge creates a token for a frequent byte string; later merges build on earlier ones."}
+```
+
+```diagram
+{"type":"flow","title":"Data flow","nodes":[
+ {"id":"t","label":"text","sub":"str","kind":"tensor","col":0,"row":0},
+ {"id":"b","label":"UTF-8 bytes","sub":"list[int] in 0..255","col":1,"row":0},
+ {"id":"m","label":"apply merges by rank","sub":"lowest rank first","col":2,"row":0,"hl":true},
+ {"id":"ids","label":"token ids","sub":"list[int]","kind":"tensor","col":2,"row":1},
+ {"id":"d","label":"b''.join(vocab[i])","sub":"then .decode('utf-8')","col":1,"row":1},
+ {"id":"t2","label":"text","kind":"tensor","col":0,"row":1}],
+ "edges":[{"from":"t","to":"b","label":"encode"},{"from":"b","to":"m"},{"from":"m","to":"ids"},{"from":"ids","to":"d","label":"decode"},{"from":"d","to":"t2"}],
+ "caption":"Decoding is a table lookup and a byte concatenation; all the logic is in the merge order."}
+```
+
+## Solution
+
+```python
+def get_stats(ids, counts=None, weight=1):
+    """Count adjacent pairs; dict insertion order = first occurrence (used for tie-breaking)."""
+    counts = {} if counts is None else counts
+    for pair in zip(ids, ids[1:]):
+        counts[pair] = counts.get(pair, 0) + weight
+    return counts
+
+def merge(ids, pair, new_id):
+    """Replace every non-overlapping occurrence of pair, scanning left to right."""
+    out, i = [], 0
+    while i < len(ids):
+        if i + 1 < len(ids) and ids[i] == pair[0] and ids[i + 1] == pair[1]:
+            out.append(new_id)
+            i += 2
+        else:
+            out.append(ids[i])
+            i += 1
+    return out
+
+class BPE:
+    def __init__(self):
+        self.merges = {}                                  # (a, b) -> new id; insertion order = rank
+        self.vocab = {i: bytes([i]) for i in range(256)}  # id -> bytes
+
+    def train(self, text, vocab_size):
+        assert vocab_size >= 256
+        ids = list(text.encode("utf-8"))
+        for new_id in range(256, vocab_size):
+            stats = get_stats(ids)
+            if not stats:
+                break
+            pair = max(stats, key=stats.get)              # first-seen pair wins ties
+            if stats[pair] < 2:
+                break                                     # merging a singleton compresses nothing
+            ids = merge(ids, pair, new_id)
+            self.merges[pair] = new_id
+            self.vocab[new_id] = self.vocab[pair[0]] + self.vocab[pair[1]]
+        return ids
+
+    def encode(self, text):
+        ids = list(text.encode("utf-8"))
+        while len(ids) >= 2:
+            stats = get_stats(ids)
+            pair = min(stats, key=lambda p: self.merges.get(p, float("inf")))  # earliest-learned pair
+            if pair not in self.merges:
+                break                                     # nothing left to merge
+            ids = merge(ids, pair, self.merges[pair])
+        return ids
+
+    def decode(self, ids):
+        return b"".join(self.vocab[i] for i in ids).decode("utf-8", errors="replace")
+```
+
+## Tests
+
+```python
+# 1. Hand example from the diagram.
+tok = BPE()
+train_ids = tok.train("aaabdaaabac", 259)
+assert tok.merges == {(97, 97): 256, (256, 97): 257, (257, 98): 258}
+assert train_ids == [258, ord("d"), 258, ord("a"), ord("c")]
+assert tok.encode("aaabdaaabac") == train_ids and tok.vocab[258] == b"aaab"
+assert tok.decode(train_ids) == "aaabdaaabac"
+
+# 2. A bigger corpus: round trip on unseen Unicode text, compression, vocab consistency.
+corpus = ("the quick brown fox jumps over the lazy dog. " * 20 +
+          "then the theory of the thermal theme thinned. " * 20)
+tok = BPE()
+tok.train(corpus, 300)
+for s in ["the lazy theme", "héllo wörld, 世界 🙂", "", "x"]:
+    assert tok.decode(tok.encode(s)) == s, s
+assert len(tok.encode(corpus)) < len(corpus.encode("utf-8")) / 3
+for (a, b), new in tok.merges.items():
+    assert tok.vocab[new] == tok.vocab[a] + tok.vocab[b] and new > max(a, b)
+
+# 3. Rank-greedy encode equals the slow reference: apply every merge in training order.
+def encode_slow(tok, text):
+    ids = list(text.encode("utf-8"))
+    for pair, new_id in tok.merges.items():
+        ids = merge(ids, pair, new_id)
+    return ids
+for s in [corpus, "theory of the quick fox", "zzz the the the"]:
+    assert tok.encode(s) == encode_slow(tok, s)
+
+# 4. Overlap subtlety: "aaa" counts (a, a) twice, but only one merge happens.
+assert get_stats([97, 97, 97]) == {(97, 97): 2} and merge([97, 97, 97], (97, 97), 256) == [256, 97]
+print(f"BPE ok: {len(tok.merges)} merges, corpus {len(corpus.encode())} bytes -> {len(tok.encode(corpus))} tokens")
+```
+
+## Variations & follow-ups the interviewer will ask
+
+- **"Merges cross word boundaries."** Pre-tokenize with a regex (GPT-2 splits letters, digits, punctuation and whitespace runs; it needs the `regex` module for `\p{L}`), train on chunk **frequencies**, and encode chunk by chunk. Sketch below.
+- **"Training is slow."** Naive training is \( O(N \cdot M) \) for \( N \) bytes and \( M \) merges. Keep pair counts and their positions, update only neighbours of each merge, and pop the max from a heap: roughly \( O(N \log N) \) overall (what Hugging Face `tokenizers` does).
+- **"Special tokens."** Split the input on special strings like `<|endoftext|>` first, map them straight to reserved ids, and never let merges see them.
+- **"Alternatives?"** WordPiece (BERT) merges by likelihood gain; Unigram LM (SentencePiece) starts large and prunes by likelihood. SentencePiece can run BPE directly on raw text with whitespace as a symbol.
+
+```python
+import re
+from collections import Counter
+
+def train_chunked(text, vocab_size, pattern=r" ?\w+| ?[^\w\s]+|\s+"):
+    """BPE over pre-tokenized chunks, counting each distinct chunk once with its frequency."""
+    chunks = Counter(tuple(c.encode("utf-8")) for c in re.findall(pattern, text))
+    words = {w: list(w) for w in chunks}                  # chunk -> current ids
+    tok = BPE()
+    for new_id in range(256, vocab_size):
+        stats = {}
+        for w, ids in words.items():
+            get_stats(ids, stats, weight=chunks[w])       # frequency-weighted counts
+        if not stats or max(stats.values()) < 2:
+            break
+        pair = max(stats, key=stats.get)
+        for w in words:
+            words[w] = merge(words[w], pair, new_id)
+        tok.merges[pair] = new_id
+        tok.vocab[new_id] = tok.vocab[pair[0]] + tok.vocab[pair[1]]
+    return tok
+
+tc = train_chunked(corpus, 300)
+assert all(b" " not in t[1:] for t in tc.vocab.values())   # a space can only start a token
+assert tc.decode(tc.encode("the thermal fox")) == "the thermal fox"
+```
+
+> [!PITFALL] Common bugs
+> - Encoding by "merge the most frequent pair in this input": produces different tokens than training, so the model sees ids in unfamiliar combinations.
+> - Working on Python characters instead of UTF-8 bytes: unseen characters (emoji, accents) cannot be encoded.
+> - Decoding each token to `str` separately: a multi-byte character split across tokens raises a `UnicodeDecodeError`. Join bytes first, decode once.
+> - Using a `set` for merges: rank order is lost. The order is the tokenizer.
+> - Non-deterministic tie-breaking (iterating over a `set` of pairs): two training runs give different vocabularies.
+
+> [!DEEP] What tokenization does to a model
+> BPE was a compression algorithm (Gage, 1994) adapted to NMT by Sennrich et al. (2016); GPT-2 (Radford et al., 2019) made it byte-level so nothing is ever out of vocabulary. Tokenization explains several "LLM weirdnesses": digits merged inconsistently hurt arithmetic (LLaMA splits numbers into single digits; GPT-4's `cl100k` regex caps digit runs at 3), leading spaces make `" the"` and `"the"` different tokens, and rare merged strings that barely appear in training data become under-trained "glitch tokens" (the `SolidGoldMagikarp` case, 2023). Vocabulary size trades sequence length against embedding/softmax cost: 32k (LLaMA 2), 128k (LLaMA 3), about 200k (GPT-4o's `o200k`). Larger vocabularies shorten sequences, which lowers attention cost and effectively lengthens the context window.
+
+> [!REMEMBER]
+> - Train: count adjacent pairs, merge the most frequent, record `(a, b) → new_id` in order.
+> - Encode: repeatedly merge the present pair with the **lowest rank**; equals replaying merges in order.
+> - Byte-level means any string round-trips; decode by joining bytes, then UTF-8 decoding once.
+
+### Check yourself
+- What does one BPE training step do? :: Counts adjacent token pairs, merges every occurrence of the most frequent pair into a new id, and records that merge.
+- In what order are merges applied at encode time? :: By rank: repeatedly merge the present pair that was learned earliest.
+- Why byte-level BPE? :: Every string is a byte sequence, so any text (emoji, any script) can be encoded with no unknown token.
+- Why decode by joining bytes before calling .decode? :: A UTF-8 character can be split across tokens; decoding tokens separately breaks it.
+- Why pre-tokenize with a regex? :: To stop merges crossing word, number and punctuation boundaries, and to train on chunk frequencies efficiently.
+
+### Flashcards
+- BPE training loop? :: Count pairs → merge most frequent → vocab[new] = vocab[a] + vocab[b] → repeat.
+- BPE encode rule? :: Merge the present pair with the lowest merge rank until none apply.
+- BPE slow reference for encode? :: Apply every learned merge, in training order, to the whole sequence.
+- Naive BPE training complexity? :: O(N·M) for N bytes and M merges; heaps + incremental counts make it near O(N log N).
+- Typical LLM vocab sizes? :: 32k (LLaMA 2), 128k (LLaMA 3), ~200k (GPT-4o).
+
+# Drill: sampling with temperature, top-k and top-p
+<!-- mins: 16 | tags: sampling, decoding, llm, numpy -->
+
+> [!TLDR]
+> Decoding turns next-token logits into a choice. **Temperature** rescales logits (sharper or flatter), **top-k** keeps the k most likely tokens, **top-p** (nucleus) keeps the smallest set whose probability reaches p. Implement all three as logit filters that set removed tokens to \( -\infty \), then sample from the renormalized softmax, vectorized over the batch.
+
+## The task
+
+Write in NumPy:
+
+- `filter_logits(logits, temperature=1.0, top_k=None, top_p=None) -> (B, V)` with removed tokens at `-inf`.
+- `sample(logits, rng, temperature, top_k, top_p) -> (B,)` token ids; `temperature == 0` means greedy.
+- Top-p must always keep at least the most likely token. No Python loop over the batch or vocabulary.
+
+## Think first
+
+$$
+p_i(T) = \frac{e^{z_i/T}}{\sum_j e^{z_j/T}}, \qquad \text{nucleus} = \text{smallest prefix of tokens sorted by } p \text{ with } \sum p \ge p_{\text{top}}
+$$
+
+Here \( z_i \) are the logits, \( T \) is the temperature (\( T<1 \) sharpens, \( T>1 \) flattens, \( T \to 0 \) is greedy), and \( p_{\text{top}} \) is the top-p threshold.
+
+> [!KEY] Hints
+> - Order: temperature, then top-k, then top-p (Hugging Face's default order). Each is a mask on logits; softmax happens once at the end.
+> - Top-k threshold without a full sort: `np.partition(z, -k, axis=-1)[:, -k]` is the k-th largest value per row.
+> - Top-p: sort descending, cumulative sum; remove token \( j \) if the mass **before** it, `cum - p`, is already \( \ge p_{\text{top}} \). The first token always survives.
+> - Vectorized sampling by inverse CDF: `u = rng.random((B, 1)) * cdf[:, -1:]`, token = first index with `cdf > u`.
+
+```diagram
+{"type":"flow","title":"Logits to a token","nodes":[
+ {"id":"z","label":"logits z","sub":"(B, V)","kind":"tensor","col":0,"row":0},
+ {"id":"t","label":"z / T","sub":"temperature","col":1,"row":0},
+ {"id":"k","label":"top-k mask","sub":"z < k-th largest → −∞","col":2,"row":0},
+ {"id":"p","label":"top-p mask","sub":"sort, cumsum, cut","col":2,"row":1,"hl":true},
+ {"id":"s","label":"softmax","sub":"(B, V), renormalized","col":1,"row":1},
+ {"id":"x","label":"inverse-CDF sample","sub":"(B,) ids","col":0,"row":1}],
+ "edges":[{"from":"z","to":"t"},{"from":"t","to":"k"},{"from":"k","to":"p"},{"from":"p","to":"s"},{"from":"s","to":"x"}],
+ "caption":"Every filter only writes −∞ into logits, so the final softmax renormalizes automatically."}
+```
+
+```diagram
+{"type":"bars","title":"Next-token distribution","items":[{"label":"the","value":0.5},{"label":"a","value":0.3},{"label":"one","value":0.15},{"label":"zebra","value":0.05}],
+ "steps":[
+  {"items":[{"label":"the","value":0.5},{"label":"a","value":0.3},{"label":"one","value":0.15},{"label":"zebra","value":0.05}],"note":"T = 1: the model's distribution."},
+  {"items":[{"label":"the","value":0.685,"hl":true},{"label":"a","value":0.247},{"label":"one","value":0.062},{"label":"zebra","value":0.007}],"note":"T = 0.5: probabilities ∝ p², so the top token dominates."},
+  {"items":[{"label":"the","value":0.379},{"label":"a","value":0.294},{"label":"one","value":0.208},{"label":"zebra","value":0.12,"hl":true}],"note":"T = 2: probabilities ∝ √p, so rare tokens gain mass."},
+  {"items":[{"label":"the","value":0.625},{"label":"a","value":0.375},{"label":"one","value":0},{"label":"zebra","value":0}],"note":"T = 1, top-p = 0.7: 'the' (0.5) is not enough, 'the' + 'a' (0.8) is; renormalize to 0.625 / 0.375."}],
+ "caption":"Temperature reshapes the whole distribution; top-k and top-p cut its tail."}
+```
+
+## Solution
+
+```python
+import numpy as np
+
+def softmax(z):
+    z = z - z.max(axis=-1, keepdims=True)                   # stable; -inf entries stay -inf
+    e = np.exp(z)
+    return e / e.sum(axis=-1, keepdims=True)
+
+def filter_logits(logits, temperature=1.0, top_k=None, top_p=None):
+    """logits (B, V) -> (B, V) with removed tokens set to -inf."""
+    assert temperature > 0
+    z = logits / temperature                                # (B, V)
+    V = z.shape[-1]
+    if top_k is not None and top_k < V:
+        kth = np.partition(z, -top_k, axis=-1)[:, [-top_k]]   # (B, 1) k-th largest
+        z = np.where(z < kth, -np.inf, z)                   # ties with the k-th value are kept
+    if top_p is not None and top_p < 1.0:
+        order = np.argsort(-z, axis=-1, kind="stable")      # (B, V) descending
+        p_sorted = softmax(np.take_along_axis(z, order, axis=-1))
+        before = np.cumsum(p_sorted, axis=-1) - p_sorted    # mass strictly before each token
+        remove_sorted = before >= top_p                     # first token: before = 0, always kept
+        remove = np.empty_like(remove_sorted)
+        np.put_along_axis(remove, order, remove_sorted, axis=-1)  # back to vocabulary order
+        z = np.where(remove, -np.inf, z)
+    return z
+
+def sample(logits, rng, temperature=1.0, top_k=None, top_p=None):
+    """logits (B, V) -> token ids (B,)."""
+    if temperature == 0:
+        return logits.argmax(axis=-1)                       # greedy
+    probs = softmax(filter_logits(logits, temperature, top_k, top_p))   # (B, V)
+    cdf = np.cumsum(probs, axis=-1)                         # (B, V)
+    u = rng.random((len(cdf), 1)) * cdf[:, -1:]             # scale by the total: guards cdf[-1] = 0.9999999
+    return (u < cdf).argmax(axis=-1)                        # first index with cdf > u
+```
+
+## Tests
+
+```python
+p = np.array([0.5, 0.3, 0.15, 0.05])
+z = np.log(p)[None, :]                                      # (1, 4)
+P = lambda **kw: softmax(filter_logits(z, **kw))[0]
+
+# 1. Hand values from the diagram.
+np.testing.assert_allclose(P(top_p=0.7), [0.625, 0.375, 0, 0], atol=1e-12)
+np.testing.assert_allclose(P(top_p=0.9), np.array([0.5, 0.3, 0.15, 0]) / 0.95, atol=1e-12)
+np.testing.assert_allclose(P(top_k=2), [0.625, 0.375, 0, 0], atol=1e-12)
+np.testing.assert_allclose(P(temperature=0.5), p**2 / np.sum(p**2), atol=1e-12)
+np.testing.assert_allclose(P(top_p=0.01), [1, 0, 0, 0], atol=1e-12)          # never empty
+
+# 2. Order matters: temperature 0.5 first makes 'the' = 0.685 >= 0.6, so the nucleus is one token.
+np.testing.assert_allclose(P(temperature=0.5, top_p=0.6), [1, 0, 0, 0], atol=1e-12)
+np.testing.assert_allclose(P(temperature=1.0, top_p=0.6), [0.625, 0.375, 0, 0], atol=1e-12)
+
+# 3. Empirical frequencies match the filtered distribution (200k samples in one vectorized call).
+rng = np.random.default_rng(0)
+N = 200_000
+ids = sample(np.repeat(z, N, axis=0), rng, temperature=1.0, top_p=0.9)
+freq = np.bincount(ids, minlength=4) / N
+np.testing.assert_allclose(freq, P(top_p=0.9), atol=0.005)
+assert freq[3] == 0                                         # a removed token is never sampled
+
+# 4. Rows are independent, greedy, and top_k = 1 == greedy.
+logits = rng.normal(size=(5, 50))
+assert np.array_equal(sample(logits, rng, temperature=0), logits.argmax(-1))
+assert np.array_equal(sample(logits, rng, top_k=1), logits.argmax(-1))
+f = filter_logits(logits, top_k=7, top_p=0.8)
+assert np.all(np.isfinite(f).sum(-1) <= 7) and np.all(np.isfinite(f).sum(-1) >= 1)
+print("sampling: hand values, order of filters, empirical frequencies, greedy ok", freq.round(3))
+```
+
+## Variations & follow-ups the interviewer will ask
+
+- **"min-p sampling?"** Keep tokens with \( p_i \ge p_{\min}\cdot \max_j p_j \) (Nguyen et al., 2024): the cut adapts to how confident the model is. One line: `z = np.where(probs < min_p * probs.max(-1, keepdims=True), -np.inf, z)`.
+- **"Repetition penalty?"** For tokens already generated, divide positive logits by \( \theta \) and multiply negative ones by \( \theta \) (CTRL, Keskar et al., 2019). Frequency/presence penalties (OpenAI API) subtract from logits instead.
+- **"Gumbel-max trick?"** `argmax(z/T + Gumbel noise)` samples exactly from `softmax(z/T)`; it is how some GPU samplers avoid a cumulative sum.
+- **"Why is top-p preferred over top-k?"** A fixed k is too many on confident steps and too few on flat ones; the nucleus size adapts (Holtzman et al., 2020).
+- **"Reproducibility?"** Pass a seeded generator in; never use global RNG state inside library code.
+
+```python
+def gumbel_max_sample(z, rng, temperature=1.0):
+    g = -np.log(-np.log(rng.random(z.shape)))               # (B, V) standard Gumbel noise
+    return np.argmax(z / temperature + g, axis=-1)
+
+ids = gumbel_max_sample(np.repeat(z, N, axis=0), rng)
+np.testing.assert_allclose(np.bincount(ids, minlength=4) / N, p, atol=0.005)
+```
+
+> [!PITFALL] Common bugs
+> - Removing the token that crosses the threshold (`cum >= top_p` instead of `cum - p >= top_p`): the nucleus can become empty and softmax returns NaN.
+> - Top-p on the unsorted distribution, or forgetting to scatter the mask back to vocabulary order.
+> - Applying temperature **after** softmax as `p ** (1/T)` without renormalizing, or dividing probabilities by T (does nothing after renormalization).
+> - Sampling with `rng.choice(V, p=probs)` in a Python loop over the batch: correct but slow; also fails when probs do not sum to 1 within tolerance.
+> - Treating `temperature=0` as a division: it needs an explicit greedy branch.
+
+> [!DEEP] Why truncation helps, and what it costs
+> A language model's tail is individually tiny but collectively large: with a 50k vocabulary, thousands of tokens at \( 10^{-5} \) each add up to several percent per step, and over a hundred steps an unreliable token is almost certain to be drawn. Holtzman et al. (2020) showed pure sampling degenerates into incoherence for this reason, while greedy and beam search degenerate into repetition; truncating the tail fixes the first without the second. The cost is that the generated distribution is no longer the model's: perplexity-based evaluation and RL algorithms that need exact log-probabilities (PPO, GRPO importance ratios) must use the same sampling distribution or correct for it, a mismatch that is a known source of training-inference discrepancy in RL fine-tuning pipelines.
+
+> [!REMEMBER]
+> - Temperature → top-k → top-p, each writing −∞ into logits; one softmax at the end.
+> - Top-p removes token j when the mass before it is already ≥ p; the top token always survives.
+> - Vectorized sampling: inverse CDF with `u` scaled by the row total, or Gumbel-max.
+
+### Check yourself
+- What does temperature T do to probabilities? :: p ∝ exp(z/T): T < 1 sharpens toward argmax, T > 1 flattens toward uniform.
+- How do you find the top-k threshold per row without sorting? :: np.partition(z, −k, axis=−1)[:, −k] gives the k-th largest value.
+- Which tokens does top-p keep? :: The smallest prefix of tokens sorted by probability whose cumulative mass reaches p; at least one token.
+- How do you sample a whole batch without a Python loop? :: Inverse CDF: cumulative sums per row, a uniform per row scaled by the total, take the first index where cdf > u (or Gumbel-max).
+- Why does the order of temperature and top-p matter? :: Temperature changes the probabilities, so it changes which tokens fall inside the nucleus.
+
+### Flashcards
+- Top-p removal rule? :: Remove token j if cumsum(p)ⱼ − pⱼ ≥ top_p (in sorted order).
+- Top-k in NumPy? :: kth = np.partition(z, −k, −1)[:, [−k]]; z[z < kth] = −∞ (ties kept).
+- Gumbel-max trick? :: argmax(z/T − log(−log U)) samples from softmax(z/T).
+- min-p sampling? :: Keep tokens with p ≥ min_p · max p.
+- Temperature 0? :: Greedy decoding: argmax, handled as a special case.
+
+# Drill: beam search with length normalization
+<!-- mins: 18 | tags: decoding, beam-search, seq2seq, numpy -->
+
+> [!TLDR]
+> Beam search keeps the **B best partial sequences** by total log-probability, expands each by every token, and keeps the best B again. Finished hypotheses (that emitted EOS) leave the beam; length normalization stops it preferring short outputs. Test it against brute force on a tiny model, where a large enough beam must find the exact best sequence.
+
+## The task
+
+Write `beam_search(log_prob_fn, bos, eos, beam_size, max_len, alpha=0.0)` in NumPy.
+
+- `log_prob_fn(seqs) -> (n, V)`: next-token log-probabilities for each of `n` prefixes (each a list of ids starting with BOS).
+- Score of a hypothesis: \( \sum_t \log p(y_t \mid y_{<t}) / |y|^{\alpha} \), where \( |y| \) counts generated tokens including EOS.
+- Return the best `(sequence_without_bos, score)`. Sequences reaching `max_len` without EOS count as finished.
+
+## Think first
+
+> [!KEY] Hints
+> - Candidate scores are `alive_lp[:, None] + logp`: shape `(n, V)`. Flatten, take the top `2B`, and recover `(beam, token) = divmod(flat_index, V)`.
+> - Why `2B`: up to `B` of the best candidates may end in EOS; you still need `B` alive ones.
+> - Work in log space: a product of 50 probabilities underflows; a sum of logs does not.
+> - With \( \alpha = 0 \), scores only decrease as sequences grow, so you can stop once `B` finished hypotheses beat every alive one.
+> - Tests: beam size 1 equals greedy; a huge beam equals exhaustive search.
+
+```diagram
+{"type":"tree","title":"Greedy vs beam (B = 2), probabilities of each path","root":{"id":"r","label":"BOS","children":[
+  {"id":"A","label":"A","sub":"0.6","children":[{"id":"AE","label":"EOS","sub":"0.24"},{"id":"AA","label":"A","sub":"0.18"},{"id":"AB","label":"B","sub":"0.18"}]},
+  {"id":"B","label":"B","sub":"0.4","children":[{"id":"BE","label":"EOS","sub":"0.36"},{"id":"BA","label":"A","sub":"0.02"},{"id":"BB","label":"B","sub":"0.02"}]}]},
+ "steps":[
+  {"hl":["r"],"note":"From BOS the model gives A 0.6, B 0.4."},
+  {"hl":["r","A"],"dim":["B","BE","BA","BB"],"note":"Greedy commits to A (0.6) and drops B forever."},
+  {"hl":["r","A","AE"],"dim":["B","BE","BA","BB"],"note":"Greedy ends with A EOS: 0.6 × 0.4 = 0.24."},
+  {"hl":["r","A","B"],"note":"Beam B = 2 keeps both A and B after step 1."},
+  {"hl":["r","B","BE"],"ok":["BE"],"note":"Step 2 ranks all 6 extensions: B EOS = 0.4 × 0.9 = 0.36 wins. Beam search found what greedy missed."}],
+ "caption":"Greedy is beam search with B = 1; a wider beam can recover from a locally worse first choice."}
+```
+
+## Solution
+
+```python
+import numpy as np
+
+def beam_search(log_prob_fn, bos, eos, beam_size, max_len, alpha=0.0):
+    """Returns (best sequence without BOS, its normalized score)."""
+    alive = [[bos]]                                         # n prefixes
+    alive_lp = np.zeros(1)                                  # (n,) total log-prob of each prefix
+    finished = []                                           # (normalized score, seq)
+    norm = lambda lp, length: lp / length ** alpha
+    for step in range(1, max_len + 1):                      # step = number of generated tokens
+        cand = alive_lp[:, None] + log_prob_fn(alive)       # (n, V)
+        V = cand.shape[1]
+        flat = cand.ravel()                                 # (n * V,)
+        k = min(2 * beam_size, flat.size)
+        top = np.argpartition(-flat, k - 1)[:k]             # k best, unordered
+        top = top[np.argsort(-flat[top], kind="stable")]    # (k,) best first
+        new_alive, new_lp = [], []
+        for f in top:                                       # loop over <= 2B candidates only
+            b, tok = divmod(int(f), V)
+            seq = alive[b] + [tok]
+            if tok == eos:
+                finished.append((norm(flat[f], step), seq[1:]))
+            else:
+                new_alive.append(seq)
+                new_lp.append(flat[f])
+                if len(new_alive) == beam_size:
+                    break
+        alive, alive_lp = new_alive, np.array(new_lp)
+        if not alive:
+            break
+        if alpha == 0 and len(finished) >= beam_size and max(s for s, _ in finished) >= alive_lp.max():
+            break                                           # alive scores can only decrease
+    else:
+        finished += [(norm(lp, max_len), s[1:]) for s, lp in zip(alive, alive_lp)]   # hit max_len
+    score, seq = max(finished, key=lambda x: x[0])
+    return seq, score
+```
+
+## Tests
+
+```python
+def bigram_model(P):
+    """P (V, V): row = previous token. Returns log_prob_fn using only the last token."""
+    logP = np.log(np.maximum(P, 1e-30))                     # floor avoids log(0)
+    return lambda seqs: logP[[s[-1] for s in seqs]]         # (n, V)
+
+def brute_force(log_prob_fn, bos, eos, V, max_len, alpha):
+    """Exhaustive search over every sequence; same scoring rule."""
+    best = (-np.inf, None)
+    def rec(seq, lp):
+        nonlocal best
+        logp = log_prob_fn([seq])[0]
+        for tok in range(V):
+            s, l = seq + [tok], lp + logp[tok]
+            n = len(s) - 1
+            if tok == eos or n == max_len:
+                best = max(best, (l / n ** alpha, s[1:]), key=lambda x: x[0])
+            else:
+                rec(s, l)
+    rec([bos], 0.0)
+    return best[1], best[0]
+
+# 1. Hand example from the diagram: tokens 0 = BOS, 1 = EOS, 2 = A, 3 = B.
+P = np.array([[0, 0, 0.6, 0.4],
+              [0, 1, 0, 0],
+              [0, 0.4, 0.3, 0.3],
+              [0, 0.9, 0.05, 0.05]])
+f = bigram_model(P)
+seq, s = beam_search(f, 0, 1, beam_size=1, max_len=2)
+assert seq == [2, 1] and np.isclose(np.exp(s), 0.24)       # greedy: A EOS
+seq, s = beam_search(f, 0, 1, beam_size=2, max_len=2)
+assert seq == [3, 1] and np.isclose(np.exp(s), 0.36)       # beam: B EOS
+
+# 2. A huge beam equals exhaustive search on random models, with and without length normalization.
+rng = np.random.default_rng(0)
+for trial in range(20):
+    V = 5
+    P = rng.dirichlet(np.ones(V) * 0.5, size=V)             # (V, V) random rows
+    P[:, 0] = 0; P /= P.sum(1, keepdims=True)               # never generate BOS
+    f = bigram_model(P)
+    for alpha in (0.0, 0.7, 1.0):
+        got = beam_search(f, 0, 1, beam_size=10_000, max_len=4, alpha=alpha)
+        want = brute_force(f, 0, 1, V, 4, alpha)
+        assert got[0] == want[0] and np.isclose(got[1], want[1]), (trial, alpha, got, want)
+
+# 3. Beam size 1 equals step-by-step greedy decoding.
+seq, _ = beam_search(f, 0, 1, beam_size=1, max_len=6)
+g = [0]
+while len(g) - 1 < 6 and (len(g) == 1 or g[-1] != 1):
+    g.append(int(np.argmax(f([g])[0])))
+assert seq == g[1:]
+print("beam search: hand example, exhaustive equality (20 models x 3 alphas), greedy ok")
+```
+
+## Variations & follow-ups the interviewer will ask
+
+- **"Batch it on a GPU."** Keep tensors `(batch, beam, T)` and scores `(batch, beam)`; flatten to `(batch, beam * V)`, `topk(2B)`, and gather the parent beams with the indices `// V`. With a KV cache, the cache rows must be **reordered** by the parent indices every step.
+- **"Why length normalization?"** Every extra token adds a negative log-prob, so unnormalized beam search prefers short outputs. GNMT (Wu et al., 2016) used \( \text{lp}(y) = ((5+|y|)/6)^{\alpha} \); dividing by \( |y|^{\alpha} \) is the simpler common form.
+- **"Does a bigger beam always help?"** No. In NMT, very large beams often lower BLEU by finding short or empty translations the model scores highly (Koehn & Knowles, 2017; Stahlberg & Byrne, 2019 found the empty string is often the model's mode).
+- **"Diverse beam search? Constraints?"** Penalize beams that share tokens across groups (Vijayakumar et al., 2016); constrained decoding forces required tokens or masks illegal ones (JSON grammars).
+- **"Why not for chat LLMs?"** Open-ended generation from beam search is repetitive and bland; sampling is preferred. Beam search remains common for translation, ASR and constrained tasks.
+
+> [!PITFALL] Common bugs
+> - Multiplying probabilities instead of adding log-probs: underflow to 0 after a few dozen tokens.
+> - Keeping only the top `B` candidates: when some end in EOS, the beam shrinks and good continuations are lost.
+> - Letting finished hypotheses keep expanding (after EOS), or counting BOS in the length.
+> - Recovering the token with `flat % n_beams` instead of `flat % V` (and the beam with `// V`).
+> - Early stopping with \( \alpha > 0 \) using the raw-score argument: normalized scores can still improve as sequences grow.
+
+> [!DEEP] What beam search optimizes, and the beam search curse
+> Beam search approximates MAP decoding, \( \arg\max_y \log p(y\mid x) \), which is NP-hard in general for autoregressive models. Exact search experiments (Stahlberg & Byrne, 2019) showed that for many NMT models the true mode is degenerate (often empty), so beam search works **because** it is inexact: its bias toward high-probability prefixes acts as a regularizer, an idea formalized as "uniform information density" by Meister et al. (2020). This is the same reason truncation sampling beats pure sampling: model probability alone is not the quality we want. Minimum Bayes risk decoding (sample many candidates, pick the one with the highest expected utility against the others) is the principled alternative, and it underlies "self-consistency" voting in LLM reasoning (Wang et al., 2023).
+
+> [!REMEMBER]
+> - Score = sum of log-probs (/ length^α); expand `(n, V)`, take top 2B, split finished vs alive.
+> - B = 1 is greedy; a beam covering everything is exhaustive search: both are the tests.
+> - With a KV cache, reorder cache rows by parent beam index every step.
+
+### Check yourself
+- Why take the top 2B candidates instead of B? :: Up to B of them may end in EOS and leave the beam; 2B guarantees B alive continuations remain.
+- How do you recover the parent beam and the token from a flat index into (n, V)? :: beam = index // V, token = index % V.
+- Why does unnormalized beam search prefer short outputs? :: Every additional token adds a negative log-probability, so longer hypotheses score lower.
+- Which two tests pin down a beam search implementation? :: Beam size 1 equals greedy; a beam larger than the search space equals brute-force search.
+- What extra step does beam search need with a KV cache? :: Reorder (gather) the cache rows by the parent beam indices after each step.
+
+### Flashcards
+- Beam search score? :: \( \sum_t \log p(y_t \mid y_{<t}) / |y|^{\alpha} \), length counting EOS but not BOS.
+- Beam search per step? :: Candidates (n, V) = alive scores + log-probs; top 2B; finished (EOS) leave, keep B alive.
+- Beam search curse? :: Larger beams can lower quality because the model's mode is often short or degenerate.
+- GNMT length penalty? :: ((5 + |y|)/6)^α.
+- Beam search vs sampling for chat LLMs? :: Beam is bland and repetitive for open-ended text; sampling is preferred.
+
+# Drill: KV-cache incremental decoding
+<!-- mins: 20 | tags: kv-cache, inference, transformers, numpy -->
+
+> [!TLDR]
+> In a causal transformer, the keys and values of past tokens never change, so generation can **cache** them per layer and process only the newest token: each step costs \( O(t) \) instead of re-running the whole \( O(t^2) \) prefix. The one test that matters: logits from cached step-by-step decoding must **equal** a full recompute, to floating-point precision.
+
+## The task
+
+Build a tiny decoder-only transformer in NumPy (random weights are fine) with one `forward(tokens, cache=None)`:
+
+- `tokens (T,)` are the **new** tokens; `cache` holds keys/values of all earlier tokens, per layer.
+- Without a cache it is a normal full forward pass. With a cache it handles a prompt chunk (prefill) or one token (decode), and appends to the cache.
+- Prove: full recompute == prefill + token-by-token decoding, and greedy generation is identical with and without the cache.
+
+## Think first
+
+> [!KEY] Hints
+> - Two things depend on how many tokens came before: the **position** (`wpe[past : past + T]`) and the **causal mask** (`tril(ones(T, Tk), k = Tk - T)`, query \( i \) sits at absolute position `past + i`).
+> - Cache layout: `k, v` of shape `(L, H, T_max, dh)`, preallocated; layer `l` writes rows `past : past + T` and reads rows `: past + T`. Advance the length once, after all layers.
+> - Only K and V are cached: queries of old tokens are never needed again, and nothing after attention is shared across positions.
+> - Memory per token: \( 2 \cdot L \cdot H \cdot d_h \) numbers (K and V, every layer).
+
+```diagram
+{"type":"flow","title":"One decode step with a cache (unbatched)","nodes":[
+ {"id":"x","label":"new token embedding","sub":"(1, C) at position t","kind":"tensor","col":0,"row":0},
+ {"id":"qkv","label":"q, k, v","sub":"(H, 1, dh) each","col":1,"row":0},
+ {"id":"c","label":"KV cache, layer l","sub":"(H, t+1, dh) after write","kind":"store","col":2,"row":0,"hl":true},
+ {"id":"a","label":"softmax(q Kᵀ/√dh) V","sub":"(H, 1, t+1) weights","col":2,"row":1},
+ {"id":"o","label":"MLP, next layer…","sub":"(1, C)","col":1,"row":1},
+ {"id":"l","label":"logits","sub":"(1, V)","kind":"tensor","col":0,"row":1}],
+ "edges":[{"from":"x","to":"qkv"},{"from":"qkv","to":"c","label":"write k, v"},{"from":"c","to":"a","label":"read all"},{"from":"qkv","to":"a","label":"q","style":"dashed"},{"from":"a","to":"o"},{"from":"o","to":"l"}],
+ "caption":"A decode step does one row of attention against the whole cache; every other operation touches one token."}
+```
+
+```diagram
+{"type":"matrix","title":"Attention rows computed (prompt of 2, then 2 decode steps)","rows":["t0","t1","t2","t3"],"cols":["k0","k1","k2","k3"],
+ "values":[[1,null,null,null],[1,1,null,null],[null,null,null,null],[null,null,null,null]],
+ "steps":[
+  {"values":[[1,null,null,null],[1,1,null,null],[null,null,null,null],[null,null,null,null]],"hl":[[0,0],[1,0],[1,1]],"note":"Prefill: the 2-token prompt runs as a chunk (Tq = Tk = 2); k0, k1, v0, v1 go into the cache."},
+  {"values":[[1,null,null,null],[1,1,null,null],[1,1,1,null],[null,null,null,null]],"hl":[[2,0],[2,1],[2,2]],"note":"Decode t2: Tq = 1, Tk = 3. Only one new row; rows 0–1 are never recomputed."},
+  {"values":[[1,null,null,null],[1,1,null,null],[1,1,1,null],[1,1,1,1]],"hl":[[3,0],[3,1],[3,2],[3,3]],"note":"Decode t3: Tq = 1, Tk = 4. Total work matches the lower triangle a full pass computes."}],
+ "caption":"With the cache, each attention row is computed exactly once; without it, step t recomputes all t rows."}
+```
+
+## Solution
+
+```python
+import numpy as np
+
+def layer_norm(x, eps=1e-5):
+    mu = x.mean(-1, keepdims=True)
+    return (x - mu) / np.sqrt(x.var(-1, keepdims=True) + eps)
+
+def gelu(x):
+    return 0.5 * x * (1 + np.tanh(np.sqrt(2 / np.pi) * (x + 0.044715 * x**3)))
+
+def softmax(z):
+    z = z - z.max(-1, keepdims=True)
+    e = np.exp(z)
+    return e / e.sum(-1, keepdims=True)
+
+class KVCache:
+    def __init__(self, L, H, T_max, dh):
+        self.k = np.zeros((L, H, T_max, dh))                # preallocated: appends are O(1) writes
+        self.v = np.zeros((L, H, T_max, dh))
+        self.len = 0                                        # tokens already cached
+
+class TinyLM:
+    def __init__(self, V, C, H, L, T_max, seed=0):
+        r = np.random.default_rng(seed)
+        self.C, self.H, self.L, self.T_max = C, H, L, T_max
+        self.wte = r.normal(0, 0.5, (V, C))                 # (V, C), also the tied output head
+        self.wpe = r.normal(0, 0.5, (T_max, C))             # (T_max, C)
+        self.layers = [dict(qkv=r.normal(0, C**-0.5, (C, 3 * C)), o=r.normal(0, C**-0.5, (C, C)),
+                            w1=r.normal(0, C**-0.5, (C, 4 * C)), w2=r.normal(0, (4 * C)**-0.5, (4 * C, C)))
+                       for _ in range(L)]
+
+    def new_cache(self):
+        return KVCache(self.L, self.H, self.T_max, self.C // self.H)
+
+    def forward(self, tokens, cache=None):
+        """tokens (T,) new ids -> logits (T, V). With a cache, attends to cached tokens and appends."""
+        T, H, dh = len(tokens), self.H, self.C // self.H
+        past = cache.len if cache is not None else 0
+        assert past + T <= self.T_max
+        x = self.wte[tokens] + self.wpe[past:past + T]      # (T, C) absolute positions
+        for l, p in enumerate(self.layers):
+            q, k, v = np.split(layer_norm(x) @ p["qkv"], 3, axis=-1)          # 3 x (T, C)
+            q, k, v = (t.reshape(T, H, dh).transpose(1, 0, 2) for t in (q, k, v))  # (H, T, dh)
+            if cache is not None:
+                cache.k[l, :, past:past + T] = k            # write new keys/values
+                cache.v[l, :, past:past + T] = v
+                k, v = cache.k[l, :, :past + T], cache.v[l, :, :past + T]     # (H, Tk, dh)
+            Tk = k.shape[1]
+            S = q @ k.transpose(0, 2, 1) / np.sqrt(dh)      # (H, T, Tk)
+            keep = np.tril(np.ones((T, Tk), dtype=bool), k=Tk - T)            # query i at past + i
+            A = softmax(np.where(keep, S, -np.inf))         # (H, T, Tk)
+            y = (A @ v).transpose(1, 0, 2).reshape(T, self.C)                  # (T, C)
+            x = x + y @ p["o"]
+            x = x + gelu(layer_norm(x) @ p["w1"]) @ p["w2"]
+        if cache is not None:
+            cache.len += T                                  # advance once, after every layer wrote
+        return layer_norm(x) @ self.wte.T                   # (T, V)
+```
+
+## Tests
+
+```python
+model = TinyLM(V=50, C=32, H=4, L=3, T_max=64, seed=0)
+rng = np.random.default_rng(1)
+seq = rng.integers(0, 50, size=20)                          # (20,)
+
+full = model.forward(seq)                                   # (20, V) no cache: reference
+
+# 1. Token-by-token decoding from an empty cache equals the full pass at every position.
+cache = model.new_cache()
+steps = np.concatenate([model.forward(seq[t:t + 1], cache) for t in range(20)])   # (20, V)
+np.testing.assert_allclose(steps, full, atol=1e-10)
+
+# 2. Prefill a 7-token prompt as one chunk, then a 5-token chunk, then single tokens.
+cache = model.new_cache()
+parts = [model.forward(seq[:7], cache), model.forward(seq[7:12], cache)]
+parts += [model.forward(seq[t:t + 1], cache) for t in range(12, 20)]
+np.testing.assert_allclose(np.concatenate(parts), full, atol=1e-10)
+assert cache.len == 20
+
+# 3. Greedy generation: cached and uncached produce the same tokens.
+def generate(model, prompt, n, use_cache):
+    out = list(prompt)
+    cache = model.new_cache() if use_cache else None
+    logits = model.forward(np.array(out), cache)            # prefill
+    for _ in range(n):
+        nxt = int(logits[-1].argmax())
+        out.append(nxt)
+        logits = model.forward(np.array([nxt]), cache) if use_cache else model.forward(np.array(out))
+    return out
+a, b = generate(model, seq[:5], 30, True), generate(model, seq[:5], 30, False)
+assert a == b, (a, b)
+
+# 4. KV-cache memory for a LLaMA-2-7B-like shape: L = 32, H = 32, dh = 128, fp16.
+per_token = 2 * 32 * 32 * 128 * 2                           # K and V, bytes
+print(f"cached == full (max err {np.abs(steps - full).max():.1e}); greedy identical; "
+      f"7B cache: {per_token / 2**20:.2f} MiB/token, {per_token * 4096 / 2**30:.1f} GiB per 4k sequence")
+assert per_token == 2**19
+```
+
+## Variations & follow-ups the interviewer will ask
+
+- **"Batch it with prompts of different lengths."** Left-pad prompts so every sequence's next token sits at the same index, pass a padding mask over keys, and compute positions per sequence (`cumsum(mask) - 1`). Serving systems avoid padding altogether with paged caches (vLLM's PagedAttention, Kwon et al., 2023).
+- **"Memory is the bottleneck. Options?"** GQA/MQA (fewer K/V heads), quantized caches (int8/fp8), sliding-window attention (cache only the last \( W \) tokens), and cross-layer or latent caches (DeepSeek-V2's MLA caches a low-rank latent per token).
+- **"Why is decoding memory-bound?"** Each step reads every weight and the whole cache to do one token's worth of math; arithmetic intensity is about 1–2 FLOPs per byte at batch 1, which is why batching many requests raises throughput.
+- **"What about RoPE?"** Rotate each key at its absolute position before writing it to the cache; queries use position `past + i`.
+- **"Beam search with a cache?"** After each step, reorder cache rows with the surviving beams' parent indices (`cache.k[:, parents]` with a beam dimension).
+
+> [!PITFALL] Common bugs
+> - Positions restart at 0 for every decode step (`wpe[:T]` instead of `wpe[past:past + T]`): logits differ from the full pass after the first token. Test 1 fails immediately.
+> - Causal mask built as `tril(ones(T, T))` when `Tk > T`: shape error, or (after a careless broadcast) chunked prefill that cannot see the cache.
+> - Advancing `cache.len` inside the layer loop: layer 2 then writes at the wrong offset.
+> - Caching post-projection queries, or caching the layer input instead of K and V (then K and V are recomputed every step and nothing is saved).
+> - Using `np.concatenate` to grow the cache every step: correct, but \( O(T^2) \) total copying; preallocate.
+
+> [!DEEP] Prefill vs decode, and why the cache dominates serving
+> Prefill processes the prompt in parallel and is compute-bound, like training. Decode produces one token per step per sequence and is memory-bandwidth-bound: the time per step is roughly (weight bytes + KV-cache bytes) / HBM bandwidth. For a 7B fp16 model on a GPU with about 2 TB/s, reading 14 GB of weights takes about 7 ms, so batch 1 decoding is near 140 tokens/s regardless of FLOPs. Batching shares the weight reads across sequences, but each sequence brings its own cache: at 0.5 MiB per token, 32 sequences of 4k tokens need 64 GiB of cache, more than the weights. That is why the field moved to GQA (LLaMA 2 70B onward), paged allocation, prefix caching (reusing the KV of shared system prompts), cache quantization, and speculative decoding (a small draft model proposes several tokens; the large model verifies them in one parallel pass, Leviathan et al., 2023).
+
+> [!REMEMBER]
+> - Cache K and V per layer; new tokens use positions `past + i` and the mask `tril(ones(T, Tk), k = Tk − T)`.
+> - The test: cached decoding logits == full recompute logits, plus identical greedy generations.
+> - KV memory per token = 2 · L · H_kv · dh · bytes; 0.5 MiB for a 7B-class model in fp16.
+
+### Check yourself
+- Why can keys and values of past tokens be cached in a causal transformer? :: Under a causal mask, a token's representation at every layer depends only on itself and earlier tokens, so it never changes when new tokens arrive.
+- What two things must use the offset of previously cached tokens? :: The position embedding (or RoPE angle) and the causal mask between new queries and all keys.
+- What is the definitive test for a KV-cache implementation? :: Logits from prefill plus incremental steps must equal the full no-cache forward pass to floating-point precision.
+- How much KV-cache memory does a token need? :: 2 · layers · KV heads · head dim · bytes per value (K and V).
+- Why is decoding memory-bandwidth-bound? :: Each step reads all weights and the cache to compute just one token per sequence, so FLOPs per byte are tiny.
+
+### Flashcards
+- KV cache: what is cached? :: Per layer, the keys and values of all previous tokens; not queries.
+- KV cache causal mask for Tq new queries and Tk keys? :: np.tril(ones((Tq, Tk)), k = Tk − Tq).
+- KV cache memory per token? :: 2 · L · H_kv · dh · bytes (0.5 MiB for LLaMA-2-7B in fp16).
+- Prefill vs decode? :: Prefill: prompt in parallel, compute-bound. Decode: one token per step, memory-bound.
+- PagedAttention? :: vLLM's block-based KV-cache allocation, removing fragmentation and padding waste.
+- Ways to shrink the KV cache? :: GQA/MQA, quantization, sliding windows, latent caches (MLA).
+
+# Drill: a LoRA linear layer with merge and unmerge
+<!-- mins: 16 | tags: lora, peft, fine-tuning, pytorch -->
+
+> [!TLDR]
+> LoRA freezes a pretrained weight \( W_0 \) and learns a low-rank update \( \Delta W = \frac{\alpha}{r} BA \) with \( B \) of shape `(out, r)` and \( A \) of shape `(r, in)`. Because \( B \) starts at zero, the model is unchanged at step 0. After training, \( \Delta W \) can be **merged** into \( W_0 \) so inference costs nothing extra.
+
+## The task
+
+Write `LoRALinear(base: nn.Linear, r, alpha, dropout=0.0)` in PyTorch:
+
+- Freeze `base`; trainable `A (r, in)` (Kaiming-uniform init) and `B (out, r)` (zeros).
+- `forward(x) = base(x) + (alpha / r) · dropout(x) Aᵀ Bᵀ`.
+- `merge()` folds the update into `base.weight`; `unmerge()` removes it exactly. Forward must give the same output in both states.
+
+## Think first
+
+$$
+h = W_0 x + \frac{\alpha}{r} B A x, \qquad W_0 \in \mathbb{R}^{d_{out}\times d_{in}},\; B \in \mathbb{R}^{d_{out}\times r},\; A \in \mathbb{R}^{r\times d_{in}},\; r \ll \min(d_{in}, d_{out})
+$$
+
+Here \( W_0 \) is the frozen pretrained weight, \( r \) the rank of the update, and \( \alpha \) a scaling constant so that changing \( r \) does not require re-tuning the learning rate.
+
+> [!KEY] Hints
+> - Compute `(x @ A.T) @ B.T`, never `x @ (B @ A).T`: the first costs \( O(r(d_{in}+d_{out})) \) per token, the second builds a full `(out, in)` matrix every call.
+> - Zero-init **B**, not A: if both were zero, neither would get a gradient (\( \partial L/\partial A \propto B^\top \), \( \partial L/\partial B \propto A \)).
+> - Trainable parameters: \( r(d_{in} + d_{out}) \) instead of \( d_{in} d_{out} \).
+> - Merge: `W += scale * B @ A` under `torch.no_grad()`, and set a flag so forward skips the adapter path.
+
+```diagram
+{"type":"flow","title":"LoRA forward, with shapes","nodes":[
+ {"id":"x","label":"x","sub":"(N, d_in)","kind":"tensor","col":0,"row":0},
+ {"id":"w","label":"W₀ (frozen)","sub":"(d_out, d_in)","col":1,"row":0},
+ {"id":"a","label":"A","sub":"(r, d_in) → (N, r)","col":0,"row":1,"hl":true},
+ {"id":"b","label":"B · α/r","sub":"(d_out, r), init 0","col":1,"row":1},
+ {"id":"p","label":"+","kind":"op","col":2,"row":0.5},
+ {"id":"h","label":"h","sub":"(N, d_out)","kind":"tensor","col":2,"row":1.5}],
+ "edges":[{"from":"x","to":"w"},{"from":"x","to":"a"},{"from":"a","to":"b"},{"from":"w","to":"p"},{"from":"b","to":"p"},{"from":"p","to":"h"}],
+ "caption":"The adapter is a narrow bottleneck of width r beside the frozen weight; after merging, only W₀ + (α/r)BA remains."}
+```
+
+```diagram
+{"type":"bars","title":"Trainable parameters for one 4096 × 4096 projection","log":true,"items":[
+ {"label":"full fine-tune","value":16777216},{"label":"LoRA r = 64","value":524288},{"label":"LoRA r = 8","value":65536,"hl":true}],
+ "caption":"r = 8 trains 0.39% of the matrix: r(d_in + d_out) = 8 × 8192."}
+```
+
+## Solution
+
+```python
+import math
+import torch
+import torch.nn as nn
+
+class LoRALinear(nn.Module):
+    def __init__(self, base: nn.Linear, r=8, alpha=16, dropout=0.0):
+        super().__init__()
+        self.base = base
+        for p in self.base.parameters():
+            p.requires_grad_(False)                                   # frozen W0 (and bias)
+        self.scale = alpha / r
+        self.A = nn.Parameter(torch.empty(r, base.in_features, dtype=base.weight.dtype))   # (r, in)
+        self.B = nn.Parameter(torch.zeros(base.out_features, r, dtype=base.weight.dtype))  # (out, r)
+        nn.init.kaiming_uniform_(self.A, a=math.sqrt(5))              # same init as nn.Linear
+        self.drop = nn.Dropout(dropout)
+        self.merged = False
+
+    def forward(self, x):                                             # (..., in)
+        y = self.base(x)                                              # (..., out)
+        if not self.merged:
+            y = y + (self.drop(x) @ self.A.T) @ self.B.T * self.scale  # (..., r) -> (..., out)
+        return y
+
+    @torch.no_grad()
+    def merge(self):
+        if not self.merged:
+            self.base.weight += self.scale * (self.B @ self.A)        # (out, in)
+            self.merged = True
+
+    @torch.no_grad()
+    def unmerge(self):
+        if self.merged:
+            self.base.weight -= self.scale * (self.B @ self.A)
+            self.merged = False
+```
+
+## Tests
+
+```python
+torch.manual_seed(0)
+d_in, d_out, r = 32, 24, 4
+base = nn.Linear(d_in, d_out).double()
+W0 = base.weight.detach().clone()
+layer = LoRALinear(base, r=r, alpha=8)
+x = torch.randn(256, d_in, dtype=torch.float64)
+
+# 1. At init the layer is exactly the base layer, and only A, B train.
+torch.testing.assert_close(layer(x), base(x), rtol=0, atol=0)
+trainable = [n for n, p in layer.named_parameters() if p.requires_grad]
+assert trainable == ["A", "B"]
+assert sum(p.numel() for p in layer.parameters() if p.requires_grad) == r * (d_in + d_out)
+
+# 2. At init only B gets a gradient (dL/dA is proportional to B = 0).
+layer(x).pow(2).sum().backward()
+assert torch.all(layer.A.grad == 0) and layer.B.grad.abs().sum() > 0
+layer.zero_grad()
+
+# 3. LoRA learns a rank-r change of the weights; W0 itself never moves.
+delta_true = 0.3 * torch.randn(d_out, r, dtype=torch.float64) @ torch.randn(r, d_in, dtype=torch.float64)
+with torch.no_grad():
+    y_target = x @ (W0 + delta_true).T + base.bias
+opt = torch.optim.Adam([layer.A, layer.B], lr=1e-2)
+for step in range(3000):
+    loss = (layer(x) - y_target).pow(2).mean()
+    opt.zero_grad()
+    loss.backward()
+    opt.step()
+assert loss.item() < 1e-6, loss.item()
+torch.testing.assert_close(base.weight, W0, rtol=0, atol=0)
+learned = layer.scale * (layer.B @ layer.A).detach()
+assert torch.linalg.matrix_rank(learned) <= r
+torch.testing.assert_close(learned, delta_true, atol=1e-3, rtol=0)
+
+# 4. Merge / unmerge: same outputs, and W0 is restored.
+with torch.no_grad():
+    y_adapter = layer(x)
+    layer.merge()
+    torch.testing.assert_close(layer(x), y_adapter, atol=1e-10, rtol=0)
+    torch.testing.assert_close(base(x), y_adapter, atol=1e-10, rtol=0)   # plain Linear now
+    layer.merge()                                                       # idempotent
+    layer.unmerge()
+torch.testing.assert_close(base.weight, W0, atol=1e-12, rtol=0)
+print(f"LoRA: identity at init, grads, rank-{r} fit (loss {loss.item():.1e}), merge/unmerge ok")
+```
+
+## Variations & follow-ups the interviewer will ask
+
+- **"Wrap a whole model."** Walk `model.named_modules()`, and replace chosen `nn.Linear`s (commonly q, k, v, o projections, often the MLP too) with `LoRALinear(module)` via `setattr` on the parent. Freeze everything else.
+- **"Why \( \alpha / r \)?"** So the update's scale stays similar when you change \( r \) and you can keep the learning rate. rsLoRA (Kalajdzievski, 2023) argues for \( \alpha/\sqrt{r} \) so higher ranks actually help.
+- **"QLoRA?"** Store \( W_0 \) in 4-bit NF4, dequantize on the fly in forward, and keep A and B in bf16 (Dettmers et al., 2023). Merging into a 4-bit weight requires dequantizing first, and re-quantizing loses a little accuracy.
+- **"Serve many adapters?"** Do not merge: keep one base model and apply per-request A, B (S-LoRA, Punica batch different adapters in one forward).
+- **"DoRA?"** Decompose \( W \) into magnitude and direction and apply LoRA to the direction only (Liu et al., 2024).
+
+> [!PITFALL] Common bugs
+> - Initializing both A and B to zero: gradients of both are zero forever, so nothing trains (test 2 explains why).
+> - Forgetting to freeze the base weight (or passing `model.parameters()` to the optimizer): you are doing full fine-tuning with extra steps.
+> - Merging and then still adding the adapter path in forward: the update is applied twice.
+> - Merging without `torch.no_grad()`: PyTorch raises ("Cannot assign non-leaf Tensor to parameter" or "a leaf Variable that requires grad is being used in an in-place operation"), because the update would join the autograd graph.
+> - Mismatched dtypes: fp32 adapters on a bf16 base cause an error or silent upcasting; match dtypes or autocast.
+
+> [!DEEP] Why low rank works, and what it gives up
+> Aghajanyan et al. (2020) showed fine-tuning has a low "intrinsic dimension": a random low-dimensional subspace of parameters often suffices. Hu et al. (2021) applied this per matrix and found ranks as small as 1–8 on attention projections matched full fine-tuning on GPT-3 for many tasks, while cutting optimizer memory by orders of magnitude (no Adam moments for \( W_0 \)). The cost shows up on tasks that need new knowledge or skills: Biderman et al. (2024), "LoRA Learns Less and Forgets Less", found LoRA lags full fine-tuning on code and maths continued pre-training while preserving base capabilities better. Learning-rate behaviour also differs: with \( B = 0 \) the early dynamics are driven by \( B \) alone, and LoRA+ (Hayou et al., 2024) shows using a larger learning rate for \( B \) than \( A \) improves feature learning at large width.
+
+> [!REMEMBER]
+> - \( h = W_0x + \frac{\alpha}{r}BAx \); A Kaiming-init, B zero; base frozen.
+> - Compute `(x @ A.T) @ B.T`; trainable params \( r(d_{in}+d_{out}) \).
+> - Merge: `W += (α/r) B @ A` under no_grad; outputs identical, inference cost unchanged.
+
+### Check yourself
+- Why is B initialized to zero in LoRA? :: So BA = 0 and the adapted model equals the pretrained one at step 0.
+- Why not initialize both A and B to zero? :: Each one's gradient is proportional to the other, so both would stay zero.
+- How many trainable parameters does LoRA add to a d_in × d_out layer? :: r · (d_in + d_out).
+- What does merging do and why is it useful? :: Adds (α/r)BA into W₀ so inference uses a single plain matmul with no extra latency.
+- Why compute (x Aᵀ) Bᵀ instead of x (BA)ᵀ? :: It costs O(r(d_in + d_out)) per token instead of building a full d_out × d_in matrix.
+
+### Flashcards
+- LoRA forward? :: h = W₀x + (α/r) B A x, with A (r, d_in), B (d_out, r).
+- LoRA init? :: A Kaiming/random, B zeros, so ΔW = 0 at start.
+- LoRA merge? :: W₀ ← W₀ + (α/r) B A (under no_grad); unmerge subtracts it.
+- QLoRA? :: 4-bit NF4 frozen base + bf16 LoRA adapters.
+- rsLoRA scaling? :: α/√r instead of α/r.
+- "LoRA learns less and forgets less"? :: LoRA underperforms full FT on new skills but preserves base abilities better (Biderman et al., 2024).
+
+# Drill: DPO loss and InfoNCE (contrastive) loss
+<!-- mins: 20 | tags: dpo, alignment, contrastive, infonce, pytorch -->
+
+> [!TLDR]
+> Both losses are **classification in disguise**. DPO is a logistic loss on "which response is preferred", where the logit is \( \beta \) times the difference of policy-vs-reference log-ratios. InfoNCE is cross-entropy over an \( N\times N \) similarity matrix whose correct "class" for row \( i \) is column \( i \). The hard part of DPO is computing **sequence log-probabilities** correctly: shift by one and mask the prompt and padding.
+
+## The task
+
+In PyTorch:
+
+1. `sequence_logprobs(logits, input_ids, loss_mask)`: `logits (B, T, V)` from a causal LM on `input_ids (B, T)`; `loss_mask (B, T)` is 1 on response tokens. Return `(B,)` summed log-probs of the response.
+2. `dpo_loss(pi_chosen, pi_rejected, ref_chosen, ref_rejected, beta)`: all `(B,)`; return the mean loss and the implicit rewards.
+3. `info_nce(za, zb, tau, symmetric=True)`: `za, zb (N, D)` paired embeddings (row \( i \) of each is a positive pair).
+
+## Think first
+
+$$
+\mathcal{L}_{\text{DPO}} = -\log \sigma\!\Big(\beta\big[(\log \pi_\theta(y_w\mid x) - \log \pi_{\text{ref}}(y_w\mid x)) - (\log \pi_\theta(y_l\mid x) - \log \pi_{\text{ref}}(y_l\mid x))\big]\Big)
+$$
+
+Here \( y_w \) and \( y_l \) are the chosen and rejected responses, \( \pi_\theta \) the policy being trained, \( \pi_{\text{ref}} \) the frozen reference (usually the SFT model), \( \sigma \) the logistic sigmoid, and \( \beta \) controls how far the policy may move from the reference (Rafailov et al., 2023).
+
+$$
+\mathcal{L}_{\text{InfoNCE}} = -\frac{1}{N}\sum_{i=1}^{N} \log \frac{\exp(s_{ii}/\tau)}{\sum_{j=1}^{N}\exp(s_{ij}/\tau)}, \qquad s_{ij} = \frac{a_i^\top b_j}{\lVert a_i\rVert\,\lVert b_j\rVert}
+$$
+
+Here \( s_{ij} \) is the cosine similarity of anchor \( i \) and candidate \( j \), \( \tau \) the temperature, and the other \( N-1 \) items in the batch serve as negatives (van den Oord et al., 2018; CLIP uses the symmetric version).
+
+> [!KEY] Hints
+> - Logits at position \( t \) predict token \( t+1 \): use `logits[:, :-1]` with `input_ids[:, 1:]` and `loss_mask[:, 1:]`.
+> - `log_softmax` then `gather`; never `log(softmax(...))`.
+> - DPO: use `-F.logsigmoid(z)`, which is stable for large \( |z| \). With policy = reference the loss is exactly \( \ln 2 \): that is test 1.
+> - InfoNCE: `F.cross_entropy(sim / tau, torch.arange(N))`; symmetric = average with the transpose.
+
+```diagram
+{"type":"flow","title":"DPO, with shapes","nodes":[
+ {"id":"pc","label":"policy log p(y_w)","sub":"(B,)","kind":"tensor","col":0,"row":0},
+ {"id":"rc","label":"ref log p(y_w)","sub":"(B,), no grad","kind":"tensor","col":0,"row":1},
+ {"id":"pr","label":"policy log p(y_l)","sub":"(B,)","kind":"tensor","col":0,"row":2},
+ {"id":"rr","label":"ref log p(y_l)","sub":"(B,), no grad","kind":"tensor","col":0,"row":3},
+ {"id":"w","label":"r_w = β(π − ref)","sub":"chosen reward","col":1,"row":0.5},
+ {"id":"l","label":"r_l = β(π − ref)","sub":"rejected reward","col":1,"row":2.5},
+ {"id":"loss","label":"−log σ(r_w − r_l)","sub":"mean over B","col":2,"row":1.5,"hl":true}],
+ "edges":[{"from":"pc","to":"w"},{"from":"rc","to":"w"},{"from":"pr","to":"l"},{"from":"rr","to":"l"},{"from":"w","to":"loss"},{"from":"l","to":"loss"}],
+ "caption":"Four forward passes (two models × two responses) reduce to one logistic loss per pair."}
+```
+
+```diagram
+{"type":"matrix","title":"InfoNCE: similarities sᵢⱼ / τ for a batch of 4","rows":["a0","a1","a2","a3"],"cols":["b0","b1","b2","b3"],"scale":"heat","digits":1,
+ "values":[[9.0,1.2,0.4,2.0],[0.8,8.5,1.5,0.2],[1.1,0.3,7.9,3.1],[2.2,0.9,0.6,9.4]],"hl":[[0,0],[1,1],[2,2],[3,3]],
+ "caption":"Row i is a softmax classification whose correct class is column i; every other column is a free negative."}
+```
+
+## Solution
+
+```python
+import math
+import torch
+import torch.nn.functional as F
+
+def sequence_logprobs(logits, input_ids, loss_mask):
+    """logits (B, T, V), input_ids (B, T), loss_mask (B, T) 1 = response token -> (B,)."""
+    logp = F.log_softmax(logits[:, :-1], dim=-1)                         # (B, T-1, V) predicts t+1; upcast bf16 first
+    tok_logp = logp.gather(-1, input_ids[:, 1:].unsqueeze(-1)).squeeze(-1)  # (B, T-1)
+    return (tok_logp * loss_mask[:, 1:]).sum(-1)                         # (B,)
+
+def dpo_loss(pi_chosen, pi_rejected, ref_chosen, ref_rejected, beta=0.1):
+    """All inputs (B,). Returns mean loss and the implicit rewards (detached)."""
+    r_w = beta * (pi_chosen - ref_chosen)                                # (B,)
+    r_l = beta * (pi_rejected - ref_rejected)                            # (B,)
+    loss = -F.logsigmoid(r_w - r_l).mean()                               # stable for any margin
+    return loss, r_w.detach(), r_l.detach()
+
+def info_nce(za, zb, tau=0.07, symmetric=True):
+    """za, zb (N, D); row i of za and row i of zb are a positive pair."""
+    za, zb = F.normalize(za, dim=-1), F.normalize(zb, dim=-1)            # cosine similarity
+    logits = za @ zb.T / tau                                             # (N, N)
+    labels = torch.arange(len(za), device=za.device)                     # positives on the diagonal
+    loss = F.cross_entropy(logits, labels)
+    if symmetric:
+        loss = 0.5 * (loss + F.cross_entropy(logits.T, labels))          # b -> a direction too (CLIP)
+    return loss
+```
+
+## Tests
+
+```python
+torch.manual_seed(0)
+t = lambda *v: torch.tensor(v, dtype=torch.float64)
+
+# DPO 1. Policy == reference -> loss is exactly ln 2 for any log-probs.
+x = torch.randn(5, dtype=torch.float64)
+y = torch.randn(5, dtype=torch.float64)
+loss, _, _ = dpo_loss(x, y, x.clone(), y.clone())
+assert abs(loss.item() - math.log(2)) < 1e-12
+
+# DPO 2. Hand example: beta 0.1, chosen log-ratio +2, rejected -3 -> z = 0.5, loss = log(1 + e^-0.5).
+loss, rw, rl = dpo_loss(t(-10.0), t(-15.0), t(-12.0), t(-12.0), beta=0.1)
+assert abs(loss.item() - math.log1p(math.exp(-0.5))) < 1e-12            # 0.474077
+assert abs(rw.item() - 0.2) < 1e-12 and abs(rl.item() + 0.3) < 1e-12
+
+# DPO 3. Stable for huge margins, and the gradient pushes the right way: dL/dpi_w = -beta * sigmoid(-z).
+assert abs(dpo_loss(t(0.0), t(1e4), t(0.0), t(0.0), beta=0.1)[0].item() - 1000.0) < 1e-9
+pw, pl = t(-10.0).requires_grad_(), t(-15.0).requires_grad_()
+dpo_loss(pw, pl, t(-12.0), t(-12.0), beta=0.1)[0].backward()
+assert abs(pw.grad.item() + 0.1 * torch.sigmoid(t(-0.5)).item()) < 1e-12 and pw.grad < 0 < pl.grad
+
+# Sequence log-probs vs a loop; only response positions receive gradient.
+B, T, V = 2, 6, 7
+logits = torch.randn(B, T, V, dtype=torch.float64, requires_grad=True)
+ids = torch.randint(0, V, (B, T))
+mask = torch.tensor([[0, 0, 1, 1, 1, 0],                                 # prompt 2 tokens, response 3, pad 1
+                     [0, 0, 0, 1, 1, 1]], dtype=torch.float64)
+got = sequence_logprobs(logits, ids, mask)
+want = torch.zeros(B, dtype=torch.float64)
+for b in range(B):
+    for s in range(1, T):
+        if mask[b, s]:
+            want[b] += torch.log_softmax(logits[b, s - 1], -1)[ids[b, s]]  # token s predicted at s-1
+torch.testing.assert_close(got, want)
+got.sum().backward()
+used = logits.grad.abs().sum(-1) > 0                                     # (B, T)
+assert used.tolist() == [[False, True, True, True, False, False], [False, False, True, True, True, False]]
+
+# InfoNCE 1. Loop reference (one direction).
+za, zb = torch.randn(8, 16, dtype=torch.float64), torch.randn(8, 16, dtype=torch.float64)
+ref = 0.0
+for i in range(8):
+    s = torch.stack([F.cosine_similarity(za[i], zb[j], dim=0) for j in range(8)]) / 0.1
+    ref += -(s[i] - torch.logsumexp(s, 0)) / 8
+torch.testing.assert_close(info_nce(za, zb, 0.1, symmetric=False), ref)
+
+# InfoNCE 2. Collapsed embeddings give exactly ln N; perfectly aligned orthogonal pairs give ~0.
+assert abs(info_nce(torch.ones(8, 4), torch.ones(8, 4)).item() - math.log(8)) < 1e-6
+e = torch.eye(8, dtype=torch.float64)
+assert info_nce(e, 3 * e, tau=0.05).item() < 1e-7                       # scale-invariant: cosine
+print("DPO: ln2, hand value, stability, gradient sign; seq log-probs; InfoNCE: loop, ln N, ~0 ok")
+```
+
+## Variations & follow-ups the interviewer will ask
+
+- **"Where do the four log-probs come from?"** Concatenate chosen and rejected along the batch, run the policy once with grad and the reference once under `torch.no_grad()` (or precompute reference log-probs offline), then split.
+- **"Sum or mean over tokens?"** DPO uses the **sum** (the sequence log-likelihood). Averaging per token changes the objective; length-normalized variants (SimPO, Meng et al., 2024) do it deliberately and drop the reference model.
+- **"Other preference losses?"** IPO replaces the logistic loss with a squared loss \( (z - \tfrac{1}{2\beta})^2 \) to avoid over-fitting deterministic preferences (Azar et al., 2023); cDPO/label smoothing mixes in the flipped label.
+- **"InfoNCE with a learnable temperature?"** CLIP learns \( \log(1/\tau) \) clamped so \( 1/\tau \le 100 \).
+- **"Hard negatives? Bigger batches?"** More negatives tighten the bound \( I \ge \ln N - \mathcal{L} \); MoCo keeps a queue of past embeddings, SimCLR uses large batches; SigLIP replaces the softmax by per-pair sigmoid losses so no global normalization is needed.
+
+> [!PITFALL] Common bugs
+> - No shift: pairing `logits[:, t]` with `input_ids[:, t]` scores each token given **itself**; log-probs look great and training does nothing useful.
+> - Including prompt or padding tokens in the sum: identical prompts cancel in the margin, but padding does not, and it biases toward length.
+> - Letting gradients flow into the reference model, or using the policy's own current log-probs as the reference (the loss is then constant at ln 2).
+> - `torch.log(torch.sigmoid(z))`: −inf for very negative z; use `F.logsigmoid`.
+> - InfoNCE without normalizing embeddings, or with labels that are not `arange(N)` after shuffling one side only.
+
+> [!DEEP] Where the DPO loss comes from
+> RLHF maximizes \( \mathbb{E}[r(x,y)] - \beta\,\mathrm{KL}(\pi\,\|\,\pi_{\text{ref}}) \), whose optimum is \( \pi^*(y\mid x) \propto \pi_{\text{ref}}(y\mid x)\exp(r(x,y)/\beta) \). Inverting gives \( r(x,y) = \beta\log\frac{\pi^*(y\mid x)}{\pi_{\text{ref}}(y\mid x)} + \beta\log Z(x) \). Plug this into the Bradley–Terry preference model \( P(y_w \succ y_l) = \sigma(r_w - r_l) \): the intractable \( \log Z(x) \) cancels because both responses share the prompt, leaving a maximum-likelihood objective on the policy itself. Hence "your language model is secretly a reward model". Known failure modes: both chosen and rejected log-probs often **decrease** during training (only the margin grows), and DPO can over-optimize when preferences are near-deterministic, since the logistic loss keeps pushing the margin to infinity. For InfoNCE, Poole et al. (2019) show \( \ln N - \mathcal{L} \) is a lower bound on mutual information that saturates at \( \ln N \), one reason contrastive methods want large batches.
+
+> [!REMEMBER]
+> - DPO: \( -\log\sigma(\beta[(\pi_w - \text{ref}_w) - (\pi_l - \text{ref}_l)]) \) on **summed response** log-probs; equals ln 2 at init.
+> - Sequence log-probs: `log_softmax(logits[:, :-1])` gathered at `ids[:, 1:]`, masked by `mask[:, 1:]`.
+> - InfoNCE: cross-entropy of `normalize(a) @ normalize(b).T / τ` with labels `arange(N)`; collapsed = ln N.
+
+### Check yourself
+- What is the DPO loss value when the policy equals the reference? :: ln 2, because the margin is 0 and −log σ(0) = ln 2.
+- How do you align logits and labels to get sequence log-probs from a causal LM? :: Use logits[:, :-1] with input_ids[:, 1:] (and the mask shifted the same way).
+- Why does log Z(x) disappear from the DPO objective? :: Chosen and rejected share the prompt, so the partition term cancels in the reward difference.
+- What are the labels in InfoNCE over a batch of N pairs? :: arange(N): the positive for row i is column i.
+- What InfoNCE value do collapsed (identical) embeddings give? :: Exactly ln N, since every row is a uniform softmax.
+
+### Flashcards
+- DPO loss? :: −log σ(β[(log π(y_w) − log π_ref(y_w)) − (log π(y_l) − log π_ref(y_l))]).
+- DPO implicit reward? :: β · (log π_θ(y|x) − log π_ref(y|x)).
+- Stable −log σ(z) in PyTorch? :: −F.logsigmoid(z).
+- InfoNCE loss? :: CE(normalize(a) normalize(b)ᵀ / τ, arange(N)); CLIP averages both directions.
+- InfoNCE mutual-information bound? :: I(X; Y) ≥ ln N − L_InfoNCE.
+- SimPO vs DPO? :: SimPO uses length-normalized log-probs and no reference model, plus a target margin.
+
+# Drill: evaluation metrics: ROC-AUC, precision@k and NDCG
+<!-- mins: 18 | tags: evaluation, metrics, ranking, auc, ndcg, numpy -->
+
+> [!TLDR]
+> ROC-AUC is the probability that a random positive is scored above a random negative, computable in \( O(n\log n) \) from **ranks** (ties count one half). Precision@k asks how many of the top k are relevant; NDCG@k also rewards putting the **most** relevant items **first**, normalized by the best possible ordering. Every one of them has a tie or empty-case trap.
+
+## The task
+
+In NumPy, no scikit-learn:
+
+- `roc_auc(y, s)`: `y (n,)` in {0, 1}, `s (n,)` scores. \( O(n \log n) \), ties handled.
+- `precision_at_k(rel, scores, k)` and `ndcg_at_k(rel, scores, k)`: `rel (Q, n)` relevance per item (binary or graded) for Q queries, `scores (Q, n)`; return `(Q,)`.
+- Test each against a slow definition.
+
+## Think first
+
+$$
+\text{AUC} = P(s^+ > s^-) + \tfrac{1}{2}P(s^+ = s^-) = \frac{R_+ - n_+(n_+ + 1)/2}{n_+\, n_-}
+$$
+
+Here \( n_+, n_- \) are the numbers of positives and negatives, and \( R_+ \) is the sum of the (1-based, tie-averaged) ranks of the positives when all scores are sorted ascending: the Mann–Whitney U statistic.
+
+$$
+\text{DCG@}k = \sum_{i=1}^{k} \frac{2^{\text{rel}_i} - 1}{\log_2(i + 1)}, \qquad \text{NDCG@}k = \frac{\text{DCG@}k}{\text{IDCG@}k}
+$$
+
+Here \( \text{rel}_i \) is the relevance of the item ranked at position \( i \) by the model, and IDCG@k is the DCG of the ideal ordering (items sorted by true relevance), so NDCG lies in \( [0, 1] \).
+
+> [!KEY] Hints
+> - Average ranks with `np.unique(s, return_inverse=True, return_counts=True)`: the last rank of each tie group is `cumsum(counts)`; the average is `last − (counts − 1)/2`.
+> - The slow reference is the definition: loop over all positive–negative pairs, 1 if ordered right, 0.5 if tied.
+> - Ranking metrics: `order = argsort(-scores, axis=-1, kind="stable")`, then `take_along_axis(rel, order, -1)[:, :k]`.
+> - IDCG uses the **true** relevances sorted, not the model's scores; if IDCG = 0 (no relevant items), define NDCG = 0 and say so.
+
+```diagram
+{"type":"plot","title":"ROC of the hand example (AUC = 3.5/6)","x":[0,1],"y":[0,1],"xlabel":"false positive rate","ylabel":"true positive rate",
+ "series":[{"label":"model","points":[[0,0],[0,0.333],[0.5,0.333],[0.5,0.667],[1,1]],"kind":"line"},{"label":"random","fn":"x","style":"dashed"}],
+ "marks":[{"at":[0.5,0.667],"label":"threshold 0.7"},{"at":[1,1],"label":"tie at 0.3: diagonal step"}],
+ "caption":"Each threshold adds a point; a tie between a positive and a negative moves diagonally, which is where the ½ comes from."}
+```
+
+```diagram
+{"type":"bars","title":"NDCG position discount 1/log₂(i + 1)","items":[{"label":"rank 1","value":1,"hl":true},{"label":"rank 2","value":0.631},{"label":"rank 3","value":0.5},{"label":"rank 4","value":0.431},{"label":"rank 5","value":0.387},{"label":"rank 10","value":0.289}],
+ "caption":"Moving a relevant item from rank 2 to rank 1 is worth more than moving it from rank 10 to rank 5."}
+```
+
+## Solution
+
+```python
+import numpy as np
+
+def average_ranks(x):
+    """1-based ranks of x (ascending); tied values share the average of their ranks."""
+    _, inv, counts = np.unique(x, return_inverse=True, return_counts=True)
+    last = np.cumsum(counts)                                # rank of the last member of each tie group
+    return (last - (counts - 1) / 2.0)[inv]                 # (n,)
+
+def roc_auc(y, s):
+    y = np.asarray(y).astype(bool)
+    n_pos, n_neg = y.sum(), (~y).sum()
+    if n_pos == 0 or n_neg == 0:
+        raise ValueError("AUC is undefined with only one class")
+    r = average_ranks(np.asarray(s, dtype=float))
+    return (r[y].sum() - n_pos * (n_pos + 1) / 2.0) / (n_pos * n_neg)
+
+def _ranked(rel, scores, k):
+    order = np.argsort(-scores, axis=-1, kind="stable")    # (Q, n) best first; ties -> lower index first
+    return np.take_along_axis(rel, order, axis=-1)[:, :k]  # (Q, k) relevance in ranked order
+
+def precision_at_k(rel, scores, k):
+    return (_ranked(rel, scores, k) > 0).sum(-1) / k        # (Q,); divide by k even if n < k
+
+def ndcg_at_k(rel, scores, k):
+    rel = np.asarray(rel, dtype=float)
+    disc = 1.0 / np.log2(np.arange(2, k + 2))               # (k,) positions 1..k
+    gains = 2.0 ** _ranked(rel, scores, k) - 1              # (Q, k')
+    dcg = (gains * disc[:gains.shape[-1]]).sum(-1)          # (Q,)
+    ideal = -np.sort(-rel, axis=-1)[:, :k]                  # true relevances, best first
+    idcg = ((2.0 ** ideal - 1) * disc[:ideal.shape[-1]]).sum(-1)
+    return np.where(idcg > 0, dcg / np.where(idcg > 0, idcg, 1.0), 0.0)   # no relevant items -> 0
+```
+
+## Tests
+
+```python
+def auc_pairs(y, s):
+    """Slow reference: the definition over all positive-negative pairs."""
+    pos, neg = s[y == 1], s[y == 0]
+    return np.mean([1.0 if p > q else 0.5 if p == q else 0.0 for p in pos for q in neg])
+
+def auc_trapezoid(y, s):
+    """ROC curve from distinct thresholds, area by the trapezoid rule."""
+    order = np.argsort(-s, kind="stable")
+    ys, ss = y[order], s[order]
+    tps, fps = np.cumsum(ys), np.cumsum(1 - ys)
+    idx = np.r_[np.nonzero(np.diff(ss))[0], len(s) - 1]     # last index of each distinct score
+    tpr = np.r_[0, tps[idx]] / tps[-1]
+    fpr = np.r_[0, fps[idx]] / fps[-1]
+    return np.trapezoid(tpr, fpr)
+
+# AUC 1. Hand example from the diagram: 3 positives, 2 negatives, one tied pair.
+y = np.array([1, 0, 1, 0, 1]); s = np.array([0.9, 0.8, 0.7, 0.3, 0.3])
+assert np.isclose(roc_auc(y, s), 3.5 / 6) and np.isclose(auc_trapezoid(y, s), 3.5 / 6)
+np.testing.assert_allclose(average_ranks(s), [5, 4, 3, 1.5, 1.5])
+
+# AUC 2. Random data with many ties: rank formula == pair definition == trapezoid.
+rng = np.random.default_rng(0)
+for _ in range(50):
+    y = rng.integers(0, 2, 60); y[:2] = [0, 1]
+    s = np.round(rng.normal(size=60) + y, 1)                # rounding creates ties
+    a = roc_auc(y, s)
+    assert np.isclose(a, auc_pairs(y, s)) and np.isclose(a, auc_trapezoid(y, s))
+    assert np.isclose(roc_auc(y, np.exp(3 * s)), a)          # invariant to monotone transforms
+    assert np.isclose(roc_auc(y, -s), 1 - a)                 # flipping scores flips AUC
+assert roc_auc([0, 0, 1, 1], [1, 1, 1, 1]) == 0.5           # constant scores
+
+# Ranking 1. Hand example: relevance in ranked order [3, 2, 3, 0, 1, 2].
+rel = np.array([[3, 2, 3, 0, 1, 2]]); scores = np.array([[6.0, 5, 4, 3, 2, 1]])
+np.testing.assert_allclose(precision_at_k(rel, scores, 3), [1.0])
+np.testing.assert_allclose(precision_at_k(rel, scores, 4), [0.75])
+d = 7 + 3 / np.log2(3) + 7 / 2 + 0 + 1 / np.log2(6) + 3 / np.log2(7)       # gains 2^rel - 1
+i = 7 + 7 / np.log2(3) + 3 / 2 + 3 / np.log2(5) + 1 / np.log2(6) + 0       # ideal [3, 3, 2, 2, 1, 0]
+np.testing.assert_allclose(ndcg_at_k(rel, scores, 6), [d / i])
+print(f"NDCG@6 hand example = {d / i:.4f}")                                   # 0.9488
+
+# Ranking 2. Batched queries vs a per-query loop; perfect ordering = 1; no relevant items = 0.
+R = rng.integers(0, 4, size=(20, 15)); S = rng.normal(size=(20, 15))
+def ndcg_loop(r, s, k):
+    ranked = r[np.argsort(-s, kind="stable")][:k]
+    dcg = sum((2.0 ** g - 1) / np.log2(p + 2) for p, g in enumerate(ranked))
+    idcg = sum((2.0 ** g - 1) / np.log2(p + 2) for p, g in enumerate(sorted(r, reverse=True)[:k]))
+    return dcg / idcg if idcg > 0 else 0.0
+np.testing.assert_allclose(ndcg_at_k(R, S, 5), [ndcg_loop(R[q], S[q], 5) for q in range(20)])
+np.testing.assert_allclose(ndcg_at_k(R, R + 0.0, 10), 1.0)                  # scores = true relevance
+assert ndcg_at_k(np.zeros((1, 5)), rng.normal(size=(1, 5)), 3)[0] == 0.0
+print("AUC: hand, pairs, trapezoid, invariances; precision@k; NDCG hand, batched, edges ok")
+```
+
+## Variations & follow-ups the interviewer will ask
+
+- **"PR-AUC / average precision?"** \( \text{AP} = \frac{1}{n_+}\sum_{k:\,y_k = 1} \text{precision@}k \) over the ranked list. Prefer it to ROC-AUC under heavy class imbalance: ROC-AUC can look excellent while precision at useful thresholds is poor.
+- **"Recall@k, MRR, hit rate?"** Recall@k divides hits by the number of relevant items; MRR averages \( 1/\text{rank} \) of the first relevant item; HR@k is "any hit in the top k".
+- **"Linear or exponential gain in NDCG?"** \( 2^{\text{rel}} - 1 \) (Burges et al., 2005) emphasizes highly relevant items; linear gain \( \text{rel} \) is also common. Always state which one, since numbers are not comparable.
+- **"AUC on 1 billion rows?"** Sort once (or histogram scores into bins and count positives/negatives per bin, which is what streaming metrics do), then the rank formula is a single pass.
+- **"Is AUC a proper metric for calibration?"** No: it only depends on the ordering. Use log loss, Brier score or a reliability diagram (ECE) for calibration.
+
+> [!PITFALL] Common bugs
+> - Ignoring ties: sorting and counting with strict `>` gives a different (and order-dependent) AUC whenever scores repeat, which is common with quantized or rounded scores.
+> - The O(n²) pairwise loop or an (n_pos, n_neg) broadcast in production: fine as a test, out of memory at scale.
+> - IDCG computed from the **model's** ranking (always gives NDCG = 1) or over all items instead of the top k.
+> - Precision@k dividing by the number of retrieved items when fewer than k exist, silently inflating it; state the convention.
+> - Averaging per-query NDCG with queries that have no relevant items counted as 1 (or as NaN that `np.mean` propagates).
+
+> [!DEEP] What these metrics really measure
+> AUC equals the Wilcoxon–Mann–Whitney statistic (Hanley & McNeil, 1982): it is the normalized number of correctly ordered positive–negative pairs, so it is threshold-free and invariant to any monotone transform of the scores, but it weights all pairs equally, including pairs deep in the tail that no deployed threshold will ever separate. That is why ranking and retrieval use top-heavy metrics. NDCG's \( 1/\log_2(i+1) \) discount comes from Järvelin & Kekäläinen (2002); LambdaRank/LambdaMART (Burges, 2010) optimize it by weighting pairwise gradients by \( |\Delta\text{NDCG}| \) from swapping two items, since NDCG itself is piecewise constant in the scores and has zero gradient almost everywhere. Offline metric gains do not always transfer online: position bias in logged clicks means "relevance labels" from clicks need debiasing (inverse propensity weighting) before NDCG on them means much.
+
+> [!REMEMBER]
+> - AUC = (sum of positive ranks − n₊(n₊+1)/2) / (n₊n₋), tie-averaged ranks; pairs and trapezoid as references.
+> - Precision@k = relevant in top k / k; NDCG@k = DCG of model order / DCG of ideal order, discount 1/log₂(i+1).
+> - State conventions: tie handling, gain function, empty-query value.
+
+### Check yourself
+- What probability does ROC-AUC equal? :: P(score of a random positive > score of a random negative), with ties counting one half.
+- How do you compute AUC in O(n log n)? :: Rank all scores with tie-averaged ranks; AUC = (R₊ − n₊(n₊+1)/2)/(n₊n₋).
+- What is IDCG@k? :: The DCG@k of the ideal ordering, items sorted by their true relevance.
+- Why is AUC invariant to applying exp to the scores? :: It depends only on the ordering of scores, which any strictly increasing transform preserves.
+- When would you prefer average precision over ROC-AUC? :: Under heavy class imbalance, where ROC-AUC stays high even when precision at useful thresholds is low.
+
+### Flashcards
+- ROC-AUC rank formula? :: (R₊ − n₊(n₊+1)/2) / (n₊ n₋) with tie-averaged ascending ranks.
+- DCG@k? :: Σᵢ₌₁ᵏ (2^relᵢ − 1) / log₂(i + 1).
+- NDCG@k? :: DCG@k / IDCG@k, IDCG from true relevances sorted descending; 0 if no relevant items.
+- Precision@k vs recall@k? :: Hits in top k divided by k vs divided by the total number of relevant items.
+- MRR? :: Mean over queries of 1 / rank of the first relevant item.
+- Average precision? :: Mean of precision@k over the ranks k of the relevant items.
+
+# Reviewing AI-generated ML code: a checklist with 10 seeded-bug examples
+<!-- mins: 25 | tags: code-review, debugging, testing, numpy, pytorch -->
+
+> [!TLDR]
+> AI-generated ML code usually **runs**: shapes line up, the loss is a finite number, and the bug is silent. Review it with a fixed checklist (shapes, axes, numerics, masks and shifts, train/eval state, the optimizer loop, the data pipeline), then **write the one test that would fail** if the suspected bug were real. Ten seeded bugs below, each with the test that exposes it.
+
+## The problem
+
+Interviewers increasingly hand you code ("this was written by a model, is it right?") and score how fast you find what is wrong and how you prove it. Day to day, you will review far more ML code than you write.
+
+ML bugs are uniquely quiet. A wrong axis, a missing shift or a mask off by one still produces a decreasing loss curve. Reading for syntax finds nothing; you need to read for **meaning**, then confirm with evidence.
+
+## The review checklist
+
+```diagram
+{"type":"mindmap","center":"Review ML code","branches":[
+ {"label":"Shapes","items":["Annotate every line","(n,) vs (n, 1)","view vs transpose"]},
+ {"label":"Axes + reductions","items":["softmax axis","mean vs sum","which dim is batch"]},
+ {"label":"Numerics","items":["exp / log of raw logits","eps placement","fp16 overflow"]},
+ {"label":"Masks + shifts","items":["causal diagonal","padding in loss","labels shifted by 1"],"hl":true},
+ {"label":"State","items":["train() / eval()","zero_grad","no_grad at eval"]},
+ {"label":"Data","items":["X, y aligned","leakage across split","shuffle per epoch"]}]}
+```
+
+| Area | Question to ask of every line | Typical silent failure |
+|---|---|---|
+| Shapes | What is the shape here? Write it in a comment. | Broadcast to `(n, n)`, scrambled heads |
+| Axes | Which axis is reduced, and is it the right one? | Softmax over the batch |
+| Numerics | Can any `exp` overflow or `log` see 0? | NaN after some steps, or `inf` loss |
+| Masks / shifts | Can position t see t? t+1? Does padding count? | Leakage of the future, copy-task loss |
+| State | Is the model in the right mode, are gradients fresh? | Dropout at eval, accumulating gradients |
+| Data | Are inputs and labels still paired? Any test data in fitting? | Chance-level accuracy, optimistic metrics |
+
+## How to review: the procedure
+
+```diagram
+{"type":"flow","title":"From suspicion to proof","nodes":[
+ {"id":"a","label":"Read the spec","sub":"what should it compute?","col":0,"row":0},
+ {"id":"b","label":"Annotate shapes","sub":"every tensor line","col":1,"row":0},
+ {"id":"c","label":"Walk the checklist","sub":"axes, numerics, masks, state, data","col":2,"row":0},
+ {"id":"d","label":"Form a hypothesis","sub":"'softmax over batch'","col":2,"row":1},
+ {"id":"e","label":"Write the failing test","sub":"invariant or reference","col":1,"row":1,"hl":true},
+ {"id":"f","label":"Fix + rerun","sub":"test now passes","col":0,"row":1}],
+ "edges":[{"from":"a","to":"b"},{"from":"b","to":"c"},{"from":"c","to":"d"},{"from":"d","to":"e"},{"from":"e","to":"f"}],
+ "caption":"A review claim without a failing test is an opinion; with one, it is a bug report."}
+```
+
+> [!KEY] The tests that catch most bugs
+> Rows sum to 1. Output unchanged when the future changes. Loss at init \( \approx \ln V \). Loss reaches ~0 when overfitting one batch. Matches a slow loop reference. Matches the library implementation with copied weights. Two eval passes give identical outputs.
+
+## The 10 seeded bugs
+
+Each block below is runnable: it shows the bug, the symptom and the test that catches it. Shared imports first.
+
+```python
+import math
+import numpy as np
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+rng = np.random.default_rng(0)
+torch.manual_seed(0)
+```
+
+### Bug 1: softmax over the wrong axis
+
+```python
+def softmax_bug(z):                                         # z (B, V)
+    e = np.exp(z - z.max(axis=-1, keepdims=True))
+    return e / e.sum(axis=0, keepdims=True)                 # BUG: normalizes over the batch
+
+def softmax_fix(z):
+    e = np.exp(z - z.max(axis=-1, keepdims=True))
+    return e / e.sum(axis=-1, keepdims=True)
+
+z = rng.normal(size=(4, 4))                                 # square: no shape error to warn you
+assert not np.allclose(softmax_bug(z).sum(-1), 1)           # invariant test catches it
+assert np.allclose(softmax_fix(z).sum(-1), 1)
+```
+
+Symptom: trains "somewhat", because each column is still a distribution. Test: every row sums to 1.
+
+### Bug 2: log of a softmax on raw logits
+
+```python
+def ce_bug(z, y):                                           # z (B, V), y (B,)
+    p = np.exp(z) / np.exp(z).sum(-1, keepdims=True)        # BUG: exp(1000) = inf
+    return -np.log(p[np.arange(len(y)), y]).mean()
+
+def ce_fix(z, y):
+    m = z.max(-1, keepdims=True)
+    logZ = m[:, 0] + np.log(np.exp(z - m).sum(-1))          # log-sum-exp
+    return (logZ - z[np.arange(len(y)), y]).mean()
+
+z, y = np.array([[1000.0, 0.0], [0.0, 1000.0]]), np.array([0, 0])
+with np.errstate(all="ignore"):
+    assert np.isnan(ce_bug(z, y))                           # inf / inf = NaN
+assert np.isclose(ce_fix(z, y), 500.0)                      # (0 + 1000) / 2
+```
+
+Symptom: NaN after a few thousand steps, once some logit grows large. Test: extreme inputs (1e3, -1e3) must give finite, exact values.
+
+### Bug 3: a causal mask that hides the diagonal
+
+```python
+def causal_attn(x, k_offset):                               # x (T, d); self-attention, Q = K = V = x
+    T = len(x)
+    S = x @ x.T / np.sqrt(x.shape[1])
+    S[np.triu(np.ones((T, T), dtype=bool), k=k_offset)] = -np.inf   # positions to BLOCK
+    S = S - S.max(-1, keepdims=True)
+    P = np.exp(S); P /= P.sum(-1, keepdims=True)
+    return P @ x
+
+x = rng.normal(size=(4, 3))
+with np.errstate(all="ignore"):
+    out_bug = causal_attn(x, k_offset=0)                    # BUG: blocks j >= i, including i itself
+assert np.isnan(out_bug[0]).all()                           # token 0 sees nothing -> NaN
+np.testing.assert_allclose(causal_attn(x, k_offset=1)[0], x[0])   # token 0 attends only to itself
+```
+
+Symptom: NaN at position 0, or (with a finite fill like `-1e9`) a model where no token sees itself. Test: the first position's output must equal its own value vector.
+
+### Bug 4: `(n, 1)` minus `(n,)` broadcasts to `(n, n)`
+
+```python
+X = rng.normal(size=(50, 3)); w = rng.normal(size=(3, 1)); y = rng.normal(size=50)
+pred = X @ w                                                # (50, 1)
+loss_bug = ((pred - y) ** 2).mean()                         # BUG: (50, 1) - (50,) -> (50, 50)
+loss_fix = ((pred[:, 0] - y) ** 2).mean()
+loss_loop = sum((pred[i, 0] - y[i]) ** 2 for i in range(50)) / 50
+assert np.isclose(loss_fix, loss_loop) and not np.isclose(loss_bug, loss_loop)
+assert (pred - y).shape == (50, 50)                         # one shape assert would have caught it
+```
+
+Symptom: the loss decreases but plateaus high; gradients are averaged over all pairs. Test: compare with a loop, or `assert pred.shape == y.shape`.
+
+### Bug 5: shuffling features and labels separately
+
+```python
+X = rng.normal(size=(500, 2)); y = (X[:, 0] + X[:, 1] > 0).astype(int)
+Xb, yb = X.copy(), y.copy()
+rng.shuffle(Xb); rng.shuffle(yb)                            # BUG: two different permutations
+perm = rng.permutation(len(X)); Xf, yf = X[perm], y[perm]   # FIX: one permutation for both
+
+def agreement(X, y):                                        # how well the true rule explains the labels
+    return np.mean((X[:, 0] + X[:, 1] > 0) == y)
+assert agreement(Xf, yf) == 1.0 and abs(agreement(Xb, yb) - 0.5) < 0.1
+```
+
+Symptom: training accuracy stuck at chance (or a model that memorizes noise). Test: a known relation (or simply `X[i]` still paired with `y[i]`) survives the pipeline.
+
+### Bug 6: softmax before `F.cross_entropy`
+
+```python
+V = 10
+logits = torch.full((1, V), -20.0); logits[0, 3] = 20.0     # a perfectly confident, correct model
+target = torch.tensor([3])
+loss_bug = F.cross_entropy(torch.softmax(logits, -1), target)   # BUG: cross_entropy applies log_softmax itself
+loss_fix = F.cross_entropy(logits, target)
+assert abs(loss_bug.item() - math.log(1 + (V - 1) / math.e)) < 1e-4   # stuck at 1.46, can never reach 0
+assert loss_fix.item() < 1e-6
+```
+
+Symptom: the loss plateaus at a strange floor and gradients are tiny. Test: a perfect model must get a loss near 0.
+
+### Bug 7: no `zero_grad()` in the training loop
+
+```python
+def train(zero_grad):
+    w = torch.tensor([0.0], requires_grad=True)
+    opt = torch.optim.SGD([w], lr=0.1)
+    for _ in range(200):
+        if zero_grad:
+            opt.zero_grad()
+        loss = ((w - 3.0) ** 2).sum()
+        loss.backward()                                     # .grad ACCUMULATES across calls
+        opt.step()
+    return w.item()
+
+assert abs(train(zero_grad=True) - 3.0) < 1e-4
+assert abs(train(zero_grad=False) - 3.0) > 0.5              # BUG: steps use the sum of all past gradients
+```
+
+Symptom: oscillation or divergence that a smaller learning rate only delays. Test: on a convex toy problem the loop must converge to the known optimum.
+
+### Bug 8: evaluating without `model.eval()`
+
+```python
+net = nn.Sequential(nn.Linear(4, 16), nn.BatchNorm1d(16), nn.ReLU(), nn.Dropout(0.5), nn.Linear(16, 2))
+xb = torch.randn(32, 4)
+net.train(); net(torch.randn(64, 4) * 3 + 1)                # one training step's forward
+with torch.no_grad():
+    stats_before = net[1].running_mean.clone()
+    a, b = net(xb), net(xb)                                 # BUG: still in train mode
+    assert not torch.allclose(a, b)                         # dropout: two "evals" disagree
+    assert not torch.allclose(net[1].running_mean, stats_before)   # BN statistics drifted on eval data
+    net.eval()                                              # FIX
+    torch.testing.assert_close(net(xb), net(xb))
+```
+
+Symptom: noisy validation metrics, and BatchNorm running statistics silently fitted to the evaluation set. Test: two evaluation passes must be identical, and evaluation must not change any buffer.
+
+### Bug 9: splitting heads with `view` alone
+
+```python
+B, T, C, H = 2, 5, 8, 2
+q = torch.randn(B, T, C)
+heads_bug = q.view(B, H, T, C // H)                         # BUG: same shape, mixes tokens into heads
+heads_fix = q.view(B, T, H, C // H).transpose(1, 2)         # (B, H, T, dh)
+ref = torch.stack([q[..., h * (C // H):(h + 1) * (C // H)] for h in range(H)], dim=1)  # head h = channel slice h
+torch.testing.assert_close(heads_fix, ref)
+assert not torch.allclose(heads_bug, ref)
+```
+
+Symptom: the model trains, a little worse; attention patterns look odd. Test: compare with a per-head slicing reference.
+
+### Bug 10: next-token labels not shifted
+
+```python
+V, T = 50, 12
+ids = torch.randint(0, V, (4, T))
+copy_logits = 30.0 * F.one_hot(ids, V).float()              # a "model" that just copies its input
+loss_bug = F.cross_entropy(copy_logits.reshape(-1, V), ids.reshape(-1))        # BUG: target = input
+loss_fix = F.cross_entropy(copy_logits[:, :-1].reshape(-1, V), ids[:, 1:].reshape(-1))
+assert loss_bug.item() < 1e-6                               # a trivial model looks perfect
+assert loss_fix.item() > 5.0                                # and is exposed once labels are shifted
+```
+
+Symptom: the loss falls to ~0 within a few hundred steps and generation is garbage. Test: a copy model must **not** score well; or check that the loss at init is \( \approx \ln V \) and does not collapse suspiciously fast.
+
+```python
+print("all 10 seeded bugs reproduced and caught by their tests")
+```
+
+## Worked example: reviewing a snippet out loud
+
+```diagram
+{"type":"sequence","title":"A 3-minute review","actors":["You","Code"],"reveal":true,"messages":[
+ {"from":"You","to":"Code","label":"What are the shapes?","why":"Annotate: logits (B, T, V), targets (B, T)."},
+ {"from":"Code","to":"You","label":"loss = CE(logits.view(-1, V), ids.view(-1))","why":"Logits and targets come from the same ids with no shift."},
+ {"from":"You","to":"Code","label":"Hypothesis: labels not shifted","hl":true,"why":"Position t is trained to predict token t, which it can see."},
+ {"from":"You","to":"Code","label":"Test: copy model loss","why":"If a copy model gets ~0 loss, the objective is wrong. It does: bug confirmed."},
+ {"from":"You","to":"Code","label":"Fix: logits[:, :-1] vs ids[:, 1:]","why":"Rerun: copy model now has high loss; real training starts at ≈ ln V."}]}
+```
+
+> [!PITFALL] Reviewing by reading only
+> "Looks right" is not evidence. AI-written code is fluent and well commented, which makes silent bugs more convincing, not less. Every claim in your review should come with a two-line test or a hand calculation.
+
+> [!PITFALL] Trusting a decreasing loss
+> Bugs 4, 6, 9 and 10 all train with a falling loss. Compare against the expected numbers: \( \ln V \) at init, a known optimum on a toy problem, a reference implementation.
+
+> [!DEEP] Why ML bugs are silent, and how experienced reviewers think
+> Neural networks are robust optimizers: given a broken objective, they find the best solution to the problem you **actually** wrote. A scrambled head split is just a different fixed permutation the next layer can partly undo; a missing shift is a solvable (trivial) task; dropout at eval is noise the metric averages over. That is why Karpathy's "recipe for training neural networks" (2019) insists on verifying the loss at init, overfitting one batch, visualizing the exact tensors entering the network, and adding complexity one step at a time. Experienced reviewers also look for **distribution-level** bugs that no unit test sees: train/test leakage through normalization fitted on all data or duplicate items across splits, evaluation sets contaminated by pretraining data, a tokenizer or preprocessing mismatch between training and serving, and metrics computed on padded positions. For these, the evidence is a comparison: metric on a clean held-out set, a deduplication check, or the same input pushed through both pipelines.
+
+> [!REMEMBER]
+> - Checklist: shapes, axes, numerics, masks and shifts, train/eval state, optimizer loop, data pairing and leakage.
+> - Turn every suspicion into a failing test: invariant, slow reference, library reference, or expected loss value.
+> - A falling loss proves nothing; ln V at init, overfit-one-batch, and copy-model checks do.
+
+### Check yourself
+- Why are ML bugs often silent? :: The code still runs and the optimizer minimizes whatever objective was actually written, so the loss still falls.
+- What test exposes a softmax over the wrong axis? :: Assert every row of the output sums to 1 (use a square input so shapes do not hide it).
+- What is the loss floor when softmax is applied before F.cross_entropy for V classes and a perfect model? :: log(1 + (V − 1)/e), about 1.46 for V = 10, instead of 0.
+- How do you prove next-token labels are not shifted? :: A model that copies its input gets near-zero loss; with correct shifting it must score badly.
+- Which two things go wrong when evaluating without model.eval()? :: Dropout stays active (non-deterministic outputs) and BatchNorm uses batch statistics and updates its running stats on eval data.
+
+### Flashcards
+- ML code review checklist? :: Shapes, axes/reductions, numerics, masks/shifts, train-eval state, optimizer loop, data pairing/leakage.
+- Test for missing zero_grad? :: A convex toy problem must converge to its known optimum; accumulating gradients oscillate.
+- Test for causal-mask diagonal bug? :: Position 0's output must equal its own value vector (no NaN).
+- Test for head-split view bug? :: Compare against slicing channel block h for head h.
+- Test for (n, 1) vs (n,) broadcasting? :: assert pred.shape == y.shape, or compare loss with a loop.
+- Double softmax symptom? :: Loss floor > 0 and tiny gradients; F.cross_entropy expects raw logits.
+- Shuffled X and y separately? :: Labels decouple from features; accuracy at chance. Use one permutation for both.
+
