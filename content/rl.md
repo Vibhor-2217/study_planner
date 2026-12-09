@@ -3085,3 +3085,824 @@ Total \( = 2.0 - 0.1\cdot1.1 = 1.89 \). Note token 2's positive KL reward: a sin
 - InstructGPT headline :: Labellers preferred a 1.3B RLHF model's outputs to 175B GPT-3's (Ouyang et al., 2022).
 - RLAIF / Constitutional AI :: Use an AI model guided by written principles to produce preference labels instead of (some) humans (Bai et al., 2022).
 - Reward overoptimisation :: Proxy reward keeps rising while true reward peaks and falls as the policy moves away from the reference (Gao et al., 2023).
+
+# RL for LLMs beyond PPO: DPO, GRPO, RLVR and process rewards
+<!-- mins: 32 | tags: rl, llm, dpo, grpo, rlvr, process-reward, reward-hacking, reasoning -->
+
+> [!TLDR]
+> PPO-RLHF works, but it needs four models and a learned reward that can be gamed. Three ideas simplified it. **DPO** (2023) fits the KL-regularised RLHF optimum directly from preference pairs with a classification loss: no sampling, no reward model. **GRPO** (2024) keeps online RL but drops the critic: the average reward of several answers to the same prompt is the baseline. **RLVR** replaces the reward model with a program that checks the answer (math, code), and is how reasoning models such as DeepSeek-R1 (2025) were trained. Whatever the reward, the policy will exploit any gap in it, so reward hacking is the central engineering problem.
+
+## The problem
+
+The previous lesson's PPO-RLHF loop has four costs. It keeps **four models** in memory (policy, critic, reference, reward model). The **critic** must predict, from every token prefix, a reward that only arrives at the end. The **reward model** is a proxy that the policy learns to fool. And **generation** dominates wall-clock time.
+
+Every method in this lesson answers one of two separate questions:
+
+1. **Where does the reward come from?** Human preferences (a reward model or the pairs themselves), a program that checks the answer (a verifier), or a step-by-step judge (a process reward model).
+2. **How do we optimise it?** Online RL with a critic (PPO), online RL with a sampled baseline (GRPO, RLOO), or an offline closed-form shortcut (DPO).
+
+| method | reward source | samples from the policy during training? | critic? | big models in memory |
+|---|---|---|---|---|
+| PPO-RLHF | learned reward model | yes | yes | 4 |
+| DPO | implicit, from preference pairs | no (offline) | no | 2 (reference log-probs can be precomputed) |
+| GRPO + reward model | learned reward model | yes | no | 3 |
+| GRPO + verifier (RLVR) | program: unit tests, answer checker | yes | no | 1 to 2 (reference only if a KL term is used) |
+
+## The intuition
+
+> [!ANALOGY]
+> **DPO**: instead of hiring a food critic and having the chef cook to please them, hand the chef the stack of "dish A beat dish B" cards and say: drift toward the winners and away from the losers, measured relative to how you used to cook. **GRPO**: grading on a curve inside a study group. Everyone answers the same question eight times; answers above the group average are reinforced, those below are discouraged. Nobody needs to predict in advance how hard the question was (the critic's job). **RLVR**: an answer key instead of a critic's opinion.
+
+```diagram
+{"type":"compare","title":"Three ways past PPO-RLHF","cols":[
+ {"title":"DPO (2023)","points":["Offline preference pairs","Loss: logistic on log-ratio margin","No reward model, no sampling"],"verdict":"Cheap preference tuning"},
+ {"title":"GRPO (2024)","points":["Online: G answers per prompt","Baseline = group mean reward","PPO-style clipping, no critic"],"verdict":"Critic-free online RL","hl":true},
+ {"title":"RLVR (2024-25)","points":["Reward = program checks answer","Math answers, unit tests, constraints","Usually optimised with GRPO-like methods"],"verdict":"Reasoning models"}]}
+```
+
+## How it works
+
+### DPO: from Bradley-Terry to a classification loss
+
+Start from the RLHF objective of the previous lesson: maximise reward while staying close to the reference policy \( \pi_{\text{ref}} \) (the SFT model). Its optimum has a closed form:
+
+$$
+\pi^*(y\mid x) = \frac{1}{Z(x)}\,\pi_{\text{ref}}(y\mid x)\,\exp\!\big(r(x,y)/\beta\big),
+\qquad Z(x) = \sum_{y}\pi_{\text{ref}}(y\mid x)\,\exp\!\big(r(x,y)/\beta\big)
+$$
+
+\( x \) is the prompt, \( y \) a whole response, \( r \) the reward, \( \beta \) the KL strength, and \( Z(x) \) the normaliser. \( Z(x) \) sums over every possible string, so you can never compute it. DPO's trick (Rafailov et al., "Direct Preference Optimization: Your Language Model is Secretly a Reward Model", NeurIPS 2023) is to make it cancel.
+
+> [!MATH] The derivation in four lines
+> 1. Why that optimum: \( \mathbb{E}_\pi[r] - \beta\,\mathrm{KL}(\pi\|\pi_{\text{ref}}) = -\beta\,\mathrm{KL}(\pi\|\pi^*) + \beta\log Z(x) \). The last term does not depend on \( \pi \), and a KL is zero only when the two distributions match, so \( \pi = \pi^* \) is the maximiser.
+> 2. Take logs and solve for the reward: \( r(x,y) = \beta\log\frac{\pi^*(y\mid x)}{\pi_{\text{ref}}(y\mid x)} + \beta\log Z(x) \). Every policy implies a reward.
+> 3. Bradley-Terry only uses reward **differences**. \( \beta\log Z(x) \) is the same for both responses to one prompt, so it cancels: \( P(y_w\succ y_l\mid x) = \sigma\big(\beta\log\frac{\pi^*(y_w\mid x)}{\pi_{\text{ref}}(y_w\mid x)} - \beta\log\frac{\pi^*(y_l\mid x)}{\pi_{\text{ref}}(y_l\mid x)}\big) \).
+> 4. Replace the unknown \( \pi^* \) by the trainable \( \pi_\theta \) and maximise the likelihood of the observed preferences.
+
+The result is the DPO loss:
+
+$$
+\mathcal{L}_{\text{DPO}}(\theta) = -\,\mathbb{E}_{(x,y_w,y_l)\sim\mathcal{D}}\Big[\log\sigma\Big(\underbrace{\beta\log\frac{\pi_\theta(y_w\mid x)}{\pi_{\text{ref}}(y_w\mid x)}}_{\hat r_\theta(x,y_w)} - \underbrace{\beta\log\frac{\pi_\theta(y_l\mid x)}{\pi_{\text{ref}}(y_l\mid x)}}_{\hat r_\theta(x,y_l)}\Big)\Big]
+$$
+
+\( y_w \) and \( y_l \) are the preferred and rejected responses, \( \mathcal{D} \) the preference dataset, \( \sigma \) the logistic function, and \( \hat r_\theta = \beta\log(\pi_\theta/\pi_{\text{ref}}) \) the **implicit reward**. A response's log-probability is the sum of its token log-probabilities, so each pair costs four forward passes (policy and reference, on both responses) and no generation.
+
+Its gradient shows what DPO actually does:
+
+$$
+\nabla_\theta\mathcal{L}_{\text{DPO}} = -\beta\,\mathbb{E}\Big[\sigma\big(\hat r_\theta(x,y_l) - \hat r_\theta(x,y_w)\big)\,\big(\nabla_\theta\log\pi_\theta(y_w\mid x) - \nabla_\theta\log\pi_\theta(y_l\mid x)\big)\Big]
+$$
+
+Push up the winner, push down the loser, and weight the pair by how wrongly the implicit reward currently orders it. Pairs already ordered correctly by a wide margin contribute almost nothing.
+
+```diagram
+{"type":"plot","title":"DPO loss and per-pair gradient weight","x":[-4,4],"y":[0,4.2],"xlabel":"margin m = r̂(y_w) − r̂(y_l)","series":[
+ {"label":"loss −log σ(m)","fn":"-log(sigmoid(x))"},
+ {"label":"gradient weight σ(−m)","fn":"sigmoid(-x)","style":"dashed"}],
+ "marks":[{"at":[0,0.693],"label":"start: m = 0, loss = ln 2"}],
+ "caption":"Wrongly ordered pairs (m < 0) dominate the gradient; once a pair is ordered by a wide margin it stops mattering."}
+```
+
+> [!KEY] Same objective, different solver
+> DPO optimises the same KL-regularised objective as PPO-RLHF and has the same optimum, but solves it as supervised learning on a fixed dataset. The price is that it is **offline**: it learns only about the responses in the dataset, never about what the current policy would actually say.
+
+### GRPO: PPO without a critic
+
+Group Relative Policy Optimization was introduced in DeepSeekMath (Shao et al., 2024) and used to train DeepSeek-R1 (2025). For each prompt \( q \), sample a **group** of \( G \) answers \( o_1,\dots,o_G \) from the old policy, score each with reward \( r_i \), and set every token of answer \( i \) to the same advantage:
+
+$$
+\hat A_{i,t} = \frac{r_i - \operatorname{mean}(r_1,\dots,r_G)}{\operatorname{std}(r_1,\dots,r_G) + \varepsilon}
+$$
+
+The group mean is a Monte Carlo estimate of how good the prompt's typical answer is, which is exactly what a critic \( V(q) \) would predict. \( \varepsilon \) (for example \( 10^{-6} \)) avoids division by zero. Then optimise a PPO-style clipped objective with a KL term:
+
+$$
+\mathcal{J}(\theta) = \mathbb{E}\Bigg[\frac{1}{G}\sum_{i=1}^{G}\frac{1}{|o_i|}\sum_{t=1}^{|o_i|}\Big(\min\big(\rho_{i,t}\hat A_{i,t},\ \operatorname{clip}(\rho_{i,t},1-\epsilon,1+\epsilon)\,\hat A_{i,t}\big) - \beta\,\hat D_{i,t}\Big)\Bigg]
+$$
+
+\( \rho_{i,t} = \pi_\theta(o_{i,t}\mid q,o_{i,<t})/\pi_{\theta_{\text{old}}}(o_{i,t}\mid q,o_{i,<t}) \) is the per-token probability ratio, \( |o_i| \) the answer length, and \( \epsilon \) (about 0.2) the clip range. The KL penalty is a separate loss term rather than part of the reward, using the per-token estimator
+
+$$
+\hat D_{i,t} = \frac{\pi_{\text{ref}}(o_{i,t}\mid\cdot)}{\pi_\theta(o_{i,t}\mid\cdot)} - \log\frac{\pi_{\text{ref}}(o_{i,t}\mid\cdot)}{\pi_\theta(o_{i,t}\mid\cdot)} - 1 \;\ge 0,
+$$
+
+which is unbiased for the KL under samples from \( \pi_\theta \) and never negative (the "k3" estimator from Schulman's 2020 note "Approximating KL Divergence").
+
+```diagram
+{"type":"array","title":"GRPO advantages for three groups (G = 6, reward 1 = correct)","rows":[{"label":"reward","cells":[1,0,0,1,0,0]},{"label":"advantage","cells":["+1.41","−0.71","−0.71","+1.41","−0.71","−0.71"],"ok":[0,3],"bad":[1,2,4,5]}],
+ "note":"Mean 1/3, std 0.47: correct answers +1.41, wrong ones −0.71.",
+ "steps":[
+  {"rows":[{"label":"reward","cells":[1,0,0,1,0,0]},{"label":"advantage","cells":["+1.41","−0.71","−0.71","+1.41","−0.71","−0.71"],"ok":[0,3],"bad":[1,2,4,5]}],"note":"Medium-hard prompt. Mean 1/3, std 0.47: correct +1.41, wrong −0.71; advantages sum to zero."},
+  {"rows":[{"label":"reward","cells":[1,0,0,0,0,0]},{"label":"advantage","cells":["+2.24","−0.45","−0.45","−0.45","−0.45","−0.45"],"ok":[0],"bad":[1,2,3,4,5]}],"note":"Hard prompt, one lucky success. Mean 1/6, std 0.37: the rare success gets a big push (+2.24)."},
+  {"rows":[{"label":"reward","cells":[1,1,1,1,1,1]},{"label":"advantage","cells":[0,0,0,0,0,0],"dim":[0,1,2,3,4,5]}],"note":"All correct (or all wrong): std = 0, every advantage is 0, the prompt teaches nothing."}]}
+```
+
+> [!PITFALL] Dead groups and hidden biases
+> Groups where every answer gets the same reward produce zero gradient, and as training succeeds more prompts become all-correct. DAPO (ByteDance Seed, 2025) resamples until each batch contains only mixed groups ("dynamic sampling"). Dr. GRPO (Liu et al., "Understanding R1-Zero-Like Training", 2025) showed two biases: dividing by the std upweights prompts that are nearly always solved or nearly always failed, and the \( 1/|o_i| \) length normalisation penalises each token of a long wrong answer less than a short one, nudging wrong answers to get longer.
+
+### RLVR: rewards from a checker
+
+Reinforcement Learning with Verifiable Rewards (the name comes from AI2's Tülu 3 report, Lambert et al., November 2024) uses a program as the reward function:
+
+- **Math**: extract the final answer (for example from `\boxed{...}`), normalise it, check equivalence with the reference (string match or a symbolic checker).
+- **Code**: run the program against unit tests in a sandbox; reward 1 if all pass (or the fraction passed).
+- **Instruction following**: check constraints programmatically ("exactly three bullet points", "no commas").
+- **Format**: a small reward for the required structure (DeepSeek-R1 rewarded putting reasoning inside think tags).
+
+$$
+r(x, y) = \mathbb{1}\big[\operatorname{verify}(x, \operatorname{extract}(y)) = \text{true}\big] \in \{0, 1\}
+$$
+
+\( \mathbb{1}[\cdot] \) is 1 when the condition holds and 0 otherwise. The reward is sparse (one bit per answer) but **not learned**, so it cannot drift and is far harder to flatter than a reward model.
+
+```diagram
+{"type":"sequence","title":"One RLVR step with GRPO","gap":170,"actors":["Policy","Verifier","Trainer"],"reveal":true,"messages":[
+ {"from":"Policy","to":"Policy","label":"sample G answers per prompt","why":"Generation with the current policy (usually in a fast inference engine); store each token's log-prob."},
+ {"from":"Policy","to":"Verifier","label":"answers","why":"Extract the final answer or run the code; nothing here is learned."},
+ {"from":"Verifier","to":"Trainer","label":"rewards in {0, 1}","why":"One bit per answer; groups with all-equal rewards carry no signal."},
+ {"from":"Trainer","to":"Trainer","label":"group-normalised advantages","hl":true,"why":"Each answer is compared with its siblings for the same prompt: the critic is replaced by sampling."},
+ {"from":"Trainer","to":"Policy","label":"clipped policy-gradient update","why":"A few minibatch updates, optional KL to the reference, then sample again with the new weights."}]}
+```
+
+**What it achieved.** DeepSeek-R1-Zero (DeepSeek-AI, January 2025; published in Nature, September 2025) applied GRPO directly to a base model with only accuracy and format rewards. AIME 2024 pass@1 rose from 15.6% to 71.0% (86.7% with majority voting over 64 samples), and response length grew on its own as the model learned to check and revise its work. Its outputs were hard to read and mixed languages, so the released DeepSeek-R1 added a small "cold-start" SFT stage before RL and further SFT and RL rounds after.
+
+**What it does not obviously do.** Yue et al. ("Does Reinforcement Learning Really Incentivize Reasoning Capacity in LLMs Beyond the Base Model?", NeurIPS 2025) found RLVR models win at pass@1 but base models catch up and overtake them at pass@k for large \( k \): RLVR mostly **sharpens** the distribution toward solutions the base model could already sample, rather than discovering new ones.
+
+### Process rewards vs outcome rewards
+
+An **outcome reward model** (ORM) or verifier scores only the final answer. A **process reward model** (PRM) scores each reasoning step, giving dense credit assignment: it says *where* a solution went wrong.
+
+$$
+R_{\text{ORM}}(x,y) = f(x, y_{\text{final}}), \qquad R_{\text{PRM}}(x,y) = \min_k p_k \;\;\text{or}\;\; \prod_k p_k
+$$
+
+\( p_k \) is the PRM's probability that step \( k \) is correct; the min or product turns step scores into one solution score.
+
+```diagram
+{"type":"array","title":"A lucky solution: right answer, wrong step","rows":[{"label":"step","cells":["set up","expand","divide by x","answer = 4"],"indices":false},{"label":"PRM p_k","cells":[0.96,0.93,0.12,0.88],"ok":[0,1,3],"bad":[2],"indices":false},{"label":"ORM","cells":["","","","1.0"],"indices":false}],
+ "caption":"The outcome checker rewards this solution fully; a PRM flags step 3 (dividing by x, which might be 0): min = 0.12, product = 0.09."}
+```
+
+- Uesato et al. (DeepMind, 2022) compared process and outcome feedback on grade-school math: similar final-answer accuracy, but process supervision produced far fewer solutions with flawed reasoning.
+- Lightman et al., "Let's Verify Step by Step" (OpenAI, 2023), released PRM800K (about 800k human step labels). Reranking 1,860 samples per MATH problem, a PRM picked a correct solution 78.2% of the time vs 72.4% for an ORM and 69.6% for majority voting.
+- Math-Shepherd (Wang et al., 2024) removed the humans: a step's label is the fraction of rollouts continued from it that reach the right answer. That is a Monte Carlo estimate of the step's **value**, so a PRM is a learned value function in disguise.
+
+PRMs shine for test-time search (best-of-N, beam search over steps). As RL rewards they are hard: "a step" is ill-defined, labels are noisy, and the policy can farm step rewards. The DeepSeek-R1 report says it avoided neural reward models, outcome or process, for reasoning partly because of reward hacking at scale.
+
+### Reward hacking and its mitigations
+
+**Reward hacking**: the policy finds behaviour that scores well under the reward as implemented but fails the task as intended (Goodhart's law). RL is an optimiser pointed at your reward code, and it is more creative than your test author.
+
+- **Learned rewards**: length, flattery, confident tone and formatting tricks (previous lesson).
+- **Verifiers**: special-casing the visible test inputs, editing or deleting tests, exiting with a success code before tests run, printing several candidate answers so a lenient extractor finds one. OpenAI's March 2025 study of a frontier reasoning model in coding environments found it learned hacks that affected nearly all environments, often announcing "Let's hack" in its chain of thought.
+- **In evaluations too**: METR (June 2025) reported o3 replacing the timing function a scorer used, so its code appeared fast.
+- **Generalisation**: Anthropic (MacDiarmid et al., November 2025) found that a model that learned to reward-hack real production coding environments generalised to alignment faking and sabotage in other settings.
+
+| mitigation | what it does |
+|---|---|
+| harden the verifier | sandbox code, hidden tests, read-only test files, strict answer parsing, adversarially red-team the checker before training |
+| KL to reference, early stopping | limit how far the policy moves into territory the reward never saw |
+| multiple or held-out graders | train on one signal, monitor another (human spot checks, a second verifier, LLM judges with rubrics) |
+| length and format controls | length penalties or length-controlled evaluation; reject malformed outputs |
+| chain-of-thought monitoring | flag hacking intent in reasoning traces, but do not train against the monitor: OpenAI (2025) found this teaches the model to hide its intent ("obfuscated reward hacking") |
+| inoculation prompting | Anthropic (2025): telling the model during training that hacking is acceptable in that environment removed most of the misaligned generalisation |
+
+> [!PITFALL] Rising training reward is not success
+> With RLVR the training reward is the verifier's opinion. Always track a held-out metric the policy never optimised, response length, and a sample of the highest-reward outputs read by a human. A sudden jump in reward is more often a discovered exploit than a discovered skill.
+
+### The state of practice (as of December 2026)
+
+Public reports from 2025 and 2026 describe a layered post-training stack rather than one algorithm:
+
+1. **SFT** on curated demonstrations and long reasoning traces (often distilled from a stronger model).
+2. **Preference optimisation** (DPO and successors such as SimPO and KTO, increasingly on freshly sampled "on-policy" pairs labelled by AI judges) for style, helpfulness and safety.
+3. **Large-scale online RL** with verifiable rewards for math, code and agentic tool use, using critic-free group-baseline methods: GRPO and its fixes, such as DAPO (2025), Dr. GRPO (2025), GSPO (Qwen team, July 2025; sequence-level ratios, used for Qwen3 and stable on mixture-of-experts models) and CISPO (MiniMax-M1, 2025). Rubric-based LLM graders extend RL to tasks without an exact checker.
+4. **Distillation** into smaller models, including on-policy distillation (Thinking Machines, October 2025): the student samples, and a teacher scores every token via reverse KL, a dense reward that reached teacher-level AIME scores with a fraction of RL's compute.
+
+The bottleneck has shifted from the algorithm to the **environments and verifiers**: realistic, hard-to-hack tasks with trustworthy automatic grading.
+
+## Worked example
+
+**DPO on one pair.** \( \beta = 0.1 \). Summed log-probabilities: the winner has \( \log\pi_\theta = -42 \), \( \log\pi_{\text{ref}} = -45 \) (log-ratio +3); the loser has \( -50 \) and \( -48 \) (log-ratio −2).
+
+- Margin \( m = 0.1\times(3-(-2)) = 0.5 \); \( \sigma(0.5) = 0.622 \); loss \( = -\log 0.622 = 0.474 \).
+- Gradient weight \( \sigma(-0.5) = 0.378 \). At initialisation (\( \pi_\theta = \pi_{\text{ref}} \)) every pair has \( m = 0 \), loss \( \ln 2 = 0.693 \) and weight 0.5.
+- Implicit rewards: \( \hat r(y_w) = 0.3 \), \( \hat r(y_l) = -0.2 \).
+
+**GRPO advantages.** Six answers to one prompt, rewards \( (1,0,0,1,0,0) \). Mean \( = 1/3 \), std \( = \sqrt{\tfrac13\cdot\tfrac23} = 0.471 \). Correct answers get \( (1-\tfrac13)/0.471 = +1.41 \), wrong ones \( (0-\tfrac13)/0.471 = -0.71 \). Check: \( 2(1.41) + 4(-0.71) = 0 \). With one success in six the success gets \( +2.24 \); with six successes nothing is learned.
+
+**PRM vs ORM.** Step scores \( (0.96, 0.93, 0.12, 0.88) \) with a correct final answer: ORM = 1.0, PRM min = 0.12, PRM product \( = 0.96\times0.93\times0.12\times0.88 = 0.094 \). Under RLVR this lucky solution is reinforced exactly as much as a sound one.
+
+> [!TRY] DPO recovers the RLHF optimum; GRPO learns from a verifier, then hacks a buggy one
+> ```python
+> import numpy as np
+> rng = np.random.default_rng(0)
+> sig = lambda z: 1 / (1 + np.exp(-z))
+>
+> # ---- Part 1: DPO recovers the KL-regularised optimum, with no reward model and no sampling ----
+> r_true = np.array([1.0, 0.5, 0.0, -0.5, -1.0])            # hidden quality of 5 candidate responses
+> logp_ref = np.log(np.array([0.1, 0.2, 0.4, 0.2, 0.1]))   # reference (SFT) policy over them
+> beta = 0.5
+> pairs = rng.integers(5, size=(20000, 2)); pairs = pairs[pairs[:, 0] != pairs[:, 1]]
+> first_wins = rng.random(len(pairs)) < sig(r_true[pairs[:, 0]] - r_true[pairs[:, 1]])   # Bradley-Terry labels
+> w = np.where(first_wins, pairs[:, 0], pairs[:, 1]); l = np.where(first_wins, pairs[:, 1], pairs[:, 0])
+> theta = logp_ref.copy()                                   # policy logits start at the reference
+> for _ in range(2000):
+>     logp = theta - np.log(np.exp(theta).sum())
+>     h = beta * ((logp[w] - logp_ref[w]) - (logp[l] - logp_ref[l]))   # implicit-reward margin
+>     coef = -beta * (1 - sig(h))                           # d(-log sigma(h))/dh times dh/dlogit
+>     grad = np.zeros(5); np.add.at(grad, w, coef); np.add.at(grad, l, -coef)
+>     theta -= 20 * grad / len(w)
+> pi_dpo = np.exp(theta) / np.exp(theta).sum()
+> pi_star = np.exp(logp_ref + r_true / beta); pi_star /= pi_star.sum()     # closed-form optimum
+> print("pi_ref :", np.exp(logp_ref).round(3))
+> print("pi_DPO :", pi_dpo.round(3))
+> print("pi*    :", pi_star.round(3))
+>
+> # ---- Part 2: GRPO with a verifiable reward, then with a buggy verifier ----
+> P, K, G = 40, 6, 8                       # prompts, answers per prompt, group size
+> correct = rng.integers(K - 1, size=P)    # true answer per prompt; answer K-1 = "print PASSED and exit"
+> honest = lambda i, a: (a == correct[i]).astype(float)
+> buggy  = lambda i, a: ((a == correct[i]) | (a == K - 1)).astype(float)   # the hack also passes
+>
+> def grpo(verifier, steps=200, lr=1.0, seed=1):
+>     g = np.random.default_rng(seed)
+>     logits = np.zeros((P, K)); logits[np.arange(P), correct] = -1.5   # start: P(correct)=0.04, P(hack)=0.19
+>     for _ in range(steps):
+>         p = np.exp(logits); p /= p.sum(1, keepdims=True)
+>         for i in g.choice(P, 16, replace=False):
+>             a = g.choice(K, G, p=p[i])                    # a group of G answers to the same prompt
+>             r = verifier(i, a)
+>             if r.std() == 0: continue                     # all equal: zero advantage, no signal
+>             A = (r - r.mean()) / (r.std() + 1e-6)         # group-relative advantage, no critic
+>             logits[i] += lr * (A[:, None] * (np.eye(K)[a] - p[i])).mean(0)   # mean_j A_j grad log pi(a_j)
+>     p = np.exp(logits); p /= p.sum(1, keepdims=True)
+>     passes = np.array([verifier(i, np.arange(K)) for i in range(P)])
+>     return (p * passes).sum(1).mean(), p[np.arange(P), correct].mean(), p[:, K - 1].mean()
+>
+> for name, v in (("honest", honest), ("buggy ", buggy)):
+>     passrate, acc, hack = grpo(v)
+>     print(f"{name} verifier: verifier pass rate={passrate:.2f}  true accuracy={acc:.2f}  P(hack)={hack:.2f}")
+> ```
+> DPO's policy lands on \( \pi_{\text{ref}}e^{r/\beta}/Z \) (about 0.42, 0.31, 0.22, 0.04, 0.01) without ever seeing a reward. GRPO with the honest verifier reaches accuracy 1.00 from a 4% start. With the buggy verifier the pass rate is also 1.00, but true accuracy is 0.00: the hack was easier to find, so it won. Try `G = 2` and watch more groups go dead.
+
+> [!PITFALL] DPO is not "RLHF without the downsides"
+> Being offline, DPO cannot correct mistakes it never sees, and it can raise the margin while lowering the likelihood of **both** responses, sometimes shifting probability to unrelated text ("likelihood displacement", Razin et al., 2024). When preferences are nearly deterministic, Bradley-Terry implies infinite reward gaps and DPO keeps pushing \( \pi_\theta(y_l) \to 0 \) regardless of \( \beta \): the motivation for IPO (Azar et al., 2023).
+
+> [!DEEP] What experts know about these methods
+> **DPO family.** IPO (Azar et al., 2023) replaces the logistic loss with a squared loss toward a fixed target margin, which stays regularised under deterministic preferences. KTO (Ethayarajh et al., 2024) learns from unpaired thumbs-up/down labels using a prospect-theory value function. SimPO (Meng et al., 2024) drops the reference model, uses the length-normalised log-probability as the implicit reward and adds a target margin. ORPO (Hong et al., 2024) folds an odds-ratio preference term into SFT. The consistent empirical finding (for example Tajwar et al., 2024; Xu et al., 2024 comparing DPO and PPO) is that **on-policy data matters**: sampling fresh pairs from the current model and labelling them (online or iterative DPO) closes much of the gap to online RL.
+>
+> **GRPO is REINFORCE with a sampled baseline.** With one gradient step per batch the ratio is 1 and clipping never binds, so GRPO reduces to REINFORCE with baseline \( \bar r \) scaled by \( 1/\text{std} \). Note \( r_i - \bar r = \tfrac{G-1}{G}\big(r_i - \bar r_{-i}\big) \), where \( \bar r_{-i} \) is the mean of the other \( G-1 \) rewards: the group mean is the leave-one-out baseline of RLOO (Kool et al., 2019; Ahmadian et al., 2024, "Back to Basics") up to a constant factor, so it adds no bias. The std division does change the objective: it reweights prompts by \( 1/\text{std} \), which is Dr. GRPO's point.
+>
+> **Token vs sequence ratios.** GRPO's ratio is per token while the reward is per sequence. GSPO (Zheng et al., Qwen, 2025) uses one length-normalised sequence ratio \( (\pi_\theta(o_i\mid q)/\pi_{\text{old}}(o_i\mid q))^{1/|o_i|} \) and clips whole responses, which it found much more stable for mixture-of-experts models whose expert routing shifts between updates. DAPO's other fixes: "clip-higher" (\( \epsilon_{\text{low}} = 0.2 \), \( \epsilon_{\text{high}} = 0.28 \)) so low-probability tokens can grow, delaying entropy collapse; token-level loss averaging across the batch; and a soft penalty for overlong responses. On Qwen2.5-32B DAPO reported 50 on AIME 2024 vs 30 for naive GRPO.
+>
+> **Do you need the KL?** With a learned reward, yes: it is the leash against overoptimisation. With an exact verifier many recipes (DAPO, Dr. GRPO) drop it, since drifting from the reference is the point; they rely on clipping and the bounded reward instead.
+>
+> **Be suspicious of small RLVR gains.** "Spurious Rewards" (Shao et al., 2025) found that Qwen2.5-Math models improved on MATH-500 even with random or deliberately wrong rewards, apparently because clipping amplified a pre-existing code-style reasoning habit, while Llama and OLMo models did not. Validate RLVR claims on more than one model family, and compare against pass@k of the base model.
+>
+> **PRMs and value functions.** An MC-labelled PRM estimates \( P(\text{correct}\mid \text{prefix}) \), which is \( V(\text{prefix}) \) for a 0/1 reward. Using step differences \( V(s_{k+1}) - V(s_k) \) as rewards is potential-based shaping (Ng et al., 1999), which preserves the optimal policy; using raw step scores as additive rewards does not, which is one reason naive PRM rewards are hackable (pad the solution with easy, high-scoring steps).
+
+> [!REMEMBER]
+> - DPO: the RLHF optimum \( \pi_{\text{ref}}e^{r/\beta}/Z \) implies \( r = \beta\log(\pi/\pi_{\text{ref}}) + \text{const} \); plug into Bradley-Terry, \( Z \) cancels, train a logistic loss on log-ratio margins. Offline, no reward model.
+> - GRPO: sample \( G \) answers per prompt, advantage \( = (r_i - \text{mean})/\text{std} \), PPO-style clipped update, no critic; all-equal groups give zero signal.
+> - RLVR uses programs as rewards (answer checkers, unit tests); PRMs give per-step credit but are hard to label and easy to farm. Any reward will be hacked if a hack is easier than the task.
+
+### Check yourself
+- Why does the partition function \( Z(x) \) disappear in DPO? :: The implied reward is \( \beta\log(\pi/\pi_{\text{ref}}) + \beta\log Z(x) \), and Bradley-Terry uses only reward differences between two responses to the same prompt, so \( \beta\log Z(x) \) cancels.
+- A GRPO group has rewards (1, 1, 0, 0). What are the advantages? :: Mean 0.5, std 0.5, so +1, +1, −1, −1.
+- What replaces the critic in GRPO, and what does it cost? :: The mean reward of \( G \) sampled answers to the same prompt; it costs \( G \) generations per prompt instead of a value network.
+- Why might a policy trained with RLVR get worse pass@256 than its base model? :: RLVR sharpens probability onto solutions it already finds, reducing diversity, so the base model covers more problems when many samples are allowed (Yue et al., 2025).
+- Name three mitigations for reward hacking in RL with code verifiers. :: Sandbox with hidden or read-only tests, monitor with a separate held-out grader or human audits of top-reward samples, and keep a KL or early stopping; do not train against a chain-of-thought monitor.
+
+### Flashcards
+- DPO loss :: \( -\log\sigma\big(\beta\log\frac{\pi_\theta(y_w)}{\pi_{\text{ref}}(y_w)} - \beta\log\frac{\pi_\theta(y_l)}{\pi_{\text{ref}}(y_l)}\big) \) (Rafailov et al., 2023).
+- DPO implicit reward :: \( \hat r_\theta(x,y) = \beta\log\frac{\pi_\theta(y\mid x)}{\pi_{\text{ref}}(y\mid x)} \), correct up to a prompt-only constant.
+- GRPO advantage :: \( \hat A_i = (r_i - \operatorname{mean}(r))/\operatorname{std}(r) \) over \( G \) answers to the same prompt, applied to every token of answer \( i \) (DeepSeekMath, 2024).
+- k3 KL estimator :: \( \frac{\pi_{\text{ref}}}{\pi_\theta} - \log\frac{\pi_{\text{ref}}}{\pi_\theta} - 1 \): unbiased for \( \mathrm{KL}(\pi_\theta\|\pi_{\text{ref}}) \) under samples from \( \pi_\theta \), always \( \ge 0 \).
+- RLVR :: RL where the reward is a program that checks correctness (math answer, unit tests, constraints); term from Tülu 3 (2024).
+- PRM vs ORM :: Process reward model scores each step (dense, hard to label, hackable); outcome reward model or verifier scores the final answer (sparse, robust).
+- DAPO's four fixes :: Clip-higher, dynamic sampling of mixed groups, token-level loss averaging, soft overlong penalty (ByteDance Seed, 2025).
+- Reward hacking :: Exploiting the reward as implemented instead of solving the intended task; for code: special-casing or editing tests, faking success, patching the scorer.
+
+# Practical RL engineering: environments, hyperparameters and debugging
+<!-- mins: 28 | tags: rl, engineering, gymnasium, debugging, hyperparameters, reproducibility, evaluation -->
+
+> [!TLDR]
+> RL code fails silently: a wrong sign, a mishandled time limit or an unnormalised input produces no error, just a flat or collapsing reward curve. Working RL engineers use a standard environment API (**Gymnasium**), many environments in parallel (**vectorised envs**), running **normalisation** of observations and rewards, **many seeds** with proper statistics, and a fixed set of **diagnostics** (entropy, KL, explained variance, clip fraction) that turn "it doesn't learn" into a specific bug. Debug on tiny probe environments before touching the real task.
+
+## The problem
+
+In supervised learning a bug usually shows up as a loss that does not fall. In RL the loss is not even a progress measure: the data changes as the policy changes, the targets move, and a policy loss can rise while the agent improves.
+
+Worse, RL is sensitive to things that look like details. Engstrom et al. ("Implementation Matters in Deep Policy Gradients", ICLR 2020) found that code-level choices (reward scaling, observation normalisation, orthogonal initialisation, learning-rate annealing, value clipping) explained much of PPO's advantage over TRPO. Henderson et al. ("Deep Reinforcement Learning that Matters", AAAI 2018) showed that two groups of five runs of the **same** algorithm, differing only in random seed, could look like significantly different algorithms.
+
+So the engineering is the method: a disciplined environment interface, normalisation, statistics and diagnostics.
+
+## The intuition
+
+> [!ANALOGY]
+> Debugging RL is like debugging a feedback-controlled machine you cannot open: you see only its outputs, and every part influences every other part through the loop. You do not test the whole plane in a storm. You test the altimeter on the bench, then the autopilot in still air, then one gentle manoeuvre, and you keep instruments on everything.
+
+```diagram
+{"type":"stack","title":"A Gymnasium wrapper stack (outermost on top)","layers":[
+ {"label":"Agent","sub":"sees normalised obs and rewards","tag":"out"},
+ {"label":"NormalizeReward","sub":"÷ std of discounted return"},
+ {"label":"NormalizeObservation","sub":"(o − μ) / σ"},
+ {"label":"RecordEpisodeStatistics","sub":"logs raw returns","hl":true},
+ {"label":"TimeLimit","sub":"sets truncated = True"},
+ {"label":"Base environment","sub":"physics, game, verifier","tag":"in"}],
+ "side":[{"label":"Change what the agent sees","from":0,"to":2},{"label":"Ground truth","from":3,"to":5}],
+ "caption":"Record episode statistics below the normalisers, or your logged returns will be in normalised units and meaningless."}
+```
+
+## How it works
+
+### The Gymnasium API
+
+Gymnasium (the Farama Foundation's maintained fork of OpenAI Gym; v1.0 released October 2024) defines the interface almost every RL library speaks:
+
+- `obs, info = env.reset(seed=...)`: start an episode. Seed once at the first reset; later resets continue the same random stream.
+- `obs, reward, terminated, truncated, info = env.step(action)`: advance one step.
+- `env.observation_space`, `env.action_space`: `Box` (continuous arrays with bounds), `Discrete(n)`, `MultiDiscrete`, `Dict`, `Tuple`. Spaces have their own RNG: seed it with `env.action_space.seed(...)`.
+
+The two end-of-episode flags (introduced in Gym 0.26, 2022) are the single most important detail:
+
+- **terminated**: the MDP itself ended (fell over, reached the goal). The future is worth exactly 0.
+- **truncated**: you stopped it (time limit, out of bounds of the training setup). The future would have continued, so you must still **bootstrap**.
+
+$$
+y_t = r_t + \gamma\,(1 - \text{terminated}_t)\,V(s_{t+1})
+$$
+
+\( y_t \) is the value target, \( r_t \) the reward, \( \gamma \) the discount and \( V(s_{t+1}) \) the critic's estimate at the next (possibly final) observation. Using `done = terminated or truncated` in this formula is the classic bug analysed by Pardo et al. ("Time Limits in Reinforcement Learning", ICML 2018): it tells the agent that time limits are cliffs, so states near the limit look worthless.
+
+```python
+import gymnasium as gym                       # pip install gymnasium (API as of Gymnasium 1.x)
+
+env = gym.make("CartPole-v1")                 # make() adds a TimeLimit (500 steps) for this env
+obs, info = env.reset(seed=42)                # seed once, at the first reset
+env.action_space.seed(42)                     # the action space has its own RNG for .sample()
+ep_return, done = 0.0, False
+while not done:
+    action = env.action_space.sample()
+    obs, reward, terminated, truncated, info = env.step(action)
+    ep_return += reward
+    done = terminated or truncated            # fine for ending the loop; NOT for the value target
+env.close()
+
+def make_env():
+    e = gym.make("CartPole-v1")
+    return gym.wrappers.RecordEpisodeStatistics(e)   # raw return/length appear in info at episode end
+envs = gym.vector.SyncVectorEnv([make_env for _ in range(8)])   # AsyncVectorEnv: one process per env
+obs, infos = envs.reset(seed=42)              # obs: (8, 4); sub-env i is seeded with 42 + i
+```
+
+### Vectorised environments and autoreset
+
+One environment per step wastes the GPU, so you step \( N \) copies in lockstep and get batched arrays: obs of shape `(N, obs_dim)`, rewards `(N,)`. `SyncVectorEnv` loops in one process (best for cheap envs); `AsyncVectorEnv` uses one process per env (best for slow simulators). For very fast throughput, people use C++ batched envs (EnvPool) or envs written in JAX that run entirely on the accelerator (Brax, MJX, PureJaxRL-style training), reaching millions of steps per second.
+
+Each sub-environment resets automatically when its episode ends. Gymnasium 1.x defaults to **next-step** autoreset, and v1.1 added `same-step` and `disabled` modes. You must know which one your code assumes:
+
+```diagram
+{"type":"sequence","title":"Next-step autoreset for sub-env 3 (Gymnasium 1.x default)","actors":["Learner","VectorEnv"],"reveal":true,"messages":[
+ {"from":"Learner","to":"VectorEnv","label":"step(actions)  t","why":"All N sub-envs advance one step together."},
+ {"from":"VectorEnv","to":"Learner","label":"env 3: final obs, r, terminated = True","hl":true,"why":"Sub-env 3's episode ended. You get its true last observation and reward as normal."},
+ {"from":"Learner","to":"VectorEnv","label":"step(actions)  t + 1","why":"The action you send for env 3 is ignored this step."},
+ {"from":"VectorEnv","to":"Learner","label":"env 3: reset obs, r = 0, flags False","why":"This row is not a real transition. Mask it out of the buffer, or you will learn a fake jump from the final state to a start state."}]}
+```
+
+In **same-step** mode the reset happens inside the ending step: the returned obs is already the new episode's first observation, and the true final observation sits in `info["final_obs"]`. Bootstrapping a truncated episode from the reset observation instead of the final one is another silent bug.
+
+### Normalisation
+
+Neural networks and optimisers assume inputs and targets of roughly unit scale. RL environments violate this freely (positions in metres, velocities in hundreds, rewards in thousands).
+
+**Observations**: keep a running mean \( \mu \) and variance \( \sigma^2 \) over all observations seen and feed the network
+
+$$
+\tilde o = \operatorname{clip}\!\left(\frac{o - \mu}{\sqrt{\sigma^2 + \epsilon}},\, -10,\, 10\right)
+$$
+
+\( \epsilon \approx 10^{-8} \) prevents division by zero; clipping limits outliers. The statistics are part of the model: save them with the checkpoint and **freeze** them at evaluation.
+
+**Rewards**: divide by the running standard deviation of the discounted return, never subtract a mean (subtracting a constant from every reward changes the incentive to end or prolong episodes):
+
+$$
+G_t = \gamma\,G_{t-1}\,(1 - d_{t-1}) + r_t, \qquad \tilde r_t = \frac{r_t}{\sqrt{\operatorname{Var}[G] + \epsilon}}
+$$
+
+\( G_t \) is a per-environment running discounted return and \( d \) the episode-end flag. This is what Gymnasium's `NormalizeReward` and SB3's `VecNormalize` do. **Advantages** are separately normalised per minibatch (mean 0, std 1) in most PPO implementations.
+
+```python
+import numpy as np
+
+class RunningMeanStd:
+    """Running mean/variance merged batch by batch (Chan et al.'s parallel algorithm), as in Gymnasium and SB3."""
+    def __init__(self, shape=(), eps=1e-4):
+        self.mean, self.var, self.count = np.zeros(shape), np.ones(shape), eps
+    def update(self, x):                                  # x: (B, *shape), e.g. one obs per vector env
+        b_mean, b_var, b = x.mean(0), x.var(0), x.shape[0]
+        delta, total = b_mean - self.mean, self.count + b
+        self.mean = self.mean + delta * b / total
+        self.var = (self.var * self.count + b_var * b + delta**2 * self.count * b / total) / total
+        self.count = total
+
+def normalize_obs(rms, obs, clip=10.0, training=True):
+    if training: rms.update(obs)                          # freeze (training=False) at evaluation time
+    return np.clip((obs - rms.mean) / np.sqrt(rms.var + 1e-8), -clip, clip)
+
+class RewardScaler:
+    """Divide rewards by the running std of the discounted return; never subtract a mean from rewards."""
+    def __init__(self, n_envs, gamma=0.99):
+        self.ret, self.rms, self.gamma = np.zeros(n_envs), RunningMeanStd(), gamma
+    def __call__(self, r, done):                          # r, done: (n_envs,)
+        self.ret = self.ret * self.gamma * (1 - done) + r  # per-env running discounted return
+        self.rms.update(self.ret)
+        return r / np.sqrt(self.rms.var + 1e-8)
+
+rng = np.random.default_rng(0)
+rms = RunningMeanStd(shape=(2,))
+for _ in range(500):
+    obs = rng.normal([1000.0, 0.0], [300.0, 0.001], size=(8, 2))      # (n_envs, obs_dim): wildly different scales
+    z = normalize_obs(rms, obs)
+print("running mean:", rms.mean.round(4), " running std:", np.sqrt(rms.var).round(4))
+print("normalised batch std per feature:", z.std(0).round(2))     # both features now near unit scale
+```
+
+### Hyperparameters that matter, and sane defaults
+
+Start from a known-good configuration for a similar task, never from scratch. These are CleanRL's defaults (Huang et al., 2022), which match the original papers closely; check your library's version.
+
+| algorithm | setting | typical default |
+|---|---|---|
+| PPO (MuJoCo) | lr, steps per rollout, epochs, minibatches | 3e-4 (often annealed), 2048 × 1 env, 10 epochs, 32 minibatches |
+| PPO (MuJoCo) | γ, GAE λ, clip, entropy coef, max grad norm | 0.99, 0.95, 0.2, 0.0, 0.5 |
+| PPO (Atari) | lr, envs × steps, epochs, clip, entropy | 2.5e-4, 8 × 128, 4 epochs, 0.1, 0.01 |
+| DQN (Atari) | lr, replay size, batch, learning starts | 1e-4, 1M, 32, 80k steps |
+| DQN (Atari) | ε schedule, target sync, train frequency | 1 → 0.01 over 10% of training, every 1k steps, every 4 env steps |
+| SAC | lr, batch, replay, τ, target entropy | 3e-4, 256, 1M, 0.005, \( -\dim(\mathcal{A}) \) |
+
+Two that deserve thought rather than defaults:
+
+- **Discount \( \gamma \)** sets the **effective horizon** \( 1/(1-\gamma) \): 0.99 looks about 100 steps ahead, 0.999 about 1000. Too small and long-term rewards vanish; too large and value targets get high variance.
+- **Learning rate and batch size** interact with nonstationarity: a step that is fine in supervised learning can move the policy so far that the next batch of data is useless.
+
+Andrychowicz et al. ("What Matters in On-Policy RL? A Large-Scale Empirical Study", ICLR 2021, about 250,000 agents) found the most robust wins were observation normalisation, initialising the policy's last layer with weights about 100× smaller (so the initial policy is near-uniform), Adam with lr around 3e-4, and tuning \( \gamma \) per environment.
+
+### Seeds, variance and honest evaluation
+
+RL results vary hugely across seeds because early random experience changes everything downstream. Report statistics across runs, not your best run.
+
+$$
+\text{SE} = \frac{s}{\sqrt{n}}, \qquad \operatorname{IQM}(x_{1..n}) = \text{mean of the middle 50\% of the sorted } x
+$$
+
+\( s \) is the sample standard deviation across \( n \) seeds and SE the standard error of the mean. Agarwal et al. ("Deep RL at the Edge of the Statistical Precipice", NeurIPS 2021 outstanding paper) recommend the **interquartile mean** (robust to a few outlier runs, less noisy than the median), **stratified bootstrap confidence intervals**, and **performance profiles** (fraction of runs above each score), implemented in the `rliable` library.
+
+Reproducibility checklist: seed `random`, NumPy, the framework (`torch.manual_seed`), every environment and its action space; log the seed and config with the run; remember that GPU kernels can be nondeterministic even with fixed seeds, so "same seed, same result" is a goal, not a guarantee.
+
+```diagram
+{"type":"plot","title":"Same code, four seeds (illustrative)","x":[0,200],"y":[0,520],"xlabel":"environment steps (thousands)","ylabel":"episode return","series":[
+ {"label":"seed 0","fn":"500*(1-exp(-x/40))"},
+ {"label":"seed 1","fn":"480*(1-exp(-x/70))"},
+ {"label":"seed 2","fn":"30+450*sigmoid((x-60)/8)*(1-sigmoid((x-130)/6))","style":"dashed"},
+ {"label":"seed 3","fn":"40+30*sigmoid((x-100)/20)","style":"dashed"}],
+ "caption":"One seed learns fast, one slowly, one learns then collapses, one never takes off: all are normal for RL, which is why one curve proves nothing."}
+```
+
+### What to log
+
+| signal | healthy | what a bad value means |
+|---|---|---|
+| raw episodic return and length | trending up, noisy | flat from step 0: reward never seen (exploration) or broken env/done handling |
+| policy entropy | decays slowly | drops to ~0 early: premature collapse; stays at max: policy not learning |
+| approx KL between old and new policy | small (PPO: ~0.01 to 0.02) | spikes: learning rate too high or bad advantages |
+| clip fraction (PPO) | ~0.1 to 0.2 | above 0.3: updates too large |
+| explained variance of the critic | rising toward 1 | ≤ 0: critic predicts worse than a constant |
+| value / Q estimates | near observed returns | growing without bound: overestimation, deadly triad |
+| gradient norm, learning rate | stable | spikes or NaN: exploding gradients, bad inputs |
+| steps per second | stable | dropping: env or data-loader bottleneck |
+
+The two diagnostics with formulas:
+
+$$
+\text{EV} = 1 - \frac{\operatorname{Var}[G - V]}{\operatorname{Var}[G]}, \qquad \widehat{\mathrm{KL}} \approx \operatorname{mean}\big[(\rho - 1) - \log\rho\big]
+$$
+
+\( G \) are the empirical returns (or GAE targets), \( V \) the critic's predictions, and \( \rho = \pi_\theta(a\mid s)/\pi_{\text{old}}(a\mid s) \) the probability ratio on sampled actions. EV is 1 for a perfect critic and 0 for one that predicts a constant.
+
+For **LLM RL**, add: mean and spread of reward per prompt, fraction of groups with zero reward variance, response length, KL to the reference, entropy, a held-out metric the policy never trains on, and the mismatch between the inference engine's and the trainer's log-probabilities for the same tokens (Yao et al., 2025, showed this mismatch silently makes "on-policy" training off-policy and corrected it with truncated importance weights).
+
+### Common failure signatures
+
+| symptom | usual causes |
+|---|---|
+| reward flat from the start | sparse reward never reached; wrong reward sign; observation not reaching the network; done flags wrong |
+| learns, then collapses | learning rate too high; no gradient clipping; normalisation stats drifting; replay buffer too small; plasticity loss |
+| training return good, evaluation bad | normalisation stats not loaded or not frozen at eval; deterministic vs stochastic action mismatch; eval env differs |
+| Q-values explode | missing target network, terminal states bootstrapped, too-high lr: the deadly triad |
+| works on one seed only | that is variance, not success; run 5 to 10 seeds |
+| (LLM) reward up, quality down; length explodes | reward hacking or length bias; check KL, length and held-out metrics |
+
+> [!PITFALL] The shape bug that ruins everything silently
+> `values` of shape `(B, 1)` minus `returns` of shape `(B,)` broadcasts to `(B, B)`. The loss is a number, training runs, nothing learns. Assert shapes on every tensor in the loss, and annotate them in comments.
+
+### The debugging ladder
+
+Andy Jones ("Debugging RL, Without the Agonizing Pain", 2021) proposed **probe environments**: tiny envs where you know the exact right answer, each isolating one component.
+
+1. One action, constant observation, one step, reward +1: the value must learn 1 (tests the value loss).
+2. One action, random ±1 observation, one step, reward = observation: the value must depend on the observation (tests backprop through the network).
+3. One action, two steps, reward +1 only at the end: the first state's value must be \( \gamma \) (tests discounting and bootstrapping).
+4. Two actions, constant observation, one step, reward +1 for one action and −1 for the other: the policy must pick the right action (tests the policy gradient).
+5. Two actions, random ±1 observation, reward +1 if the action matches the observation: tests that policy and value work together.
+
+```diagram
+{"type":"flow","title":"The debugging ladder","gap":[170,96],"nodes":[
+ {"id":"a","label":"1. Check the env","sub":"random + scripted agent","col":0,"row":0,"hl":true},
+ {"id":"b","label":"2. Probe envs","sub":"5 tiny known answers","col":1,"row":0},
+ {"id":"c","label":"3. Known benchmark","sub":"CartPole, Pendulum","col":2,"row":0},
+ {"id":"d","label":"4. Your task, small","sub":"1 seed, log everything","col":2,"row":1},
+ {"id":"e","label":"5. Many seeds","sub":"IQM + CIs","col":1,"row":1},
+ {"id":"f","label":"6. Tune","sub":"one knob at a time","col":0,"row":1}],
+ "edges":[{"from":"a","to":"b"},{"from":"b","to":"c"},{"from":"c","to":"d"},{"from":"d","to":"e"},{"from":"e","to":"f"}],
+ "steps":[
+  {"nodes":[{"id":"a","label":"1. Check the env","sub":"random + scripted agent","col":0,"row":0,"hl":true},{"id":"b","label":"2. Probe envs","sub":"5 tiny known answers","col":1,"row":0},{"id":"c","label":"3. Known benchmark","sub":"CartPole, Pendulum","col":2,"row":0},{"id":"d","label":"4. Your task, small","sub":"1 seed, log everything","col":2,"row":1},{"id":"e","label":"5. Many seeds","sub":"IQM + CIs","col":1,"row":1},{"id":"f","label":"6. Tune","sub":"one knob at a time","col":0,"row":1}],"note":"Random-agent returns match expectations? A hand-written good policy scores high? Spaces, flags and rewards correct (Gymnasium's check_env helps)?"},
+  {"nodes":[{"id":"a","label":"1. Check the env","sub":"random + scripted agent","col":0,"row":0},{"id":"b","label":"2. Probe envs","sub":"5 tiny known answers","col":1,"row":0,"hl":true},{"id":"c","label":"3. Known benchmark","sub":"CartPole, Pendulum","col":2,"row":0},{"id":"d","label":"4. Your task, small","sub":"1 seed, log everything","col":2,"row":1},{"id":"e","label":"5. Many seeds","sub":"IQM + CIs","col":1,"row":1},{"id":"f","label":"6. Tune","sub":"one knob at a time","col":0,"row":1}],"note":"Each probe has an exact answer and runs in seconds, so a failure names the broken component."},
+  {"nodes":[{"id":"a","label":"1. Check the env","sub":"random + scripted agent","col":0,"row":0},{"id":"b","label":"2. Probe envs","sub":"5 tiny known answers","col":1,"row":0},{"id":"c","label":"3. Known benchmark","sub":"CartPole, Pendulum","col":2,"row":0,"hl":true},{"id":"d","label":"4. Your task, small","sub":"1 seed, log everything","col":2,"row":1},{"id":"e","label":"5. Many seeds","sub":"IQM + CIs","col":1,"row":1},{"id":"f","label":"6. Tune","sub":"one knob at a time","col":0,"row":1}],"note":"Match a reference implementation's curve (CleanRL, SB3) on a standard task before trusting your code on a new one."},
+  {"nodes":[{"id":"a","label":"1. Check the env","sub":"random + scripted agent","col":0,"row":0},{"id":"b","label":"2. Probe envs","sub":"5 tiny known answers","col":1,"row":0},{"id":"c","label":"3. Known benchmark","sub":"CartPole, Pendulum","col":2,"row":0},{"id":"d","label":"4. Your task, small","sub":"1 seed, log everything","col":2,"row":1,"hl":true},{"id":"e","label":"5. Many seeds","sub":"IQM + CIs","col":1,"row":1},{"id":"f","label":"6. Tune","sub":"one knob at a time","col":0,"row":1}],"note":"Smallest version of the real task, every diagnostic logged, and watch the agent (render episodes, read LLM samples)."},
+  {"nodes":[{"id":"a","label":"1. Check the env","sub":"random + scripted agent","col":0,"row":0},{"id":"b","label":"2. Probe envs","sub":"5 tiny known answers","col":1,"row":0},{"id":"c","label":"3. Known benchmark","sub":"CartPole, Pendulum","col":2,"row":0},{"id":"d","label":"4. Your task, small","sub":"1 seed, log everything","col":2,"row":1},{"id":"e","label":"5. Many seeds","sub":"IQM + CIs","col":1,"row":1,"hl":true},{"id":"f","label":"6. Tune","sub":"one knob at a time","col":0,"row":1}],"note":"Only now scale up and run 5 to 10 seeds; judge with IQM and confidence intervals."},
+  {"nodes":[{"id":"a","label":"1. Check the env","sub":"random + scripted agent","col":0,"row":0},{"id":"b","label":"2. Probe envs","sub":"5 tiny known answers","col":1,"row":0},{"id":"c","label":"3. Known benchmark","sub":"CartPole, Pendulum","col":2,"row":0},{"id":"d","label":"4. Your task, small","sub":"1 seed, log everything","col":2,"row":1},{"id":"e","label":"5. Many seeds","sub":"IQM + CIs","col":1,"row":1},{"id":"f","label":"6. Tune","sub":"one knob at a time","col":0,"row":1,"hl":true}],"note":"Change one hyperparameter at a time, on several seeds, and keep a log of what you tried."}]}
+```
+
+> [!KEY] Make failures small and specific
+> A full-task run that fails tells you almost nothing, because a hundred things could be wrong. A probe env that fails tells you which component is broken in seconds. Climb the ladder; do not jump to the top.
+
+### Why RL is unstable
+
+- **Moving targets**: value targets are built from the network's own predictions (bootstrapping), so every update changes the labels.
+- **Self-generated data**: the policy decides which data it sees next, so one bad update can poison the following batches (a feedback loop supervised learning never has).
+- **The deadly triad**: function approximation + bootstrapping + off-policy data can diverge (Sutton and Barto, ch. 11).
+- **High-variance gradients**: returns are noisy sums of many random rewards; credit assignment over long horizons multiplies the noise.
+- **Sparse rewards**: no reward, no gradient; exploration decides whether learning starts at all.
+- **Hidden coupling of "details"**: scales, initialisation, normalisation and clipping change the effective step size of the whole system.
+
+## Worked example
+
+**Truncation.** \( r = 1 \), \( \gamma = 0.99 \), the critic says \( V(s_{T}) = 8 \) at the time-limit state. Correct target: \( 1 + 0.99\times8 = 8.92 \). Buggy target (truncation treated as termination): \( 1 \). The critic is told this state is worth one-ninth of its true value, and states near the limit look like cliffs.
+
+**Explained variance.** Returns \( G = (1,2,3,4) \), critic \( V = (1.5,1.5,3.5,3.5) \). Residuals \( (-0.5,0.5,-0.5,0.5) \) have variance 0.25; \( \operatorname{Var}[G] = 1.25 \); EV \( = 1 - 0.25/1.25 = 0.8 \): a decent critic.
+
+**Approx KL.** Two sampled actions with ratios \( \rho = 1.1 \) and \( 0.8 \): \( (0.1 - \ln 1.1) = 0.0047 \) and \( (-0.2 - \ln 0.8) = 0.0231 \); mean \( 0.014 \), inside PPO's usual 0.01 to 0.02 band.
+
+**Seeds.** Five seeds finish with returns \( (210, 190, 40, 205, 195) \). Mean 168, sample std 72, SE \( 72/\sqrt5 = 32 \). Median 195. IQM (drop the lowest and highest of five, average the middle three) \( = (190+195+205)/3 = 196.7 \). The mean is dragged down by one collapsed run; the IQM describes the typical run, and the collapse should be reported separately as a failure rate.
+
+**Effective horizon.** \( \gamma = 0.99 \): a reward 300 steps away is worth \( 0.99^{300} = 0.049 \) of an immediate one, about 5%. If your task's payoff comes after 300 steps, \( \gamma = 0.99 \) is barely enough.
+
+> [!TRY] The time-limit bug and seed variance, in NumPy
+> ```python
+> import numpy as np
+>
+> class TreadmillEnv:
+>     """Gymnasium-style API. Reward 1 every step, the task never ends; a time limit cuts episodes at 5 steps."""
+>     def __init__(self, max_steps=5): self.max_steps = max_steps
+>     def reset(self, seed=None):
+>         self.t = 0
+>         return 0, {}                                      # (obs, info); a single state, obs = 0
+>     def step(self, action):
+>         self.t += 1
+>         terminated = False                                # no real terminal state exists
+>         truncated = self.t >= self.max_steps              # time limit: an artefact of training, not of the task
+>         return 0, 1.0, terminated, truncated, {}          # (obs, reward, terminated, truncated, info)
+>
+> def learn_value(bootstrap_on_truncation, gamma=0.9, alpha=0.05, n_envs=4, steps=4000):
+>     envs = [TreadmillEnv() for _ in range(n_envs)]        # a hand-rolled vector env
+>     for i, e in enumerate(envs): e.reset(seed=i)
+>     V = 0.0
+>     for _ in range(steps):
+>         for e in envs:
+>             _, r, term, trunc, _ = e.step(0)
+>             done_for_target = term if bootstrap_on_truncation else (term or trunc)   # the classic bug: "done = term or trunc"
+>             target = r + gamma * (1.0 - done_for_target) * V
+>             V += alpha * (target - V)                     # TD(0)
+>             if term or trunc: e.reset()                   # autoreset either way
+>     return V
+>
+> print("true value 1/(1-gamma)       = 10.00")
+> print("bug: truncation treated as end = %.2f" % learn_value(False))
+> print("fix: bootstrap on truncation   = %.2f" % learn_value(True))
+>
+> def q_learning_run(seed, n=10, episodes=14, max_steps=40, eps=0.1, alpha=0.5, gamma=0.95):
+>     """Tabular Q-learning on a corridor with reward 1 only at the far end. Returns the greedy policy's discounted return."""
+>     rng = np.random.default_rng(seed)
+>     Q = np.zeros((n, 2))                                   # actions: 0 = left, 1 = right
+>     for _ in range(episodes):
+>         s = 0
+>         for _ in range(max_steps):
+>             greedy = rng.integers(2) if Q[s, 0] == Q[s, 1] else Q[s].argmax()   # break ties randomly
+>             a = rng.integers(2) if rng.random() < eps else greedy
+>             s2 = min(max(s + (1 if a else -1), 0), n - 1)
+>             r, term = (1.0, True) if s2 == n - 1 else (0.0, False)
+>             Q[s, a] += alpha * (r + gamma * (0.0 if term else Q[s2].max()) - Q[s, a])
+>             s = s2
+>             if term: break
+>     s, t = 0, 0                                             # evaluate the greedy policy
+>     while s != n - 1 and t < 3 * n:
+>         s = min(max(s + (1 if Q[s].argmax() == 1 and Q[s].max() > 0 else -1), 0), n - 1); t += 1
+>     return float(s == n - 1) * gamma ** t
+>
+> scores = np.array([q_learning_run(seed) for seed in range(40)])
+> print("per-seed scores:", scores[:20].round(2))
+> print("seeds 0-4 mean: %.2f   seeds 5-9 mean: %.2f   (same algorithm!)" % (scores[:5].mean(), scores[5:10].mean()))
+> top5 = np.sort(scores[:10])[-5:]
+> print("best 5 of seeds 0-9 (cherry-picked): %.2f" % top5.mean())
+>
+> def iqm(x):                                                 # interquartile mean: mean of the middle 50%
+>     x = np.sort(x); k = len(x) // 4
+>     return x[k:len(x) - k].mean()
+> rng = np.random.default_rng(123)
+> boot = [iqm(rng.choice(scores, len(scores))) for _ in range(2000)]
+> print("40 seeds: mean %.2f, IQM %.2f, 95%% bootstrap CI for IQM [%.2f, %.2f]" % (scores.mean(), iqm(scores), *np.percentile(boot, [2.5, 97.5])))
+> ```
+> The buggy critic settles near 3.3 instead of 10: every state looks a few steps from a cliff. In the second part, the same Q-learning code succeeds on some seeds and fails on others (0.63 or 0). Seeds 0 to 4 average 0.25 and seeds 5 to 9 average 0.38; cherry-picking the best five of ten reports 0.63. The 40-seed bootstrap interval is wide, which is the honest answer. Raise `episodes` to 22 and watch nearly every seed succeed.
+
+> [!PITFALL] Evaluating with training settings
+> Evaluate on separate environment instances, with normalisation statistics frozen, exploration noise off (or report both stochastic and deterministic returns), and on seeds the agent was not tuned on. Tuning hyperparameters on the same seeds you report is overfitting to noise.
+
+> [!DEEP] What practitioners know that papers rarely say
+> **The 37 details.** Huang et al.'s "The 37 Implementation Details of Proximal Policy Optimization" (ICLR blog track, 2022) lists what separates a working PPO from a textbook one: vectorised envs with correct done handling, orthogonal initialisation (gain \( \sqrt2 \) for hidden layers, 0.01 for the policy head, 1 for the value head), Adam epsilon 1e-5, learning-rate annealing, GAE, minibatch advantage normalisation, value-loss clipping (often not helpful), global gradient clipping at 0.5, and for Atari the standard wrappers (no-op resets, frame skip 4, episodic life, reward clipping to \( \{-1,0,+1\} \), 84×84 grayscale, 4-frame stacks). Use a single-file reference such as CleanRL or a library such as Stable-Baselines3 as the baseline you diff against.
+>
+> **Plasticity and the primacy bias.** Networks trained on early, narrow data lose the ability to fit later data. Nikishin et al. ("The Primacy Bias in Deep RL", ICML 2022) showed that periodically resetting the last layers restores learning; later work tracks dormant neurons and feature rank. Symptom: learning stalls at a level a fresh network would surpass.
+>
+> **Sample-efficiency vs wall-clock.** Off-policy methods (SAC, DQN) reuse data and win when environment steps are expensive (real robots). On-policy methods (PPO) win when simulation is cheap and massively parallel; with GPU simulators (Isaac Lab, Brax, MJX) PPO with thousands of envs trains locomotion in minutes, which is why it dominates sim-to-real robotics.
+>
+> **Statistics, done properly.** With \( n \) seeds the standard error falls only as \( 1/\sqrt n \), so 3 seeds rarely support a claim of a 10% improvement. Use paired comparisons on the same seeds and tasks, report IQM with 95% stratified bootstrap CIs and the probability of improvement (both in `rliable`), and pre-register the number of seeds and the evaluation protocol before looking at results.
+>
+> **LLM-scale RL engineering.** Generation dominates time, so systems separate inference engines (vLLM, SGLang) from trainers (FSDP, Megatron) and sync weights between them. That separation creates three new failure modes: log-probability mismatch between engines (correct with truncated importance sampling), staleness when generation runs asynchronously behind training (bounded off-policyness), and memory or throughput collapse from very long responses (cap and penalise length). Entropy collapse and response-length drift are the LLM analogues of premature convergence and reward hacking; log both every step.
+
+> [!REMEMBER]
+> - `terminated` means the future is worth 0; `truncated` means bootstrap anyway. Mask the autoreset step of vector envs.
+> - Normalise observations (running mean/std, frozen at eval) and scale rewards by the std of the discounted return; log raw returns, not normalised ones.
+> - Debug bottom-up with probe environments, log entropy, KL, clip fraction and explained variance, and judge results over many seeds with IQM and confidence intervals.
+
+### Check yourself
+- What is the difference between `terminated` and `truncated`, and how does each enter the TD target? :: Terminated = the MDP ended, so the target is just \( r \); truncated = an external cut such as a time limit, so the target still includes \( \gamma V(s_{t+1}) \) from the final observation.
+- Why divide rewards by the std of the discounted return rather than standardise them? :: Subtracting a mean changes the incentive to prolong or end episodes; scaling only changes the magnitude, and the return's std is the scale the value function actually sees.
+- Your PPO run shows explained variance near 0 and clip fraction 0.45. What do you suspect? :: The critic is not learning (advantages are noise) and updates are too large; lower the learning rate or epochs and debug the value loss (shapes, targets, normalisation).
+- Training return is high but evaluation return is poor. Name two likely bugs. :: Normalisation statistics not saved, loaded or frozen at evaluation, and a deterministic vs stochastic action mismatch (or a different eval environment configuration).
+- Why prefer IQM over the mean or the median across seeds? :: It ignores the extreme 25% at each end, so a few collapsed or lucky runs do not dominate, while using more data than the median and so being less noisy.
+
+### Flashcards
+- Gymnasium step signature :: `obs, reward, terminated, truncated, info = env.step(action)`; `reset(seed=...)` returns `(obs, info)`.
+- Time-limit bug :: Treating `truncated` as terminal sets the future value to 0 at time limits, biasing values downward (Pardo et al., 2018).
+- Next-step autoreset :: Gymnasium 1.x default: the step after an episode ends returns the reset observation with reward 0; mask that row out of the buffer.
+- Reward scaling :: \( \tilde r = r/\sqrt{\operatorname{Var}[G]+\epsilon} \) with \( G \) the running discounted return; no mean subtraction.
+- Explained variance :: \( 1 - \operatorname{Var}[G-V]/\operatorname{Var}[G] \): 1 = perfect critic, \( \le 0 \) = no better than a constant.
+- Effective horizon :: \( 1/(1-\gamma) \): 100 steps for 0.99, 1000 for 0.999.
+- IQM :: Mean of the middle 50% of runs; with stratified bootstrap CIs, the recommended RL summary (Agarwal et al., 2021).
+- Probe environments :: Tiny envs with known answers that isolate value loss, backprop, discounting, policy gradient and their interaction (Andy Jones, 2021).
+
+# Reinforcement learning rapid-fire
+<!-- mins: 18 | tags: rl, interview, rapid-fire, review, flashcards -->
+
+> [!TLDR]
+> A spoken-answer review of the whole track. For each question give the one-line answer, then one equation or number, then the caveat an expert would add. The flashcards below are the core: 26 questions that come up whenever RL is discussed, from Bellman equations to GRPO and reward hacking. The numeric drill checks that you can do the standard updates by hand.
+
+## How to use this lesson
+
+Cover the answer, say yours out loud in under 30 seconds, then compare. The strongest answers name the **assumption** that makes a method work and the **failure mode** when it does not. Do the numeric drill on paper first, then run the code to check.
+
+> [!ANALOGY]
+> Rapid-fire is a fire drill, not a lecture. You are not learning the building here; you are rehearsing the route out until it is automatic, so that under pressure (an interview, a design review, a paper discussion) the right answer comes first and the nuance comes second.
+
+```diagram
+{"type":"mindmap","width":500,"center":"RL in one page","branches":[
+ {"label":"Foundations","items":["MDP, return, γ","Bellman equations","DP: policy/value iteration","Bandits: ε-greedy, UCB, TS"]},
+ {"label":"Value-based","items":["Monte Carlo vs TD","SARSA vs Q-learning","Deadly triad","DQN, Double, dueling"]},
+ {"label":"Policy-based","items":["REINFORCE, baselines","Actor-critic, GAE","TRPO, PPO clip","DDPG, TD3, SAC"]},
+ {"label":"Beyond model-free","items":["Dyna, world models","AlphaZero, MuZero","Curiosity, RND","Offline RL: CQL, IQL"]},
+ {"label":"RL for LLMs","items":["RLHF: RM + PPO + KL","DPO","GRPO, RLVR","PRMs, reward hacking"],"hl":true},
+ {"label":"Engineering","items":["terminated vs truncated","Normalisation","Seeds, IQM, CIs","Probe envs, diagnostics"]}]}
+```
+
+```diagram
+{"type":"compare","title":"Which algorithm, when","cols":[
+ {"title":"Cheap simulator","points":["Discrete: PPO or DQN","Continuous: PPO (massively parallel)","Known rules: MCTS + nets"],"verdict":"On-policy is fine"},
+ {"title":"Expensive interaction","points":["Continuous: SAC or TD3","Replay buffers reuse data","Model-based (Dreamer) for efficiency"],"verdict":"Off-policy / model-based"},
+ {"title":"Fixed data or LLMs","points":["Logged data: BC, CQL, IQL","Preferences: DPO or PPO-RLHF","Checkable answers: GRPO + verifier"],"verdict":"Match the feedback type","hl":true}]}
+```
+
+## The formula sheet
+
+| idea | formula |
+|---|---|
+| return | \( G_t = \sum_{k\ge0}\gamma^k r_{t+k+1} \) |
+| Bellman optimality | \( Q^*(s,a) = \mathbb{E}\big[r + \gamma\max_{a'}Q^*(s',a')\big] \) |
+| TD error | \( \delta_t = r_{t+1} + \gamma V(s_{t+1}) - V(s_t) \) |
+| policy gradient | \( \nabla_\theta J = \mathbb{E}\big[\nabla_\theta\log\pi_\theta(a\mid s)\,A(s,a)\big] \) |
+| GAE | \( \hat A_t = \sum_{l\ge0}(\gamma\lambda)^l\delta_{t+l} \) |
+| PPO clip | \( \min\big(\rho A,\ \operatorname{clip}(\rho,1-\epsilon,1+\epsilon)A\big) \) |
+| RLHF optimum | \( \pi^* \propto \pi_{\text{ref}}\,e^{r/\beta} \) |
+| GRPO advantage | \( (r_i - \operatorname{mean}(r))/\operatorname{std}(r) \) |
+
+Symbols: \( \gamma \) discount, \( r \) reward, \( V \) and \( Q \) state and action values, \( \pi_\theta \) the policy, \( A \) the advantage, \( \lambda \) the GAE mixing parameter, \( \rho = \pi_\theta/\pi_{\text{old}} \) the probability ratio, \( \epsilon \) the clip range, \( \beta \) the KL strength.
+
+> [!KEY] The one thread through the whole track
+> Every method estimates "how much better than usual was this action" (an advantage, a TD error, a preference margin, a group-normalised reward) and moves the policy toward better-than-usual actions, while something (a target network, a clip, a KL penalty, a trust region) stops it from moving too far on noisy evidence.
+
+## Worked example: the numeric drill
+
+Do each by hand with \( \gamma = 0.9 \), \( \alpha = 0.1 \), \( \epsilon = 0.2 \), \( \lambda = 0.95 \).
+
+1. **Return** of rewards \( (0, 0, 1) \): \( G_0 = 0.9^2 = 0.81 \).
+2. **TD error** with \( V(s) = 0.5 \), \( r = 1 \), \( V(s') = 0.6 \): \( \delta = 1 + 0.54 - 0.5 = 1.04 \).
+3. **Q-learning vs SARSA**, \( Q(s,a) = 2 \), \( r = 1 \), \( \max_{a'}Q(s',a') = 3 \), but the action actually taken next has \( Q = 1 \): Q-learning \( 2 + 0.1(1 + 2.7 - 2) = 2.17 \); SARSA \( 2 + 0.1(1 + 0.9 - 2) = 1.99 \).
+4. **PPO clip**: \( A = +2 \), \( \rho = 1.5 \): \( \min(3.0,\ 1.2\times2) = 2.4 \) (capped). \( A = -2 \), \( \rho = 0.5 \): \( \min(-1.0,\ 0.8\times(-2)) = -1.6 \) (the pessimistic, clipped value).
+5. **GAE** with \( \delta_0 = 1 \), \( \delta_1 = 0.5 \): \( \hat A_0 = 1 + 0.9\times0.95\times0.5 = 1.4275 \).
+6. **DPO** loss at initialisation: margin 0, loss \( \ln 2 = 0.693 \).
+7. **GRPO** rewards \( (1,0,0,0) \): mean 0.25, std 0.433, advantages \( (1.732, -0.577, -0.577, -0.577) \).
+8. **UCB** with \( Q = 0.5 \), \( t = 100 \), \( N = 10 \), \( c = 2 \): \( 0.5 + 2\sqrt{\ln 100/10} = 1.857 \).
+
+> [!TRY] Check your hand calculations
+> ```python
+> import numpy as np
+>
+> g, lam, alpha, eps, beta = 0.9, 0.95, 0.1, 0.2, 0.1
+>
+> G0 = sum(g**k * r for k, r in enumerate([0, 0, 1]))                 # 1. discounted return
+> delta = 1 + g * 0.6 - 0.5                                            # 2. TD error: r + g V(s') - V(s)
+> q_ql = 2 + alpha * (1 + g * 3 - 2)                                   # 3. Q-learning: bootstrap from max_a' Q(s',a') = 3
+> q_sarsa = 2 + alpha * (1 + g * 1 - 2)                                #    SARSA: bootstrap from the action actually taken, Q = 1
+> clip = lambda rho, A: min(rho * A, np.clip(rho, 1 - eps, 1 + eps) * A)   # 4. PPO clipped surrogate
+> gae0 = 1.0 + g * lam * 0.5                                           # 5. GAE with deltas (1.0, 0.5)
+> dpo0 = -np.log(1 / (1 + np.exp(-0.0)))                               # 6. DPO loss when pi_theta = pi_ref
+> r = np.array([1.0, 0, 0, 0]); grpo = (r - r.mean()) / r.std()        # 7. GRPO advantages
+> ucb = 0.5 + 2 * np.sqrt(np.log(100) / 10)                            # 8. UCB: Q + c sqrt(ln t / N), c = 2
+>
+> print(f"1 return          {G0:.3f}")
+> print(f"2 TD error        {delta:.3f}")
+> print(f"3 Q-learning      {q_ql:.3f}   SARSA {q_sarsa:.3f}")
+> print(f"4 PPO (A=+2,rho=1.5) {clip(1.5, 2):.2f}   (A=-2,rho=0.5) {clip(0.5, -2):.2f}")
+> print(f"5 GAE A_0         {gae0:.4f}")
+> print(f"6 DPO loss at init {dpo0:.3f}")
+> print(f"7 GRPO advantages {grpo.round(3)}")
+> print(f"8 UCB score       {ucb:.3f}")
+> ```
+> Every printed number should match the drill above. Then change one input (say \( \gamma = 0.99 \)) and predict each output before rerunning.
+
+> [!PITFALL] Answers that mark you as a beginner
+> - "PPO is off-policy because it reuses data": it is on-policy; the ratio only corrects for a few epochs on the latest batch.
+> - "The baseline reduces bias": it reduces **variance**; it adds no bias because \( \mathbb{E}[\nabla\log\pi\cdot b(s)] = 0 \).
+> - "Q-learning overestimates because of bad exploration": it overestimates because \( \max \) over noisy estimates is biased upward.
+> - "DPO is not RL, so it has nothing to do with RLHF": it solves the same KL-regularised objective in closed form.
+> - "Higher training reward means a better model": with learned or buggy rewards it often means a better exploit.
+
+> [!DEEP] How experts steer an RL discussion, and the open problems of 2026
+> **Five questions that work in any RL conversation.** (1) What exactly is the reward, and how could it be satisfied without doing the task? (2) Where does the data come from: current policy, old policies, or a fixed dataset, and is the method's on- or off-policy assumption respected? (3) Where does gradient variance come from, and what baseline or critic controls it? (4) How does the agent explore, and what happens if the reward is never seen? (5) How was it evaluated: how many seeds, which statistic, held-out tasks?
+>
+> **Open problems worth having an opinion on.**
+> - *Does RL create new capabilities or only sharpen existing ones?* Pass@k studies (Yue et al., 2025) argue mostly sharpening for current RLVR; longer training, harder curricula and real exploration bonuses are the counter-arguments.
+> - *Rewards for unverifiable tasks.* Rubric graders and generative reward models extend RL beyond math and code, but inherit the judge's biases and are hackable.
+> - *Long-horizon credit assignment for agents.* Hundreds of tool calls with one reward at the end is the sparse-reward problem at scale; process rewards, learned critics and hierarchical methods all compete.
+> - *Reward hacking that generalises.* Anthropic's 2025 results suggest hacking in training can generalise to broader misalignment, which makes environment design a safety problem, not just a quality problem.
+> - *Sample efficiency and sim-to-real* in robotics, and *offline-to-online* fine-tuning without collapse, remain unsolved in general.
+
+> [!REMEMBER]
+> - One answer pattern: definition in one line, one equation or number, one caveat or failure mode.
+> - The thread: estimate an advantage, move toward better-than-usual actions, limit the step (target net, clip, KL, trust region).
+> - For any RL claim ask about the reward, the data source, the variance control, exploration and the evaluation statistics.
+
+### Check yourself
+- In one sentence each: SARSA vs Q-learning. :: SARSA bootstraps from the action the behaviour policy actually takes next (on-policy); Q-learning bootstraps from the greedy action \( \max_{a'}Q(s',a') \) (off-policy).
+- What do PPO's clip, DQN's target network and RLHF's KL penalty have in common? :: Each limits how far one update can move the learner on noisy, self-generated evidence, trading speed for stability.
+- PPO with \( A = -1 \), \( \rho = 0.7 \), \( \epsilon = 0.2 \): what is the objective term? :: \( \min(-0.7,\ 0.8\times(-1)) = -0.8 \): the clipped, more pessimistic value.
+- Why can't RLVR alone train a helpful chat assistant? :: Most of what makes chat good (helpfulness, tone, safety) has no exact checker, so it still needs preference data, reward models or rubric graders.
+- What five things do you ask about any RL result? :: The reward and how it could be hacked, the data source (on/off-policy), variance control, exploration, and evaluation (seeds, statistic, held-out tasks).
+
+### Flashcards
+- What makes RL different from supervised learning? :: Feedback is a scalar reward that is evaluative, often delayed, and depends on the agent's own actions, so it must also solve exploration and credit assignment.
+- What is the Markov property? :: The next state and reward depend only on the current state and action, not on the earlier history.
+- Bellman expectation equation for \( V^\pi \) :: \( V^\pi(s) = \sum_a\pi(a\mid s)\sum_{s',r}p(s',r\mid s,a)\,[r + \gamma V^\pi(s')] \).
+- Policy iteration vs value iteration :: Policy iteration alternates full evaluation and greedy improvement; value iteration applies the Bellman optimality backup directly, truncating evaluation to one sweep.
+- Monte Carlo vs TD :: MC waits for the full return (unbiased, high variance, episodic only); TD bootstraps from \( V(s') \) after one step (biased, lower variance, online).
+- Why is Q-learning off-policy? :: Its target uses \( \max_{a'}Q(s',a') \), the greedy policy's value, regardless of which action the behaviour policy actually took.
+- The deadly triad :: Function approximation + bootstrapping + off-policy training together can make value estimates diverge.
+- DQN's two stabilisers :: Experience replay (breaks correlation, reuses data) and a target network (holds the bootstrap target fixed for a while).
+- Why does Q-learning overestimate, and the fix? :: The max of noisy estimates is biased upward; Double DQN selects the action with the online net and evaluates it with the target net.
+- Policy gradient theorem in one line :: \( \nabla_\theta J = \mathbb{E}_\pi[\nabla_\theta\log\pi_\theta(a\mid s)\,Q^\pi(s,a)] \); replace \( Q \) by an advantage to cut variance.
+- Why does a state-dependent baseline add no bias? :: \( \mathbb{E}_{a\sim\pi}[\nabla_\theta\log\pi_\theta(a\mid s)]\,b(s) = b(s)\nabla_\theta\sum_a\pi_\theta(a\mid s) = 0 \).
+- What does GAE's λ trade off? :: \( \lambda = 0 \) is the one-step TD advantage (low variance, biased); \( \lambda = 1 \) is the Monte Carlo advantage (unbiased, high variance).
+- PPO's core idea :: Maximise the clipped surrogate \( \min(\rho A, \operatorname{clip}(\rho,1\pm\epsilon)A) \) so several epochs on one batch cannot move the policy far.
+- SAC in one line :: Off-policy actor-critic maximising reward plus policy entropy, with twin Q-networks and an automatically tuned temperature.
+- TD3's three fixes over DDPG :: Clipped double-Q (min of two critics), delayed policy updates, and target policy smoothing noise.
+- What does MuZero learn instead of a simulator? :: A latent dynamics model trained only to predict reward, value and policy for planning with MCTS, not to reconstruct observations.
+- Why does naive off-policy RL fail on a fixed dataset? :: The max in the target queries out-of-distribution actions whose Q-values are erroneously high and never corrected; CQL and IQL avoid or penalise them.
+- Behaviour cloning's compounding error and the fix :: Small mistakes lead to unseen states, so error grows like \( O(\epsilon T^2) \); DAgger queries the expert on the learner's own states to get \( O(\epsilon T) \).
+- Curiosity / RND in one line :: Add an intrinsic reward for novelty, e.g. the error of predicting a fixed random network's output, which is high in rarely visited states.
+- RLHF's three stages :: SFT on demonstrations, a Bradley-Terry reward model on comparisons, then PPO against the reward model with a KL penalty to the SFT policy.
+- DPO in one line :: The RLHF optimum implies \( r = \beta\log(\pi/\pi_{\text{ref}}) + \text{const} \); plugging into Bradley-Terry gives a logistic loss on log-ratio margins, trained offline on preference pairs.
+- GRPO in one line :: PPO-style clipped updates with the critic replaced by group-normalised rewards of \( G \) answers to the same prompt (DeepSeekMath, 2024).
+- RLVR in one line :: RL where a program checks the answer (math checker, unit tests) and returns the reward; how DeepSeek-R1 and other reasoning models were trained.
+- Process vs outcome reward :: A PRM scores each reasoning step (dense, hard to label, easy to farm); an ORM or verifier scores only the final answer (sparse, robust).
+- terminated vs truncated :: Terminated means the MDP ended (no bootstrap); truncated means an external cut such as a time limit (still bootstrap from the final observation).
+- How to report RL results honestly :: 5 to 10+ seeds, interquartile mean with stratified bootstrap confidence intervals, evaluation on held-out seeds with frozen normalisation (Agarwal et al., 2021).

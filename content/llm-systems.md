@@ -1609,3 +1609,2408 @@ The Windows wheel ships without the FlashAttention backend, but the memory-effic
 - FA3 headline (H100) :: Warp specialisation, TMA + wgmma asynchrony, ping-pong; up to ~740 TFLOP/s fp16 (~75%) and ~1.2 PFLOP/s fp8.
 - FA4 headline (B200) :: Polynomial exp emulation, conditional rescaling; up to ~1,613 TFLOP/s bf16 (~71%).
 - Flash-Decoding :: Split the KV sequence across thread blocks for a single query, then merge partial softmax states.
+
+# Collectives: all-reduce, all-gather, reduce-scatter, all-to-all and the wires underneath
+<!-- mins: 20 | tags: nccl, collectives, all-reduce, nvlink, infiniband, distributed -->
+
+> [!TLDR]
+> Every parallelism scheme is a choice of which **collective** to run and when. Four primitives cover almost everything: **all-reduce** (sum and share, used by data parallelism), **reduce-scatter** and **all-gather** (its two halves, used by ZeRO/FSDP and sequence parallelism) and **all-to-all** (shuffle, used by experts and Ulysses). Their cost is a latency term plus bytes divided by the slowest link, and the ring algorithm makes the bytes term almost independent of the number of GPUs.
+
+## The problem
+
+After a backward pass, each of \( n \) data-parallel GPUs holds a different gradient for the same weights. They need the **sum**. The obvious design, everyone sends to one "parameter server" which adds and sends back, makes that one machine receive \( (n-1) \) full gradients: its link is the bottleneck and it gets worse with every GPU you add.
+
+You also need to know which links your bytes travel on. Inside a server GPUs talk over NVLink at hundreds of GB/s; between servers they talk over InfiniBand or Ethernet at ~50 GB/s per NIC. A plan that ignores this is off by an order of magnitude.
+
+## The intuition
+
+> [!ANALOGY]
+> A bucket brigade. Instead of everyone running to one well, people stand in a circle and pass buckets to their neighbour. Every pair of hands is busy all the time, and adding people adds hands as well as buckets.
+
+The **ring all-reduce** cuts each GPU's gradient into \( n \) chunks. In the first \( n-1 \) steps every GPU sends one chunk to its right neighbour, which adds it to its own copy: a **reduce-scatter**. Now each GPU owns one fully summed chunk. In the next \( n-1 \) steps they pass the finished chunks around: an **all-gather**.
+
+```diagram
+{"type":"matrix","title":"Ring all-reduce on 4 GPUs (rows) with 4 chunks (columns)","rows":["GPU0","GPU1","GPU2","GPU3"],"cols":["c0","c1","c2","c3"],"scale":"heat","values":[[1,1,1,1],[2,2,2,2],[3,3,3,3],[4,4,4,4]],"steps":[{"values":[[1,1,1,1],[2,2,2,2],[3,3,3,3],[4,4,4,4]],"hl":[],"note":"Start: GPU r holds the value r+1 in each of its 4 chunks. Goal: every chunk on every GPU = 1+2+3+4 = 10."},{"values":[[1,1,1,5],[3,2,2,2],[3,5,3,3],[4,4,7,4]],"hl":[[1,0],[2,1],[3,2],[0,3]],"note":"Reduce-scatter 1/3: each GPU sends one chunk to its right neighbour (GPU3 wraps to GPU0), which adds it. Every link is busy."},{"values":[[1,1,8,5],[3,2,2,7],[6,5,3,3],[4,9,7,4]],"hl":[[1,3],[2,0],[3,1],[0,2]],"note":"Reduce-scatter 2/3: each GPU sends one chunk to its right neighbour, which adds it. Partial sums grow by one term per step."},{"values":[[1,10,8,5],[3,2,10,7],[6,5,3,10],[10,9,7,4]],"hl":[[1,2],[2,3],[3,0],[0,1]],"note":"Reduce-scatter done after n-1 = 3 steps: each GPU owns one fully summed chunk (10). Stopping here IS the reduce-scatter collective."},{"values":[[10,10,8,5],[3,10,10,7],[6,5,10,10],[10,9,7,10]],"hl":[[1,1],[2,2],[3,3],[0,0]],"note":"All-gather 1/3: each GPU forwards a finished chunk to its right neighbour, which overwrites its stale copy."},{"values":[[10,10,8,10],[10,10,10,7],[6,10,10,10],[10,9,10,10]],"hl":[[1,0],[2,1],[3,2],[0,3]],"note":"All-gather 2/3: more finished chunks propagate around the ring."},{"values":[[10,10,10,10],[10,10,10,10],[10,10,10,10],[10,10,10,10]],"hl":[[1,3],[2,0],[3,1],[0,2]],"note":"Done after 2(n-1) = 6 steps. Each GPU sent 6 chunks of size S/4, that is 2(n-1)/n × S bytes: almost 2S no matter how large n is."}]}
+```
+
+## How it works
+
+### The primitives
+
+Let \( S \) be the size of the full (unsharded) tensor and \( n \) the number of ranks.
+
+| Collective | Before | After | Bytes sent per rank (ring) | Used by |
+|---|---|---|---|---|
+| All-reduce | each has a full \( x_r \) | each has \( \sum_r x_r \) | \( 2\frac{n-1}{n} S \) | DDP gradients, tensor-parallel layer outputs |
+| Reduce-scatter | each has a full \( x_r \) | rank \( r \) has shard \( r \) of \( \sum x \) | \( \frac{n-1}{n} S \) | ZeRO-2/3 gradients, sequence parallelism |
+| All-gather | each has shard \( r \) | each has all shards | \( \frac{n-1}{n} S \) | ZeRO-3/FSDP parameters, sequence parallelism |
+| All-to-all | rank \( r \) has \( n \) blocks, one per destination | rank \( r \) has block \( r \) from everyone | \( \frac{n-1}{n} S \) | expert parallelism, Ulysses |
+| Broadcast / reduce | one root | one root | \( \approx S \) | initialisation, checkpoints |
+
+> [!KEY]
+> All-reduce = reduce-scatter + all-gather. Every sharding scheme in the next lessons exploits that identity: do the reduce-scatter now, keep only your shard, and postpone (or skip) the all-gather until someone needs the full tensor.
+
+### The alpha-beta cost model
+
+$$
+t \;\approx\; \underbrace{k\,\alpha}_{\text{latency}} \;+\; \underbrace{\frac{b}{\beta}}_{\text{bandwidth}}
+$$
+
+Here \( k \) is the number of sequential communication steps, \( \alpha \) the fixed cost per step (software, kernel launch and link latency, a few µs), \( b \) the bytes each rank sends over its bottleneck link and \( \beta \) that link's bandwidth. For ring all-reduce \( k = 2(n-1) \) and \( b = 2\frac{n-1}{n}S \).
+
+Large messages (gradients, hundreds of MB) are **bandwidth-dominated**: ring is optimal, and the time barely changes from 8 to 8,000 GPUs. Small messages (a tensor-parallel activation of a few MB, or a decode step's few KB) are **latency-dominated**: \( 2(n-1) \) steps hurt. NCCL therefore also has **tree** algorithms. Its **double binary tree** (NCCL 2.4, 2019) uses two complementary trees, each carrying half the data, so every rank sends and receives at nearly full bandwidth while the step count grows like \( \log_2 n \) instead of \( n \).
+
+### The wires
+
+```diagram
+{"type":"bars","title":"Per-GPU bandwidth, one direction (H100 SXM class, approx.)","unit":"GB/s","log":true,"items":[
+ {"label":"HBM3 (local)","value":3350},
+ {"label":"NVLink 4","value":450,"hl":true},
+ {"label":"PCIe 5 x16","value":64},
+ {"label":"IB NDR 400G NIC","value":50}],
+ "caption":"Leaving the server costs ~9× in bandwidth versus NVLink: plans put the chattiest parallelism inside the NVLink domain."}
+```
+
+- **NVLink + NVSwitch** connect the 8 GPUs of an HGX/DGX H100 all-to-all at ~450 GB/s per direction per GPU. Blackwell's NVLink 5 doubles that to 1.8 TB/s bidirectional, and **GB200 NVL72** puts 72 GPUs in one NVLink domain.
+- **InfiniBand or RoCE Ethernet** connect servers. A typical H100 server has one 400 Gb/s NIC per GPU (8 per node), wired in a **rail-optimised** fat tree: GPU \( i \) of every node shares a leaf switch ("rail" \( i \)).
+- **NCCL** (NVIDIA Collective Communications Library) picks ring or tree, splits the work into parallel **channels** (each a ring or tree running on a few SMs), and routes across NVLink, PCIe and NICs.
+
+## Worked example
+
+**All-reduce the bf16 gradients of a 7B model** (\( S = 14 \) GB).
+
+1. **One node, 8 GPUs over NVLink.** Bytes per GPU \( = 2 \cdot \tfrac{7}{8} \cdot 14 = 24.5 \) GB. At a bus bandwidth of ~450 GB/s (what nccl-tests typically reports on HGX H100): \( 24.5 / 450 \approx 54 \) ms.
+2. **16 nodes, 128 GPUs.** Each node must push \( 2 \cdot \tfrac{127}{128} \cdot 14 \approx 27.8 \) GB across its NICs (each ring crosses the node boundary once; NCCL runs 8 rings, one per NIC). Eight 400 Gb/s NICs give 400 GB/s per node: \( 27.8 / 400 \approx 70 \) ms at line rate, ~80 ms in practice.
+3. **Is that a problem?** With a 4M-token global batch, each GPU processes 32,768 tokens: \( 6 \times 7\text{B} \times 32{,}768 \approx 1.4 \times 10^{15} \) FLOP, about 3.5 s at 40% of 989 TFLOP/s. Communication is ~2% of the step and overlaps with the backward pass. Data parallelism for a 7B model is cheap; the trouble starts when per-GPU batches shrink or tensors must be exchanged every layer.
+
+**Latency floor.** A flat ring over 1,024 GPUs has 2,046 sequential steps. At ~5 µs each, that is ~10 ms before a single byte of bandwidth is counted: fine for a gradient bucket, fatal for a per-layer activation. Hence trees and hierarchical algorithms at scale.
+
+## In code
+
+> [!TRY] Ring all-reduce in NumPy (tested): verify the 2(n−1)/n factor
+> ```python
+> import numpy as np
+>
+> def ring_allreduce(xs):
+>     n = len(xs)
+>     chunks = [np.array_split(x.astype(np.float64), n) for x in xs]   # each rank splits into n chunks
+>     sent = 0
+>     for step in range(n - 1):            # reduce-scatter: rank r ends owning chunk (r+1) % n
+>         msgs = [(r, (r - step) % n, chunks[r][(r - step) % n].copy()) for r in range(n)]
+>         for r, c, data in msgs:          # all ranks send to their right neighbour simultaneously
+>             chunks[(r + 1) % n][c] += data
+>             sent += data.size
+>     for step in range(n - 1):            # all-gather: circulate the finished chunks
+>         msgs = [(r, (r + 1 - step) % n, chunks[r][(r + 1 - step) % n].copy()) for r in range(n)]
+>         for r, c, data in msgs:
+>             chunks[(r + 1) % n][c] = data
+>             sent += data.size
+>     return [np.concatenate(c) for c in chunks], sent / n
+>
+> rng = np.random.default_rng(0)
+> n, S = 4, 1_000_000
+> xs = [rng.standard_normal(S) for _ in range(n)]
+> out, per_rank = ring_allreduce(xs)
+> assert all(np.allclose(o, sum(xs)) for o in out)
+> print(f"elements sent per rank = {per_rank:,.0f}; theory 2(n-1)/n * S = {2 * (n - 1) / n * S:,.0f}")   # 1,500,000
+> ```
+> Try \( n = 64 \): the per-rank traffic approaches \( 2S \) and stops growing.
+
+> [!CODE] Real collectives with torch.distributed (tested on CPU with gloo, 4 processes)
+> ```python
+> import os, torch, torch.distributed as dist, torch.multiprocessing as mp
+>
+> def worker(rank, world):
+>     dist.init_process_group("gloo", init_method="tcp://127.0.0.1:29512", rank=rank, world_size=world)
+>     g = torch.full((8,), float(rank + 1))          # this rank's "gradient"
+>     dist.all_reduce(g, op=dist.ReduceOp.SUM)       # every rank now holds 1+2+3+4 = 10
+>     shard = torch.full((2,), float(rank))          # this rank's parameter shard
+>     full = [torch.empty(2) for _ in range(world)]
+>     dist.all_gather(full, shard)                   # every rank now holds [0,0,1,1,2,2,3,3]
+>     if rank == 0:
+>         print(g[:2].tolist(), torch.cat(full).tolist())
+>     dist.destroy_process_group()
+>
+> if __name__ == "__main__":
+>     os.environ.setdefault("USE_LIBUV", "0")        # needed by some Windows builds
+>     mp.spawn(worker, args=(4,), nprocs=4)
+> ```
+> On GPUs use `backend="nccl"` and the fused-buffer forms `dist.reduce_scatter_tensor` and `dist.all_gather_into_tensor`. On this laptop, a 16 MB all-reduce over loopback TCP took ~46 ms (about 0.5 GB/s bus bandwidth), roughly 1,000× slower than NVLink: the same code, wildly different wires.
+
+## Pitfalls
+
+> [!PITFALL] Confusing algorithm bandwidth with bus bandwidth
+> nccl-tests prints `algbw` = \( S / t \) and `busbw` = algbw × \( 2(n-1)/n \) for all-reduce. Compare **busbw** with the link speed; algbw understates how hard the links are working, by almost 2× for a large all-reduce.
+
+> [!PITFALL] Mismatched collectives hang forever
+> Every rank must call the same collectives in the same order with the same shapes. A rank that skips one (for example inside `if loss > x:`) deadlocks the job with no error. Set `NCCL_DEBUG=INFO` and a timeout, and check `TORCH_NCCL_TRACE_BUFFER_SIZE` flight-recorder dumps.
+
+> [!PITFALL] Forgetting that communication uses SMs
+> NCCL kernels run on the GPU's SMs and compete with your compute kernels for SMs and memory bandwidth. "Free" overlap is never quite free; DeepSeek-V3 reports dedicating 20 of the H800's 132 SMs to communication.
+
+> [!DEEP] What experts know about collectives
+> - **Lower bound.** Any all-reduce must move at least \( 2\frac{n-1}{n}S \) bytes through some rank's link (each rank must send its contribution out and receive the result in), so ring is bandwidth-optimal. Only **in-network reduction** beats it: NVLink SHARP (NVLS, on NVSwitch 3) and InfiniBand SHARP sum the data inside the switch, so each GPU sends \( S \) and receives \( S \) once, roughly halving traffic.
+> - **Hierarchical thinking.** At scale, plan collectives in two levels: inside the NVLink domain (fast, all-to-all) and across the network (slow, rail-aligned). A cross-node all-reduce is equivalent to an intra-node reduce-scatter, a cross-node all-reduce of \( 1/8 \) of the data per GPU on its own rail, then an intra-node all-gather. That is why the per-node NIC total, not a single NIC, sets cross-node bus bandwidth.
+> - **All-to-all is the hard one.** Every rank sends a distinct block to every other rank, so it stresses the network's **bisection bandwidth**, not just neighbour links, and cannot use ring tricks. Experts (MoE) are placed to keep all-to-all inside NVLink when possible; DeepSeek's DeepEP library writes custom NVLink + RDMA kernels for it.
+> - **Overlap is a scheduling problem.** DDP buckets gradients (~25 MB by default) and launches each bucket's all-reduce as soon as its gradients are ready, on a separate CUDA stream. FSDP prefetches the next layer's all-gather during the current layer's compute. Both need the communication stream to be fed early and the compute kernels to leave SMs free.
+> - **Message size and protocol.** NCCL switches protocols by size: LL and LL128 (low-latency, flag-in-data) for small messages, Simple for large ones. Small-message performance is dominated by these protocol and launch costs, not bandwidth.
+> - **Topology surprises.** PCIe-only servers (no NVLink) route GPU-to-GPU traffic through the CPU root complex at a fraction of NVLink speed. `nvidia-smi topo -m` shows the matrix; run nccl-tests before trusting any cluster.
+
+> [!REMEMBER]
+> - All-reduce = reduce-scatter + all-gather; ring moves \( 2\frac{n-1}{n}S \) bytes per rank, almost independent of \( n \).
+> - Cost = steps × latency + bytes / bottleneck bandwidth: rings win on big messages, trees on small ones.
+> - NVLink (~450 GB/s per direction per GPU on H100) is ~9× a 400G NIC: keep chatty traffic inside the node.
+
+### Check yourself
+- Why does the ring all-reduce scale better than a parameter server? :: Every link carries the same 2(n−1)/n × S bytes in parallel, so no single node's link grows with n; a parameter server receives (n−1)·S.
+- Which collective does each of DDP, FSDP and MoE rely on? :: DDP: all-reduce of gradients; FSDP: all-gather parameters and reduce-scatter gradients; MoE: all-to-all for token dispatch and combine.
+- When is a tree all-reduce better than a ring? :: For small, latency-dominated messages or very many ranks, since its step count grows like log n instead of n.
+- What is bus bandwidth in nccl-tests? :: Algorithm bandwidth S/t scaled by the collective's traffic factor (2(n−1)/n for all-reduce), so it can be compared with the link speed.
+- How long does all-reducing 14 GB of gradients take on one 8×H100 node? :: About 2·7/8·14 = 24.5 GB per GPU at ~450 GB/s, roughly 55 ms.
+
+### Flashcards
+- Ring all-reduce bytes per rank :: \( 2\frac{n-1}{n}S \) in \( 2(n-1) \) steps.
+- Reduce-scatter / all-gather bytes per rank :: \( \frac{n-1}{n}S \) each; together they make an all-reduce.
+- Alpha-beta model :: \( t \approx k\alpha + b/\beta \): steps times latency plus bytes over bottleneck bandwidth.
+- NVLink 4 (H100) :: ~900 GB/s bidirectional per GPU (~450 each way) via NVSwitch; NVLink 5 (B200) 1.8 TB/s.
+- InfiniBand NDR NIC :: 400 Gb/s = 50 GB/s per direction; typically one per GPU, rail-optimised.
+- NCCL double binary tree :: Two complementary trees each carrying half the data: near-full bandwidth with log-depth latency.
+- In-network reduction :: NVLS / IB SHARP sum inside the switch, roughly halving all-reduce traffic.
+
+# Data parallelism, ZeRO 1–3 and FSDP: the memory math of training
+<!-- mins: 22 | tags: data parallel, zero, fsdp, memory, activation checkpointing -->
+
+> [!TLDR]
+> Training with Adam in mixed precision costs about **16 bytes per parameter** before a single activation is stored, so a 7B model needs 112 GB and does not fit on an 80 GB GPU. Plain data parallelism (DDP) replicates all of it on every GPU. **ZeRO** (Rajbhandari et al., 2019) removes the redundancy in three stages: shard the optimizer state, then the gradients, then the parameters themselves (stage 3, which PyTorch calls **FSDP**). Activations are the other half of the bill, and **activation checkpointing** trades compute for them.
+
+## The problem
+
+Data parallelism is the simplest way to use \( N \) GPUs: every GPU holds the whole model, processes a different slice of the batch, and the gradients are all-reduced so every replica takes the same step. It scales compute beautifully. But it divides **nothing** about memory by \( N \): every GPU stores the same weights, the same gradients and the same optimizer state.
+
+For a 70B model that is 1.1 TB of model state per GPU. No GPU has that, so you need a way to split the model state across GPUs without giving up the simplicity of data parallelism.
+
+## The intuition
+
+> [!ANALOGY]
+> Sixty-four people studying the same 64-volume encyclopedia. DDP buys every person the whole set. ZeRO gives each person one volume and a rule: when you need a page you do not own, borrow it from its owner, read it, and give it back.
+
+Where the 16 bytes per parameter go:
+
+```diagram
+{"type":"stack","title":"Model state per parameter, mixed-precision Adam","layers":[
+ {"label":"bf16 parameters","sub":"2 B","tag":"Ψ"},
+ {"label":"bf16 gradients","sub":"2 B"},
+ {"label":"fp32 master weights","sub":"4 B","hl":true},
+ {"label":"Adam momentum m (fp32)","sub":"4 B","hl":true},
+ {"label":"Adam variance v (fp32)","sub":"4 B","hl":true}],
+ "side":[{"label":"ZeRO-3 shards","from":0,"to":0},{"label":"ZeRO-2 shards","from":1,"to":1},{"label":"ZeRO-1 shards (K = 12 B)","from":2,"to":4}],
+ "caption":"Three quarters of the bill is optimizer state that is only touched once per step: the cheapest thing to shard."}
+```
+
+## How it works
+
+### The four configurations
+
+Let \( \Psi \) be the parameter count, \( N \) the data-parallel degree and \( K = 12 \) the optimizer bytes per parameter. Per-GPU model-state memory:
+
+$$
+\underbrace{(2 + 2 + K)\Psi}_{\text{DDP}} \;\to\;
+\underbrace{4\Psi + \tfrac{K\Psi}{N}}_{\text{ZeRO-1}} \;\to\;
+\underbrace{2\Psi + \tfrac{(2+K)\Psi}{N}}_{\text{ZeRO-2}} \;\to\;
+\underbrace{\tfrac{(4+K)\Psi}{N}}_{\text{ZeRO-3 / FSDP}}
+$$
+
+The first 2 is bf16 parameters, the second 2 is bf16 gradients, \( K \) is fp32 master weights plus Adam's two moments.
+
+- **ZeRO-1 (shard optimizer state).** Replace the gradient all-reduce with a **reduce-scatter**: GPU \( r \) receives the summed gradient for its \( 1/N \) slice only, runs Adam on that slice, then an **all-gather** of the updated bf16 parameters restores the full copy everywhere. Since all-reduce = reduce-scatter + all-gather, communication is the **same** as DDP.
+- **ZeRO-2 (+ shard gradients).** Each gradient bucket is reduce-scattered as soon as it is ready, and the non-owned part is freed immediately. Still the same communication.
+- **ZeRO-3 / FSDP (+ shard parameters).** Each GPU stores only its \( 1/N \) of the parameters. Before a layer runs (forward and again in backward) the layer's parameters are **all-gathered**, used, and freed. Gradients are reduce-scattered. Communication rises to about **1.5× DDP**: two all-gathers plus one reduce-scatter of \( \Psi \) values instead of one all-reduce (which counts as two).
+
+```diagram
+{"type":"timeline","title":"FSDP, 3 layers: communication runs one layer ahead","width":430,"lanes":["Compute","Comm"],"max":20,"tick":2,"spans":[
+ {"lane":"Comm","start":0,"end":1,"label":"AG1","kind":"comm"},
+ {"lane":"Compute","start":0,"end":1,"label":"","kind":"idle"},
+ {"lane":"Compute","start":1,"end":3,"label":"F1","kind":"work"},
+ {"lane":"Comm","start":1,"end":2,"label":"AG2","kind":"comm"},
+ {"lane":"Compute","start":3,"end":5,"label":"F2","kind":"work"},
+ {"lane":"Comm","start":3,"end":4,"label":"AG3","kind":"comm"},
+ {"lane":"Compute","start":5,"end":7,"label":"F3","kind":"work"},
+ {"lane":"Compute","start":7,"end":11,"label":"B3","kind":"work"},
+ {"lane":"Comm","start":7,"end":8,"label":"AG2","kind":"comm"},
+ {"lane":"Comm","start":11,"end":12,"label":"RS3","kind":"comm","hl":true},
+ {"lane":"Comm","start":12,"end":13,"label":"AG1","kind":"comm"},
+ {"lane":"Compute","start":11,"end":15,"label":"B2","kind":"work"},
+ {"lane":"Comm","start":15,"end":16,"label":"RS2","kind":"comm"},
+ {"lane":"Compute","start":15,"end":19,"label":"B1","kind":"work"},
+ {"lane":"Comm","start":19,"end":20,"label":"RS1","kind":"comm"}],
+ "caption":"AG = all-gather a layer's parameters, RS = reduce-scatter its gradients. Only the first all-gather and the last reduce-scatter are exposed."}
+```
+
+### Activations: the other half
+
+Parameters are only half the memory. During the forward pass every layer stashes intermediate tensors for the backward pass. For a standard transformer layer in 16-bit precision (Korthikanti et al., *Reducing Activation Recomputation in Large Transformer Models*, 2022):
+
+$$
+M_{\text{act}} \approx s\,b\,h\left(34 + \frac{5\,a\,s}{h}\right) \text{ bytes per layer}
+$$
+
+Here \( s \) is the sequence length, \( b \) the micro-batch size, \( h \) the hidden size and \( a \) the number of attention heads. The \( 5as/h \) term is the stored attention matrix; FlashAttention removes it, leaving about \( 34\,sbh \).
+
+**Activation checkpointing** (Chen et al., *Training Deep Nets with Sublinear Memory Cost*, 2016) stores only each layer's input (\( 2sbh \) bytes) and re-runs the layer's forward during backward. Cost: one extra forward, so training FLOPs rise from \( 6\Psi \) to about \( 8\Psi \) per token (+33%). **Selective** checkpointing recomputes only the cheap-to-recompute, expensive-to-store parts.
+
+## Worked example
+
+**The ZeRO paper's example** (\( \Psi = 7.5\text{B} \), \( N = 64 \), from the code below): DDP 120 GB per GPU, ZeRO-1 31.4 GB, ZeRO-2 16.6 GB, ZeRO-3 1.9 GB.
+
+```diagram
+{"type":"bars","title":"7.5B model, 64 GPUs: model state per GPU","unit":"GB","items":[
+ {"label":"DDP","value":120},{"label":"ZeRO-1","value":31.4},{"label":"ZeRO-2","value":16.6},{"label":"ZeRO-3","value":1.9,"hl":true}],
+ "caption":"ZeRO-1 gets most of the win for free; ZeRO-3 trades extra all-gathers for the rest."}
+```
+
+**A 70B model on 64 H100s (8 nodes), sequence 8,192, micro-batch 1, \( h = 8192 \), 80 layers:**
+
+1. Model state with ZeRO-3: \( 16 \times 70\text{B} / 64 = 17.5 \) GB.
+2. Activations without checkpointing, with FlashAttention: \( 34 \times 8192 \times 8192 \times 80 \approx 183 \) GB. Does not fit.
+3. With full checkpointing: stored inputs \( 2 \times 8192 \times 8192 \times 80 \approx 10.7 \) GB, plus one layer's full activations during its recompute, \( 34 \times 8192^2 \approx 2.3 \) GB.
+4. Gathered parameters: one layer in bf16 is \( 140\text{ GB}/80 = 1.75 \) GB; with one layer prefetched, ~3.5 GB.
+5. Total ≈ 17.5 + 10.7 + 2.3 + 3.5 ≈ **34 GB**, leaving room for fragmentation, NCCL buffers and logits (a 128k-vocabulary output in fp32 for 8,192 tokens is another 4 GB: logits are a classic surprise).
+
+**When does ZeRO-3 communication hide under compute?** Per step each GPU moves about \( 3 \times 2\Psi \) bytes (two all-gathers and a reduce-scatter in bf16) and computes \( 6\Psi T \) FLOPs on its \( T \) tokens. Overlap needs compute time ≥ communication time:
+
+$$
+\frac{6\Psi T}{\pi} \ge \frac{6\Psi}{\beta} \quad\Longleftrightarrow\quad T \ge \frac{\pi}{\beta}
+$$
+
+with \( \pi \) the achieved FLOP/s and \( \beta \) the per-GPU bus bandwidth. With \( \pi \approx 500 \) TFLOP/s and \( \beta \approx 400 \) GB/s across nodes (8 NICs per node shared by 8 GPUs' rings), \( T \ge 1{,}250 \) tokens per GPU per step. The parameter count cancels: FSDP's limit is a **minimum per-GPU batch**, the same conclusion *How to Scale Your Model* (Austin et al., 2025) reaches for TPUs.
+
+## In code
+
+> [!TRY] ZeRO memory calculator (tested)
+> ```python
+> def zero_memory_gb(params, n_gpus, k=12):
+>     """Per-GPU model-state bytes, mixed-precision Adam: 2 B params + 2 B grads + k B optimizer."""
+>     P, N = params, n_gpus
+>     stages = {
+>         "DDP (no sharding)": 2 * P + 2 * P + k * P,
+>         "ZeRO-1 (shard optimizer)": 2 * P + 2 * P + k * P / N,
+>         "ZeRO-2 (+ shard grads)": 2 * P + (2 + k) * P / N,
+>         "ZeRO-3 / FSDP (+ shard params)": (2 + 2 + k) * P / N,
+>     }
+>     return {name: b / 1e9 for name, b in stages.items()}
+>
+> for name, gb in zero_memory_gb(7.5e9, 64).items():    # the ZeRO paper's example
+>     print(f"{name:32s} {gb:6.1f} GB per GPU")            # 120.0, 31.4, 16.6, 1.9
+> print("70B on 64 GPUs, ZeRO-3:", zero_memory_gb(70e9, 64)["ZeRO-3 / FSDP (+ shard params)"], "GB")  # 17.5
+> ```
+> Extend it with the activation formula and a `checkpoint=True` flag, and find the largest micro-batch that fits in 80 GB.
+
+> [!CODE] FSDP2 in PyTorch (tested on CPU with 4 gloo processes)
+> ```python
+> import torch, torch.nn as nn
+> from torch.distributed.fsdp import fully_shard   # FSDP2: per-parameter sharding via DTensor
+>
+> # inside each rank, after dist.init_process_group(...)
+> model = nn.Sequential(*[nn.Linear(256, 256) for _ in range(4)])
+> for layer in model:
+>     fully_shard(layer)            # unit of all-gather / free: one layer at a time
+> fully_shard(model)                # root wrap for any leftover parameters
+> opt = torch.optim.AdamW(model.parameters(), lr=1e-3)   # Adam state is allocated per shard only
+>
+> loss = model(torch.randn(8, 256)).pow(2).mean()        # (B, C): forward all-gathers each layer
+> loss.backward()                                        # backward re-gathers, then reduce-scatters grads
+> opt.step()
+> print(model[0].weight.shape, model[0].weight.to_local().shape)   # (256, 256) global, (64, 256) local
+> ```
+> Wrapping granularity is the main knob: one unit per transformer block is standard. Wrapping only the root gathers the whole model at once and saves nothing at peak.
+
+## Pitfalls
+
+> [!PITFALL] Forgetting that ZeRO-1 and ZeRO-2 are "free"
+> They cost no extra communication over DDP. If you are using DDP and memory is tight, ZeRO-1 is almost always the right first move.
+
+> [!PITFALL] Using ZeRO-3 across a slow network with tiny per-GPU batches
+> At very large scale the per-GPU batch shrinks below \( \pi/\beta \) and the all-gathers become exposed. Use **HSDP** (hybrid sharding): shard within a node or a group of nodes, replicate (DDP) across groups.
+
+> [!PITFALL] Measuring memory with `nvidia-smi`
+> The caching allocator holds freed blocks, so `nvidia-smi` shows reserved memory. Use `torch.cuda.max_memory_allocated()` and the memory snapshot tool (`torch.cuda.memory._record_memory_history`) to see what actually lives at the peak.
+
+> [!DEEP] What experts know about sharded data parallelism
+> - **Where the peak is.** Peak memory usually occurs at the start of the backward pass: all activations are stashed, the loss and logits are alive, and the first gradients are being produced. Logits for large vocabularies are often the single biggest tensor; fused or chunked cross-entropy kernels avoid materialising them in fp32.
+> - **Mixed-precision policy is a sharding decision.** FSDP keeps sharded fp32 master parameters, all-gathers in bf16 (`MixedPrecisionPolicy(param_dtype=torch.bfloat16)`), and can reduce gradients in bf16 or fp32. Reducing in bf16 halves reduce-scatter traffic but sums \( N \) rounded values; many large runs reduce in fp32.
+> - **ZeRO variants.** ZeRO-Offload and ZeRO-Infinity (2021) move optimizer state and even parameters to CPU memory or NVMe; useful for fine-tuning on few GPUs, rarely for pretraining. ZeRO++ (2023) quantises all-gathered weights to int8 and keeps a secondary copy of parameters within each node to cut cross-node traffic.
+> - **FSDP1 vs FSDP2.** FSDP1 flattened every wrapped module's parameters into one `FlatParameter`, which made per-parameter features (freezing, different dtypes, optimizers that need full tensors) awkward. FSDP2 (introduced in PyTorch 2.4) shards each parameter along dim 0 as a `DTensor`, composes with tensor parallelism on the same `DeviceMesh`, and avoids `recordStream` memory surprises.
+> - **The communication/compute condition generalises.** Every sharding scheme has a condition of the form "local work per byte communicated ≥ hardware FLOP/s per byte/s of link". For FSDP the local work is the per-GPU token count; for tensor parallelism it is the hidden size divided by the TP degree (next lesson).
+> - **Optimizers change the bill.** Adam's two moments are what make \( K = 12 \). Adafactor, 8-bit Adam (bitsandbytes) and Muon-style optimizers reduce or change optimizer state; Muon also needs full matrices for its orthogonalisation step, which complicates ZeRO-style sharding.
+
+> [!REMEMBER]
+> - Mixed-precision Adam costs 16 bytes per parameter: 2 params + 2 grads + 12 optimizer (master, m, v).
+> - ZeRO-1/2 shard optimizer state and gradients at no extra communication; ZeRO-3/FSDP shards parameters for ~1.5× DDP traffic.
+> - Activations ≈ 34·s·b·h bytes per layer with FlashAttention; checkpointing cuts them to 2·s·b·h for ~33% more compute.
+
+### Check yourself
+- Why does ZeRO-1 not increase communication over DDP? :: DDP's all-reduce is a reduce-scatter plus an all-gather; ZeRO-1 does the same two collectives, just with the optimizer step in between on each GPU's shard.
+- Per-GPU model-state memory for a 70B model with ZeRO-3 on 64 GPUs? :: 16 × 70e9 / 64 = 17.5 GB.
+- What does activation checkpointing store, and what does it cost? :: Only each layer's input (about 2sbh bytes); the layer is re-run in backward, raising training compute from ~6Ψ to ~8Ψ FLOPs per token.
+- What condition makes ZeRO-3 communication hideable? :: Tokens per GPU per step T ≥ π/β (achieved FLOP/s over per-GPU bus bandwidth), about a thousand-plus tokens on H100 clusters.
+- What is HSDP and when do you use it? :: Shard parameters within a node or group, replicate across groups; use it when full-cluster all-gathers over the network would be exposed.
+
+### Flashcards
+- Mixed-precision Adam bytes per parameter :: 16: bf16 weights 2, bf16 grads 2, fp32 master 4, m 4, v 4.
+- ZeRO stages :: 1 = shard optimizer state, 2 = + gradients, 3 = + parameters (FSDP).
+- ZeRO-3 communication :: ~1.5× DDP: all-gather params in forward and backward, reduce-scatter grads.
+- Activation memory per layer (Korthikanti 2022) :: \( sbh(34 + 5as/h) \) bytes in 16-bit; the 5as/h attention term vanishes with FlashAttention.
+- Activation checkpointing cost :: +1 forward pass: ~8Ψ instead of 6Ψ FLOPs per token.
+- FSDP overlap condition :: Per-GPU tokens per step \( T \ge \pi/\beta \).
+- FSDP2 :: `fully_shard`: per-parameter dim-0 sharding with DTensor, composable with TP on a DeviceMesh.
+
+# Tensor parallelism: Megatron's column and row splits
+<!-- mins: 20 | tags: tensor parallel, megatron, sequence parallel, model parallel -->
+
+> [!TLDR]
+> Tensor parallelism (TP) splits every weight matrix of a layer across GPUs so each GPU does \( 1/t \) of every matmul. Megatron-LM (Shoeybi et al., 2019) found the split that needs only **one all-reduce per MLP and one per attention block** in the forward pass: split the first matrix by columns, the second by rows. TP cuts per-GPU weights, activations and latency, but it communicates every layer, so it lives inside the fast NVLink domain, typically with \( t \le 8 \).
+
+## The problem
+
+Data parallelism and ZeRO split the **batch**; every GPU still runs the whole layer. That fails when:
+
+- one layer's weights or activations are too big for one GPU even after ZeRO (huge hidden sizes, long sequences);
+- you need lower **latency** per token at inference, which only splitting the work of each layer can give;
+- the per-GPU batch would be too small for FSDP's communication to hide (the \( T \ge \pi/\beta \) condition from the previous lesson).
+
+So you split inside the matmul. The question is how to split so that communication is rare.
+
+## The intuition
+
+A matmul \( Y = XA \) can be split two ways. Split \( A \) by **columns** and each GPU computes a slice of the output columns with no communication. Split \( A \) by **rows** (and \( X \) by matching columns) and each GPU computes a full-size **partial sum** that must be added up.
+
+The Megatron trick is to chain them: column split first (outputs stay sharded, so an elementwise GELU can run locally on the shard), then row split, whose partial sums are added by one all-reduce.
+
+```diagram
+{"type":"flow","title":"Megatron MLP with t = 2: one all-reduce","gap":[180,90],"nodes":[
+ {"id":"x","label":"X","sub":"replicated (T, h)","kind":"tensor","col":0,"row":0.5},
+ {"id":"g0","label":"GPU0: GELU(X A₀) B₀","sub":"A₀: h × 4h/2","col":1,"row":0},
+ {"id":"g1","label":"GPU1: GELU(X A₁) B₁","sub":"B₁: 4h/2 × h","col":1,"row":1},
+ {"id":"ar","label":"Σ","kind":"op","col":2,"row":0.5,"hl":true},
+ {"id":"y","label":"Y","sub":"(T, h) on both","kind":"tensor","col":2,"row":1.4}],
+ "edges":[{"from":"x","to":"g0"},{"from":"x","to":"g1"},{"from":"g0","to":"ar","label":"partial"},{"from":"g1","to":"ar","label":"partial"},{"from":"ar","to":"y","label":"all-reduce","hl":true}],
+ "caption":"A is split by columns, B by rows. The only communication is summing the two partial outputs."}
+```
+
+> [!ANALOGY]
+> Two accountants split a ledger by columns: each totals different accounts with no need to talk. At the end-of-year summary, each has a partial balance sheet, and they add them once.
+
+## How it works
+
+### The MLP
+
+With \( A = [A_1, \dots, A_t] \) split by columns and \( B = [B_1; \dots; B_t] \) split by rows:
+
+$$
+Y = \operatorname{GELU}(XA)\,B = \sum_{i=1}^{t} \operatorname{GELU}(X A_i)\, B_i
+$$
+
+Here \( X \) is the \( (T \times h) \) input on every GPU (\( T \) tokens, hidden size \( h \)), \( A_i \) is GPU \( i \)'s \( h \times 4h/t \) column slice, and \( B_i \) its \( 4h/t \times h \) row slice. The equality holds because GELU is elementwise: it acts on each column independently. Splitting \( A \) by rows instead would require \( \operatorname{GELU}(\sum_i X_i A_i) \), which is not \( \sum_i \operatorname{GELU}(X_i A_i) \), forcing an all-reduce **before** the GELU as well.
+
+### Attention
+
+Heads are independent, so split them: GPU \( i \) owns \( a/t \) heads, i.e. a column slice of \( W_Q, W_K, W_V \), and computes attention for its heads with no communication. The output projection \( W_O \) is split by rows, and one all-reduce sums the partial outputs. Same pattern, one all-reduce.
+
+### Forward and backward: the f and g operators
+
+Megatron names two conjugate operators. **f** is identity in forward and all-reduce in backward (placed where a replicated input enters a column-parallel matmul: each GPU's input gradient is partial). **g** is all-reduce in forward and identity in backward (after the row-parallel matmul). Per transformer layer: **2 all-reduces forward, 2 backward**, each of size \( T \times h \).
+
+### Sequence parallelism: fixing the replicated parts
+
+Between the TP regions sit LayerNorm, dropout and the residual add. Under plain TP these run on the full \( (T, h) \) tensor on every GPU: redundant compute and, worse, \( t \) copies of their activations. **Sequence parallelism** (Korthikanti et al., 2022) shards those regions along the sequence and replaces each all-reduce with a reduce-scatter (into sequence shards) followed later by an all-gather (back to full sequence before the next TP matmul). Same bytes, since all-reduce = reduce-scatter + all-gather, and activation memory per layer drops to about \( 34\,sbh/t \).
+
+```diagram
+{"type":"stack","title":"One layer with TP + sequence parallelism","layers":[
+ {"label":"reduce-scatter → sequence shards","sub":"comm","tag":"out"},
+ {"label":"MLP: column-parallel A, row-parallel B","sub":"h/t per GPU","hl":true},
+ {"label":"all-gather ← sequence shards","sub":"comm"},
+ {"label":"LayerNorm, dropout, residual","sub":"T/t tokens per GPU"},
+ {"label":"reduce-scatter → sequence shards","sub":"comm"},
+ {"label":"Attention: a/t heads per GPU","sub":"QKV column, W_O row","hl":true},
+ {"label":"all-gather ← sequence shards","sub":"comm"},
+ {"label":"LayerNorm on T/t tokens","sub":"","tag":"in"}],
+ "caption":"Tensor-parallel regions alternate with sequence-parallel regions; nothing is ever fully replicated."}
+```
+
+### When does TP pay for itself?
+
+Per layer and forward pass, each GPU does about \( 24\,T h^2 / t \) FLOPs (QKV, output projection and a 4h MLP; attention scores excluded) and moves about two all-reduces of \( 2Th \) bytes, roughly \( 8Th \) bytes for large \( t \). Compute hides communication when
+
+$$
+\frac{24\,T h^2}{t\,\pi} \;\ge\; \frac{8\,T h}{\beta}
+\quad\Longleftrightarrow\quad
+\frac{h}{t} \;\ge\; \frac{\pi}{3\beta}
+$$
+
+with \( \pi \) the peak FLOP/s and \( \beta \) the bus bandwidth. The token count cancels: TP is limited by how thin you slice the hidden dimension, not by batch. On H100 over NVLink (\( \beta \approx 450 \) GB/s) the right side is about 730; over a 50 GB/s NIC it is about 6,600. So \( h = 8192 \) allows \( t \approx 8 \) inside a node and essentially no TP across nodes. (*How to Scale Your Model* derives the same kind of condition for TPUs.)
+
+## Worked example
+
+**One Llama-70B-sized layer (\( h = 8192 \)), 8,192 tokens, TP = 8 on one H100 node** (bf16, approximate dense FLOP count):
+
+1. FLOPs per layer: \( 24 \times 8192 \times 8192^2 \approx 13.2 \) TFLOP; per GPU 1.65 TFLOP: **1.67 ms** at peak, ~3 ms at a realistic 55%.
+2. Each all-reduce is \( 2Th = 2 \times 8192 \times 8192 \) bytes = 134 MB; ring traffic per GPU \( 2 \cdot \tfrac{7}{8} \cdot 134 = 235 \) MB. Two all-reduces at ~450 GB/s: **1.04 ms**.
+3. Ratio ≈ 1.6 at peak, consistent with \( (h/t)/730 = 1024/730 \approx 1.4 \). Communication is about a third of the layer time if nothing overlaps.
+
+That is why production TP implementations overlap the collectives with the matmuls (splitting each GEMM into chunks and pipelining the communication, as in Transformer Engine's TP-comm-overlap and PyTorch's async TP), and why TP rarely goes beyond one NVLink domain.
+
+## In code
+
+> [!TRY] Column then row split in NumPy (tested: matches to 2e-14; the wrong split errs by ~42)
+> ```python
+> import numpy as np
+>
+> def gelu(x):
+>     return 0.5 * x * (1 + np.tanh(0.7978845608 * (x + 0.044715 * x**3)))
+>
+> rng = np.random.default_rng(0)
+> T, d, ff, tp = 8, 16, 64, 4
+> X = rng.standard_normal((T, d))                # (T, d) replicated on every GPU
+> W1 = rng.standard_normal((d, ff))              # (d, ff)
+> W2 = rng.standard_normal((ff, d))              # (ff, d)
+> reference = gelu(X @ W1) @ W2                  # (T, d) single-GPU answer
+>
+> W1_shards = np.split(W1, tp, axis=1)           # column parallel: (d, ff/tp) each
+> W2_shards = np.split(W2, tp, axis=0)           # row parallel:    (ff/tp, d) each
+> partials = [gelu(X @ W1_shards[i]) @ W2_shards[i] for i in range(tp)]   # (T, d) each, no comm
+> Y = sum(partials)                              # the one all-reduce
+> print("max |diff| =", np.abs(Y - reference).max())
+>
+> wrong = sum(gelu(X[:, s] @ W1[s]) for s in np.split(np.arange(d), tp)) @ W2   # row-split W1 first
+> print("row-split-first error =", np.abs(wrong - reference).max())
+> ```
+
+> [!CODE] PyTorch DTensor tensor parallelism (tested on CPU, 4 gloo ranks)
+> ```python
+> import torch, torch.nn as nn
+> from torch.distributed.device_mesh import init_device_mesh
+> from torch.distributed.tensor.parallel import parallelize_module, ColwiseParallel, RowwiseParallel
+>
+> class MLP(nn.Module):
+>     def __init__(self, d=64, ff=256):
+>         super().__init__()
+>         self.up, self.down = nn.Linear(d, ff, bias=False), nn.Linear(ff, d, bias=False)
+>     def forward(self, x):                                  # (T, d)
+>         return self.down(nn.functional.gelu(self.up(x)))   # (T, d)
+>
+> mesh = init_device_mesh("cuda", (8,), mesh_dim_names=("tp",))   # "cpu" + gloo also works for testing
+> mlp = MLP()
+> parallelize_module(mlp, mesh, {"up": ColwiseParallel(), "down": RowwiseParallel()})
+> # up.weight (ff, d) is sharded on dim 0 -> local (ff/8, d); down.weight (d, ff) on dim 1 -> (d, ff/8)
+> y = mlp(torch.randn(8, 64))                                # one all-reduce inside RowwiseParallel
+> ```
+> Note `nn.Linear` stores weights as (out, in), so "column-parallel" shards the weight's dim 0. For sequence parallelism, pass `SequenceParallel()` for the norms and `input_layouts`/`output_layouts` with `Shard(1)`.
+
+## Pitfalls
+
+> [!PITFALL] Stretching TP across nodes
+> The \( h/t \ge \pi/(3\beta) \) condition fails by ~10× over InfiniBand. Cross-node model splitting is the job of pipeline parallelism, not TP.
+
+> [!PITFALL] Forgetting that TP shrinks every matmul
+> With \( t = 8 \) and \( h = 8192 \), each GPU's GEMMs have a 1,024-wide dimension. Small batches then make the GEMMs too small to reach peak, on top of the communication cost: TP efficiency falls faster than the formula suggests.
+
+> [!PITFALL] Head counts that do not divide
+> TP over attention needs the number of query heads, and for GQA the number of KV heads, divisible by \( t \). With 8 KV heads and \( t = 16 \), KV heads must be replicated, wasting memory and bandwidth at inference.
+
+> [!DEEP] What experts know about tensor parallelism
+> - **Inference is where TP shines.** At decode time the batch is small and latency matters: TP splits every weight read across \( t \) GPUs' HBM bandwidth, so per-token latency drops nearly by \( t \) until the all-reduce latency (a few to tens of µs per layer, twice per layer) dominates. Custom one-shot and two-shot all-reduce kernels over NVLink (as in TensorRT-LLM, vLLM and SGLang) exist because NCCL's latency for KB-sized messages was too high.
+> - **Async TP / collective matmul.** Split the all-gather + GEMM into \( t \) pieces: while computing with the shard you have, receive the next one. PyTorch's async TP and the TPU "collective matmul" (described in *How to Scale Your Model*) hide most of the communication when each piece is still big enough to be compute-bound.
+> - **2D and 3D TP.** Splitting both dimensions of the weight (Optimus, Tesseract, 2021) cuts per-GPU communication from \( O(Th) \) to \( O(Th/\sqrt{t}) \), but the bookkeeping is heavy; in practice large GPU runs cap TP at 8 and use other axes.
+> - **Vocabulary parallelism.** The embedding and output head (a \( h \times V \) matrix with \( V \) ≈ 128k–256k) are split by vocabulary; the softmax cross-entropy is computed with all-reduces of the per-shard max and sum (the online-softmax merge again), so full logits are never gathered.
+> - **Megatron's numbers.** Megatron-LM (2019) trained an 8.3B model with 8-way TP (and 64-way DP) on 512 V100s at 15.1 PFLOP/s, 76% scaling efficiency; the 2021 paper (Narayanan et al., SC21) combined TP, PP and DP to reach 502 PFLOP/s on 3,072 A100s for a 1T-parameter model, 52% of peak.
+
+> [!REMEMBER]
+> - Column-split the first matmul, row-split the second: one all-reduce per MLP and one per attention block per pass.
+> - Sequence parallelism turns those all-reduces into reduce-scatter + all-gather and removes replicated activations.
+> - TP is compute-bound only if \( h/t \gtrsim \pi/(3\beta) \): keep it inside NVLink, usually \( t \le 8 \).
+
+### Check yourself
+- Why must the first MLP matrix be split by columns rather than rows? :: Column splits keep outputs sharded by feature so the elementwise GELU can run locally; a row split yields partial sums that must be all-reduced before the nonlinearity.
+- How many all-reduces does a Megatron transformer layer need in forward and backward? :: Two in forward (after attention and after MLP) and two in backward.
+- What does sequence parallelism add to TP? :: It shards LayerNorm/dropout/residual regions along the sequence, replacing each all-reduce by reduce-scatter + all-gather, cutting activation memory by t at the same communication volume.
+- Why is TP usually limited to one node? :: Its communication per layer scales with T·h while compute scales with T·h²/t, needing h/t ≥ π/(3β); with ~9× less bandwidth across nodes the condition fails.
+- How does TP help decode latency? :: Each GPU reads only 1/t of the weights per token, so the memory-bound step time drops roughly by t, until all-reduce latency dominates.
+
+### Flashcards
+- Megatron MLP split :: First linear column-parallel, GELU local, second linear row-parallel, one all-reduce.
+- Megatron attention split :: Heads split across GPUs (QKV column-parallel), output projection row-parallel, one all-reduce.
+- f and g operators :: f: identity forward, all-reduce backward; g: all-reduce forward, identity backward.
+- TP compute/communication condition :: \( h/t \ge \pi/(3\beta) \): ~730 on H100 NVLink, ~6,600 over a 400G NIC.
+- Sequence parallelism (Korthikanti 2022) :: Shard non-TP regions along the sequence; all-reduce becomes reduce-scatter + all-gather; activations ÷ t.
+- Megatron 2021 headline :: 1T parameters on 3,072 A100s at 502 PFLOP/s (52% of peak) with TP + PP + DP.
+
+# Pipeline parallelism: GPipe, 1F1B, interleaving and the bubble
+<!-- mins: 20 | tags: pipeline parallel, gpipe, 1f1b, bubble, zero bubble, dualpipe -->
+
+> [!TLDR]
+> Pipeline parallelism (PP) puts consecutive groups of layers on different GPUs and streams **micro-batches** through them like an assembly line. It communicates only activations at stage boundaries, point to point, so it works across slow inter-node links where tensor parallelism cannot. Its cost is the **bubble**: time at the start and end of each step when stages sit idle, a fraction \( \frac{p-1}{m+p-1} \) for \( p \) stages and \( m \) micro-batches. GPipe (2018) introduced micro-batching, 1F1B (PipeDream, 2019) bounded activation memory, and interleaving, zero-bubble and DualPipe schedules shrink the bubble further.
+
+## The problem
+
+A 70B model in bf16 is 140 GB of weights alone; with TP limited to one 8-GPU node, you still may need to split the model across nodes. TP across nodes fails the \( h/t \ge \pi/(3\beta) \) test by about 10×.
+
+Splitting by **layers** instead needs far less communication: only the activation tensor at each stage boundary, once per micro-batch, forward and backward. The catch is sequential dependency: stage 2 cannot start a micro-batch until stage 1 has finished it.
+
+## The intuition
+
+> [!ANALOGY]
+> A car assembly line with four stations. With one car, three stations always wait. Split the work into many cars (micro-batches) and every station is busy except while the line fills up in the morning and drains in the evening. Those fill and drain periods are the bubble.
+
+```diagram
+{"type":"timeline","title":"4 stages, 4 micro-batches: forward = 1 unit, backward = 2","width":440,"lanes":["GPU0","GPU1","GPU2","GPU3"],"max":21,"tick":3,"spans":[{"lane":"GPU0","start":0,"end":1,"label":"F1","kind":"work"},{"lane":"GPU0","start":1,"end":2,"label":"F2","kind":"work"},{"lane":"GPU0","start":2,"end":3,"label":"F3","kind":"work"},{"lane":"GPU0","start":3,"end":4,"label":"F4","kind":"work"},{"lane":"GPU0","start":4,"end":13,"label":"","kind":"bubble"},{"lane":"GPU0","start":13,"end":15,"label":"B4","kind":"comm"},{"lane":"GPU0","start":15,"end":17,"label":"B3","kind":"comm"},{"lane":"GPU0","start":17,"end":19,"label":"B2","kind":"comm"},{"lane":"GPU0","start":19,"end":21,"label":"B1","kind":"comm"},
+{"lane":"GPU1","start":0,"end":1,"label":"","kind":"bubble"},{"lane":"GPU1","start":1,"end":2,"label":"F1","kind":"work"},{"lane":"GPU1","start":2,"end":3,"label":"F2","kind":"work"},{"lane":"GPU1","start":3,"end":4,"label":"F3","kind":"work"},{"lane":"GPU1","start":4,"end":5,"label":"F4","kind":"work"},{"lane":"GPU1","start":5,"end":11,"label":"","kind":"bubble"},{"lane":"GPU1","start":11,"end":13,"label":"B4","kind":"comm"},{"lane":"GPU1","start":13,"end":15,"label":"B3","kind":"comm"},{"lane":"GPU1","start":15,"end":17,"label":"B2","kind":"comm"},{"lane":"GPU1","start":17,"end":19,"label":"B1","kind":"comm"},{"lane":"GPU1","start":19,"end":21,"label":"","kind":"bubble"},{"lane":"GPU2","start":0,"end":2,"label":"","kind":"bubble"},{"lane":"GPU2","start":2,"end":3,"label":"F1","kind":"work"},{"lane":"GPU2","start":3,"end":4,"label":"F2","kind":"work"},{"lane":"GPU2","start":4,"end":5,"label":"F3","kind":"work"},{"lane":"GPU2","start":5,"end":6,"label":"F4","kind":"work"},{"lane":"GPU2","start":6,"end":9,"label":"","kind":"bubble"},{"lane":"GPU2","start":9,"end":11,"label":"B4","kind":"comm"},{"lane":"GPU2","start":11,"end":13,"label":"B3","kind":"comm"},{"lane":"GPU2","start":13,"end":15,"label":"B2","kind":"comm"},{"lane":"GPU2","start":15,"end":17,"label":"B1","kind":"comm"},{"lane":"GPU2","start":17,"end":21,"label":"","kind":"bubble"},{"lane":"GPU3","start":0,"end":3,"label":"","kind":"bubble"},{"lane":"GPU3","start":3,"end":4,"label":"F1","kind":"work"},{"lane":"GPU3","start":4,"end":5,"label":"F2","kind":"work"},{"lane":"GPU3","start":5,"end":6,"label":"F3","kind":"work"},{"lane":"GPU3","start":6,"end":7,"label":"F4","kind":"work"},{"lane":"GPU3","start":7,"end":9,"label":"B4","kind":"comm"},{"lane":"GPU3","start":9,"end":11,"label":"B3","kind":"comm"},{"lane":"GPU3","start":11,"end":13,"label":"B2","kind":"comm"},{"lane":"GPU3","start":13,"end":15,"label":"B1","kind":"comm"},{"lane":"GPU3","start":15,"end":21,"label":"","kind":"bubble"}],"steps":[{"spans":[{"lane":"GPU0","start":0,"end":1,"label":"F1","kind":"work"},{"lane":"GPU0","start":1,"end":2,"label":"F2","kind":"work"},{"lane":"GPU0","start":2,"end":3,"label":"F3","kind":"work"},{"lane":"GPU0","start":3,"end":4,"label":"F4","kind":"work"},{"lane":"GPU0","start":4,"end":13,"label":"","kind":"bubble"},{"lane":"GPU0","start":13,"end":15,"label":"B4","kind":"comm"},{"lane":"GPU0","start":15,"end":17,"label":"B3","kind":"comm"},{"lane":"GPU0","start":17,"end":19,"label":"B2","kind":"comm"},{"lane":"GPU0","start":19,"end":21,"label":"B1","kind":"comm"},{"lane":"GPU1","start":0,"end":1,"label":"","kind":"bubble"},{"lane":"GPU1","start":1,"end":2,"label":"F1","kind":"work"},{"lane":"GPU1","start":2,"end":3,"label":"F2","kind":"work"},{"lane":"GPU1","start":3,"end":4,"label":"F3","kind":"work"},{"lane":"GPU1","start":4,"end":5,"label":"F4","kind":"work"},{"lane":"GPU1","start":5,"end":11,"label":"","kind":"bubble"},{"lane":"GPU1","start":11,"end":13,"label":"B4","kind":"comm"},{"lane":"GPU1","start":13,"end":15,"label":"B3","kind":"comm"},{"lane":"GPU1","start":15,"end":17,"label":"B2","kind":"comm"},{"lane":"GPU1","start":17,"end":19,"label":"B1","kind":"comm"},{"lane":"GPU1","start":19,"end":21,"label":"","kind":"bubble"},{"lane":"GPU2","start":0,"end":2,"label":"","kind":"bubble"},{"lane":"GPU2","start":2,"end":3,"label":"F1","kind":"work"},{"lane":"GPU2","start":3,"end":4,"label":"F2","kind":"work"},{"lane":"GPU2","start":4,"end":5,"label":"F3","kind":"work"},{"lane":"GPU2","start":5,"end":6,"label":"F4","kind":"work"},{"lane":"GPU2","start":6,"end":9,"label":"","kind":"bubble"},{"lane":"GPU2","start":9,"end":11,"label":"B4","kind":"comm"},{"lane":"GPU2","start":11,"end":13,"label":"B3","kind":"comm"},{"lane":"GPU2","start":13,"end":15,"label":"B2","kind":"comm"},{"lane":"GPU2","start":15,"end":17,"label":"B1","kind":"comm"},{"lane":"GPU2","start":17,"end":21,"label":"","kind":"bubble"},{"lane":"GPU3","start":0,"end":3,"label":"","kind":"bubble"},{"lane":"GPU3","start":3,"end":4,"label":"F1","kind":"work"},{"lane":"GPU3","start":4,"end":5,"label":"F2","kind":"work"},{"lane":"GPU3","start":5,"end":6,"label":"F3","kind":"work"},{"lane":"GPU3","start":6,"end":7,"label":"F4","kind":"work"},{"lane":"GPU3","start":7,"end":9,"label":"B4","kind":"comm"},{"lane":"GPU3","start":9,"end":11,"label":"B3","kind":"comm"},{"lane":"GPU3","start":11,"end":13,"label":"B2","kind":"comm"},{"lane":"GPU3","start":13,"end":15,"label":"B1","kind":"comm"},{"lane":"GPU3","start":15,"end":21,"label":"","kind":"bubble"}],"note":"GPipe: all forwards, then all backwards. Each GPU is busy 12 of 21 units: bubble = (p-1)/(m+p-1) = 3/7 = 43%. Every stage stashes all 4 micro-batches' activations."},{"spans":[{"lane":"GPU0","start":0,"end":1,"label":"F1","kind":"work"},{"lane":"GPU0","start":1,"end":2,"label":"F2","kind":"work"},{"lane":"GPU0","start":2,"end":3,"label":"F3","kind":"work"},{"lane":"GPU0","start":3,"end":4,"label":"F4","kind":"work"},{"lane":"GPU0","start":4,"end":10,"label":"","kind":"bubble"},{"lane":"GPU0","start":10,"end":12,"label":"B1","kind":"comm"},{"lane":"GPU0","start":12,"end":13,"label":"","kind":"bubble"},{"lane":"GPU0","start":13,"end":15,"label":"B2","kind":"comm"},{"lane":"GPU0","start":15,"end":16,"label":"","kind":"bubble"},{"lane":"GPU0","start":16,"end":18,"label":"B3","kind":"comm"},{"lane":"GPU0","start":18,"end":19,"label":"","kind":"bubble"},{"lane":"GPU0","start":19,"end":21,"label":"B4","kind":"comm"},{"lane":"GPU1","start":0,"end":1,"label":"","kind":"bubble"},{"lane":"GPU1","start":1,"end":2,"label":"F1","kind":"work"},{"lane":"GPU1","start":2,"end":3,"label":"F2","kind":"work"},{"lane":"GPU1","start":3,"end":4,"label":"F3","kind":"work"},{"lane":"GPU1","start":4,"end":8,"label":"","kind":"bubble"},{"lane":"GPU1","start":8,"end":10,"label":"B1","kind":"comm"},{"lane":"GPU1","start":10,"end":11,"label":"F4","kind":"work"},{"lane":"GPU1","start":11,"end":13,"label":"B2","kind":"comm"},{"lane":"GPU1","start":13,"end":14,"label":"","kind":"bubble"},{"lane":"GPU1","start":14,"end":16,"label":"B3","kind":"comm"},{"lane":"GPU1","start":16,"end":17,"label":"","kind":"bubble"},{"lane":"GPU1","start":17,"end":19,"label":"B4","kind":"comm"},{"lane":"GPU1","start":19,"end":21,"label":"","kind":"bubble"},{"lane":"GPU2","start":0,"end":2,"label":"","kind":"bubble"},{"lane":"GPU2","start":2,"end":3,"label":"F1","kind":"work"},{"lane":"GPU2","start":3,"end":4,"label":"F2","kind":"work"},{"lane":"GPU2","start":4,"end":6,"label":"","kind":"bubble"},{"lane":"GPU2","start":6,"end":8,"label":"B1","kind":"comm"},{"lane":"GPU2","start":8,"end":9,"label":"F3","kind":"work"},{"lane":"GPU2","start":9,"end":11,"label":"B2","kind":"comm"},{"lane":"GPU2","start":11,"end":12,"label":"F4","kind":"work"},{"lane":"GPU2","start":12,"end":14,"label":"B3","kind":"comm"},{"lane":"GPU2","start":14,"end":15,"label":"","kind":"bubble"},{"lane":"GPU2","start":15,"end":17,"label":"B4","kind":"comm"},{"lane":"GPU2","start":17,"end":21,"label":"","kind":"bubble"},{"lane":"GPU3","start":0,"end":3,"label":"","kind":"bubble"},{"lane":"GPU3","start":3,"end":4,"label":"F1","kind":"work"},{"lane":"GPU3","start":4,"end":6,"label":"B1","kind":"comm"},{"lane":"GPU3","start":6,"end":7,"label":"F2","kind":"work"},{"lane":"GPU3","start":7,"end":9,"label":"B2","kind":"comm"},{"lane":"GPU3","start":9,"end":10,"label":"F3","kind":"work"},{"lane":"GPU3","start":10,"end":12,"label":"B3","kind":"comm"},{"lane":"GPU3","start":12,"end":13,"label":"F4","kind":"work"},{"lane":"GPU3","start":13,"end":15,"label":"B4","kind":"comm"},{"lane":"GPU3","start":15,"end":21,"label":"","kind":"bubble"}],"note":"1F1B: after p-1-s warm-up forwards, each stage alternates one forward, one backward. Same 21 units and same 43% bubble, but a stage never holds more than p = 4 micro-batches, however large m gets."}],"caption":"Bubbles shrink only by raising m (more micro-batches) or by interleaving; 1F1B fixes memory, not the bubble."}
+```
+
+## How it works
+
+### GPipe: micro-batches and the bubble
+
+GPipe (Huang et al., *GPipe: Efficient Training of Giant Neural Networks using Pipeline Parallelism*, 2018) splits the global batch into \( m \) micro-batches, runs all forwards through the \( p \) stages, then all backwards, and accumulates gradients so the update is identical to a non-pipelined step. If each stage takes \( t_f + t_b \) per micro-batch, the step takes \( (m + p - 1)(t_f + t_b) \) instead of the ideal \( m(t_f + t_b) \):
+
+$$
+\text{bubble fraction} = \frac{p-1}{m+p-1} \qquad\text{(idle time / total time)}
+$$
+
+Here \( p \) is the number of pipeline stages and \( m \) the number of micro-batches per step. Making \( m \gg p \) makes the bubble small, but GPipe stashes activations for all \( m \) micro-batches at once, so memory grows with \( m \).
+
+### 1F1B: same bubble, bounded memory
+
+PipeDream-Flush's **one-forward-one-backward** schedule (Narayanan et al., 2019; used by Megatron) lets stage \( s \) run \( p - 1 - s \) warm-up forwards, then alternate one forward with one backward. Each backward frees a micro-batch's activations as soon as possible, so a stage holds at most \( p \) micro-batches regardless of \( m \). The bubble is unchanged; the memory problem is solved, so you can now raise \( m \).
+
+### Interleaved 1F1B: smaller bubble, more messages
+
+Megatron's 2021 paper gives each GPU \( v \) non-contiguous chunks of layers (GPU 0 gets layers 1–5 and 41–45, and so on). A micro-batch visits each GPU \( v \) times, each visit \( v \) times shorter, so the fill and drain shrink by \( v \):
+
+$$
+\text{bubble fraction} \approx \frac{p-1}{v\,m + p - 1}
+$$
+
+at the cost of \( v \) times more point-to-point messages.
+
+### Zero bubble and DualPipe
+
+- **Zero Bubble Pipeline Parallelism** (Qi et al., 2023): split each backward into **B** (gradient w.r.t. the input, needed by the previous stage right away) and **W** (gradient w.r.t. the weights, needed only at the optimizer step). Delaying W fills the bubbles; with the right schedule the bubble approaches zero at the cost of some extra memory.
+- **DualPipe** (DeepSeek-V3, 2024): feed micro-batches from both ends of the pipeline at once and overlap one micro-batch's computation with another's expert-parallel all-to-all, because DeepSeek-V3's cross-node expert traffic was about as long as its compute.
+
+### What is communicated
+
+Each stage boundary sends one activation tensor of \( b \cdot s \cdot h \) values per micro-batch forward and one gradient of the same size backward, point to point. That is tiny compared with TP's per-layer all-reduces, which is why PP is the axis that crosses nodes.
+
+## Worked example
+
+**70B model, 80 layers, \( h = 8192 \), \( p = 8 \) stages of 10 layers, micro-batch of 1 sequence of 8,192 tokens.**
+
+1. With \( m = 32 \) micro-batches per step: bubble \( = 7/(32+7) \approx 18\% \).
+2. Interleaved with \( v = 5 \) (2 layers per chunk): \( 7/(160 + 7) \approx 4.2\% \).
+3. Boundary traffic: \( 8192 \times 8192 \times 2 \) bytes = 134 MB per micro-batch per direction. Over a 50 GB/s NIC: ~2.7 ms.
+4. Compute per stage per micro-batch (forward, no TP): \( 10 \times 24 \times 8192 \times 8192^2 \approx 132 \) TFLOP, ~270 ms at 50% of 989 TFLOP/s. Point-to-point traffic is ~1% of compute even across nodes. With \( v = 5 \) it is 5× more messages, still small.
+5. But \( m = 32 \) micro-batches × 8,192 tokens = 262k tokens per pipeline replica per step. The pipeline needs **many micro-batches**, which competes with data parallelism for the global batch: this tension shapes every 3D-parallel plan (two lessons ahead).
+
+## In code
+
+> [!TRY] Pipeline schedule simulator (tested): GPipe vs 1F1B
+> ```python
+> def simulate(p, m, schedule, tf=1, tb=2):
+>     """Event-driven pipeline: returns makespan, bubble fraction, peak stashed micro-batches."""
+>     ops = []
+>     for s in range(p):
+>         if schedule == "gpipe":                     # all forwards, then all backwards
+>             seq = [("F", i) for i in range(m)] + [("B", i) for i in reversed(range(m))]
+>         else:                                       # 1F1B: warm-up forwards, then alternate
+>             warm = min(p - s - 1, m)
+>             seq = [("F", i) for i in range(warm)]
+>             f, b = warm, 0
+>             while b < m:
+>                 if f < m:
+>                     seq.append(("F", f)); f += 1
+>                 seq.append(("B", b)); b += 1
+>         ops.append(seq)
+>     done, clock, idx, live, peak = {}, [0] * p, [0] * p, [0] * p, [0] * p
+>     while any(idx[s] < len(ops[s]) for s in range(p)):
+>         for s in range(p):
+>             if idx[s] == len(ops[s]):
+>                 continue
+>             kind, mb = ops[s][idx[s]]
+>             dep = ("F", s - 1, mb) if kind == "F" else (("B", s + 1, mb) if s < p - 1 else ("F", s, mb))
+>             if kind == "F" and s == 0:
+>                 dep = None
+>             if dep is not None and dep not in done:
+>                 continue                            # wait for the neighbouring stage
+>             start = max(clock[s], done.get(dep, 0))
+>             clock[s] = start + (tf if kind == "F" else tb)
+>             done[(kind, s, mb)] = clock[s]
+>             live[s] += 1 if kind == "F" else -1     # activations stashed until the backward
+>             peak[s] = max(peak[s], live[s])
+>             idx[s] += 1
+>     makespan = max(clock)
+>     return makespan, 1 - m * (tf + tb) / makespan, max(peak)
+>
+> for sched in ("gpipe", "1f1b"):
+>     for m in (4, 16):
+>         T, bubble, peak = simulate(4, m, sched)
+>         print(f"{sched:5s} m={m:2d}: time={T}  bubble={bubble:.0%}  peak stash={peak}")
+> # gpipe m=4: 21, 43%, 4 | gpipe m=16: 57, 16%, 16 | 1f1b m=4: 21, 43%, 4 | 1f1b m=16: 57, 16%, 4
+> ```
+> Extend it with a `W` op that can be deferred (zero-bubble) and watch the bubble fall.
+
+> [!CODE] PyTorch's pipelining API (sketch; one process per stage on GPUs)
+> ```python
+> import torch
+> from torch.distributed.pipelining import pipeline, SplitPoint, Schedule1F1B
+>
+> # model: an nn.Module whose blocks live in model.layers; x: one micro-batch (b, s) of token ids
+> pipe = pipeline(model, mb_args=(x,), split_spec={f"layers.{i * 10}": SplitPoint.BEGINNING for i in range(1, 8)})
+> stage = pipe.build_stage(rank, device=torch.device("cuda", rank))   # this rank's 10 layers
+> schedule = Schedule1F1B(stage, n_microbatches=32, loss_fn=loss_fn)
+> if rank == 0:
+>     schedule.step(global_batch)          # rank 0 feeds inputs; the batch is split into 32 micro-batches
+> elif rank == 7:
+>     schedule.step(target=labels)         # the last rank computes the loss
+> else:
+>     schedule.step()
+> ```
+> Not run here (needs 8 GPUs). Megatron-Core, DeepSpeed and TorchTitan expose the same schedules with `pipeline_model_parallel_size` and `virtual_pipeline_model_parallel_size` knobs.
+
+## Pitfalls
+
+> [!PITFALL] Unbalanced stages
+> The pipeline runs at the speed of its slowest stage. The first stage also holds the embedding and the last holds the output head and loss (a 128k-vocabulary matmul is like several layers): give those stages fewer transformer layers.
+
+> [!PITFALL] Assuming 1F1B shrinks the bubble
+> It does not. It bounds activation memory to \( p \) micro-batches, which lets you raise \( m \), and that is what shrinks the bubble.
+
+> [!PITFALL] Using PP for inference latency
+> Pipelining improves throughput, not the latency of a single request: a token still passes through every stage in sequence. For latency, use TP.
+
+> [!DEEP] What experts know about pipelines
+> - **The bubble formula assumes equal stages and free communication.** Real pipelines add point-to-point latency at each hop and suffer from the slowest stage; measure per-stage timing in a trace rather than trusting the formula.
+> - **Memory asymmetry under 1F1B.** Stage 0 stashes \( p \) micro-batches, the last stage only 1. Some schedules rebalance by recomputing activations only on early stages or by giving early stages fewer layers.
+> - **Zero bubble's costs.** Deferring W means holding the activations and output gradients W needs, and the optimizer step must wait for all W ops; ZB-V and related schedules trade memory against bubble explicitly. Synchronisation for gradient clipping and NaN checks across stages also needs care, since it introduces a global dependency.
+> - **Cross-node all-to-all changed the design.** DeepSeek-V3's DualPipe exists because MoE dispatch/combine made communication as long as compute; the schedule's real goal is overlapping one micro-batch's all-to-all with another's computation, and reducing the bubble is a bonus.
+> - **PP and data parallelism trade the same batch.** Global batch \( = \) DP degree × \( m \) × micro-batch size. Bigger \( m \) means a smaller bubble but forces smaller DP or a bigger global batch; past the critical batch size, bigger batches waste tokens. Llama 3 (2024) reported tuning its schedule to allow flexible \( m \) and to balance the first and last stages.
+> - **Asynchronous pipelines** (PipeDream's weight stashing, 2019) remove the flush at the end of each step but make updates use stale weights; large-scale LLM training stays synchronous for reproducibility.
+
+> [!REMEMBER]
+> - Bubble fraction \( = (p-1)/(m+p-1) \); shrink it with more micro-batches or interleaving (\( \approx (p-1)/(vm+p-1) \)).
+> - 1F1B keeps the bubble but caps stashed activations at \( p \) micro-batches.
+> - PP sends only boundary activations point to point, so it is the parallelism axis that crosses slow links.
+
+### Check yourself
+- What is the GPipe bubble fraction for p = 8 and m = 32? :: (8−1)/(32+8−1) = 7/39 ≈ 18%.
+- What does 1F1B improve over GPipe? :: Peak activation memory: at most p micro-batches stashed per stage instead of m; the bubble is the same.
+- How does interleaving reduce the bubble, and what does it cost? :: Each GPU holds v smaller chunks, so fill and drain are v times shorter; it costs v times more point-to-point messages.
+- What is the key idea of zero-bubble pipelines? :: Split backward into input-gradient (B, urgent) and weight-gradient (W, deferrable) work and schedule W into the bubbles.
+- Why can PP cross nodes when TP cannot? :: PP sends one activation tensor per micro-batch per boundary, point to point; TP all-reduces activations twice per layer per pass.
+
+### Flashcards
+- Pipeline bubble fraction :: \( (p-1)/(m+p-1) \) for p stages and m micro-batches.
+- Interleaved 1F1B bubble :: \( \approx (p-1)/(vm+p-1) \) with v chunks per GPU; v× more p2p messages.
+- 1F1B :: Warm up with p−1−s forwards, then alternate F and B; at most p micro-batches stashed.
+- GPipe (Huang et al., 2018) :: Micro-batching with synchronous gradient accumulation; stashes all m micro-batches.
+- Zero Bubble PP (Qi et al., 2023) :: Split backward into B and W; defer W to fill bubbles.
+- DualPipe (DeepSeek-V3, 2024) :: Bidirectional pipeline that overlaps computation with MoE all-to-all.
+
+# Sequence and context parallelism: ring attention, Ulysses and long context
+<!-- mins: 18 | tags: context parallel, ring attention, ulysses, long context, sequence parallel -->
+
+> [!TLDR]
+> At 128k+ tokens a single sequence's activations no longer fit on one GPU, and attention's \( O(s^2) \) FLOPs dominate the step. **Context parallelism** (CP) splits the sequence itself across GPUs for every operation. Per-token ops (MLP, norms) need no communication; attention does, and there are three ways to supply it: **ring attention** (rotate K/V blocks around a ring, merge with online softmax), **Ulysses** (all-to-all from sequence shards to head shards and back), and **all-gather K/V** (cheap with grouped-query attention, used by Llama 3).
+
+## The problem
+
+Megatron's sequence parallelism (previous lessons) shards only the LayerNorm/dropout regions; inside attention every TP rank still sees the full sequence. At 131,072 tokens and \( h = 8192 \), one layer's stored activations are about \( 34 \times 131072 \times 8192 \approx 36 \) GB even with FlashAttention: impossible to hold for 80 layers.
+
+FLOPs shift too. Per token, training costs roughly \( 6N \) FLOPs for the weights plus about \( 12\,L\,h\,s \) for attention scores (\( L \) layers, hidden size \( h \), context \( s \), before causal savings). For a 70B model at \( s = 131{,}072 \): \( 6N = 0.42 \) TFLOP, attention \( \approx 1.03 \) TFLOP. Attention is now the majority of the work, and it is the one op that mixes tokens.
+
+## The intuition
+
+Split the sequence into \( n \) chunks, one per GPU. Queries stay home; keys and values travel. Each GPU computes attention of its queries against whichever K/V chunk it currently holds, then passes that chunk along, exactly like the ring all-reduce passes gradient chunks. The online-softmax merge from the FlashAttention lesson makes the order irrelevant.
+
+```diagram
+{"type":"matrix","title":"Ring attention: GPU r owns query chunk Qr; K/V chunks rotate","rows":["GPU0 (Q0)","GPU1 (Q1)","GPU2 (Q2)","GPU3 (Q3)"],"cols":["KV0","KV1","KV2","KV3"],"values":[["now","?","?","?"],["?","now","?","?"],["?","?","now","?"],["?","?","?","now"]],"hl":[[0,0],[1,1],[2,2],[3,3]],"steps":[{"values":[["now","?","?","?"],["?","now","?","?"],["?","?","now","?"],["?","?","?","now"]],"hl":[[0,0],[1,1],[2,2],[3,3]],"note":"Step 1: each GPU computes its own Q chunk against the K/V chunk it already holds, and at the same time sends that K/V chunk to its right neighbour."},{"values":[["done","?","?","now"],["now","done","?","?"],["?","now","done","?"],["?","?","now","done"]],"hl":[[0,3],[1,0],[2,1],[3,2]],"note":"Step 2: every GPU now holds its left neighbour's K/V chunk. Fold it into the running (max, denominator, output) with the online-softmax rule."},{"values":[["done","?","now","done"],["done","done","?","now"],["now","done","done","?"],["?","now","done","done"]],"hl":[[0,2],[1,3],[2,0],[3,1]],"note":"Step 3: K/V keeps circulating. Compute on one chunk overlaps the transfer of the next, so communication is hidden if a chunk's compute is longer than its transfer."},{"values":[["done","now","done","done"],["done","done","now","done"],["done","done","done","now"],["now","done","done","done"]],"hl":[[0,1],[1,2],[2,3],[3,0]],"note":"Step 4: after n steps every Q chunk has met every K/V chunk. Normalise and done: exact attention, and no GPU ever held more than 2 K/V chunks."}]}
+```
+
+> [!ANALOGY]
+> A speed-dating evening. Each table (GPU) keeps its own guests (queries); the visitors (K/V chunks) move one table to the right every round. After \( n \) rounds everyone has met everyone, and nobody had to fit the whole room at one table.
+
+## How it works
+
+### Ring attention
+
+Ring attention (Liu, Zaharia and Abbeel, *Ring Attention with Blockwise Transformers for Near-Infinite Context*, 2023): with \( n \) devices and chunk length \( c = s/n \), each device holds \( Q_r, K_r, V_r \). For \( n \) steps: compute blockwise attention of \( Q_r \) against the held \( (K, V) \), update \( (m, l, \tilde{O}) \), and send \( (K, V) \) to the next device while receiving the previous one's. Memory per device is \( O(c) \), and the result is exact.
+
+**When is the transfer hidden?** Per step, a device does \( 4c^2 h \) FLOPs (two matmuls over all heads) and sends \( 2\,c\,h_{kv} \) values of K and V (\( 4\,c\,h_{kv} \) bytes in bf16), where \( h_{kv} \) is the total K/V width (\( h \) for standard multi-head attention, less with GQA). Overlap needs
+
+$$
+\frac{4c^2 h}{\pi} \ge \frac{4\,c\,h_{kv}}{\beta}
+\quad\Longleftrightarrow\quad
+c \;\ge\; \frac{\pi}{\beta}\cdot\frac{h_{kv}}{h}
+$$
+
+with \( \pi \) the FLOP/s and \( \beta \) the link bandwidth. For H100 over a 400G NIC, \( \pi/\beta \approx 20{,}000 \); with 8 KV heads out of 64 (\( h_{kv}/h = 1/8 \)), chunks of ~2,500 tokens or more hide the ring even across nodes.
+
+### Causal load balance: zig-zag
+
+With causal masking, the GPU holding the last chunk attends to everything and the GPU with the first chunk to almost nothing. Fix: cut the sequence into \( 2n \) chunks and give GPU \( r \) chunks \( r \) and \( 2n-1-r \), pairing a cheap early chunk with an expensive late one.
+
+```diagram
+{"type":"bars","title":"Causal attention work per GPU (n = 4, units of chunk pairs)","items":[
+ {"label":"contiguous: GPU0","value":2},{"label":"contiguous: GPU3","value":14},
+ {"label":"zig-zag: every GPU","value":8,"hl":true}],
+ "caption":"Contiguous chunks make the last GPU do 7× the work of the first; zig-zag makes all equal (8, 8, 8, 8)."}
+```
+
+### DeepSpeed-Ulysses: switch to head parallelism for attention
+
+Ulysses (Jacobs et al., 2023) does an **all-to-all** before attention: each GPU trades its sequence shard of all heads for the full sequence of \( a/n \) heads. Attention then runs locally with any kernel (FlashAttention as is), and a second all-to-all switches back. Per-GPU traffic is \( O(s\,h/n) \), constant as you scale \( n \) with \( s \), but \( n \) cannot exceed the number of heads (KV heads, with GQA, unless they are replicated).
+
+### All-gather K/V (Llama 3)
+
+With GQA, K and V are small (Llama 3 70B: 8 KV heads × 128 = 1,024 wide vs \( h = 8192 \)), so simply **all-gathering** K and V for each layer costs little. Llama 3 (Meta, *The Llama 3 Herd of Models*, 2024) does this with zig-zag chunks, accepting exposed communication because it is small relative to long-context attention compute; it also handles document masks that ring schedules find awkward.
+
+| Method | Communication | Limit | Kernel |
+|---|---|---|---|
+| Ring attention | p2p, K/V chunks, overlapped | chunk long enough to hide transfer | blockwise, custom merge |
+| Ulysses | 2 all-to-alls of Q/K/V/O | \( n \le \) number of heads | any attention kernel |
+| All-gather K/V | all-gather K,V per layer | memory for full K,V | any, masks easy |
+
+## Worked example
+
+**Llama 3 405B long-context stage**: 16,384 H100s, TP 8, CP 16, PP 16, DP 8, sequence 131,072, reported MFU 38% (vs 41% at 8k context with CP 1).
+
+Per CP rank: \( c = 131072/16 = 8192 \) tokens. For a 70B-shaped layer (\( h = 8192 \), \( h_{kv} = 1024 \)):
+
+1. Attention FLOPs per ring step: \( 4 \times 8192^2 \times 8192 \approx 2.2 \) TFLOP, about 2.2 ms at peak (TP splits both compute and K/V by 8, so the ratio is unchanged).
+2. K/V chunk to move: \( 2 \times 8192 \times 1024 \times 2 \) bytes = 33.5 MB: 0.67 ms at 50 GB/s.
+3. Compute ≥ transfer by ~3×: ring attention hides cross-node communication at this chunk size. Halve the chunk to 4k and the margin drops to ~1.6×; with full multi-head K/V (\( h_{kv} = h \)) it would already be exposed.
+
+## In code
+
+> [!TRY] Ring attention in NumPy (tested: max error 6e-16 against full attention)
+> ```python
+> import numpy as np
+>
+> def full_attention(Q, K, V):
+>     S = Q @ K.T / np.sqrt(Q.shape[1])
+>     P = np.exp(S - S.max(axis=1, keepdims=True))
+>     return (P / P.sum(axis=1, keepdims=True)) @ V
+>
+> def ring_attention(Q, K, V, n_dev):
+>     d = Q.shape[1]
+>     Qs, Ks, Vs = (np.array_split(t, n_dev) for t in (Q, K, V))   # device r owns chunk r
+>     m = [np.full(len(q), -np.inf) for q in Qs]
+>     l = [np.zeros(len(q)) for q in Qs]
+>     acc = [np.zeros_like(q) for q in Qs]
+>     kv = list(zip(Ks, Vs))                     # kv[r] = K/V chunk currently held by device r
+>     for step in range(n_dev):
+>         for r in range(n_dev):                 # all devices compute in parallel
+>             k, v = kv[r]
+>             s = Qs[r] @ k.T / np.sqrt(d)       # (c, c) scores against the visiting chunk
+>             m_new = np.maximum(m[r], s.max(axis=1))
+>             p = np.exp(s - m_new[:, None])
+>             corr = np.exp(m[r] - m_new)        # online-softmax rescale
+>             l[r] = l[r] * corr + p.sum(axis=1)
+>             acc[r] = acc[r] * corr[:, None] + p @ v
+>             m[r] = m_new
+>         kv = [kv[(r - 1) % n_dev] for r in range(n_dev)]   # pass K/V to the right neighbour
+>     return np.concatenate([a / li[:, None] for a, li in zip(acc, l)])
+>
+> rng = np.random.default_rng(0)
+> Q, K, V = (rng.standard_normal((64, 16)) for _ in range(3))
+> print("max |diff| =", np.abs(ring_attention(Q, K, V, n_dev=4) - full_attention(Q, K, V)).max())
+> ```
+> Add a causal mask with zig-zag chunk assignment and count tile pairs per device: contiguous gives 2, 6, 10, 14; zig-zag gives 8, 8, 8, 8.
+
+> [!CODE] Where context parallelism lives in practice
+> ```python
+> # TorchTitan / PyTorch experimental CP: shard buffers along the sequence dim, SDPA becomes ring attention
+> from torch.distributed.tensor.experimental import context_parallel
+> with context_parallel(cp_mesh, buffers=[tokens, labels, rope_cache], buffer_seq_dims=[1, 1, 0]):
+>     loss = model(tokens, labels)     # every F.scaled_dot_product_attention inside runs as ring attention
+> # Megatron-Core: --context-parallel-size 16 (ring via Transformer Engine); DeepSpeed: Ulysses all-to-all
+> ```
+> Sketch, not run here: it needs a CUDA mesh. The API is experimental and its arguments change between releases.
+
+## Pitfalls
+
+> [!PITFALL] Forgetting position information
+> When a GPU holds tokens 40,960–49,151, its RoPE angles must use those absolute positions, and with zig-zag the two chunks are far apart. Shard the position ids (or the RoPE cache) along with the tokens.
+
+> [!PITFALL] Document masks in packed sequences
+> Long-context training packs many documents into one sequence with a block-diagonal mask. A naive ring visits K/V chunks that are entirely masked, wasting steps; all-gather or mask-aware schedules skip them.
+
+> [!PITFALL] Using CP when the context is short
+> Below the \( c \ge (\pi/\beta)(h_{kv}/h) \) threshold, ring steps are communication-bound. At 4k–8k contexts, use TP's sequence parallelism and leave CP at 1.
+
+> [!DEEP] What experts know about long-context parallelism
+> - **CP composes with everything.** CP shards tokens; weights are replicated across CP ranks, so FSDP usually shards over the combined DP × CP group to avoid storing them \( n \) times.
+> - **Ulysses + ring hybrids.** USP (unified sequence parallelism, 2024) runs Ulysses within a node (fast all-to-all, up to the head count) and ring attention across nodes, combining Ulysses' kernel freedom with ring's unlimited scaling.
+> - **Inference uses it too.** Prefill of a 1M-token prompt is a training-shaped forward pass; serving systems apply CP to prefill so time-to-first-token scales down with GPUs. Decode with a huge KV cache instead splits the KV cache across GPUs and merges partial softmax states (Flash-Decoding across devices).
+> - **The backward ring.** The backward pass needs \( dK, dV \) for each chunk to be accumulated where that chunk lives, so gradients for K/V travel around the ring too: twice the forward's traffic, and the overlap condition must hold for it as well.
+> - **Striped attention** (Brandon et al., 2023) assigns tokens round-robin (token \( i \) to device \( i \bmod n \)) for causal balance; zig-zag achieves the same with contiguous chunks that suit FlashAttention's tiling better.
+
+> [!REMEMBER]
+> - CP splits the sequence for every op; only attention communicates.
+> - Ring attention rotates K/V and merges with online softmax; it hides when chunk length \( c \gtrsim (\pi/\beta)(h_{kv}/h) \).
+> - Use zig-zag chunking for causal balance; Ulysses trades sequence shards for head shards with all-to-all and is capped by head count.
+
+### Check yourself
+- Why does long context make attention the dominant cost? :: Attention FLOPs per token grow like 12·L·h·s, linearly in context, while weight FLOPs stay at 6N; at 128k tokens attention exceeds the weights' cost for a 70B model.
+- What does each GPU send in ring attention, and how is correctness preserved? :: Its current K/V chunk to the next GPU; partial results are merged with the online-softmax rescaling, which is exact and order-independent.
+- Why does zig-zag chunking balance causal attention? :: Each GPU gets one early (cheap) and one late (expensive) chunk, so masked work is equal across GPUs.
+- What limits Ulysses? :: The CP degree cannot exceed the number of attention heads (KV heads with GQA) because attention is re-sharded by heads.
+- Why is all-gathering K/V reasonable for Llama 3? :: GQA makes K/V 8× narrower than the hidden state, so gathering them is cheap relative to long-context attention compute.
+
+### Flashcards
+- Context parallelism :: Shard the sequence across GPUs for all ops; attention exchanges K/V (ring, all-gather) or re-shards by heads (Ulysses).
+- Ring attention overlap condition :: Chunk length \( c \ge (\pi/\beta)(h_{kv}/h) \).
+- Zig-zag chunks :: 2n chunks; GPU r gets chunks r and 2n−1−r to balance causal work.
+- DeepSpeed-Ulysses :: All-to-all sequence→head shards, local attention, all-to-all back; degree ≤ head count.
+- Llama 3 405B long-context config :: TP8 × CP16 × PP16 × DP8 on 16,384 H100s, 131k context, 38% MFU.
+- Attention FLOPs per token (training) :: ≈ 12·L·h·s on top of 6N for the weights (before causal savings).
+
+# Expert parallelism: mixture-of-experts and the all-to-all
+<!-- mins: 18 | tags: moe, expert parallel, all-to-all, routing, load balancing -->
+
+> [!TLDR]
+> A mixture-of-experts (MoE) layer replaces one big MLP with \( E \) smaller expert MLPs and a **router** that sends each token to its top-\( k \). Parameters grow by \( E/k \) while FLOPs per token stay roughly fixed: DeepSeek-V3 has 671B parameters but activates 37B per token. **Expert parallelism** (EP) places different experts on different GPUs, so every MoE layer needs two **all-to-all** exchanges (dispatch tokens to their experts, combine results back). The engineering is about three things: all-to-all bandwidth, load balance across experts, and keeping per-expert matmuls big enough to be efficient.
+
+## The problem
+
+Dense scaling makes every token pay for every parameter. MoE breaks that link: knowledge lives in many experts, but each token consults only a few. Switch Transformer (Fedus et al., 2021) and GShard (Lepikhin et al., 2020) showed this gives better quality per FLOP; Mixtral 8×7B (2023) and DeepSeek-V3 (2024) made it mainstream.
+
+The systems cost: 671B parameters do not fit on one GPU, and the tokens that need expert 200 are scattered across every GPU in the job. They must physically travel to the GPU holding expert 200 and come back, twice per MoE layer per pass.
+
+## The intuition
+
+> [!ANALOGY]
+> A hospital. A triage nurse (the router) looks at each patient (token) and sends them to two specialists (top-2 experts). Specialists sit in different buildings (GPUs). Every hour, all buildings exchange patients at once (all-to-all dispatch), treat them, and send them back with notes (combine). A famous specialist with a queue out the door (hot expert) slows everybody down.
+
+```diagram
+{"type":"flow","title":"One MoE layer with expert parallelism","gap":[175,90],"nodes":[
+ {"id":"t","label":"Tokens on GPU r","sub":"(T, h)","kind":"tensor","col":0,"row":0},
+ {"id":"r","label":"Router","sub":"top-k of E logits","col":0,"row":1},
+ {"id":"d","label":"All-to-all dispatch","sub":"tokens → expert's GPU","col":1,"row":1,"hl":true},
+ {"id":"e","label":"Local experts","sub":"grouped GEMM","col":2,"row":1},
+ {"id":"c","label":"All-to-all combine","sub":"results → home GPU","col":2,"row":0},
+ {"id":"o","label":"Σ gate × output","kind":"op","col":1,"row":0}],
+ "edges":[{"from":"t","to":"r"},{"from":"r","to":"d"},{"from":"d","to":"e"},{"from":"e","to":"c"},{"from":"c","to":"o"}],
+ "caption":"Two all-to-alls bracket the expert computation in the forward pass, and two more in the backward."}
+```
+
+## How it works
+
+### Routing
+
+For token \( x \), the router computes scores \( g = \operatorname{softmax}(x W_r) \in \mathbb{R}^E \) (some models use sigmoid), keeps the top-\( k \), and outputs
+
+$$
+y = \sum_{i \in \text{TopK}(g)} g_i \, \text{Expert}_i(x)
+$$
+
+Here \( W_r \) is the \( h \times E \) router matrix, \( g_i \) the gate weight of expert \( i \) and \( \text{Expert}_i \) a small MLP. Only \( k \) experts run per token, so FLOPs scale with \( k \), parameters with \( E \).
+
+### Capacity, dropping and balance
+
+Experts process fixed-size buffers for efficient batched matmuls. With \( T \) tokens per group and capacity factor \( C \):
+
+$$
+\text{capacity per expert} = C \cdot \frac{T\,k}{E}
+$$
+
+Tokens routed to a full expert are **dropped** (they skip the layer through the residual connection). \( C = 1.0 \)–\( 1.25 \) is common; larger \( C \) wastes compute on padding.
+
+To keep load even, Switch Transformer adds an auxiliary loss \( \alpha E \sum_i f_i P_i \), where \( f_i \) is the fraction of tokens sent to expert \( i \) and \( P_i \) the mean router probability for it. DeepSeek-V3 instead adds a per-expert **bias** to the routing scores (used only for selection, not for the gate weights) and nudges it up or down after each step depending on whether the expert was under- or over-loaded: "auxiliary-loss-free" balancing.
+
+**Dropless** MoE (MegaBlocks, Gale et al., 2022) avoids capacity entirely: tokens are sorted by expert and run through a **grouped GEMM** with variable-size groups, so nothing is dropped or padded.
+
+### The all-to-all
+
+With EP degree \( n \), each GPU holds \( E/n \) experts. Dispatch sends each token's \( h \)-vector to the GPUs owning its \( k \) experts: about \( T k h \) values per GPU, a fraction \( (n-1)/n \) of which leaves the GPU. Combine sends the same amount back. Unlike all-reduce, every pair of GPUs exchanges a different, data-dependent amount, so the network's bisection bandwidth and the hottest destination decide the time.
+
+```diagram
+{"type":"matrix","title":"Simulated send matrix: token copies from GPU (row) to GPU (column)","rows":["GPU0","GPU1","GPU2","GPU3"],"cols":["→0","→1","→2","→3"],"scale":"heat",
+ "values":[[57,23,25,23],[53,25,31,19],[52,27,22,27],[43,28,28,29]],"hl":[[0,0],[1,0],[2,0],[3,0]],
+ "caption":"From the simulation below: one popular expert on GPU0 makes column 0 twice as heavy as the others. The all-to-all finishes when GPU0's incoming traffic does."}
+```
+
+## Worked example
+
+**Simulated imbalance** (code below): 4 GPUs × 64 tokens, 8 experts (2 per GPU), top-2, capacity factor 1.25, expert 0 biased to be popular. Tokens per expert: 154, 51, 46, 57, 62, 44, 44, 54 against a capacity of 80: **74 of 512 token copies (14.5%) are dropped**, all from expert 0, and GPU0 receives 205 copies while the average is 128.
+
+**A DeepSeek-V3-shaped layer** (\( h = 7168 \), expert width 2,048, top-8 routed + 1 shared expert, EP across nodes over 50 GB/s NICs). Per token, forward:
+
+1. Expert FLOPs: \( 9 \times 6 \times 7168 \times 2048 \approx 0.79 \) GFLOP (three matrices per SwiGLU expert, 2 FLOPs per multiply-add). At 50% of H100-class fp8 peak (~990 TFLOP/s achieved): ~0.8 ns per token.
+2. Communication with node-limited routing (each token goes to at most 4 nodes; NVLink fans it out within a node): dispatch \( 4 \times 7168 \) bytes in fp8 plus combine \( 4 \times 7168 \times 2 \) bytes in bf16 ≈ 86 KB, ~1.7 ns per token at 50 GB/s.
+3. Communication is the same order as the expert compute, which matches DeepSeek's reported ~1:1 computation-to-communication ratio and explains why they built DualPipe to overlap them and custom all-to-all kernels (DeepEP) to use IB and NVLink at full speed.
+
+## In code
+
+> [!TRY] Routing, the all-to-all send matrix and capacity drops in NumPy (tested)
+> ```python
+> import numpy as np
+>
+> rng = np.random.default_rng(0)
+> n_dev, experts_per_dev, top_k = 4, 2, 2
+> E = n_dev * experts_per_dev                       # 8 experts; expert e lives on device e // 2
+> tokens_per_dev, capacity_factor = 64, 1.25
+>
+> logits = rng.standard_normal((n_dev, tokens_per_dev, E))  # (devices, T, E) router scores
+> logits[..., 0] += 1.0                             # expert 0 is popular: realistic imbalance
+> choice = np.argsort(-logits, axis=-1)[..., :top_k]        # (devices, T, k) chosen experts
+>
+> send = np.zeros((n_dev, n_dev), dtype=int)        # send[i, j] = copies device i ships to device j
+> for i in range(n_dev):
+>     for e in choice[i].ravel():
+>         send[i, e // experts_per_dev] += 1
+> print("all-to-all send matrix:\n", send)
+>
+> load = np.bincount(choice.ravel(), minlength=E)   # copies routed to each expert
+> capacity = int(capacity_factor * n_dev * tokens_per_dev * top_k / E)
+> dropped = np.maximum(load - capacity, 0).sum()
+> print("tokens per expert:", load, "| capacity:", capacity, f"| dropped: {dropped} ({dropped / load.sum():.1%})")
+> ```
+> Remove the `+= 1.0` bias and see how much random imbalance alone drops at \( C = 1.0 \).
+
+> [!CODE] Dispatch and combine with `all_to_all_single` (tested on CPU, 4 gloo ranks)
+> ```python
+> import torch, torch.distributed as dist
+> # inside each rank: x (T, h) tokens, logits (T, E) router scores, E_per experts per rank
+> w, e = logits.softmax(-1).topk(k, dim=-1)                # (T, k) gate weights, expert ids
+> dest = (e // E_per).flatten()                            # (T*k,) destination rank of each copy
+> order = dest.argsort(stable=True)                        # group copies by destination
+> send = x.repeat_interleave(k, dim=0)[order]              # (T*k, h)
+> send_counts = torch.bincount(dest, minlength=world)
+> recv_counts = torch.empty_like(send_counts)
+> dist.all_to_all_single(recv_counts, send_counts)         # 1. tell everyone how much is coming
+> recv = torch.empty(int(recv_counts.sum()), x.shape[1])
+> dist.all_to_all_single(recv, send, recv_counts.tolist(), send_counts.tolist())   # 2. dispatch
+> y = run_local_experts(recv)                              # grouped GEMM over this rank's experts
+> back = torch.empty_like(send)
+> dist.all_to_all_single(back, y, send_counts.tolist(), recv_counts.tolist())      # 3. combine
+> out = torch.zeros_like(back); out[order] = back          # undo the sort
+> out = (out.view(-1, k, x.shape[1]) * w.unsqueeze(-1)).sum(1)                    # (T, h)
+> ```
+> The count exchange is a hidden synchronisation: the CPU must know the sizes before allocating `recv`. Production kernels (DeepEP, Triton-distributed, NVSHMEM-based) avoid that host round trip.
+
+## Pitfalls
+
+> [!PITFALL] Counting MoE FLOPs with total parameters
+> Use **active** parameters: DeepSeek-V3's training FLOPs per token are about \( 6 \times 37\text{B} \), not \( 6 \times 671\text{B} \). But memory, checkpoint size and weight-loading time at inference scale with **total** parameters.
+
+> [!PITFALL] Tiny per-expert batches
+> With many experts and small batches, each expert sees a handful of tokens and its GEMM becomes memory-bound (weights read for little work). EP degree, batch size and \( k/E \) must keep tokens per expert in the hundreds or more; this is why MoE inference wants large batches.
+
+> [!PITFALL] Ignoring routing at inference
+> Production traffic can route very differently from training data. A hot expert at serving time makes one GPU the bottleneck for the entire batch; systems replicate hot experts (DeepSeek's "redundant experts", EPLB) to rebalance.
+
+> [!DEEP] What experts know about MoE systems
+> - **Node-limited routing.** DeepSeek-V3 restricts each token to experts on at most 4 nodes, so IB traffic per token is bounded; a token's data crosses IB once per destination node and is forwarded over NVLink to the right GPUs. Topology-aware routing is a model-architecture decision made for systems reasons.
+> - **Fine-grained and shared experts.** DeepSeekMoE splits experts into many small ones (256 routed, width 2,048) plus an always-on shared expert. More, smaller experts give the router more combinations, but make each GEMM smaller and the all-to-all more fragmented.
+> - **EP composes with others.** Typical layouts: attention uses TP or DP, MoE layers use EP across the same GPUs (so the "DP" dimension of attention becomes the "EP" dimension of experts), plus PP across nodes. For DeepSeek-V3 prefill serving, the report describes TP4 + sequence parallelism with DP8 for attention and EP32 for the MoE part.
+> - **Precision of the dispatch.** Sending activations in fp8 (with per-block scales) halves dispatch bytes; combine usually stays bf16 because it is summed.
+> - **Training stability.** Router logits are kept in fp32; router z-loss (ST-MoE, 2022) penalises large logits; expert collapse (a few experts winning everything early) is prevented by the balance loss or bias.
+> - **Capacity at inference.** Serving systems run dropless: dropping changes outputs. Load imbalance therefore turns directly into latency, which is why expert placement and replication are online optimisation problems in large MoE deployments.
+
+> [!REMEMBER]
+> - MoE: parameters scale with \( E \), FLOPs with \( k \); count compute with active parameters, memory with total.
+> - EP needs an all-to-all to dispatch and another to combine, per MoE layer, per pass; their cost is set by the hottest GPU and the bisection bandwidth.
+> - Balance (aux loss or bias), capacity or dropless grouped GEMM, and big enough per-expert batches decide efficiency.
+
+### Check yourself
+- Why does MoE increase parameters without increasing FLOPs per token? :: Each token runs only its top-k of E experts, so compute scales with k while parameters scale with E.
+- What collective does expert parallelism need and why is it harder than all-reduce? :: All-to-all (dispatch and combine); each pair of GPUs exchanges a different, data-dependent amount, stressing bisection bandwidth and the hottest receiver.
+- What is the capacity factor, and what happens when an expert overflows? :: A multiplier on the average per-expert load (C·T·k/E) that sizes expert buffers; overflow tokens are dropped and pass through the residual.
+- How does DeepSeek-V3 balance experts without an auxiliary loss? :: A per-expert bias is added to routing scores for selection only and adjusted after each step against observed load.
+- Which parameter count do you use for training FLOPs of an MoE? :: Active parameters (e.g., 37B for DeepSeek-V3), with 6 FLOPs per active parameter per token.
+
+### Flashcards
+- MoE output :: \( y = \sum_{i \in \text{TopK}} g_i \,\text{Expert}_i(x) \).
+- Expert capacity :: \( C \cdot T k / E \); overflow is dropped (or use dropless grouped GEMM).
+- Switch load-balance loss :: \( \alpha E \sum_i f_i P_i \) with token fraction \( f_i \) and mean router probability \( P_i \).
+- DeepSeek-V3 MoE shape :: 671B total, 37B active, 256 routed + 1 shared expert, top-8, node-limited to 4 nodes.
+- EP communication :: Two all-to-alls per MoE layer per pass: dispatch and combine.
+- MegaBlocks (2022) :: Dropless MoE using block-sparse / grouped GEMM over variable-size expert groups.
+- Why MoE serving needs big batches :: So each expert's GEMM sees enough tokens to be compute-bound rather than weight-bandwidth-bound.
+
+# Putting it together: 3D/4D parallelism for a 70B model, and MFU
+<!-- mins: 22 | tags: 3d parallelism, 4d parallelism, mfu, planning, device mesh -->
+
+> [!TLDR]
+> Real training runs combine the axes: **TP** inside the NVLink domain, **CP** when sequences are long, **PP** across nodes, and **DP/FSDP** over everything that is left (plus **EP** for MoE layers). Each axis has a condition under which its communication hides, and they all draw on the same global batch. Planning means choosing degrees that fit memory, keep each axis on links fast enough for it, and leave enough micro-batches for the pipeline. The scorecard is **MFU**: useful model FLOPs per second divided by peak. Large dense runs report roughly 38–43% (Llama 3 405B).
+
+## The problem
+
+You have 1,024 H100s (128 nodes of 8) and a 70B dense model to pretrain with 8k-token sequences and a 4M-token global batch. There are dozens of ways to factor 1,024 into TP × PP × DP (× CP), and they differ in memory per GPU, communication exposure, pipeline bubble and kernel efficiency. You need to pick one before burning a million GPU-hours.
+
+## The intuition
+
+Match each parallelism axis to the level of the hardware hierarchy whose bandwidth it needs: the chattiest axis gets the fastest wires.
+
+```diagram
+{"type":"stack","title":"Mapping axes onto the cluster (outermost first)","layers":[
+ {"label":"DP / FSDP (ZeRO-1)","sub":"once per step, overlapped","tag":"slowest"},
+ {"label":"PP","sub":"boundary activations, p2p"},
+ {"label":"CP","sub":"K/V per layer (long context only)"},
+ {"label":"TP + sequence parallel","sub":"4 all-reduces per layer","hl":true,"tag":"fastest"}],
+ "side":[{"label":"InfiniBand / Ethernet","from":0,"to":1},{"label":"either","from":2,"to":2},{"label":"NVLink","from":3,"to":3}],
+ "caption":"Communication frequency rises from top to bottom, so does the bandwidth it is given."}
+```
+
+> [!ANALOGY]
+> Organising a large company: people who talk every minute share an office (TP inside a node), teams that hand off work daily share a floor (PP across neighbouring nodes), and divisions that sync once a quarter can be in different cities (DP).
+
+## How it works
+
+### The constraints, collected
+
+| Axis | Divides | Communicates | Hides when |
+|---|---|---|---|
+| DP / FSDP | batch (and model state) | gradients, parameters | tokens per GPU \( T \ge \pi/\beta \) |
+| TP (+SP) | every weight matrix | activations, 4× per layer | \( h/t \ge \pi/(3\beta) \): stay in NVLink |
+| PP | layers | boundary activations | many micro-batches: bubble \( \frac{p-1}{vm+p-1} \) |
+| CP | sequence | K/V chunks | chunk \( c \ge (\pi/\beta)(h_{kv}/h) \) |
+| EP | experts | all-to-all tokens | per-expert batches large, topology-aware routing |
+
+And one shared budget:
+
+$$
+B_{\text{global}} = \text{DP} \times m \times b_{\mu} \times s
+$$
+
+where \( B_{\text{global}} \) is tokens per step, DP the data-parallel degree, \( m \) micro-batches per pipeline, \( b_\mu \) sequences per micro-batch and \( s \) the sequence length. The global batch is set by optimisation (too large wastes tokens), so DP and \( m \) compete.
+
+### A planning procedure
+
+1. **TP** = smallest degree that makes one layer's weights and activations comfortable; at most the NVLink domain (8 on HGX, more on NVL72).
+2. **CP** = 1 unless sequences are long enough that activations do not fit; then the smallest degree that fits.
+3. **PP** = smallest degree such that \( \text{weights} / (\text{TP} \times \text{PP}) \) plus optimizer shards plus activations fit; pick layers per stage that divide evenly; use interleaving.
+4. **DP** = what is left. Use ZeRO-1 always; move to FSDP/ZeRO-3 if memory still does not fit.
+5. Check \( m = B_{\text{global}} / (\text{DP} \cdot b_\mu \cdot s) \gg p \). If not, lower PP (or raise the batch if optimisation allows).
+6. Estimate the step time, then **benchmark the top two or three candidates**: kernel shapes and stragglers are not in the formulas.
+
+### MFU and HFU
+
+**Model FLOPs Utilisation** (Chowdhery et al., *PaLM*, 2022):
+
+$$
+\text{MFU} = \frac{\text{tokens/s} \times F_{\text{token}}}{N_{\text{GPU}} \times \pi_{\text{peak}}},
+\qquad F_{\text{token}} \approx 6N + 12\,L\,h\,s
+$$
+
+Here \( N \) is the (active) parameter count, \( L \) the layer count, \( h \) the hidden size, \( s \) the sequence length (the second term is attention's score and value matmuls, forward + backward) and \( \pi_{\text{peak}} \) the dense peak per GPU. MFU counts only the FLOPs the model needs; **HFU** (hardware FLOPs utilisation) also counts recomputation, so HFU ≥ MFU. Quote MFU: it cannot be inflated by doing extra work.
+
+## Worked example: 70B on 1,024 H100s
+
+Model: \( N = 70\text{B} \), \( L = 80 \), \( h = 8192 \), \( s = 8192 \), global batch \( 4 \times 2^{20} \) tokens (512 sequences).
+
+**Plan: TP 8 × PP 4 × DP 32** (TP inside each node; 4 nodes form one pipeline; 32 pipelines).
+
+1. **Micro-batches.** Each DP replica gets 512/32 = 16 sequences, so \( m = 16 \) with \( b_\mu = 1 \). Plain 1F1B bubble: \( 3/19 = 16\% \). Interleaved with \( v = 5 \) (4 layers per chunk): \( 3/83 = 3.6\% \).
+2. **Memory per GPU.** Parameters per GPU \( 70\text{B}/32 = 2.19\text{B} \): bf16 weights + grads 8.8 GB, ZeRO-1 optimizer \( 12 \times 2.19\text{B}/32 = 0.8 \) GB. Activations with SP: \( 34 \times 8192 \times 8192 / 8 \approx 285 \) MB per layer per micro-batch × 20 layers × ~4 stashed ≈ 23 GB. Total ≈ 33 GB: fits in 80 GB without recomputation.
+3. **FLOPs.** \( F_{\text{token}} = 6 \times 70\text{B} + 12 \times 80 \times 8192 \times 8192 = 0.42 + 0.064 \) TFLOP; per step \( 2.0 \times 10^{18} \). At 100% of 989 TFLOP/s on 1,024 GPUs: **2.01 s**.
+4. **The budget** (assumptions in the code: kernels at 65% of peak, memory-bound ops +14%, half the TP traffic overlapped):
+
+```diagram
+{"type":"bars","title":"Estimated step time budget, TP8 × PP4 × DP32","unit":"s","items":[
+ {"label":"Ideal (100% of peak)","value":2.01},
+ {"label":"Kernel inefficiency","value":1.08},
+ {"label":"Memory-bound ops","value":0.43},
+ {"label":"Exposed TP comm","value":0.33,"hl":true},
+ {"label":"Pipeline bubble","value":0.14},
+ {"label":"Exposed DP comm","value":0.04}],
+ "caption":"Sum ≈ 4.0 s per step: MFU = 2.01 / 4.04 ≈ 50%. Kernel efficiency, not communication, is the biggest single loss."}
+```
+
+5. **Result.** About 1,014 tokens/s/GPU, **MFU ≈ 50%**, 2T tokens in ~22 days. Large published runs land lower (Llama 3 405B: 430 TFLOP/s/GPU, 43%, on 8,192 GPUs; 38% at 16,384 GPUs with 131k context) because scale adds stragglers, failures, synchronisation and less favourable shapes.
+6. **Alternatives.** TP 8 × PP 8 × DP 16 gives the same estimate with half the optimizer memory; TP 4 × PP 8 halves TP traffic but doubles activations and the bubble. The model calls them close, so you benchmark.
+
+**Measuring instead of estimating.** If the job logs 800 tokens/s/GPU: \( 800 \times 0.484 \times 10^{12} / 989 \times 10^{12} \approx 39\% \) MFU.
+
+## In code
+
+> [!TRY] A 3D-parallel planner (tested)
+> ```python
+> def plan(N=70e9, L=80, h=8192, seq=8192, gpus=1024, tp=8, pp=4, v=5, global_tokens=4 * 2**20,
+>          peak=989e12, nvlink=450e9, nic=50e9, kernel_eff=0.65, membound_frac=0.14, tp_overlap=0.5):
+>     dp = gpus // (tp * pp)                                   # what is left becomes data parallel
+>     m = global_tokens // seq // dp                           # micro-batches per replica (1 sequence each)
+>     bubble = (pp - 1) / (v * m + pp - 1)                     # interleaved 1F1B
+>     p_local = N / (tp * pp)                                  # parameters held by one GPU
+>     states = 4 * p_local + 12 * p_local / dp                 # bf16 params + grads, ZeRO-1 optimizer
+>     acts = 34 * seq * h / tp * (L / pp) * pp                 # TP+SP activations, ~pp micro-batches stashed
+>     f_tok = 6 * N + 12 * L * h * seq                         # model FLOPs per token incl. attention
+>     ideal = global_tokens * f_tok / (gpus * peak)
+>     compute = ideal / kernel_eff                             # matmul + attention kernels
+>     membound = membound_frac * compute                       # norms, activations, RoPE, optimizer
+>     tp_bytes = 4 * 2 * (tp - 1) / tp * 2 * seq * h * (L / pp) * m   # 4 all-reduces per layer per micro-batch
+>     tp_exposed = tp_bytes / nvlink * (1 - tp_overlap)
+>     dp_bytes = 2 * (dp - 1) / dp * 2 * p_local               # reduce-scatter + all-gather, bf16
+>     dp_exposed = 0.25 * dp_bytes / nic                       # mostly hidden under the backward
+>     busy = compute + membound + tp_exposed
+>     step = busy / (1 - bubble) + dp_exposed
+>     tok_s_gpu = global_tokens / step / gpus
+>     print(f"TP={tp} PP={pp} DP={dp} m={m} bubble={bubble:.1%} | {states / 1e9:.1f} GB states + {acts / 1e9:.1f} GB acts"
+>           f" | step {step:.2f}s, {tok_s_gpu:,.0f} tok/s/GPU, MFU {tok_s_gpu * f_tok / peak:.0%}")
+>
+> plan()                  # TP=8 PP=4 DP=32 m=16 bubble=3.6% | 9.6 GB + 22.8 GB | step 4.04s, 1,014 tok/s/GPU, MFU 50%
+> plan(tp=8, pp=8)        # DP=16 m=32 bubble=4.2% | 5.2 GB + 22.8 GB | MFU 50%
+> plan(tp=4, pp=8)        # bubble 8.0% | 9.6 GB + 45.6 GB | MFU 50%
+> ```
+> Try `gpus=8192`: DP grows, \( m \) drops to 2, and the bubble explodes. That is the scale wall that pushes large runs to bigger global batches, CP, or fewer pipeline stages.
+
+> [!CODE] Declaring the mesh in PyTorch (sketch, as in TorchTitan)
+> ```python
+> from torch.distributed.device_mesh import init_device_mesh
+> mesh = init_device_mesh("cuda", (32, 4, 8), mesh_dim_names=("dp", "pp", "tp"))   # 1,024 ranks
+> tp_mesh, dp_mesh = mesh["tp"], mesh["dp"]     # innermost dim = adjacent ranks = same node
+> # parallelize_module(block, tp_mesh, plan)    # Megatron splits inside the node
+> # fully_shard(block, mesh=dp_mesh)            # FSDP/ZeRO across replicas
+> # PipelineStage(..., group=mesh["pp"].get_group())
+> ```
+> The order of mesh dimensions decides which ranks share a node: put TP last so its ranks are consecutive (same server).
+
+## Pitfalls
+
+> [!PITFALL] Getting the mesh order wrong
+> If TP ranks land on different nodes because the mesh dimensions are permuted, the all-reduces silently go over InfiniBand and throughput falls several-fold with no error message.
+
+> [!PITFALL] Quoting MFU with the wrong peak or FLOP count
+> Use the dense peak for the dtype actually used (bf16: 989 on H100, not the 1,979 sparse figure), count active parameters for MoE, and include or explicitly exclude attention FLOPs.
+
+> [!PITFALL] Optimising MFU instead of time-to-quality
+> A bigger global batch raises MFU (more micro-batches, smaller bubble) but past the critical batch size it needs more tokens to reach the same loss. The goal is wall-clock to a target loss, not utilisation.
+
+> [!DEEP] What experts know about planning at scale
+> - **Goodput.** At 10k+ GPUs, failures are routine: Meta reported 419 unexpected interruptions over a 54-day Llama 3 405B snapshot, most from hardware (GPUs and HBM). Effective training time depends on checkpoint speed (asynchronous, sharded checkpoints), fast restart, and hot spares, not just MFU.
+> - **Stragglers and synchronisation.** Every collective waits for the slowest rank. One GPU throttled by heat or a slow NIC lowers the whole job's MFU; fleet tooling flags outliers from per-rank step timings.
+> - **Kernel shapes.** TP shrinks GEMM dimensions; some sizes hit tile quantisation (dimensions not divisible by 128 waste tensor-core work) or wave quantisation (number of tiles not a multiple of the SM count). Hidden sizes and vocabulary sizes are often padded to multiples of 128 or 256 for this reason.
+> - **fp8 changes the balance.** fp8 matmuls halve compute time, so communication and memory-bound ops become a larger fraction, and MFU against the fp8 peak is usually lower than bf16 MFU even when the run is faster. Reports should say which peak they use.
+> - **MoE plans differ.** DeepSeek-V3 used PP16 × EP64 × ZeRO-1 DP with no TP at all, because its memory optimisations made TP unnecessary and EP traffic dominated; MoE layouts are driven by all-to-all bandwidth rather than all-reduce bandwidth.
+> - **Bigger NVLink domains change the rules.** On GB200 NVL72, 72 GPUs share NVLink, so TP/EP/CP groups larger than 8 become viable and PP can shrink. Plans are tied to the topology they were made for.
+
+> [!REMEMBER]
+> - TP inside NVLink, CP for long context, PP across nodes, DP/FSDP outermost; EP for MoE layers.
+> - Global batch = DP × micro-batches × micro-batch size × sequence: DP and pipeline depth compete for it.
+> - MFU = tokens/s × (6N + 12·L·h·s) / (GPUs × dense peak); good dense runs land around 40–50%.
+
+### Check yourself
+- Why is TP placed on the innermost (fastest) mesh dimension? :: It all-reduces activations four times per layer per micro-batch, so it needs NVLink bandwidth; other axes communicate far less often.
+- In the 70B plan, why does PP = 4 with 16 micro-batches still give a small bubble? :: Interleaving with v = 5 chunks per GPU gives (p−1)/(vm+p−1) = 3/83 ≈ 3.6%.
+- How do you compute MFU from a measured throughput? :: tokens/s per GPU × FLOPs per token (6N + 12·L·h·s) ÷ dense peak FLOP/s per GPU.
+- What is the difference between MFU and HFU? :: HFU also counts recomputed FLOPs (e.g., activation checkpointing), so HFU ≥ MFU; MFU counts only the model's required FLOPs.
+- What happens to a fixed-batch plan as the GPU count grows 8×? :: DP grows, micro-batches per pipeline shrink, the bubble grows, and FSDP/DP per-GPU batches fall below their overlap thresholds.
+
+### Flashcards
+- Axis-to-hardware mapping :: TP (and EP/CP when possible) inside NVLink; PP across nodes; DP/FSDP outermost.
+- Global batch identity :: \( B = \text{DP} \times m \times b_\mu \times s \) tokens.
+- MFU (PaLM, 2022) :: Achieved model FLOP/s ÷ peak; FLOPs per token ≈ 6N + 12·L·h·s.
+- Llama 3 405B MFU :: 43% (8,192 GPUs, 8k context), 41% (16,384 GPUs), 38% (16,384 GPUs, 131k context with CP16).
+- 70B on 1,024 H100s, TP8×PP4×DP32 (estimate) :: ~33 GB per GPU, 3.6% bubble (v = 5), ~4 s per 4M-token step, ~50% MFU.
+- Planning order :: TP ≤ node, CP only if needed, PP to fit memory, DP for the rest; check m ≫ p; benchmark finalists.
+
+# Inference fundamentals: prefill vs decode, the roofline, and KV-cache math
+<!-- mins: 20 | tags: inference, prefill, decode, kv cache, roofline, gqa, mla -->
+
+> [!TLDR]
+> Generating text has two phases with opposite bottlenecks. **Prefill** processes the whole prompt in parallel: big matmuls, **compute-bound**, sets time-to-first-token. **Decode** produces one token per sequence per step: every weight is read for a handful of FLOPs, **memory-bound**, sets the time per output token. Batching many sequences fixes decode's weight-reading cost, but each sequence's **KV cache** must still be read every step and is never shared, so KV size (set by layers, KV heads and precision) becomes the real limit on batch size and throughput.
+
+## The problem
+
+A chat request has a 2,000-token prompt and a 500-token answer. The first token arrives after one forward pass over 2,000 tokens; each later token needs a full forward pass for a single new token, 500 times in a row. Those 500 passes cannot be parallelised within the request, because each token depends on the previous one.
+
+If you size and price an inference deployment with training intuitions (FLOPs per token), you will be off by one to two orders of magnitude for decode. You need the inference roofline.
+
+## The intuition
+
+```diagram
+{"type":"timeline","title":"One request: one prefill, then many small decode steps","width":420,"lanes":["GPU work"],"max":14,"tick":2,"unit":"time",
+ "spans":[{"lane":"GPU work","start":0,"end":5,"label":"prefill 2,000 tok","kind":"work","hl":true},
+  {"lane":"GPU work","start":5,"end":6,"label":"t1","kind":"comm"},{"lane":"GPU work","start":6,"end":7,"label":"t2","kind":"comm"},
+  {"lane":"GPU work","start":7,"end":8,"label":"t3","kind":"comm"},{"lane":"GPU work","start":8,"end":9,"label":"t4","kind":"comm"},
+  {"lane":"GPU work","start":9,"end":10,"label":"t5","kind":"comm"},{"lane":"GPU work","start":10,"end":11,"label":"t6","kind":"comm"},
+  {"lane":"GPU work","start":11,"end":12,"label":"t7","kind":"comm"},{"lane":"GPU work","start":12,"end":13,"label":"t8","kind":"comm"}],
+ "markers":[{"at":5,"label":"TTFT"}],
+ "caption":"Prefill does 2,000 tokens of work in one pass; each decode step does 1 token of work yet costs almost as much time as reading all the weights."}
+```
+
+> [!ANALOGY]
+> A library with one copier. Prefill is photocopying a whole book: the copier runs flat out. Decode is a patron who asks for one page, reads it, then asks for the next. Each trip to the stacks (reading weights from HBM) costs the same whether you fetch one page or thirty, so you serve thirty patrons per trip: that is batching.
+
+## How it works
+
+### Arithmetic intensity of a decode step
+
+For a dense model with \( N \) parameters in 16-bit precision, one decode step for a batch of \( B \) sequences does about \( 2NB \) FLOPs (one multiply-add per weight per sequence) and must read \( 2N \) bytes of weights:
+
+$$
+I_{\text{weights}} = \frac{2NB}{2N} = B \ \text{FLOP/byte}
+$$
+
+The H100's ridge point is about \( 989 \times 10^{12} / 3.35 \times 10^{12} \approx 295 \) FLOP/byte. So below a batch of roughly 300, the matmuls are memory-bound: step time is flat in \( B \), and extra sequences are almost free.
+
+### The KV cache
+
+Attention for the new token needs the keys and values of every previous token. Recomputing them would cost a full prefill per step, so they are cached. Per token:
+
+$$
+\text{KV bytes per token} = 2 \times L \times H_{kv} \times d_{\text{head}} \times b
+$$
+
+Here 2 counts K and V, \( L \) is the number of layers, \( H_{kv} \) the number of key/value heads, \( d_{\text{head}} \) the head dimension and \( b \) bytes per value. Unlike weights, each sequence's KV is read only by that sequence: its arithmetic intensity is about \( H_q/H_{kv} \) FLOP/byte (the GQA group size), always far below the ridge. A decode step's lower bound is therefore
+
+$$
+t_{\text{step}} \;\ge\; \frac{2N + B \cdot \bar{s} \cdot \text{KV}_{\text{tok}}}{\beta}
+$$
+
+with \( \bar{s} \) the average context length and \( \beta \) HBM bandwidth (summed across GPUs under TP). The weight term is shared by the batch; the KV term grows with it.
+
+```diagram
+{"type":"bars","title":"KV cache per token (bf16)","unit":"KiB","items":[
+ {"label":"Llama 2 7B (MHA)","value":512},
+ {"label":"Llama 3 8B (GQA)","value":128},
+ {"label":"Llama 3 70B (GQA)","value":320,"hl":true},
+ {"label":"70B if MHA (64 heads)","value":2560},
+ {"label":"DeepSeek-V3 (MLA)","value":69}],
+ "caption":"Grouped-query attention cuts KV 8× versus multi-head; MLA compresses it further into a shared latent."}
+```
+
+### Prefill is compute-bound
+
+A prompt of \( P \) tokens costs about \( 2NP \) FLOPs plus attention, with the same \( 2N \) bytes of weights: intensity \( \approx P \). Any prompt longer than a few hundred tokens is compute-bound, so time-to-first-token \( \approx 2NP / (\pi \cdot \text{MFU}) \).
+
+### The metrics
+
+- **TTFT** (time to first token): queueing + prefill.
+- **TPOT / ITL** (time per output token, inter-token latency): one decode step, which depends on everyone else in the batch.
+- **Throughput**: output tokens per second per GPU, the number that sets cost.
+
+## Worked example
+
+**Measured on an RTX 3050 Ti laptop GPU** (fp16, one \( 4096 \times 16384 \) weight, 128 MiB):
+
+| Tokens B | Time | Achieved | Bandwidth |
+|---|---|---|---|
+| 1 | 973 µs | 0.14 TFLOP/s | 138 GB/s |
+| 32 | 973 µs | 4.4 TFLOP/s | 139 GB/s |
+| 128 | 1,655 µs | 10.4 TFLOP/s | 84 GB/s |
+| 2,048 | 18,665 µs | 14.7 TFLOP/s | 12 GB/s |
+
+From 1 to 32 tokens the time does not move: 32 sequences decode for the price of one. Past the laptop's ridge (~80 FLOP/byte) the matmul turns compute-bound and time grows linearly.
+
+**Llama-3-70B-class model on 4× H100 with TP** (bf16 weights 140 GB, KV 320 KiB per token, from the code below; bounds assume full bandwidth):
+
+1. Batch 1, 8k context: KV 2.7 GB; step ≥ 10.6 ms: **94 tokens/s** for one user.
+2. Batch 32, 8k context: KV 86 GB; step ≥ 16.9 ms: 59 tokens/s per user, **1,898 tokens/s** total. 32× the users for 1.6× the latency.
+3. Batch 64, 32k context: KV 687 GB: does not fit in 320 GB. KV memory, not compute, caps the batch.
+4. Prefill of an 8k prompt: \( 2 \times 70\text{B} \times 8192 \approx 1.15 \) PFLOP; on 4 GPUs at 60% of peak: ~0.5 s TTFT.
+
+## In code
+
+> [!TRY] Decode step bounds from KV math (tested)
+> ```python
+> def kv_bytes_per_token(layers, kv_heads, head_dim, bytes_per=2):
+>     return 2 * layers * kv_heads * head_dim * bytes_per    # K and V, every layer, every KV head
+>
+> n_gpu, hbm, bw = 4, 80e9, 3.35e12              # 4x H100 SXM with tensor parallelism
+> weights = 70e9 * 2                             # 70B model in bf16 = 140 GB
+> per_tok = kv_bytes_per_token(layers=80, kv_heads=8, head_dim=128)   # GQA: 8 KV heads
+> print(f"KV per token = {per_tok / 1024:.0f} KiB")                    # 320 KiB
+>
+> for batch, ctx in [(1, 8192), (32, 8192), (64, 32768)]:
+>     kv = batch * ctx * per_tok
+>     if weights + kv > 0.9 * n_gpu * hbm:       # keep ~10% for activations and the runtime
+>         print(f"batch={batch} ctx={ctx}: KV={kv / 1e9:.1f} GB -> does not fit")
+>         continue
+>     step = (weights + kv) / (n_gpu * bw)       # every step streams weights + all KV once
+>     print(f"batch={batch} ctx={ctx}: KV={kv / 1e9:.1f} GB, step >= {step * 1e3:.1f} ms, "
+>           f"{1 / step:.0f} tok/s per user, {batch / step:.0f} tok/s total")
+> ```
+> Swap in `kv_heads=64` (no GQA) or `bytes_per=1` (fp8 KV) and watch the maximum batch move.
+
+> [!CODE] The decode roofline on your own GPU (PyTorch, measured above)
+> ```python
+> import torch
+> d = 4096
+> W = torch.randn(d, 4 * d, device="cuda", dtype=torch.float16)      # (d, 4d): 128 MiB of weights
+> for B in (1, 8, 32, 128, 512, 2048):
+>     x = torch.randn(B, d, device="cuda", dtype=torch.float16)        # (B, d): B sequences' tokens
+>     for _ in range(5): x @ W                                         # warm up
+>     s, e = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
+>     s.record()
+>     for _ in range(50): x @ W
+>     e.record(); torch.cuda.synchronize()
+>     t = s.elapsed_time(e) / 50 / 1e3                                 # seconds per matmul
+>     print(f"B={B:5d}: {t * 1e6:8.1f} us, {2 * B * d * 4 * d / t / 1e12:5.2f} TFLOP/s")
+> ```
+
+## Pitfalls
+
+> [!PITFALL] Using training FLOPs to size inference
+> \( 2N \) FLOPs per token says a 70B model on 4 H100s could make ~28,000 tokens/s. A single stream gets about 94, roughly 1/300 of that, because decode is bandwidth-bound. Always compute both the FLOP bound and the byte bound.
+
+> [!PITFALL] Forgetting that KV grows during generation
+> A request's KV grows by one token per step. Admitting requests by prompt length only leads to running out of KV memory mid-generation and preempting requests (next lesson).
+
+> [!PITFALL] Assuming batching makes attention efficient
+> Batching amortises weight reads, not KV reads. At long contexts the KV term dominates step time and per-token latency rises with batch even though the matmuls are still cheap.
+
+> [!DEEP] What experts know about inference performance
+> - **Shrinking KV is an architecture lever.** Multi-query attention (Shazeer, 2019) shares one K/V head; GQA (Ainslie et al., 2023) shares one per group; MLA (DeepSeek-V2, 2024) caches a low-rank latent and absorbs the up-projection into the query and output matrices at inference; sliding-window and hybrid attention/state-space layers bound KV growth. Each multiplies the feasible batch.
+> - **Decode attention is a GEMV per sequence.** With GQA group size \( g \), the \( g \) query heads sharing one KV head can be processed together, giving intensity \( \approx g \); MLA's absorbed form raises it further, which is part of why FlashMLA-style kernels approach compute limits.
+> - **Batch sizing has a sweet spot.** Throughput rises with \( B \) until either KV memory runs out or per-token latency exceeds the SLO. The operating point is chosen by SLO (e.g., p99 TPOT ≤ 50 ms), not by peak throughput.
+> - **TP for latency, DP for throughput.** TP divides the weight term by \( t \) (lower latency) but adds two all-reduces per layer per step; replicas (DP) scale throughput linearly with no communication. Large MoE deployments add EP so each GPU holds only some experts.
+> - **Overheads matter at decode.** A decode step of a small model is a few ms of many tiny kernels; CPU scheduling, Python and launch overhead can rival GPU time. Serving engines capture decode in CUDA graphs per batch size and overlap CPU scheduling of step \( n+1 \) with GPU execution of step \( n \).
+> - **Sampling is not free.** Top-p sampling over a 128k–256k vocabulary needs a sort or a selection over the logits for every sequence every step; engines use fused sampling kernels to avoid it becoming visible.
+
+> [!REMEMBER]
+> - Prefill: intensity ≈ prompt length, compute-bound, sets TTFT. Decode: intensity ≈ batch size for weights, memory-bound, sets TPOT.
+> - KV bytes per token = 2 · L · H_kv · d_head · bytes; Llama 3 70B ≈ 320 KiB in bf16.
+> - Decode step ≥ (weights + batch × context × KV per token) / bandwidth: batching amortises weights, never KV.
+
+### Check yourself
+- Why is decode memory-bound at small batch? :: Each step reads all weights (2N bytes) to do 2N·B FLOPs, an intensity of about B FLOP/byte, far below the ~295 ridge of an H100.
+- What is the KV cache size per token for Llama 3 70B in bf16? :: 2 × 80 layers × 8 KV heads × 128 × 2 bytes = 327,680 bytes ≈ 320 KiB.
+- Why does batching not help attention's memory traffic in decode? :: Each sequence's KV cache is used only by that sequence, so its bytes are not shared across the batch.
+- What sets time-to-first-token, and which regime is it in? :: Queueing plus the prefill forward pass over the prompt; compute-bound for prompts beyond a few hundred tokens.
+- What limits batch size in long-context serving? :: KV-cache memory: weights + batch × context × KV-per-token must fit in HBM.
+
+### Flashcards
+- Decode arithmetic intensity (weights) :: ≈ batch size B FLOP/byte (2NB FLOPs over 2N bytes in 16-bit).
+- KV bytes per token :: \( 2 \cdot L \cdot H_{kv} \cdot d_{head} \cdot b \).
+- Decode step lower bound :: \( (2N + B \bar{s}\,\text{KV}_{tok}) / \beta \).
+- TTFT vs TPOT :: TTFT = queue + prefill (compute-bound); TPOT = one decode step (memory-bound).
+- GQA / MQA / MLA :: Share K/V across query-head groups / all heads / cache a compressed latent: all shrink KV.
+- Measured laptop GEMV vs GEMM :: 1 and 32 tokens both take ~973 µs on a 3050 Ti: decode batching is nearly free below the ridge.
+- 70B on 4×H100, batch 1, 8k ctx :: ≥ 10.6 ms per step, ~94 tokens/s for one user.
+
+# Serving systems: continuous batching, PagedAttention, RadixAttention, chunked prefill and disaggregation
+<!-- mins: 24 | tags: serving, vllm, sglang, pagedattention, continuous batching, chunked prefill, disaggregation -->
+
+> [!TLDR]
+> An LLM server's job is to keep the decode batch as large as memory and latency targets allow. Five ideas do most of the work: **continuous batching** (admit and retire requests every step, Orca 2022), **PagedAttention** (store KV in fixed-size blocks with a block table, vLLM 2023), **prefix caching / RadixAttention** (reuse KV for shared prompt prefixes, SGLang 2023), **chunked prefill** (split long prompts and mix them into decode steps, Sarathi-Serve 2024), and **prefill/decode disaggregation** (separate GPU pools for the two phases, DistServe and Splitwise 2024).
+
+## The problem
+
+Requests arrive at random times, with prompts from 10 to 100,000 tokens and output lengths nobody knows in advance. The previous lesson showed that throughput comes from large decode batches and that KV memory caps the batch.
+
+Naive servers waste both. **Static batching** waits for the longest request in a batch before starting new ones. **Contiguous KV allocation** reserves memory for the maximum possible length of every request. **Recomputing shared prompts** (the same system prompt on every request) wastes prefill compute. And a long prefill arriving mid-stream freezes every decoding user for hundreds of milliseconds.
+
+## The intuition
+
+```diagram
+{"type":"timeline","title":"8 requests, 4 batch slots: static vs continuous batching","width":420,"lanes":["slot 1","slot 2","slot 3","slot 4"],"max":11,"tick":1,"unit":"decode steps","spans":[{"lane":"slot 1","start":0,"end":3,"label":"R1","kind":"work"},{"lane":"slot 1","start":3,"end":7,"label":"","kind":"bubble"},{"lane":"slot 2","start":0,"end":7,"label":"R2","kind":"work"},{"lane":"slot 3","start":0,"end":2,"label":"R3","kind":"work"},{"lane":"slot 3","start":2,"end":7,"label":"","kind":"bubble"},{"lane":"slot 4","start":0,"end":5,"label":"R4","kind":"work"},{"lane":"slot 4","start":5,"end":7,"label":"","kind":"bubble"},{"lane":"slot 1","start":7,"end":11,"label":"R5","kind":"work"},{"lane":"slot 2","start":7,"end":9,"label":"R6","kind":"work"},{"lane":"slot 2","start":9,"end":11,"label":"","kind":"bubble"},{"lane":"slot 3","start":7,"end":10,"label":"R7","kind":"work"},{"lane":"slot 3","start":10,"end":11,"label":"","kind":"bubble"},{"lane":"slot 4","start":7,"end":10,"label":"R8","kind":"work"},{"lane":"slot 4","start":10,"end":11,"label":"","kind":"bubble"}],"steps":[{"spans":[{"lane":"slot 1","start":0,"end":3,"label":"R1","kind":"work"},{"lane":"slot 1","start":3,"end":7,"label":"","kind":"bubble"},{"lane":"slot 2","start":0,"end":7,"label":"R2","kind":"work"},{"lane":"slot 3","start":0,"end":2,"label":"R3","kind":"work"},{"lane":"slot 3","start":2,"end":7,"label":"","kind":"bubble"},{"lane":"slot 4","start":0,"end":5,"label":"R4","kind":"work"},{"lane":"slot 4","start":5,"end":7,"label":"","kind":"bubble"},{"lane":"slot 1","start":7,"end":11,"label":"R5","kind":"work"},{"lane":"slot 2","start":7,"end":9,"label":"R6","kind":"work"},{"lane":"slot 2","start":9,"end":11,"label":"","kind":"bubble"},{"lane":"slot 3","start":7,"end":10,"label":"R7","kind":"work"},{"lane":"slot 3","start":10,"end":11,"label":"","kind":"bubble"},{"lane":"slot 4","start":7,"end":10,"label":"R8","kind":"work"},{"lane":"slot 4","start":10,"end":11,"label":"","kind":"bubble"}],"note":"Static batching: R1-R4 run together until the longest (R2, 7 steps) finishes; finished slots sit idle (bubbles) and R5-R8 wait in the queue. Done at step 11."},{"spans":[{"lane":"slot 1","start":0,"end":3,"label":"R1","kind":"work"},{"lane":"slot 2","start":0,"end":7,"label":"R2","kind":"work"},{"lane":"slot 3","start":0,"end":2,"label":"R3","kind":"work"},{"lane":"slot 4","start":0,"end":5,"label":"R4","kind":"work"},{"lane":"slot 3","start":2,"end":6,"label":"R5","kind":"work"},{"lane":"slot 1","start":3,"end":5,"label":"R6","kind":"work"},{"lane":"slot 1","start":5,"end":8,"label":"R7","kind":"work"},{"lane":"slot 4","start":5,"end":8,"label":"R8","kind":"work"},{"lane":"slot 2","start":7,"end":8,"label":"","kind":"idle"},{"lane":"slot 3","start":6,"end":8,"label":"","kind":"idle"}],"note":"Continuous (iteration-level) batching: a slot is refilled the step after its request finishes. Same work, done at step 8, and new requests start sooner (better TTFT)."}]}
+```
+
+> [!ANALOGY]
+> Static batching is a tour bus that leaves only when full and returns only when the last passenger is done sightseeing. Continuous batching is a metro: people board and leave at every stop, and the train never waits for one slow passenger.
+
+## How it works
+
+### 1. Continuous batching
+
+Orca (Yu et al., OSDI 2022) schedules at the granularity of one **iteration** (one decode step) rather than one request. Before each step the scheduler removes finished sequences and admits waiting ones if KV memory allows. Because attention is per-sequence, sequences of different lengths can share a step; only the matmuls are batched, over the concatenated tokens.
+
+### 2. PagedAttention: virtual memory for the KV cache
+
+vLLM (Kwon et al., *Efficient Memory Management for Large Language Model Serving with PagedAttention*, SOSP 2023) splits each sequence's KV into **blocks** of a fixed number of tokens (16 by default) placed anywhere in a preallocated pool. A per-sequence **block table** maps logical blocks to physical blocks, and the attention kernel follows the table.
+
+```diagram
+{"type":"array","title":"Block tables map each sequence onto a shared pool (16 tokens per block)","rows":[
+ {"label":"table A","cells":[7,1,3]},
+ {"label":"GPU pool","cells":["·","A1","·","A2","·","·","·","A0"],"hl":[7,1,3]}],
+ "note":"Sequence A (40-token prompt) needs 3 blocks. Its table maps logical blocks 0, 1, 2 to physical blocks 7, 1, 3: anywhere in memory, nothing reserved in advance.",
+ "steps":[
+  {"note":"Sequence A (40-token prompt) needs 3 blocks. Its table maps logical blocks 0, 1, 2 to physical blocks 7, 1, 3: anywhere in memory, nothing reserved in advance."},
+  {"rows":[{"label":"table A","cells":[7,1,3,5],"hl":[3]},{"label":"GPU pool","cells":["·","A1","·","A2","·","A3","·","A0"],"hl":[5]}],"note":"After 8 generated tokens block 2 is full; the next token takes one more block (5). Waste is at most one partly filled block per sequence."},
+  {"rows":[{"label":"table A","cells":[7,1,3,5]},{"label":"table B","cells":[7,1,4],"ok":[0,1]},{"label":"GPU pool","cells":["·","A1","·","A2","B2","A3","·","A0"],"ok":[7,1],"hl":[4]}],"note":"Sequence B starts with the same 32-token system prompt, so its table points at A's blocks 7 and 1 (reference count 2). Only its tail block 4 is new."},
+  {"rows":[{"label":"table B","cells":[7,1,4]},{"label":"GPU pool","cells":["·","A1","·","·","B2","·","·","A0"],"ok":[7,1],"dim":[3,5]}],"note":"A finishes: blocks 3 and 5 return to the free list; 7 and 1 survive because B still uses them. Prefix caching keeps them even after B ends, in case a later request matches."}]}
+```
+
+Consequences: memory waste drops from most of the reservation to under one block per sequence; blocks can be **shared** with reference counts and copy-on-write (parallel sampling, beam search, common prefixes); and the scheduler can **preempt** a sequence by freeing (and later recomputing) or swapping its blocks when memory runs out. The paper reports 2–4× throughput over FasterTransformer and Orca at the same latency.
+
+### 3. Prefix caching and RadixAttention
+
+Many requests share prefixes: system prompts, few-shot examples, earlier turns of a chat, the same document with different questions. SGLang (Zheng et al., 2023; NeurIPS 2024) keeps finished requests' KV in a **radix tree** keyed by token sequences, evicting least-recently-used leaves when memory is needed. A new request walks the tree, reuses the longest cached prefix, and prefills only the rest. The paper reports up to 6.4× higher throughput on prefix-heavy workloads. vLLM's automatic prefix caching does the same with a hash of each full block's tokens (and everything before it).
+
+```diagram
+{"type":"tree","title":"A radix tree of cached KV","root":{"label":"(root)","children":[
+ {"label":"system prompt S","id":"s","children":[
+  {"label":"S + 5-shot examples","id":"f","children":[{"label":"question 1"},{"label":"question 2"}]},
+  {"label":"S + chat turn 1","id":"c","children":[{"label":"turn 2"}]}]}]},
+ "hl":["s"],"caption":"Every request below 'system prompt S' reuses its KV; only the suffixes below it need prefill. LRU evicts leaves first, so shared ancestors live longest."}
+```
+
+### 4. Chunked prefill
+
+A 30,000-token prompt prefilled in one step can take seconds, and every decoding user stalls for that long. Sarathi-Serve (Agrawal et al., OSDI 2024) sets a **token budget** per step (say 512–2,048 tokens), splits prefills into chunks, and builds each step from all ongoing decode tokens plus as much prefill as fits. Decode steps are memory-bound and leave compute idle; prefill chunks fill that idle compute nearly for free, and inter-token latency stays bounded. The cost: a long prompt's TTFT rises a little, since its chunks re-read the growing KV.
+
+### 5. Disaggregated prefill and decode
+
+Prefill wants compute and is judged on TTFT; decode wants memory bandwidth and capacity and is judged on TPOT. On the same GPUs they interfere. **DistServe** (Zhong et al., OSDI 2024) and **Splitwise** (Patel et al., ISCA 2024) run them on separate pools: prefill GPUs compute the prompt's KV and ship it to a decode GPU over NVLink or RDMA. Each pool can use its own parallelism and batch size and be scaled independently to meet its SLO. **Mooncake** (Moonshot AI, 2024) adds a cluster-wide KV store in CPU memory and SSD so caches outlive GPUs.
+
+## Worked example
+
+**Memory and scheduling, simulated** (code below; 200 requests, prompts 50–500 tokens, long-tailed outputs averaging ~200, 2,048 max length):
+
+1. KV slots actually needed: 104,294. Contiguous reservation for 2,048 tokens per request: 409,600: **75% wasted**. Paged with 16-token blocks: 105,712: **1.3% wasted**. Roughly 3.9× more requests fit in the same memory.
+2. Decode iterations at batch 32: static batching 6,756, continuous batching 2,802: **2.4× fewer steps** for the same tokens, before counting the larger batch that paging allows.
+
+**Cost of disaggregation.** A 2,000-token prompt for a Llama-3-70B-class model carries \( 2000 \times 320 \) KiB ≈ 625 MiB of KV. Over a 50 GB/s RDMA link that is ~13 ms, small beside a several-hundred-ms prefill, and it can be streamed layer by layer while prefill continues.
+
+## In code
+
+> [!TRY] Why paging and continuous batching win (tested)
+> ```python
+> import numpy as np
+>
+> rng = np.random.default_rng(0)
+> n_req, max_len, block = 200, 2048, 16
+> prompt = rng.integers(50, 500, n_req)            # prompt lengths
+> output = rng.geometric(1 / 200, n_req)           # output lengths: unknown in advance, long-tailed
+> used = prompt + np.minimum(output, max_len - prompt)
+>
+> contig = n_req * max_len                         # reserve max_len slots per request
+> paged = (np.ceil(used / block) * block).sum()    # round each request up to whole blocks
+> print(f"used {used.sum():,} | contiguous {contig:,} ({1 - used.sum() / contig:.0%} wasted)"
+>       f" | paged {int(paged):,} ({1 - used.sum() / paged:.1%} wasted)")
+>
+> def static_steps(lengths, B):                    # each batch runs until its longest member ends
+>     return sum(max(lengths[i:i + B]) for i in range(0, len(lengths), B))
+>
+> def continuous_steps(lengths, B):
+>     queue, slots, steps = list(lengths), [], 0
+>     while queue or slots:
+>         while queue and len(slots) < B:          # refill free slots every iteration
+>             slots.append(queue.pop(0))
+>         steps += 1
+>         slots = [s - 1 for s in slots if s > 1]
+>     return steps
+>
+> out = list(np.minimum(output, max_len))
+> print("decode iterations at batch 32: static", static_steps(out, 32), "continuous", continuous_steps(out, 32))
+> ```
+> Add a token budget per step and a long prompt arriving at step 100, and compare the worst inter-token gap with and without chunking.
+
+> [!CODE] Turning the features on in vLLM (not run here: needs a Linux GPU server)
+> ```python
+> from vllm import LLM, SamplingParams
+> llm = LLM(
+>     model="meta-llama/Llama-3.1-70B-Instruct",
+>     tensor_parallel_size=4,             # TP across 4 GPUs: weights and KV split by heads
+>     gpu_memory_utilization=0.90,        # everything not used by weights becomes the KV block pool
+>     enable_prefix_caching=True,         # hash-based block reuse for shared prefixes
+>     enable_chunked_prefill=True,        # mix prefill chunks into decode steps...
+>     max_num_batched_tokens=2048,        # ...under this per-step token budget
+>     kv_cache_dtype="fp8",               # halve KV bytes per token
+> )
+> outs = llm.generate(["Explain PagedAttention."] * 64, SamplingParams(max_tokens=256))
+> ```
+> The equivalent server is `vllm serve <model> --tensor-parallel-size 4 ...`; SGLang's is `python -m sglang.launch_server` with radix caching on by default.
+
+## Pitfalls
+
+> [!PITFALL] Measuring throughput without latency
+> A server can always raise throughput by batching more and letting TPOT grow. Report throughput **at an SLO** (for example p99 TPOT ≤ 50 ms and p99 TTFT ≤ 2 s), measured with a realistic arrival process, not a closed loop that fires the next request instantly.
+
+> [!PITFALL] Prefix caching that never hits
+> Cache keys are exact token prefixes. Putting a timestamp or user id at the start of the system prompt makes every request unique. Put variable content at the end.
+
+> [!PITFALL] Preemption storms
+> Admitting too many requests on optimistic output-length guesses leads to repeated preemption and recomputation when KV runs out. Watch the preemption counter; leave headroom.
+
+> [!DEEP] What experts know about serving engines
+> - **The scheduler is the product.** Each step it chooses which decodes run, which prefill chunks join, what to preempt and what to evict, under memory and SLO constraints. Policies (FCFS, priority, fairness across tenants, prefix-aware routing across replicas) matter as much as kernels.
+> - **CPU overhead is real.** Building block tables, sampling and detokenising for hundreds of sequences per step can rival a few-ms GPU step. Modern engines overlap step \( n+1 \)'s scheduling with step \( n \)'s execution, run sampling on the GPU, and capture decode steps in CUDA graphs bucketed by batch size.
+> - **Page size trade-off.** Bigger blocks mean fewer table entries and more efficient kernels but more internal waste and coarser sharing; SGLang uses one-token pages in its radix tree, vLLM defaults to 16 tokens. FlashInfer (2024–2025) provides attention kernels for arbitrary page layouts.
+> - **Cache-aware routing.** With many replicas, sending a request to the replica that already holds its prefix (consistent hashing on the prefix, or a global index) turns prefix caching from a per-GPU into a fleet-wide win; this is a key part of systems like Mooncake and the llm-d / Dynamo style KV-aware routers.
+> - **Disaggregation is not always better.** It costs KV transfers, two pools to size, and lower utilisation when the prefill/decode ratio shifts. With chunked prefill, colocated serving is competitive for many workloads; disaggregation wins when TTFT and TPOT SLOs are both tight and prompts are long.
+> - **Structured outputs.** Constrained decoding (JSON schemas, grammars) masks invalid tokens every step; compressed finite-state machines (SGLang) and grammar engines (XGrammar, 2024) keep that mask computation off the critical path.
+
+> [!REMEMBER]
+> - Continuous batching schedules per decode step; PagedAttention stores KV in blocks with a block table, cutting waste to under one block per sequence.
+> - Prefix caching / RadixAttention reuse KV for shared prefixes; chunked prefill bounds inter-token latency by mixing prompt chunks into decode steps.
+> - Disaggregation separates compute-bound prefill from bandwidth-bound decode, paying a KV transfer to meet both SLOs.
+
+### Check yourself
+- What does continuous batching change compared with static batching? :: It admits and retires requests every decode iteration, so slots never wait for the longest request in a batch.
+- How does PagedAttention reduce KV waste? :: KV is allocated in small fixed-size blocks on demand via a per-sequence block table, so only the last partial block is wasted instead of a max-length reservation.
+- What does RadixAttention cache and how does it evict? :: KV for token prefixes in a radix tree shared across requests; it evicts least-recently-used leaves first so shared ancestors survive.
+- What problem does chunked prefill solve? :: Long prefills stalling all decoding users; splitting them into chunks within a per-step token budget bounds inter-token latency and uses decode's idle compute.
+- Why disaggregate prefill and decode, and what does it cost? :: They have opposite bottlenecks and SLOs and interfere when colocated; separate pools can be tuned independently at the cost of transferring KV between them.
+
+### Flashcards
+- Orca (OSDI 2022) :: Iteration-level (continuous) batching: schedule every decode step.
+- vLLM / PagedAttention (SOSP 2023) :: KV in fixed-size blocks with block tables; near-zero waste, sharing, preemption; 2–4× throughput.
+- SGLang RadixAttention :: LRU radix tree of KV keyed by token prefixes; up to 6.4× throughput on prefix-heavy workloads.
+- Sarathi-Serve (OSDI 2024) :: Chunked prefill with a per-step token budget: stall-free decoding.
+- DistServe / Splitwise (2024) :: Separate prefill and decode GPU pools; transfer KV; scale each for its SLO.
+- KV transfer for disaggregation (70B, 2k prompt) :: ~625 MiB, ~13 ms at 50 GB/s.
+- Simulated KV waste :: Contiguous max-length reservation 75% vs 16-token pages 1.3%.
+
+# Speculative decoding: draft models, Medusa, EAGLE and the acceptance math
+<!-- mins: 20 | tags: speculative decoding, medusa, eagle, mtp, inference latency -->
+
+> [!TLDR]
+> A decode step reads all the weights to produce one token per sequence, leaving the tensor cores mostly idle. **Speculative decoding** spends that idle compute: a cheap drafter guesses \( \gamma \) tokens, the big model checks all of them in **one** forward pass, and a rejection-sampling rule keeps exactly the tokens the big model would have produced, so the output distribution is unchanged. With per-token acceptance rate \( \alpha \), each target pass yields \( \frac{1-\alpha^{\gamma+1}}{1-\alpha} \) tokens on average. Drafters range from a small separate model (Leviathan et al. and Chen et al., 2023) to extra heads (Medusa, 2024) to feature-level draft layers (EAGLE 1–3, 2024–2025).
+
+## The problem
+
+Single-stream decode of a large model runs at a few percent of peak FLOP/s, because reading the weights takes far longer than using them. Verifying 5 tokens costs about the same as producing 1: the weights are read once either way, and 5 tokens of compute still fit far below the ridge.
+
+But tokens are sequential: you cannot compute token \( t+2 \) without token \( t+1 \). The trick is to **guess** future tokens cheaply and then **verify** the guesses in parallel.
+
+## The intuition
+
+> [!ANALOGY]
+> A junior writer drafts the next sentence; the senior editor reads the whole draft in one sitting, keeps the words they would have written themselves, crosses out the first one they disagree with, writes their own word there, and hands it back. The editor's time per sitting barely depends on the draft's length, so every accepted word is a free word.
+
+```diagram
+{"type":"array","title":"One speculative step: draft 4, verify in one target pass","rows":[
+ {"label":"draft (q)","cells":["the","cat","sat","on","·"]}],
+ "note":"The drafter proposes 4 tokens autoregressively: cheap, because the drafter is small.",
+ "steps":[
+  {"note":"The drafter proposes 4 tokens autoregressively: cheap, because the drafter is small."},
+  {"rows":[{"label":"draft (q)","cells":["the","cat","sat","on","·"],"ok":[0,1,2]},{"label":"target p","cells":["✓","✓","✓","?","?"]}],"note":"The target runs ONE forward pass over the prefix plus all 4 drafts, giving its distribution at 5 positions. 'the', 'cat', 'sat' pass the test u < p(x)/q(x)."},
+  {"rows":[{"label":"draft (q)","cells":["the","cat","sat","on","·"],"ok":[0,1,2],"bad":[3]},{"label":"output","cells":["the","cat","sat","down","·"],"ok":[0,1,2],"hl":[3]}],"note":"'on' fails the test. Replace it with a sample from the residual max(0, p - q): here 'down'. Everything after the rejection is discarded."},
+  {"rows":[{"label":"output","cells":["the","cat","sat","down","·"],"ok":[0,1,2,3]}],"note":"4 tokens from one target pass instead of 1. Had all 4 drafts been accepted, the 5th position's distribution gives a bonus token: γ + 1 tokens."}]}
+```
+
+## How it works
+
+### The acceptance rule (speculative sampling)
+
+At each drafted position, with target distribution \( p \) and draft distribution \( q \) over the vocabulary, for drafted token \( x \sim q \):
+
+1. Accept \( x \) with probability \( \min\!\big(1, \tfrac{p(x)}{q(x)}\big) \).
+2. If rejected, sample a replacement from \( p'(x) = \dfrac{\max(0,\ p(x) - q(x))}{\sum_y \max(0,\ p(y) - q(y))} \) and stop.
+3. If all \( \gamma \) drafts are accepted, sample one bonus token from the target's next distribution.
+
+> [!MATH] Why the output is exactly \( p \)
+> The probability of emitting \( x \) is "drafted and accepted" plus "some rejection, then resampled to \( x \)":
+>
+> $$
+> q(x)\min\!\Big(1, \frac{p(x)}{q(x)}\Big) + \Big(1 - \sum_y \min(p(y), q(y))\Big)\, p'(x) = \min(p(x), q(x)) + \max(0, p(x) - q(x)) = p(x)
+> $$
+>
+> The rejection probability \( 1 - \sum_y \min(p, q) \) equals \( \sum_y \max(0, p - q) \), the normaliser of \( p' \), so the two terms combine exactly. (Leviathan, Kalman and Matias, *Fast Inference from Transformers via Speculative Decoding*, ICML 2023; Chen et al., *Accelerating Large Language Model Decoding with Speculative Sampling*, DeepMind 2023.)
+
+With greedy decoding the rule reduces to "accept while the draft equals the target's argmax".
+
+### How many tokens per target pass
+
+The per-token acceptance probability is \( \alpha = \sum_x \min(p(x), q(x)) = 1 - \mathrm{TV}(p, q) \), one minus the total-variation distance. Treating positions as independent, the number of accepted drafts before the first rejection is geometric, capped at \( \gamma \), plus one token (correction or bonus):
+
+$$
+\mathbb{E}[\text{tokens per target pass}] = \frac{1 - \alpha^{\gamma+1}}{1 - \alpha}
+\qquad
+\text{speedup} \approx \frac{1 - \alpha^{\gamma+1}}{(1 - \alpha)(1 + \gamma c)}
+$$
+
+Here \( \gamma \) is the number of drafted tokens and \( c \) the cost of one draft step relative to one target step. The speedup assumes the verify pass costs the same as a normal decode step, which holds while \( B(\gamma + 1) \) tokens stay below the ridge.
+
+```diagram
+{"type":"plot","title":"Expected tokens per target pass","x":[0,0.95],"y":[1,7],"xlabel":"acceptance rate α","ylabel":"tokens","series":[
+ {"label":"γ = 2","fn":"(1 - x**3) / (1 - x)"},
+ {"label":"γ = 4","fn":"(1 - x**5) / (1 - x)"},
+ {"label":"γ = 8","fn":"(1 - x**9) / (1 - x)","style":"dashed"}],
+ "marks":[{"at":[0.8,3.36],"label":"α=0.8, γ=4: 3.36"}],
+ "caption":"Longer drafts only pay off when α is high: at α = 0.6 going from 4 to 8 drafts adds almost nothing."}
+```
+
+### Where drafts come from
+
+- **Separate small model** from the same family (e.g., 1B drafting for 70B): simple, needs a matching tokenizer, adds memory and its own KV cache.
+- **N-gram / prompt lookup**: copy continuations of n-grams that already appear in the prompt. Free, and strong for code editing, retrieval and summarisation, where outputs repeat inputs.
+- **Medusa** (Cai et al., 2024): extra decoding heads on the target's last hidden state predict tokens \( t+2, t+3, \dots \) in parallel; the top candidates form a **tree**, verified in one pass with a tree-shaped attention mask. Medusa-1 (frozen backbone) reports over 2.2× speedup, Medusa-2 (joint fine-tuning) 2.3–3.6×.
+- **EAGLE** (Li et al., 2024): a single small transformer layer drafts autoregressively at the **feature** level, taking the target's top-layer hidden states plus the token sampled one step ahead, which removes much of the drafter's uncertainty. **EAGLE-2** grows the draft tree dynamically by the drafter's confidence. **EAGLE-3** (2025) drops the feature-prediction loss, fuses low, middle and high-layer features, and trains on its own outputs ("training-time test"); it reports up to 6.5× speedup at batch 1, about 1.4× over EAGLE-2, and +38% throughput at batch 64 in SGLang.
+- **Multi-token prediction heads** trained with the model: DeepSeek-V3's MTP module, reused as a drafter, reports 85–90% acceptance of the second token and about 1.8× tokens per second.
+
+## Worked example
+
+**Choosing \( \gamma \)** with drafter cost \( c = 0.05 \):
+
+| α | γ = 2 | γ = 4 | γ = 6 | γ = 8 |
+|---|---|---|---|---|
+| 0.6 | 1.96 tok, 1.78× | 2.31 tok, 1.92× | 2.43 tok, 1.87× | 2.47 tok, 1.77× |
+| 0.8 | 2.44 tok, 2.22× | 3.36 tok, 2.80× | 3.95 tok, 3.04× | 4.33 tok, 3.09× |
+| 0.9 | 2.71 tok, 2.46× | 4.10 tok, 3.41× | 5.22 tok, 4.01× | 6.13 tok, 4.38× |
+
+The best \( \gamma \) rises with \( \alpha \): about 4 at \( \alpha = 0.6 \), 7–8 at 0.8, more at 0.9. Real systems adapt \( \gamma \) (or the tree) per step.
+
+**Simulation check** (code below): target \( p = [0.5, 0.3, 0.15, 0.05] \), draft \( q = [0.4, 0.4, 0.1, 0.1] \), so \( \alpha = 0.4 + 0.3 + 0.1 + 0.05 = 0.85 \). With \( \gamma = 4 \): simulated 3.705 tokens per pass vs formula 3.709, and the emitted token frequencies are [0.501, 0.301, 0.149, 0.049]: the target distribution, as the proof promised.
+
+**Batch interaction.** At batch 64 with \( \gamma = 4 \), verification processes 320 tokens per step: past the H100's ~295 ridge, verification is no longer free, and rejected drafts become wasted compute. Speculation is a latency tool that fades at high throughput; servers enable it for small batches or tune \( \gamma \) by load.
+
+## In code
+
+> [!TRY] Speculative sampling preserves the target distribution (tested)
+> ```python
+> import numpy as np
+>
+> def expected_tokens(alpha, gamma):
+>     return (1 - alpha ** (gamma + 1)) / (1 - alpha)
+>
+> def speculative_step(p, q, gamma, rng):
+>     out = []
+>     for _ in range(gamma):
+>         x = rng.choice(len(q), p=q)                    # draft proposes x ~ q
+>         if rng.random() < min(1.0, p[x] / q[x]):       # accept with prob min(1, p/q)
+>             out.append(x)
+>         else:                                          # reject: resample from the residual
+>             r = np.maximum(p - q, 0)
+>             out.append(rng.choice(len(p), p=r / r.sum()))
+>             return out
+>     out.append(rng.choice(len(p), p=p))                # all accepted: bonus token from the target
+>     return out
+>
+> rng = np.random.default_rng(0)
+> p = np.array([0.5, 0.3, 0.15, 0.05])                   # target model
+> q = np.array([0.4, 0.4, 0.1, 0.1])                     # cheaper, slightly wrong draft
+> alpha = np.minimum(p, q).sum()                         # 0.85 = 1 - total variation distance
+> rounds = [speculative_step(p, q, 4, rng) for _ in range(20000)]
+> emitted = np.concatenate(rounds)
+> print(f"alpha={alpha:.2f}: simulated {np.mean([len(r) for r in rounds]):.3f} tokens/pass,"
+>       f" formula {expected_tokens(alpha, 4):.3f}")
+> print("empirical:", np.round(np.bincount(emitted, minlength=4) / len(emitted), 3), "target:", p)
+> ```
+> Make \( q \) worse (for example uniform) and confirm that \( \alpha \) falls but the output distribution stays exactly \( p \).
+
+> [!CODE] Greedy verification in PyTorch: one pass, many tokens (tested with a toy target)
+> ```python
+> import torch
+>
+> @torch.no_grad()
+> def verify_greedy(target, prefix, draft):            # prefix (1, T), draft (1, g) token ids
+>     seq = torch.cat([prefix, draft], dim=1)           # (1, T + g)
+>     logits = target(seq).logits                       # (1, T + g, V): one forward for all positions
+>     pred = logits[:, prefix.shape[1] - 1:, :].argmax(-1)   # (1, g + 1): target's choice at each slot
+>     match = (pred[:, :-1] == draft).int().cumprod(dim=1)   # 1 until the first mismatch
+>     n = int(match.sum())                              # accepted draft tokens
+>     return torch.cat([draft[:, :n], pred[:, n:n + 1]], dim=1)   # accepted + one correction/bonus
+> ```
+> A real engine reuses the KV cache for the prefix (only \( g \) new positions are computed) and rolls back the KV entries of rejected tokens.
+
+## Pitfalls
+
+> [!PITFALL] Measuring acceptance on the wrong data
+> \( \alpha \) depends on the task and the sampling temperature: drafts match code and templated text well and creative sampling poorly. Measure on your production traffic, at your temperature.
+
+> [!PITFALL] Ignoring the KV-cache bookkeeping
+> Rejected tokens leave KV entries behind in both target and drafter. Engines must roll them back (or overwrite them); with paged KV and trees this is where most implementation bugs live.
+
+> [!PITFALL] Expecting speedups at large batch
+> Once the verify pass is compute-bound, every rejected draft costs real FLOPs. Speculation can then lower throughput (the EAGLE-3 paper shows the original EAGLE dropping below 1× at batch 24).
+
+> [!DEEP] What experts know about speculative decoding
+> - **The independence assumption is optimistic.** Acceptance is correlated across positions (easy stretches and hard stretches), and later positions are harder because the drafter conditions on its own guesses. EAGLE-3's "training-time test" trains the drafter on its own rollouts precisely to keep late-position acceptance high.
+> - **Trees beat chains.** With a budget of \( k \) verify tokens, a tree of candidates (several options at early positions) yields more expected accepted tokens than one chain of length \( k \), because the first positions matter most. Tree attention masks let one pass verify all branches; dynamic trees (EAGLE-2) spend the budget where the drafter is uncertain.
+> - **Typical acceptance.** Medusa-2 also proposes accepting any candidate with target probability above an entropy-dependent threshold. This is faster but no longer exactly preserves the target distribution: a quality trade-off, unlike standard speculative sampling.
+> - **Lossless at temperature 0 needs care.** Batched verification changes kernel reduction orders, so the verifier's argmax can differ in the last bits from non-speculative decoding (the batch-invariance problem from the numerics lesson); bitwise reproducibility needs batch-invariant kernels.
+> - **Self-speculation.** Layer-skipping drafts (LayerSkip, 2024; early-exit), MTP heads and EAGLE-style heads avoid a second model; they share the target's KV and weights in memory, which matters on memory-limited servers.
+> - **Systems view.** Speculation converts spare FLOPs into lower latency. It composes with quantisation (fewer weight bytes per step) and with continuous batching, but the scheduler must account for variable tokens per sequence per step.
+
+> [!REMEMBER]
+> - Draft cheaply, verify \( \gamma \) tokens in one target pass, accept with \( \min(1, p/q) \), resample from \( \max(0, p-q) \): the output distribution is exactly the target's.
+> - Tokens per pass \( = (1-\alpha^{\gamma+1})/(1-\alpha) \) with \( \alpha = \sum \min(p, q) \).
+> - It is a latency tool for memory-bound decode; the benefit shrinks as batch size pushes verification past the ridge.
+
+### Check yourself
+- Why is verifying γ drafted tokens about as cheap as generating one? :: Decode is memory-bound: the weights are read once per forward either way, and γ+1 tokens of compute stay far below the ridge at small batch.
+- What is the acceptance rule and why is it lossless? :: Accept with min(1, p/q), else resample from normalised max(0, p−q); the two cases sum to exactly p(x).
+- Expected tokens per target pass for α = 0.8 and γ = 4? :: (1 − 0.8^5)/(1 − 0.8) ≈ 3.36.
+- How does EAGLE's drafter differ from a separate small model? :: It is a lightweight layer that drafts from the target's own hidden features (plus the next token), so it is far more accurate per FLOP and shares the target's context.
+- Why does speculative decoding help less at large batch? :: Verification of B(γ+1) tokens becomes compute-bound, so rejected drafts waste real compute instead of free idle cycles.
+
+### Flashcards
+- Speculative sampling acceptance :: Accept draft x with prob \( \min(1, p(x)/q(x)) \); on rejection sample from \( \max(0, p-q) \) normalised.
+- Acceptance rate α :: \( \sum_x \min(p(x), q(x)) = 1 - \mathrm{TV}(p, q) \).
+- Tokens per target pass :: \( (1-\alpha^{\gamma+1})/(1-\alpha) \).
+- Speedup with draft cost c :: \( \frac{1-\alpha^{\gamma+1}}{(1-\alpha)(1+\gamma c)} \).
+- Medusa (2024) :: Extra heads predict several future tokens; tree attention verifies candidates; 2.2× (frozen) to 2.3–3.6× (joint).
+- EAGLE-3 (2025) :: Feature-fusion drafter trained with training-time test; up to 6.5× at batch 1, ~1.4× over EAGLE-2.
+- DeepSeek-V3 MTP as drafter :: 85–90% acceptance of the second token, ~1.8× tokens per second.
+
+# Quantization in depth: GPTQ, AWQ, SmoothQuant, FP8 and KV-cache quantization
+<!-- mins: 24 | tags: quantization, gptq, awq, smoothquant, fp8, int4, kv cache -->
+
+> [!TLDR]
+> Quantization stores numbers in fewer bits: \( q = \operatorname{round}(x/s) \) with a scale \( s \) per tensor, channel, group or block. **Weight-only** 4-bit quantization (W4A16) cuts the bytes a memory-bound decode step must read by ~4×; **weight + activation** quantization (W8A8 in int8 or fp8, W4A4 in fp4) also uses faster tensor cores, helping compute-bound prefill and large batches; **KV-cache** quantization raises the batch that fits. The hard part is outliers. **GPTQ** (2022) fixes rounding error with second-order error feedback, **AWQ** (2023) protects salient weight channels by rescaling, and **SmoothQuant** (2022) moves activation outliers into the weights.
+
+## The problem
+
+From the inference lesson: a decode step costs about (weight bytes + KV bytes) / bandwidth. Halve the bytes and you nearly halve the step at small batch. A 70B model at 4 bits (~37 GB with group scales) fits on one 80 GB GPU instead of needing two to four.
+
+Naive rounding fails at low bit-widths. LLMs develop a few **outlier** features (activation channels 10–100× larger than the rest, appearing around 6.7B parameters, as LLM.int8() documented in 2022). One outlier sets the scale for its whole group and crushes every other value to a handful of levels.
+
+## The intuition
+
+> [!ANALOGY]
+> Measuring a room where one wall is 50 m away and everything else is within 1 m, using a ruler with 255 marks. If the ruler must reach 50 m, each mark is 40 cm and your furniture all measures "0 or 1". Either use a separate ruler for the far wall (per-channel scales, mixed precision), or redraw the room so the far wall is closer and the furniture larger (SmoothQuant, rotations).
+
+```diagram
+{"type":"matrix","title":"SmoothQuant on 4 tokens × 4 channels (channel 2 is an outlier)","rows":["t0","t1","t2","t3"],"cols":["c0","c1","c2","c3"],"scale":"heat","digits":2,
+ "values":[[0.5,-1.0,40,0.2],[1.2,0.3,-35,-0.6],[-0.8,0.9,52,0.4],[0.1,-0.5,-44,1.0]],"hl":[[0,2],[1,2],[2,2],[3,2]],
+ "steps":[
+  {"values":[[0.5,-1.0,40,0.2],[1.2,0.3,-35,-0.6],[-0.8,0.9,52,0.4],[0.1,-0.5,-44,1.0]],"hl":[[0,2],[1,2],[2,2],[3,2]],"note":"Activations X. Channel 2 holds values up to 52; everything else is within ±1.2."},
+  {"values":[[0.41,-0.82,40.13,0],[1.23,0.41,-34.8,-0.41],[-0.82,0.82,52,0.41],[0,-0.41,-43.81,0.82]],"hl":[[0,3],[3,0],[1,1]],"note":"Per-tensor int8: step = 52/127 = 0.41. Small entries snap to 0 or ±0.41: 17% average error on the normal channels."},
+  {"values":[[0.41,-0.77,1.75,0.17],[0.98,0.23,-1.53,-0.5],[-0.65,0.7,2.28,0.33],[0.08,-0.39,-1.93,0.84]],"hl":[[2,2]],"note":"Smooth: divide channel j by s_j = sqrt(max|X_j| / max|W_j|) (22.8 for channel 2, about 1.2 elsewhere). Max is now 2.28, step 0.018: error on normal channels falls to 1%."},
+  {"values":[[0.41,-0.77,1.75,0.17],[0.98,0.23,-1.53,-0.5],[-0.65,0.7,2.28,0.33],[0.08,-0.39,-1.93,0.84]],"hl":[],"note":"Multiply row j of W by the same s_j, so (X / s)(s W) = X W exactly. W's channel-2 max grows from 0.1 to 2.28: both sides now quantise comfortably."}]}
+```
+
+## How it works
+
+### The basic quantizer
+
+Symmetric \( b \)-bit quantization of a group of values \( x \):
+
+$$
+s = \frac{\max |x|}{2^{b-1} - 1}, \qquad q = \operatorname{clamp}\!\big(\operatorname{round}(x / s),\, -(2^{b-1}-1),\, 2^{b-1}-1\big), \qquad \hat{x} = s\,q
+$$
+
+Here \( s \) is the scale, \( q \) the stored integer and \( \hat{x} \) the dequantised value. Rounding error is roughly uniform with standard deviation \( s/\sqrt{12} \), so error is proportional to the group's maximum: **granularity** (per-tensor → per-output-channel → per-group of 64–128 inputs → per-block) is the first lever. Asymmetric quantization adds a zero-point \( z \) to cover ranges not centred on zero.
+
+### What to quantize
+
+| Scheme | Stored | Compute | Helps |
+|---|---|---|---|
+| W8A16 / W4A16 (weight-only) | int8/int4 weights + group scales | dequantise to bf16 in the kernel, bf16 matmul | memory-bound decode, model fits on fewer GPUs |
+| W8A8 int8 / fp8 | 8-bit weights and activations | int8 / fp8 tensor cores (2× bf16 on H100) | compute-bound prefill, large batches |
+| W4A4 (NVFP4, MXFP4) | 4-bit both, block scales | fp4 tensor cores (Blackwell) | everything, if accuracy holds |
+| KV cache fp8 / int4 / int2 | quantised K and V | dequantise inside attention | bigger batch, longer context |
+
+### GPTQ: rounding with error feedback
+
+GPTQ (Frantar et al., *GPTQ: Accurate Post-Training Quantization for Generative Pre-trained Transformers*, 2022) minimises each layer's **output** error on calibration inputs \( X \), not the weight error:
+
+$$
+\min_{\hat W} \; \big\lVert W X - \hat{W} X \big\rVert_2^2
+$$
+
+It quantises one input column at a time. When column \( i \) is rounded with error \( \delta_i \), the remaining unquantised columns are adjusted to compensate, using the inverse Hessian \( H^{-1} \) with \( H = 2XX^\top \):
+
+$$
+W_{:, j} \leftarrow W_{:, j} - \frac{\delta_i}{[H^{-1}]_{ii}}\,[H^{-1}]_{ij} \quad \text{for } j > i
+$$
+
+This is the Optimal Brain Surgeon update (Hassibi and Stork, 1993) applied greedily in a fixed column order, with batched updates and a Cholesky factorisation to make it fast: the paper quantises 175B-parameter models to 3–4 bits in about 4 GPU-hours.
+
+### AWQ: protect the channels that matter
+
+AWQ (Lin et al., *AWQ: Activation-aware Weight Quantization*, 2023; MLSys 2024 best paper) observes that keeping just ~1% of weights in high precision, chosen by **activation** magnitude, recovers most of the accuracy. Mixed precision is awkward in kernels, so instead it multiplies salient input channels of \( W \) by \( s > 1 \) before quantising and divides the matching activations by \( s \) at runtime (folded into the previous op). Larger weights get relatively smaller rounding error. The scales \( s = s_X^{\alpha} \) are found by a small grid search over \( \alpha \) on calibration data; no backpropagation or reconstruction.
+
+### SmoothQuant: make activations quantisable
+
+For W8A8, activations must be quantised too, per token at runtime, and outlier channels ruin that. SmoothQuant (Xiao et al., 2022; ICML 2023) rescales each input channel \( j \):
+
+$$
+\hat{X} = X \operatorname{diag}(s)^{-1}, \quad \hat{W} = \operatorname{diag}(s)\,W, \qquad s_j = \frac{\max|X_j|^{\alpha}}{\max|W_j|^{1-\alpha}}
+$$
+
+with \( \alpha \approx 0.5 \) splitting the difficulty between both sides. The product \( \hat{X}\hat{W} = XW \) is unchanged, and \( s \) is folded into the preceding LayerNorm offline.
+
+### FP8 and KV-cache quantization
+
+- **FP8 (E4M3) W8A8** with per-channel weight scales and per-token activation scales is close to lossless for most LLMs and doubles tensor-core throughput on Hopper; it is the default "safe" production quantization in 2025–2026.
+- **KV cache**: fp8 KV halves bytes per token with little loss. Going lower needs structure: KIVI (Liu et al., 2024) found **keys** have outlier **channels** (quantise per channel) while **values** do not (quantise per token), reaching 2-bit KV with small quality loss.
+
+## Worked example
+
+**Output error of one layer**, from the simulation below (64×128 weights, correlated inputs with 4 outlier channels; relative error of \( \hat W X \)):
+
+```diagram
+{"type":"bars","title":"int4 weight quantization: relative output error","items":[
+ {"label":"per-tensor RTN","value":0.160},{"label":"per-row RTN","value":0.118},
+ {"label":"group-32 RTN","value":0.096},{"label":"GPTQ, per-row","value":0.055,"hl":true}],
+ "caption":"Finer scales help; error feedback (GPTQ) helps more, even with coarser per-row scales."}
+```
+
+- int8 is easy (0.9% per-tensor, 0.3% with GPTQ); int3 is hard (38% per-tensor, 13% with GPTQ).
+- W8A8 with per-tensor int8 activations: 4.1% error; after SmoothQuant: 1.4%.
+
+**Decode speed.** A 70B model in int4 with group-128 fp16 scales is about \( 70\text{B} \times 4.125/8 \approx 36 \) GB. One H100 reads it in ~11 ms: roughly the single-stream speed that bf16 needed four GPUs for, ignoring dequantisation overhead and KV traffic.
+
+## In code
+
+> [!TRY] RTN vs GPTQ vs SmoothQuant in NumPy (tested)
+> ```python
+> import numpy as np
+>
+> def quant(w, bits, axis=None, group=None):
+>     """Symmetric round-to-nearest with absmax scales per tensor, per row (axis=1) or per group."""
+>     qmax = 2 ** (bits - 1) - 1
+>     if group:
+>         g = w.reshape(w.shape[0], -1, group)
+>         s = np.abs(g).max(axis=-1, keepdims=True) / qmax
+>         return (np.round(g / s).clip(-qmax, qmax) * s).reshape(w.shape)
+>     s = np.abs(w).max(axis=axis, keepdims=axis is not None) / qmax
+>     return np.round(w / s).clip(-qmax, qmax) * s
+>
+> def gptq(W, X, bits, damp=0.01):
+>     """Quantise columns in order; push each column's error onto later columns via H^-1, H = X X^T."""
+>     W = W.copy()
+>     H = X @ X.T
+>     H += damp * np.mean(np.diag(H)) * np.eye(len(H))     # dampening for stability
+>     Hinv = np.linalg.inv(H)
+>     Q = np.zeros_like(W)
+>     qmax = 2 ** (bits - 1) - 1
+>     s = np.abs(W).max(axis=1) / qmax                      # per-row scale fixed up front
+>     for i in range(W.shape[1]):
+>         Q[:, i] = np.round(W[:, i] / s).clip(-qmax, qmax) * s
+>         err = (W[:, i] - Q[:, i]) / Hinv[i, i]
+>         W[:, i + 1:] -= np.outer(err, Hinv[i, i + 1:])    # compensate with the remaining weights
+>         Hinv -= np.outer(Hinv[:, i], Hinv[i, :]) / Hinv[i, i]   # remove column i from the problem
+>     return Q
+>
+> rng = np.random.default_rng(0)
+> W = rng.standard_normal((64, 128)) * 0.02                 # (d_out, d_in)
+> X = rng.standard_normal((128, 128)) @ rng.standard_normal((128, 512)) / np.sqrt(128)  # (d_in, n)
+> X[:4] *= 20                                               # 4 outlier input channels
+> ref = W @ X
+> err = lambda Wq: np.linalg.norm(Wq @ X - ref) / np.linalg.norm(ref)
+> for bits in (8, 4, 3):
+>     print(f"int{bits}: tensor {err(quant(W, bits)):.4f} row {err(quant(W, bits, axis=1)):.4f} "
+>           f"g32 {err(quant(W, bits, group=32)):.4f} GPTQ {err(gptq(W, X, bits)):.4f}")
+>
+> sm = np.sqrt(np.abs(X).max(axis=1) / np.abs(W).max(axis=0))   # SmoothQuant, alpha = 0.5
+> Xs, Ws = X / sm[:, None], W * sm[None, :]                     # Ws @ Xs == W @ X
+> plain = np.linalg.norm(W @ quant(X, 8) - ref) / np.linalg.norm(ref)
+> smooth = np.linalg.norm(quant(Ws, 8, axis=1) @ quant(Xs, 8) - ref) / np.linalg.norm(ref)
+> print(f"W8A8 per-tensor activations: plain {plain:.4f}, smoothed {smooth:.4f}")
+> ```
+
+> [!CODE] Packing int4 weights with group scales in PyTorch (tested on CPU)
+> ```python
+> import torch
+>
+> def quantize_int4_grouped(w, group=128):                   # w: (out, in) as in nn.Linear
+>     out_f, in_f = w.shape
+>     g = w.reshape(out_f, in_f // group, group)             # (out, in/group, group)
+>     scale = g.abs().amax(-1, keepdim=True).clamp(min=1e-8) / 7
+>     q = torch.clamp(torch.round(g / scale), -7, 7).to(torch.int8) + 8   # 1..15 fits a nibble
+>     q = q.reshape(out_f, in_f).to(torch.uint8)
+>     packed = q[:, 0::2] | (q[:, 1::2] << 4)                # (out, in/2): two weights per byte
+>     return packed, scale.squeeze(-1).half()                # (out, in/group) fp16 scales
+>
+> w = torch.randn(4096, 4096) * 0.02
+> packed, scale = quantize_int4_grouped(w)
+> print(8 * (packed.numel() + 2 * scale.numel()) / w.numel(), "bits per weight")   # 4.125
+> ```
+> A W4A16 kernel (Marlin, Machete, or a Triton kernel) loads `packed` and `scale` tiles, unpacks and dequantises in registers, and feeds bf16 tensor cores: 4× fewer HBM bytes for the weights. On random Gaussian weights this RTN quantizer gives ~12% relative output error; GPTQ or AWQ would cut that substantially.
+
+## Pitfalls
+
+> [!PITFALL] Judging a quantised model by perplexity alone
+> Perplexity hides failures on long context, math, code and tool calling. Evaluate on the tasks you serve, including long generations where errors compound.
+
+> [!PITFALL] Expecting W4A16 to speed up prefill or big batches
+> Weight-only quantization saves bytes, not FLOPs; once the matmul is compute-bound (prefill, batch beyond the ridge), dequantisation overhead can make it slower than bf16. For throughput at large batch, use W8A8 fp8 or fp4 tensor cores.
+
+> [!PITFALL] Calibration data mismatch
+> GPTQ, AWQ and SmoothQuant depend on calibration activations. Calibrating on generic web text and serving code or another language shifts the outlier pattern; use data that looks like production traffic.
+
+> [!DEEP] What experts know about quantization
+> - **Outliers are a structural property.** Massive activations concentrate in a few channels (often tied to specific tokens like the first token or delimiters) and are partly an artefact of attention sinks and normalisation. Methods either isolate them (LLM.int8() mixed precision, per-channel scales), migrate them (SmoothQuant, AWQ), or rotate them away: QuaRot (2024) and SpinQuant (2024) multiply by (learned or Hadamard) orthogonal matrices that leave the network's function unchanged but spread outliers evenly, enabling W4A4KV4.
+> - **GPTQ's column order matters.** Quantising columns in order of decreasing Hessian diagonal ("act-order") helps accuracy but scatters group boundaries, complicating fast kernels; many deployments use act-order with static groups or skip it.
+> - **Group size is a bits trade.** Group-128 with fp16 scales adds 0.125 bits per weight; group-32 adds 0.5. MX and NVFP4 formats standardise this trade in hardware (32 and 16 values per scale).
+> - **Quantization-aware training (QAT)** simulates rounding in the forward pass and uses straight-through gradients; it recovers more accuracy than post-training methods at 4 bits and below, and several 2025 open-weight releases ship QAT-trained int4 or fp4 checkpoints.
+> - **Kernels decide whether bits become speed.** A W4A16 GEMV must dequantise without becoming compute-bound on the unpacking, keep the weight tiles in a layout that coalesces, and overlap loads with math. Marlin (2024) reached near-ideal ~4× decode speedups at small batch on A100 by doing exactly this.
+> - **KV quantization interacts with attention numerics.** Keys feed a softmax whose sensitivity grows with context length; per-channel key scales, keeping a recent window in full precision, and fp8 rather than int formats are common safety measures.
+
+> [!REMEMBER]
+> - \( q = \operatorname{round}(x/s) \); error scales with the group's maximum, so granularity and outlier handling decide accuracy.
+> - Weight-only int4 speeds memory-bound decode; W8A8 fp8/int8 and fp4 speed compute-bound work; KV quantization raises capacity.
+> - GPTQ = second-order error feedback; AWQ = scale salient channels chosen by activations; SmoothQuant = move activation outliers into weights.
+
+### Check yourself
+- Why does weight-only 4-bit quantization speed up decode but not prefill? :: Decode is memory-bound, so 4× fewer weight bytes cuts step time; prefill is compute-bound and still runs bf16 matmuls after dequantisation.
+- What objective does GPTQ minimise and how does it reduce error? :: The layer output error ‖WX − ŴX‖² on calibration data; it quantises columns sequentially and updates the remaining columns using the inverse Hessian to compensate each rounding error.
+- How does AWQ protect salient weights without mixed precision? :: It scales up the input channels with large activations before quantising (and scales the activations down), reducing their relative rounding error.
+- What problem does SmoothQuant solve? :: Activation outlier channels that make per-token int8 activation quantization lossy; it divides activations and multiplies weights per channel so both become easy to quantise.
+- How does KIVI quantise keys and values differently? :: Keys per channel (they have outlier channels) and values per token.
+
+### Flashcards
+- Symmetric quantizer :: \( s = \max|x|/(2^{b-1}-1) \), \( q = \operatorname{round}(x/s) \), \( \hat{x} = sq \).
+- GPTQ (Frantar et al., 2022) :: Column-wise quantization with OBS-style inverse-Hessian error feedback; 175B models in ~4 GPU-hours.
+- AWQ (Lin et al., 2023) :: Activation-aware per-channel scaling protects ~1% salient weights; no backprop.
+- SmoothQuant (Xiao et al., 2022) :: \( s_j = \max|X_j|^\alpha / \max|W_j|^{1-\alpha} \); migrate outliers from activations to weights for W8A8.
+- LLM.int8() (Dettmers et al., 2022) :: Keep outlier feature dimensions in fp16, the rest in int8.
+- W4A16 vs W8A8 :: Weight-only saves bytes (decode); weight+activation also uses low-precision tensor cores (prefill, big batch).
+- KIVI (2024) :: 2-bit KV cache: keys per-channel, values per-token.
+- int4 group-128 bits per weight :: 4 + 16/128 = 4.125.
+
+# Profiling: PyTorch profiler, Nsight Systems, Nsight Compute and reading traces
+<!-- mins: 20 | tags: profiling, nsight, pytorch profiler, traces, performance debugging -->
+
+> [!TLDR]
+> Performance work is a loop: **estimate** (roofline, MFU), **measure** (a trace), **explain the gap**, fix the biggest item, repeat. Use tools from coarse to fine: step timers and MFU tell you *whether* there is a problem; the **PyTorch profiler** and **Nsight Systems** timelines tell you *where* time goes (which kernels, gaps, syncs, exposed communication); **Nsight Compute** tells you *why* one kernel is slow (memory vs compute throughput, occupancy, stalls). Every kernel ends up on the roofline: a fraction of peak FLOP/s or of peak bandwidth.
+
+## The problem
+
+A training step takes 4 s and your estimate says 2.8 s. The missing 1.2 s could be a slow kernel, many tiny kernels, the CPU not launching fast enough, a hidden `.item()` synchronisation, a collective that did not overlap, a data loader stall, or one straggler GPU. Each has a different fix, and guessing wrong costs days.
+
+## The intuition
+
+```diagram
+{"type":"stack","title":"Profiling tools, coarse to fine","layers":[
+ {"label":"Step time, tokens/s, MFU","sub":"is there a gap?","tag":"coarse"},
+ {"label":"PyTorch profiler / HTA","sub":"ops, kernels, memory, per rank"},
+ {"label":"Nsight Systems timeline","sub":"CPU, CUDA API, kernels, NCCL, NVTX","hl":true},
+ {"label":"Nsight Compute","sub":"one kernel: SOL %, roofline, stalls","tag":"fine"}],
+ "caption":"Go down a level only when the level above has told you where to look."}
+```
+
+> [!ANALOGY]
+> A doctor does not start with an MRI. Temperature and pulse first (step time, MFU), then a blood panel (op-level profile), then imaging of the suspect organ (timeline), and only then a biopsy (per-kernel counters).
+
+A timeline has two lanes that matter most: the **CPU thread** that launches work and the **GPU stream** that executes it. Their relationship tells you the regime.
+
+```diagram
+{"type":"timeline","title":"Reading a trace: who waits for whom?","width":420,"lanes":["CPU launch","GPU stream"],"max":12,"tick":1,"spans":[
+ {"lane":"CPU launch","start":0,"end":1,"label":"L1","kind":"comm"},{"lane":"CPU launch","start":1,"end":2,"label":"L2","kind":"comm"},{"lane":"CPU launch","start":2,"end":3,"label":"L3","kind":"comm"},{"lane":"CPU launch","start":3,"end":12,"label":"waits (queue full / sync)","kind":"idle"},
+ {"lane":"GPU stream","start":0.5,"end":4.5,"label":"K1 GEMM","kind":"work"},{"lane":"GPU stream","start":4.5,"end":8.5,"label":"K2 GEMM","kind":"work"},{"lane":"GPU stream","start":8.5,"end":12,"label":"K3","kind":"work"}],
+ "steps":[
+  {"note":"GPU-bound: the CPU launches far ahead and the GPU runs kernels back to back. Speed up the kernels (or do less work); the CPU is not the problem."},
+  {"spans":[
+   {"lane":"CPU launch","start":0,"end":2,"label":"L1","kind":"comm"},{"lane":"CPU launch","start":2,"end":4,"label":"L2","kind":"comm"},{"lane":"CPU launch","start":4,"end":6,"label":"L3","kind":"comm"},{"lane":"CPU launch","start":6,"end":8,"label":"L4","kind":"comm"},{"lane":"CPU launch","start":8,"end":10,"label":"L5","kind":"comm"},{"lane":"CPU launch","start":10,"end":12,"label":"L6","kind":"comm"},
+   {"lane":"GPU stream","start":1.5,"end":2.3,"label":"","kind":"work"},{"lane":"GPU stream","start":2.3,"end":3.5,"label":"","kind":"bubble"},{"lane":"GPU stream","start":3.5,"end":4.3,"label":"","kind":"work"},{"lane":"GPU stream","start":4.3,"end":5.5,"label":"","kind":"bubble"},{"lane":"GPU stream","start":5.5,"end":6.3,"label":"","kind":"work"},{"lane":"GPU stream","start":6.3,"end":7.5,"label":"","kind":"bubble"},{"lane":"GPU stream","start":7.5,"end":8.3,"label":"","kind":"work"},{"lane":"GPU stream","start":8.3,"end":9.5,"label":"","kind":"bubble"},{"lane":"GPU stream","start":9.5,"end":10.3,"label":"","kind":"work"},{"lane":"GPU stream","start":10.3,"end":11.5,"label":"","kind":"bubble"}],
+   "note":"Overhead-bound: each kernel finishes before the CPU has launched the next, so the GPU idles in gaps. Fix with fusion, torch.compile, or CUDA graphs, not faster kernels."},
+  {"spans":[
+   {"lane":"CPU launch","start":0,"end":1,"label":"L1","kind":"comm"},{"lane":"CPU launch","start":1,"end":5,"label":".item() sync","kind":"idle","hl":true},{"lane":"CPU launch","start":5,"end":6,"label":"L2","kind":"comm"},{"lane":"CPU launch","start":6,"end":7,"label":"L3","kind":"comm"},
+   {"lane":"GPU stream","start":0.5,"end":5,"label":"K1","kind":"work"},{"lane":"GPU stream","start":5,"end":5.5,"label":"","kind":"bubble"},{"lane":"GPU stream","start":5.5,"end":9.5,"label":"K2","kind":"work"},{"lane":"GPU stream","start":9.5,"end":12,"label":"K3","kind":"work"}],
+   "note":"A synchronisation (.item(), printing a tensor, a data-dependent shape) makes the CPU wait for the GPU, then the GPU waits for the next launch: a gap appears at every sync."}]}
+```
+
+## How it works
+
+### Level 1: is there a gap?
+
+Time steps with CUDA events or after `torch.cuda.synchronize()` (CUDA is asynchronous: a Python timer around a launch measures the launch, not the kernel). Convert to tokens/s and **MFU** and compare with your estimate. Skip the first iterations: they include compilation, cuBLAS autotuning, lazy module loading and allocator warm-up.
+
+### Level 2: the PyTorch profiler
+
+`torch.profiler` records CPU ops, the CUDA kernels each op launched, tensor shapes and memory, and exports a Chrome/Perfetto trace. Sort by **self CUDA time** to see where GPU time goes; read the trace to see gaps. **Holistic Trace Analysis** (HTA, Meta) aggregates traces from many ranks: temporal breakdown (compute / communication / idle), communication-computation overlap, and kernel statistics per rank, which is how stragglers and exposed collectives are found in distributed jobs. `torch.cuda.memory._record_memory_history()` plus the memory visualiser shows what is alive at the peak.
+
+### Level 3: Nsight Systems
+
+`nsys profile` records the whole process with low overhead: CPU threads and their CUDA API calls, every kernel and memcpy on every stream, NCCL kernels, and **NVTX** ranges you add (`torch.cuda.nvtx.range_push("step")`). Use it to see overlap across streams, launch latency, synchronisation and multi-GPU behaviour, and to get per-kernel time summaries (`--stats=true`).
+
+### Level 4: Nsight Compute
+
+`ncu` replays one kernel many times while reading hardware counters. Its "Speed of Light" section gives achieved compute and memory throughput as a percentage of peak, which places the kernel on the roofline. Deeper sections show occupancy, warp stall reasons (waiting on memory, barriers, the math pipe), shared-memory bank conflicts, L2 hit rate and uncoalesced accesses. Expect 10–100× slowdowns while profiling: target specific kernels with `-k` and `-c`.
+
+### What to look for in any trace
+
+| Symptom in the trace | Likely cause | Typical fix |
+|---|---|---|
+| Gaps between short kernels | launch / Python overhead | fusion, `torch.compile`, CUDA graphs |
+| `cudaStreamSynchronize` / `.item()` mid-step | host sync | remove syncs, keep values on GPU |
+| Big elementwise / norm kernels | memory-bound ops | fusion (compile, custom Triton) |
+| GEMMs far below peak | bad shapes, fp32, small tiles | pad to multiples of 64–128, bf16/fp8, bigger batch |
+| NCCL kernel not overlapping compute | exposed communication | bucket sizes, prefetch, overlap settings |
+| One rank's step longer than others | straggler, imbalance | per-rank comparison (HTA), fix the hardware or data |
+
+## Worked example: a profiled MLP block
+
+**Nsight Systems on an RTX 3050 Ti laptop GPU** (PyTorch 2.5.1, fp16): LayerNorm → Linear(1024→4096) → GELU → Linear(4096→1024), input \( 8 \times 512 \) tokens, forward + backward, 8 steps (code below).
+
+1. **GEMMs are 82% of kernel time** (4 GEMM kernels, ~2.6 ms each). One forward GEMM is \( 2 \times 4096 \times 1024 \times 4096 = 34.4 \) GFLOP in 2.62 ms: **13.1 TFLOP/s**, close to the ~15 TFLOP/s this GPU reached in the inference lesson's GEMM benchmark. Kernel names tell you the path: `ampere_fp16_s1688gemm...` and `cutlass_80_tensorop_f16_s16816gemm...` are tensor-core kernels.
+2. **GELU forward takes 408 µs** for \( 8 \times 512 \times 4096 \) halves: read + write 67 MB, so **~165 GB/s**, about 86% of the GPU's ~192 GB/s. It is at its roof; the only fix is not doing the round trip, i.e. fusing GELU into the first GEMM's epilogue. GELU backward (606 µs, 3.2%) is the same story.
+3. The `.float().pow(2).mean()` loss adds casts, a `pow`, a `mul` and reductions: about 6% of kernel time for a line of Python. Fusion again.
+4. CPU side: `cudaLaunchKernel` median ~30 µs on this Windows laptop (Linux servers are typically a few µs). With 2.6 ms GEMMs the CPU keeps up easily; the GPU is the bottleneck.
+
+**Verdict**: GPU-bound, GEMMs near their achievable peak, ~10–15% in memory-bound epilogues that compile or a fused kernel would remove. A faster GEMM library would not help much; fewer bytes would.
+
+## In code
+
+> [!TRY] Put a measured kernel on the roofline (tested)
+> ```python
+> def diagnose(name, ms, flops, bytes_moved, peak_flops=989e12, peak_bw=3.35e12, launch_us=5):
+>     """Classify one measured kernel: compute-bound, memory-bound or overhead-bound."""
+>     t = ms / 1e3
+>     ideal = max(flops / peak_flops, bytes_moved / peak_bw)       # roofline time
+>     if t < 3 * launch_us * 1e-6:
+>         verdict = "overhead-bound: fuse it or capture a CUDA graph"
+>     elif flops / peak_flops >= bytes_moved / peak_bw:
+>         verdict = f"compute-bound, {flops / t / peak_flops:.0%} of peak FLOP/s"
+>     else:
+>         verdict = f"memory-bound, {bytes_moved / t / peak_bw:.0%} of peak bandwidth"
+>     print(f"{name:10s} {ms * 1e3:8.1f} us (roofline {ideal * 1e6:7.1f} us) -> {verdict}")
+>
+> N = 8192
+> diagnose("matmul", 1.60, 2 * N**3, 3 * N * N * 2)              # bf16 8192^3 GEMM on H100: 69% of peak
+> diagnose("layernorm", 0.22, 8 * 16384 * N, 2 * 16384 * N * 2)  # memory-bound, 73% of bandwidth
+> diagnose("tiny add", 0.004, 4096, 3 * 4096 * 2)                # overhead-bound
+> # Laptop numbers from the worked example (peak ~15 TFLOP/s measured, 192 GB/s):
+> diagnose("gelu", 0.408, 8 * 512 * 4096 * 8, 2 * 8 * 512 * 4096 * 2, peak_flops=15e12, peak_bw=192e9)
+> ```
+
+> [!CODE] Profiling a training step (tested on an RTX 3050 Ti)
+> ```python
+> import torch, torch.nn as nn
+> from torch.profiler import profile, ProfilerActivity, record_function
+>
+> d = 1024
+> model = nn.Sequential(nn.LayerNorm(d), nn.Linear(d, 4 * d), nn.GELU(), nn.Linear(4 * d, d)).cuda().half()
+> x = torch.randn(8, 512, d, device="cuda", dtype=torch.half, requires_grad=True)   # (B, T, C)
+>
+> def step():
+>     torch.cuda.nvtx.range_push("step")             # shows up as a named range in Nsight Systems
+>     model(x).float().pow(2).mean().backward()
+>     torch.cuda.nvtx.range_pop()
+>
+> for _ in range(3): step()                          # warm up before measuring
+> torch.cuda.synchronize()
+> with profile(activities=[ProfilerActivity.CPU, ProfilerActivity.CUDA], record_shapes=True) as prof:
+>     for _ in range(5):
+>         with record_function("train_step"):
+>             step()
+>     torch.cuda.synchronize()
+> print(prof.key_averages().table(sort_by="self_cuda_time_total", row_limit=10))
+> prof.export_chrome_trace("trace.json")             # open in https://ui.perfetto.dev
+> ```
+> From a shell (both run here for the worked example, except `ncu`):
+> `nsys profile -t cuda,nvtx --stats=true -o rep python train.py` for the timeline and kernel summary;
+> `ncu --set full -k regex:gemm -c 1 python train.py` for one GEMM's counters (needs GPU performance-counter permissions).
+
+## Pitfalls
+
+> [!PITFALL] Timing asynchronous code with a CPU timer
+> `t0 = time.time(); y = model(x); print(time.time() - t0)` measures how long it took to *queue* the kernels. Synchronise first, or use CUDA events.
+
+> [!PITFALL] Profiling the first iterations
+> They contain compilation, autotuning, lazy loading and allocator growth. Use a profiler `schedule(wait, warmup, active)` or skip the first steps.
+
+> [!PITFALL] Trusting a profile with the profiler's overhead in it
+> Shape recording, stack collection and memory profiling slow the CPU side and can turn a GPU-bound program into an apparently overhead-bound one. Profile with minimal options first, then add detail for a narrower window.
+
+> [!DEEP] What experts know about performance investigations
+> - **Always compare with a bound.** "This kernel takes 400 µs" means nothing; "this kernel moves 67 MB in 400 µs, 86% of peak bandwidth" means "stop optimising it; remove it". Every line of a profile should be converted to a fraction of compute or bandwidth peak.
+> - **Distributed traces need alignment.** Ranks' clocks differ; HTA and Nsight's multi-report views align on collectives. Look at the *slowest* rank for each collective: the others' NCCL kernels appear long only because they are waiting.
+> - **NCCL kernel time is not bandwidth.** A long `ncclKernel` can be mostly waiting for a peer. Compare its duration with bytes / bus bandwidth to separate slow links from late peers.
+> - **Clocks and power.** Datacenter GPUs throttle under power or thermal limits; large GEMMs on H100 often run below boost clock. Lock clocks (`nvidia-smi -lgc`) for microbenchmarks and record clocks in production traces before blaming a kernel.
+> - **Continuous profiling.** Large fleets sample traces from production jobs (e.g., a few steps every N minutes) and alert on regressions in MFU, exposed communication, or step-time variance; one-off profiling misses intermittent problems such as a degrading NIC.
+> - **Compiler-generated code.** For `torch.compile`, `TORCH_LOGS=output_code` prints the generated Triton kernels and `tlparse` summarises graph breaks and recompilations; profile names like `triton_poi_fused_...` map back to those kernels.
+
+> [!REMEMBER]
+> - Estimate first, then measure; convert every measured kernel to a fraction of peak FLOP/s or bandwidth.
+> - PyTorch profiler / Nsight Systems answer *where*; Nsight Compute answers *why* for one kernel.
+> - Gaps mean overhead or syncs, long elementwise kernels mean missed fusion, long NCCL kernels may mean a late peer.
+
+### Check yourself
+- Why can a Python timer around a CUDA call be wrong? :: CUDA launches are asynchronous; the timer measures queuing unless you synchronise or use CUDA events.
+- What does a trace with gaps between short GPU kernels indicate? :: The GPU is overhead-bound: the CPU cannot launch kernels fast enough; fuse, compile or use CUDA graphs.
+- What does Nsight Compute's Speed of Light section tell you? :: Achieved compute and memory throughput as a percentage of peak, placing the kernel on the roofline.
+- The profiled GELU kernel moved 67 MB in 408 µs on a 192 GB/s GPU. What should you do? :: It runs at ~86% of bandwidth, so it cannot get much faster; eliminate the round trip by fusing GELU into the GEMM epilogue.
+- What is HTA used for? :: Analysing traces from many ranks: compute/communication/idle breakdowns, overlap and stragglers in distributed training.
+
+### Flashcards
+- Profiling ladder :: Step time & MFU → PyTorch profiler / HTA → Nsight Systems timeline → Nsight Compute per kernel.
+- Nsight Systems :: Low-overhead timeline of CPU threads, CUDA API, kernels, memcpy, NCCL and NVTX ranges.
+- Nsight Compute :: Kernel replay with hardware counters: SOL %, roofline, occupancy, stall reasons.
+- Three trace patterns :: Back-to-back kernels (GPU-bound), gaps between short kernels (overhead-bound), gaps at syncs (host synchronisation).
+- Measured 3050 Ti MLP profile :: GEMMs 82% of kernel time at ~13 TFLOP/s; GELU at ~165 GB/s (~86% of bandwidth).
+- Timing CUDA correctly :: Warm up, then CUDA events or synchronize before reading a CPU clock.
+
+# Cost and capacity planning: from GPU-hours to dollars per million tokens
+<!-- mins: 20 | tags: cost, capacity planning, serving economics, tokens per dollar, training budget -->
+
+> [!TLDR]
+> The price of a token is GPU dollars per second divided by tokens per second, corrected for how busy the GPUs really are. Everything from the previous lessons feeds that ratio: decode throughput (bandwidth and batch), prefill throughput (FLOPs and MFU), KV memory (maximum batch), and utilisation over the day. Output tokens cost several times more than input tokens because decode is memory-bound and prefill is compute-bound. Capacity planning runs the same model backwards: from peak demand and SLOs to the number of GPUs.
+
+## The problem
+
+Someone asks: "What will it cost per million tokens to serve our 70B model, and how many GPUs do we need for launch?" Or: "Can we afford to pretrain a 70B model on 2T tokens?" A systems engineer should answer within a factor of two in ten minutes, before any benchmark, and then know which benchmark would tighten the estimate.
+
+## The intuition
+
+```diagram
+{"type":"flow","title":"The cost chain","gap":[175,88],"nodes":[
+ {"id":"hw","label":"$ per GPU-hour","sub":"contract, region","col":0,"row":0},
+ {"id":"tps","label":"tokens/s per GPU","sub":"roofline + batch","col":1,"row":0,"hl":true},
+ {"id":"u","label":"utilisation","sub":"traffic shape","col":0,"row":1},
+ {"id":"c","label":"$ per 1M tokens","kind":"note","col":2,"row":0.5},
+ {"id":"slo","label":"latency SLO","sub":"caps batch","col":1,"row":1}],
+ "edges":[{"from":"hw","to":"c"},{"from":"tps","to":"c","hl":true},{"from":"u","to":"c"},{"from":"slo","to":"tps","label":"limits"}],
+ "caption":"Hardware price is negotiated once; tokens per second per GPU is where engineering moves the number."}
+```
+
+> [!ANALOGY]
+> A taxi company's cost per passenger-kilometre: the car's hourly cost, divided by passengers carried per hour, divided by the fraction of the day it is actually driving someone. Bigger cars (batching) lower the cost per passenger until the detours (latency) become unacceptable.
+
+## How it works
+
+### The cost formula
+
+$$
+\frac{\$}{10^6\ \text{tokens}} = \frac{p_{\text{GPU}}}{3600 \cdot r \cdot u} \times 10^6
+$$
+
+Here \( p_{\text{GPU}} \) is the price per GPU-hour, \( r \) the tokens per second one GPU produces at the target SLO, and \( u \) the average utilisation (the fraction of paid time spent serving at that rate, typically 30–70% for interactive traffic with daily peaks).
+
+### Throughput per GPU, from first principles
+
+**Decode** (memory-bound, from the inference lesson), for a replica of \( n \) GPUs serving batch \( B \) at average context \( \bar s \):
+
+$$
+t_{\text{step}} \approx \frac{W + B\,\bar{s}\,\text{KV}_{\text{tok}}}{n\,\beta\,\eta}, \qquad r_{\text{decode}} = \frac{B}{n\,t_{\text{step}}}
+$$
+
+where \( W \) is weight bytes, \( \beta \) HBM bandwidth per GPU and \( \eta \) the achieved fraction of it (0.5–0.8).
+
+**Prefill** (compute-bound):
+
+$$
+r_{\text{prefill}} \approx \frac{\pi \cdot \text{MFU}}{2N}
+$$
+
+with \( N \) the active parameter count and \( \pi \) the dense peak in the serving precision.
+
+### Capacity, backwards
+
+1. Peak demand in tokens/s: requests/s × (input tokens, output tokens).
+2. GPU-seconds per second: \( \text{out}/r_{\text{decode}} + \text{in}/r_{\text{prefill}} \).
+3. Check concurrency with **Little's law**: in-flight requests = arrival rate × time in system. That sets the batch and the KV memory you must hold.
+4. Add headroom (target 60–70% of capacity at peak), round up to whole replicas, and add redundancy across failure domains.
+
+## Worked example: Llama-3-70B-class model on H100s
+
+**Assumptions** (adjust to your contract): FP8 weights (70 GB) and FP8 KV cache (160 KiB per token), one replica = 8 × H100 SXM, 60% of HBM bandwidth achieved, average context 4,096, **$4 per GPU-hour** (December 2026 market rates for H100 SXM span roughly $2–3 at neoclouds to $6–12 on-demand at hyperscalers), 50% average utilisation.
+
+**Output tokens (decode)**, from the code below:
+
+```diagram
+{"type":"bars","title":"$ per 1M output tokens vs batch size","unit":"$","log":true,"items":[
+ {"label":"B=1 (228 tok/s/user)","value":78.13},
+ {"label":"B=8 (213 tok/s/user)","value":10.42},
+ {"label":"B=32 (176 tok/s/user)","value":3.16},
+ {"label":"B=128 (103 tok/s/user)","value":1.35,"hl":true},
+ {"label":"B=256 (67 tok/s/user)","value":1.04}],
+ "caption":"Batching cuts cost 58× from batch 1 to 128 while per-user speed halves; the SLO decides where to stop."}
+```
+
+At batch 128: step 9.7 ms, 103 tokens/s per user, 1,650 tokens/s per GPU: \( 4 / (1650 \times 3600 \times 0.5) \times 10^6 \approx \$1.35 \) per million output tokens.
+
+**Input tokens (prefill).** FP8 dense peak ~1,979 TFLOP/s at 50% MFU: \( 0.5 \times 1979 \times 10^{12} / (2 \times 70 \times 10^9) \approx 7{,}070 \) tokens/s per GPU: about **$0.31 per million input tokens**, ~4× cheaper than output. That ratio is why API price lists charge more for output, and why prefix caching (which skips prefill) is offered as a discount.
+
+**Capacity for launch.** Peak 2,000 requests/min, 1,500 input + 400 output tokens each:
+
+1. Output: \( 33.3 \times 400 = 13{,}333 \) tokens/s ÷ 1,650 = 8.1 GPUs. Input: \( 33.3 \times 1500 = 50{,}000 \) tokens/s ÷ 7,070 = 7.1 GPUs. Total ≈ 15.2 GPUs busy at peak.
+2. With 65% headroom target: \( 15.2 / 0.65 \approx 23 \) GPUs → **3 replicas of 8**.
+3. Little's law: time in system ≈ 0.5 s TTFT + 400 × 9.7 ms ≈ 4.4 s, so ~146 requests in flight, about 49 per replica. Each replica therefore runs at batch ~49 (steps of ~6.4 ms), not 128: the spare capacity shows up as lower latency, and it is what absorbs a spike, since a replica can grow its batch toward 128 before TPOT reaches its limit. KV: ~146 × 1,700 average tokens × 160 KiB ≈ 41 GB across the fleet: fits.
+
+Note the logic: 1,650 tokens/s per GPU is the throughput at the **largest batch the SLO allows**, which defines a replica's maximum sustainable load. Sizing with it and then adding headroom is correct; dividing demand by the throughput at whatever batch happens to occur is circular, because that batch itself depends on the number of replicas.
+
+**A training budget.** 70B dense on 2T tokens: \( 6 \times 70\text{B} \times 2\text{T} = 8.4 \times 10^{23} \) FLOPs. At 45% MFU on bf16 H100s: \( 8.4 \times 10^{23} / (989 \times 10^{12} \times 0.45) \approx 1.9 \times 10^9 \) GPU-seconds = **524k GPU-hours**: ~21 days on 1,024 GPUs, about $1.6M at $3 per GPU-hour before failures, restarts, ablations and evaluation (often another 1.5–3×).
+
+## In code
+
+> [!TRY] A serving cost model (tested)
+> ```python
+> def decode_tokens_per_s(n_gpu, bw, weight_bytes, kv_per_tok, batch, avg_ctx, bw_eff=0.6):
+>     """Memory-bound decode: each step streams the weights once plus every sequence's KV cache."""
+>     step_s = (weight_bytes + batch * avg_ctx * kv_per_tok) / (n_gpu * bw * bw_eff)
+>     return batch / step_s, step_s
+>
+> def dollars_per_million(tokens_per_s_per_gpu, gpu_hour=4.0, utilisation=0.5):
+>     return gpu_hour / (tokens_per_s_per_gpu * 3600 * utilisation) * 1e6
+>
+> kv_fp8 = 2 * 80 * 8 * 128 * 1                     # Llama-3-70B KV per token with FP8 KV cache (bytes)
+> for batch in (1, 8, 32, 128, 256):
+>     tps, step = decode_tokens_per_s(8, 3.35e12, 70e9, kv_fp8, batch=batch, avg_ctx=4096)
+>     per_gpu = tps / 8
+>     print(f"batch {batch:3d}: step {step * 1e3:5.1f} ms, {1 / step:4.0f} tok/s/user, "
+>           f"{per_gpu:6,.0f} tok/s/GPU, ${dollars_per_million(per_gpu):6.2f} per 1M output tokens")
+>
+> prefill = 0.5 * 1979e12 / (2 * 70e9)              # FP8 peak x MFU / FLOPs per token
+> print(f"prefill {prefill:,.0f} tok/s/GPU, ${dollars_per_million(prefill):.2f} per 1M input tokens")
+> ```
+> Add a latency SLO (for example TPOT ≤ 40 ms) and return the cheapest batch that meets it; then try a 4-GPU replica and an 8B model.
+
+> [!CODE] Capacity check with Little's law
+> ```python
+> req_per_s, inp, out = 2000 / 60, 1500, 400
+> gpu_s_per_s = req_per_s * out / 1650 + req_per_s * inp / 7070   # decode at the SLO-limited batch + prefill
+> gpus = gpu_s_per_s / 0.65                                       # keep 35% headroom at peak
+> latency = 0.5 + out * 0.0097                                    # TTFT + output tokens x TPOT
+> in_flight = req_per_s * latency                                 # Little's law: L = lambda * W
+> print(f"{gpu_s_per_s:.1f} busy GPUs -> provision {gpus:.0f}; {in_flight:.0f} requests in flight")
+> ```
+
+## Pitfalls
+
+> [!PITFALL] Pricing at peak throughput and 100% utilisation
+> Interactive traffic has daily peaks; capacity sized for the peak sits half idle at night. Use measured or forecast average utilisation, or fill troughs with batch jobs (offline evaluation, synthetic data, discounted batch APIs).
+
+> [!PITFALL] Ignoring prompt length
+> Long-context workloads (RAG, agents, codebases) have 10–100× more input than output tokens. Prefill then dominates cost and TTFT, and prefix caching hit rate becomes the most important number.
+
+> [!PITFALL] Comparing GPUs by FLOPs for decode
+> Decode cost per token scales with **bytes per second per dollar** (and HBM capacity for batch), not FLOP/s per dollar. A GPU with 2× FLOPs and the same bandwidth barely changes decode cost.
+
+> [!DEEP] What experts know about inference economics
+> - **Quantization is a price cut.** FP8 halves weight and KV bytes versus bf16, roughly doubling decode throughput per GPU at the same batch, and doubles prefill FLOP/s; FP4 on Blackwell halves them again. Most of the 2023–2026 drop in token prices came from such per-GPU throughput gains plus speculative decoding and batching, not cheaper GPUs.
+> - **MoE economics.** Compute per token follows active parameters, but memory follows total parameters, so MoE models need many GPUs per replica (large EP) and large batches to keep experts busy. At scale they are cheap per token; at low traffic they are expensive, because the minimum replica is big.
+> - **Disaggregation and heterogeneity.** Prefill pools want FLOP/s per dollar; decode pools want bandwidth and memory per dollar. Separate pools can use different GPU types or parallelism and be scaled to the input/output mix.
+> - **Energy.** An H100 SXM draws up to ~700 W; an 8-GPU server ~10 kW with cooling. At $0.10 per kWh that is ~$1 per server-hour against ~$24–80 per server-hour of rental, so energy is a small share of cost for renters but the binding constraint for builders (data-centre power, not chips, limited many 2025–2026 deployments). Tokens per joule is the long-run metric.
+> - **Reliability overhead.** Replicas across zones, spare capacity for failures and rolling upgrades, and load-balancer headroom commonly add 20–50% to the raw GPU count.
+> - **Training versus serving.** A frontier model's training run is a one-off cost; serving cost scales with usage and, for popular models, exceeds training cost within months. That is why labs invest heavily in inference efficiency and why serving-time cost shapes architecture choices (GQA/MLA, MoE, multi-token prediction).
+
+> [!REMEMBER]
+> - $ per 1M tokens = GPU-hour price / (3600 × tokens/s per GPU × utilisation) × 10⁶.
+> - Decode throughput comes from bandwidth and batch (bounded by KV memory and SLO); prefill throughput from FLOPs × MFU; output tokens cost several times input tokens.
+> - Capacity: demand in tokens/s → GPU-seconds per second → headroom → replicas; check concurrency and KV with Little's law.
+
+### Check yourself
+- Why are output tokens priced higher than input tokens? :: Decode is memory-bound (one weight read per step for B tokens) while prefill is compute-bound (thousands of tokens per weight read), so a GPU produces far fewer output tokens per second.
+- Estimate $ per 1M output tokens at 1,650 tokens/s per GPU, $4/GPU-hour, 50% utilisation. :: 4 / (1650 × 3600 × 0.5) × 10⁶ ≈ $1.35.
+- How many GPU-hours to train a 70B dense model on 2T tokens at 45% MFU on H100? :: 6 × 70e9 × 2e12 / (989e12 × 0.45) / 3600 ≈ 524k GPU-hours.
+- What does Little's law give you in capacity planning? :: The number of requests in flight (arrival rate × time in system), which sets the batch and KV memory needed.
+- Why is decode cost tied to memory bandwidth rather than FLOPs? :: Each decode step's time is dominated by reading weights and KV from HBM, so tokens per second scale with bytes per second.
+
+### Flashcards
+- Cost per 1M tokens :: \( p_{GPU} / (3600 \cdot r \cdot u) \times 10^6 \).
+- Decode throughput per GPU :: \( B / (n\,t_{step}) \) with \( t_{step} \approx (W + B\bar{s}\,\text{KV}_{tok})/(n\beta\eta) \).
+- Prefill throughput per GPU :: \( \pi \cdot \text{MFU} / (2N) \): ~7,000 tok/s for 70B in FP8 on H100 at 50% MFU.
+- 70B FP8 on 8×H100, batch 128 :: ~9.7 ms step, ~103 tok/s per user, ~1,650 tok/s per GPU, ~$1.35 per 1M output tokens at $4/h and 50% utilisation.
+- Training compute rule :: FLOPs ≈ 6 × params × tokens; GPU-hours = FLOPs / (peak × MFU × 3600).
+- Little's law :: In-flight requests = arrival rate × time in system.
+
+# LLM systems rapid-fire: questions you will get in the room
+<!-- mins: 18 | tags: review, rapid-fire, interview, gpu, kernels, parallelism, inference, serving -->
+
+> [!TLDR]
+> A review deck for the whole track: one-line answers to the questions that come up in infra interviews and design reviews at GPU, model and inference companies, plus a ten-line calculator that reproduces the track's key numbers. Answer each out loud in under 30 seconds before reading the answer; the lesson in brackets is where to go back if you cannot.
+
+## How to use this lesson
+
+Cover the answer, say yours, then compare. A strong systems answer has three parts: the **bound** (compute, memory, communication or overhead), **one number** that shows the bound, and **the fix** that moves work to a cheaper budget.
+
+```diagram
+{"type":"mindmap","width":520,"center":"Recall","branches":[
+ {"label":"Hardware model","items":["989 TFLOP/s, 3.35 TB/s","Ridge ≈ 295","NVLink 450 GB/s","NIC 50 GB/s"]},
+ {"label":"Kernels","items":["Tiling, fusion","Online softmax","Triton, compile","CUDA graphs"]},
+ {"label":"Numerics","items":["bf16 + fp32 master","fp8 block scales","NVFP4 16-blocks"]},
+ {"label":"Training scale","items":["16 B/param","2(n−1)/n·S","h/t ≥ π/3β","(p−1)/(m+p−1)"],"hl":true},
+ {"label":"Inference","items":["Decode ≈ B FLOP/B","KV = 2·L·Hkv·d·b","Paged KV","Speculation"]},
+ {"label":"Money","items":["MFU 40–50%","$/1M = p/(3600·r·u)","6·N·D"]}]}
+```
+
+> [!ANALOGY]
+> This is the pre-flight checklist, not the manual. You already know the material; under pressure, short spoken recall beats re-reading.
+
+## The questions
+
+**Hardware and the performance model**
+- **What bounds any GPU step?** \( t \approx \max(F/\pi, B/\beta, C/\beta_{net}) + t_{\text{overhead}} \): compute, memory, communication, overhead. [Map]
+- **H100 SXM numbers to know?** ~989 TFLOP/s dense bf16 (1,979 fp8), 3.35 TB/s HBM3, 80 GB, 132 SMs, 50 MB L2, NVLink ~900 GB/s bidirectional. [GPU architecture]
+- **What is the ridge point and its H100 value?** \( \pi/\beta \): about 295 FLOP/byte in bf16; below it a kernel is memory-bound. [Roofline]
+- **Why does a GPU keep many warps resident?** To hide memory latency: when one warp stalls, another issues; bytes in flight = bandwidth × latency. [GPU architecture]
+- **Intensity of a square bf16 matmul?** \( n/3 \) FLOP/byte, so compute-bound above \( n \approx 900 \) on H100. [Roofline]
+- **How do you tell overhead-bound from a trace?** CPU busy launching, GPU showing gaps between short kernels. [Three regimes; Profiling]
+
+**Kernels and compilers**
+- **What does coalescing mean?** A warp's 32 accesses should hit consecutive addresses so they are served by few 32-byte sectors; strided access multiplies traffic. [CUDA model]
+- **Why tile a matmul?** Each tile loaded into shared memory is reused \( T \) times, cutting global traffic by \( T \); register tiling raises reuse again. [Tiling]
+- **Why is fusing elementwise ops nearly free?** They are memory-bound; extra FLOPs on data already in registers cost nothing until ~80 FLOPs per element on H100. [Three regimes; Fusion]
+- **What does Triton abstract away?** Per-thread indexing: you write block-level operations on tiles; the compiler handles coalescing, shared memory and tensor-core instructions. [Triton]
+- **`torch.compile` in one line?** Dynamo captures Python into a graph with guards, Inductor fuses ops into generated Triton kernels; `reduce-overhead` adds CUDA graphs. [Fusion]
+- **When do CUDA graphs help?** When the GPU waits on launches (small batches, decode); they replay a recorded kernel sequence with one launch. Static shapes and addresses required. [Fusion]
+
+**Numerics**
+- **Why bf16 over fp16 for training?** Same 8 exponent bits as fp32, so no gradient underflow and rarely any loss scaling; fp16 has only 5. [Numerics]
+- **Why fp32 master weights?** Updates smaller than half a bf16 step (relative ~0.4%) are swamped; fp32 keeps them. [Numerics]
+- **How does fp8 or fp4 keep accuracy?** Scales per tensor or per block (MXFP8/MXFP4: 32 values, NVFP4: 16 values with an E4M3 scale) and higher-precision accumulation. [Numerics]
+
+**Attention and FlashAttention**
+- **Online softmax update?** Keep \( m, l, \tilde{o} \); on a new block rescale old sums by \( e^{m - m'} \); output \( \tilde{o}/l \). Exact and associative. [FlashAttention]
+- **Why is FlashAttention faster if it does more FLOPs in backward?** It never writes the \( N \times N \) matrix to HBM; recomputing \( P \) from the logsumexp is cheaper than reading it. [FlashAttention]
+- **What changed in FA2, FA3, FA4?** FA2: Q-outer loop, sequence parallelism; FA3: Hopper async TMA/wgmma, warp specialisation, ping-pong, fp8 (~740 TFLOP/s); FA4: Blackwell exponential bottleneck, polynomial exp, conditional rescaling (~1,613 TFLOP/s). [FlashAttention]
+
+**Collectives and parallelism**
+- **Ring all-reduce bytes per GPU?** \( 2\frac{n-1}{n}S \), nearly independent of \( n \); it is reduce-scatter + all-gather. [Collectives]
+- **Training memory per parameter?** 16 bytes for mixed-precision Adam (2 + 2 + 12); ZeRO-1/2/3 shard optimizer, gradients, parameters; ZeRO-3 costs ~1.5× DDP traffic. [ZeRO/FSDP]
+- **When does FSDP communication hide?** Tokens per GPU per step \( T \ge \pi/\beta \): about a thousand-plus on H100 clusters. [ZeRO/FSDP]
+- **Megatron TP split?** Column-parallel first matmul, row-parallel second, one all-reduce per MLP and per attention block per pass; hide condition \( h/t \ge \pi/(3\beta) \), so stay inside NVLink. [Tensor parallelism]
+- **Pipeline bubble?** \( (p-1)/(m+p-1) \); 1F1B bounds memory to \( p \) micro-batches; interleaving divides the bubble by about \( v \). [Pipeline]
+- **How does ring attention stay exact?** K/V chunks rotate around devices; each merges partial softmax states with the online rule; zig-zag chunking balances causal work. [Context parallelism]
+- **What does expert parallelism communicate?** Two all-to-alls per MoE layer per pass (dispatch, combine); cost set by the hottest receiver and bisection bandwidth. [Expert parallelism]
+- **How do you lay out a 70B run on 1,024 H100s?** TP 8 in-node, PP 4 across nodes with interleaving, DP 32 with ZeRO-1: ~33 GB/GPU, ~3.6% bubble, ~50% MFU estimated. [3D parallelism]
+- **Define MFU.** tokens/s × (6N + 12·L·h·s) ÷ (GPUs × dense peak); Llama 3 405B reported 38–43%. [3D parallelism]
+
+**Inference and serving**
+- **Prefill vs decode?** Prefill: intensity ≈ prompt length, compute-bound, sets TTFT. Decode: intensity ≈ batch for weights, memory-bound, sets TPOT. [Inference fundamentals]
+- **KV cache per token for Llama 3 70B?** \( 2 \cdot 80 \cdot 8 \cdot 128 \cdot 2 \) B = 320 KiB in bf16; batching amortises weights, never KV. [Inference fundamentals]
+- **What are PagedAttention and continuous batching?** KV in fixed blocks with per-sequence block tables (near-zero waste, sharing); scheduling admits and retires requests every decode step. [Serving systems]
+- **Why chunked prefill, and why disaggregate?** Chunking bounds inter-token latency by mixing prompt chunks into decode steps; disaggregation separates compute-bound prefill from bandwidth-bound decode at the cost of a KV transfer. [Serving systems]
+- **Speculative decoding in one line?** Draft \( \gamma \) tokens cheaply, verify in one target pass with \( \min(1, p/q) \) acceptance and residual resampling: exact distribution, \( (1-\alpha^{\gamma+1})/(1-\alpha) \) tokens per pass. [Speculative decoding]
+- **W4A16 vs W8A8?** Weight-only saves bytes (decode); weight + activation uses low-precision tensor cores (prefill, big batches). GPTQ = error feedback, AWQ = salient-channel scaling, SmoothQuant = move outliers into weights. [Quantization]
+
+**Measurement and money**
+- **First three things in a performance investigation?** Compare measured step time with the estimate; take a trace and classify gaps vs long kernels; put the top kernels on the roofline. [Profiling]
+- **Why do output tokens cost more than input tokens?** A GPU decodes ~1–2k tokens/s at a reasonable SLO but prefills ~7k+; same GPU price. [Cost and capacity]
+- **Training budget for 70B on 2T tokens?** \( 6ND = 8.4 \times 10^{23} \) FLOPs; ~524k H100-hours at 45% MFU. [Cost and capacity]
+
+## Worked example: the whole track in ten lines
+
+> [!TRY] Back-of-envelope calculator (tested)
+> ```python
+> PEAK, BW, NVL, NIC = 989e12, 3.35e12, 450e9, 50e9     # H100: bf16 FLOP/s, HBM, NVLink, 400G NIC (B/s)
+>
+> ridge = PEAK / BW                                       # FLOP/byte where the two limits meet
+> kv_tok = 2 * 80 * 8 * 128 * 2                           # Llama-3-70B KV bytes per token (bf16)
+> decode_ms = (140e9 + 32 * 8192 * kv_tok) / (4 * BW) * 1e3   # 4 GPUs, batch 32, 8k context
+> zero3_gb = 16 * 70e9 / 64 / 1e9                         # 70B, mixed-precision Adam, 64 GPUs
+> ring_gb = 2 * 7 / 8 * 14                                # all-reduce 14 GB of grads on 8 GPUs
+> bubble = 7 / (32 + 7)                                   # 8 stages, 32 micro-batches
+> tp_ok = 8192 / 8 >= PEAK / (3 * NVL)                    # TP=8 at h=8192 over NVLink
+> spec = (1 - 0.8 ** 5) / (1 - 0.8)                       # alpha 0.8, 4 drafted tokens
+> mfu = 800 * (6 * 70e9 + 12 * 80 * 8192 * 8192) / PEAK   # 800 tok/s/GPU, 70B, 8k context
+> usd = 4.0 / (1650 * 3600 * 0.5) * 1e6                   # $4/GPU-h, 1,650 tok/s/GPU, 50% busy
+>
+> print(f"ridge {ridge:.0f} | KV {kv_tok / 1024:.0f} KiB | decode {decode_ms:.1f} ms | ZeRO-3 {zero3_gb:.1f} GB")
+> print(f"ring {ring_gb:.1f} GB | bubble {bubble:.0%} | TP8 ok {tp_ok} | spec {spec:.2f} | MFU {mfu:.0%} | ${usd:.2f}/1M")
+> # ridge 295 | KV 320 KiB | decode 16.9 ms | ZeRO-3 17.5 GB
+> # ring 24.5 GB | bubble 18% | TP8 ok True | spec 3.36 | MFU 39% | $1.35/1M
+> ```
+> Change one assumption at a time (B200 bandwidth, fp8 KV, TP 16, α = 0.6) and predict the direction of every output before running it.
+
+## Pitfalls
+
+> [!PITFALL] Answering with a technique before naming the bound
+> "Use FlashAttention" or "add TP" is not an answer until you have said which budget is binding and by how much. Interviewers listen for the bound first.
+
+> [!PITFALL] Mixing sparse and dense peaks, or bits and bytes
+> 1,979 TFLOP/s is H100 fp8 dense but bf16 *sparse*; 400 Gb/s is 50 GB/s. Half of all back-of-envelope errors are units.
+
+> [!DEEP] How to answer open-ended infra questions
+> - **"Why is this slow?"** Estimate the ideal time from FLOPs and bytes, compare with the measurement, then walk down the profiling ladder. Name what you would measure next and what result would change your mind.
+> - **"Design training for model X on cluster Y."** Memory per parameter → minimum model-parallel degree → map TP/CP/PP/DP onto the topology → check the three hide conditions (\( T \ge \pi/\beta \), \( h/t \ge \pi/3\beta \), \( m \gg p \)) → estimate MFU and wall-clock → list failure handling (checkpoints, restarts, stragglers).
+> - **"Design serving for model X at Y QPS."** Weights and KV per token → replica size → max batch from memory and SLO → decode and prefill throughput → replicas with headroom → features (paged KV, prefix caching, chunked prefill, speculation, quantization) ranked by expected gain on this traffic.
+> - **"What changes on Blackwell / NVL72?"** Twice the tensor throughput per GPU, ~2.4× bandwidth, native fp4, and a 72-GPU NVLink domain: ridge points stay similar, exponentials and memory-bound epilogues matter more, and TP/EP groups can grow beyond 8.
+> - **Show calibration.** Say which numbers are datasheet, which are measured, and which are assumptions (MFU, utilisation, price). Ranges with reasons beat false precision.
+
+> [!REMEMBER]
+> - Bound first, number second, fix third.
+> - Five formulas cover most questions: roofline \( \min(\pi, \beta I) \), ring \( 2\frac{n-1}{n}S \), bubble \( \frac{p-1}{m+p-1} \), KV \( 2LH_{kv}d\,b \), cost \( p/(3600\,r\,u) \).
+> - Every technique moves work from the binding budget to a cheaper one.
+
+### Check yourself
+- In one sentence each: why is decode memory-bound and prefill compute-bound? :: Decode reads every weight for about B tokens (intensity ≈ B, below the ~295 ridge); prefill uses each weight for the whole prompt (intensity ≈ prompt length).
+- Give the three conditions under which DP/FSDP, TP and PP communication is hidden. :: Tokens per GPU T ≥ π/β; h/t ≥ π/(3β); micro-batches m ≫ stages p (small bubble).
+- What is the per-GPU model state of a 70B model with ZeRO-3 on 64 GPUs, and the ring all-reduce traffic for 14 GB on 8 GPUs? :: 17.5 GB; 24.5 GB per GPU.
+- Name the serving techniques that raise batch size, and the one that converts idle compute into lower latency. :: Paged KV, prefix caching, KV/weight quantization and GQA/MLA raise batch; speculative decoding spends idle compute for latency.
+- How do you compute MFU, and what range is good for large dense runs? :: tokens/s × (6N + 12·L·h·s) ÷ (GPUs × dense peak); roughly 40–50%.
+
+### Flashcards
+- Four budgets :: FLOPs/peak, bytes/HBM bandwidth, comm bytes/link bandwidth, overhead.
+- H100 ridge (bf16) :: ≈ 295 FLOP/byte (989 TFLOP/s ÷ 3.35 TB/s).
+- Five systems formulas :: \( \min(\pi,\beta I) \); \( 2\frac{n-1}{n}S \); \( \frac{p-1}{m+p-1} \); \( 2LH_{kv}d\,b \); \( p/(3600\,r\,u) \).
+- Hide conditions :: FSDP \( T \ge \pi/\beta \); TP \( h/t \ge \pi/3\beta \); PP \( m \gg p \); CP \( c \ge (\pi/\beta)(h_{kv}/h) \).
+- Answer template :: Bound, one number, the fix (which budget it moves work to).
+- Track's reference numbers :: 320 KiB KV/token (70B), 17.5 GB ZeRO-3 (70B/64), 18% bubble (p=8, m=32), 3.36 tokens/pass (α=0.8, γ=4), ~$1.35/1M output tokens.

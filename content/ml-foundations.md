@@ -5067,14 +5067,291 @@ Cost arithmetic: the grid above is 16 combinations × 5 folds = 80 fits. Random 
 - Nested CV :: Inner CV tunes hyperparameters; outer CV estimates generalisation of the whole procedure.
 - Expected improvement :: Acquisition \( (\mu - f^*)\Phi(Z) + \sigma\phi(Z) \): rewards high predicted score and high uncertainty.
 
-# End-to-end project: Titanic with a scikit-learn Pipeline
-<!-- mins: 15 | tags: project, pipeline, sklearn, workflow -->
+# Interpreting models: feature importance, SHAP, partial dependence
+<!-- mins: 22 | tags: interpretability, shap, permutation-importance, partial-dependence, ice, explainability -->
 
-## Why this exists
+> [!TLDR]
+> Interpretation answers two different questions: **globally**, which features drive this model and how does the prediction change as a feature moves; **locally**, why did *this* row get *this* score. The workhorses: **permutation importance** (score drop when a column is shuffled), **partial dependence and ICE curves** (average and per-row response to one feature), and **SHAP** (Shapley values that split one prediction exactly into per-feature contributions). All of them explain the *model*, not the world: correlated features, extrapolation and the Rashomon effect can make a confident-looking explanation wrong.
+
+## The problem
+
+A gradient-boosted model scores loan applications with AUC 0.86. Before it ships, people ask:
+
+- **The data scientist**: is it using a leaked column? Does it rely on something silly (an ID, a timestamp)?
+- **The business**: what drives risk overall? Does risk really rise with debt-to-income, or does it wiggle?
+- **The regulator and the customer**: why was *this* applicant declined? (Lending laws such as the US Equal Credit Opportunity Act require specific reasons; the EU GDPR and AI Act push for meaningful explanations.)
+- **The scientist**: which inputs matter, so we can study them?
+
+A single accuracy number answers none of these. Interpretation tools do, if you know what each one actually measures.
+
+> [!KEY]
+> Always say which question you are answering: **global vs local**, and **"what does the model use" vs "what is true in the world"**. Every tool here answers "what does the model use"; none of them proves causation.
+
+## The intuition
+
+> [!ANALOGY]
+> A football team won 3–1; how much credit does each player deserve? **Permutation importance** asks "how much worse would the season have gone if we had replaced this player with a random substitute?" **Partial dependence** asks "how does the team's score change as we vary this player's fitness, averaged over all matches?" **SHAP** replays the match with every possible subset of players on the pitch and gives each player their average marginal contribution, so the credits add up exactly to the final margin.
+
+```diagram
+{"type":"mindmap","width":520,"center":"Interpretation","branches":[
+ {"label":"Global importance","items":["Coefficients","Impurity (MDI)","Permutation","mean |SHAP|"]},
+ {"label":"Global shape","items":["Partial dependence","ALE plots","SHAP dependence"]},
+ {"label":"Local","items":["SHAP values","ICE curves","LIME","Counterfactuals"],"hl":true},
+ {"label":"By design","items":["Linear / GLM","Shallow trees","GAMs / EBMs"]}]}
+```
+
+## How it works
+
+### 1. Coefficients (interpretable by design)
+
+For a linear or logistic model on **standardised** features, \( w_j \) is the change in prediction (or log-odds) per one-standard-deviation increase in feature \( j \), holding the others fixed. It is the cleanest explanation there is, with two caveats: "holding the others fixed" is fiction when features are correlated, and unscaled coefficients are not comparable across features.
+
+### 2. Impurity-based importance (MDI)
+
+Tree ensembles report `feature_importances_`: the total impurity decrease from all splits on feature \( j \), averaged over trees (mean decrease in impurity). It is free to compute but flawed:
+
+- It is computed on **training** data, so it rewards splits that only fit noise.
+- It is **biased toward high-cardinality** features (continuous values, IDs) because they offer many candidate split points.
+
+### 3. Permutation importance
+
+Model-agnostic and computed on **held-out** data. Score the model on validation data (\( s \)); shuffle column \( j \) to break its link with the target, re-score (\( s_{k,j} \) on repeat \( k \)); the drop is the importance:
+
+$$
+I_j = s - \frac{1}{K} \sum_{k=1}^{K} s_{k,j}
+$$
+
+\( K \) is the number of shuffles (5 to 20), which also gives a standard deviation. \( I_j \approx 0 \) means the model does not need feature \( j \) on this data.
+
+```diagram
+{"type":"matrix","title":"Random forest: MDI vs permutation importance","rows":["x1 (signal)","sex (strong signal)","random_num (noise)","random_cat (noise)"],"cols":["MDI (train)","Permutation (test)"],"scale":"heat","digits":3,
+ "values":[[0.388,0.024],[0.283,0.200],[0.298,-0.005],[0.030,-0.012]],"hl":[[2,0]],
+ "caption":"MDI ranks a pure-noise continuous column above sex; permutation on held-out data correctly gives it about zero."}
+```
+
+> [!PITFALL] Permutation with correlated features
+> If `height_cm` and `height_in` are both present, shuffling one leaves the other to carry the signal, so **both** look unimportant. Worse, shuffling creates impossible rows (a 190 cm person who is 60 inches tall) and the model is scored on data it never saw. Group correlated features and permute them together, or drop-and-refit.
+
+### 4. Partial dependence (PD) and ICE
+
+**Partial dependence** shows how the average prediction changes as feature \( S \) is set to a value \( x_S \) for everyone:
+
+$$
+\hat{f}_S(x_S) = \frac{1}{n} \sum_{i=1}^{n} \hat{f}\big(x_S, x_C^{(i)}\big)
+$$
+
+\( \hat{f} \) is the model, \( x_C^{(i)} \) are row \( i \)'s values for all *other* features. Each row gives one curve as \( x_S \) varies; that per-row curve is an **ICE** (individual conditional expectation) curve, and PD is the average of the ICE curves.
+
+```diagram
+{"type":"plot","title":"PD hides an interaction that ICE reveals","x":[-2,2],"y":[-10,10],"xlabel":"x1","ylabel":"prediction",
+ "series":[
+  {"label":"ICE, rows with x3 = 0","fn":"2.9*x - 0.5"},
+  {"label":"ICE, rows with x3 = 1","fn":"4.8*x + 0.5"},
+  {"label":"PD (average)","fn":"3.86*x","style":"dashed"}],
+ "caption":"The PD slope 3.9 is an average of two populations with slopes 2.9 and 4.8: fanning ICE lines signal an interaction with x3."}
+```
+
+Read a PD plot as "what the model does, on average, as this feature moves". If the ICE curves are parallel, PD tells the whole story; if they fan out or cross, there is an interaction and PD alone misleads.
+
+### 5. SHAP: Shapley values for one prediction
+
+From cooperative game theory (Shapley, 1953), brought to ML by Lundberg and Lee (NeurIPS 2017). Treat features as players and the prediction as the payout. The **value** of a coalition \( S \) of features is the model's expected output when only those features are known:
+
+$$
+v(S) = \mathbb{E}\big[\hat{f}(x_S, X_C)\big]
+$$
+
+with the unknown features \( X_C \) drawn from a background dataset. Feature \( j \)'s Shapley value is its marginal contribution averaged over all orders in which features could join:
+
+$$
+\phi_j = \sum_{S \subseteq F \setminus \{j\}} \frac{|S|!\,(d - |S| - 1)!}{d!} \Big[ v(S \cup \{j\}) - v(S) \Big]
+$$
+
+\( F \) is the set of all \( d \) features; the weight is the fraction of orderings in which exactly the features in \( S \) come before \( j \). The key property is **additivity** (local accuracy):
+
+$$
+\hat{f}(x) = \phi_0 + \sum_{j=1}^{d} \phi_j, \qquad \phi_0 = v(\varnothing) = \mathbb{E}[\hat{f}(X)]
+$$
+
+So a SHAP explanation reads: "starting from the average prediction 0.20, income added +0.35, age added +0.15, giving 0.70."
+
+> [!MATH] Why Shapley values, and only Shapley values
+> Shapley (1953) proved that exactly one attribution rule satisfies all four axioms:
+> - **Efficiency**: contributions sum to \( v(F) - v(\varnothing) \) (the prediction minus the baseline).
+> - **Symmetry**: two features that add the same value to every coalition get equal credit.
+> - **Dummy**: a feature that never changes any coalition's value gets 0.
+> - **Additivity**: for a model that is a sum of two models, attributions add.
+>
+> Sanity check on a linear model \( \hat{f}(x) = b + \sum_j w_j x_j \) with independent features: \( v(S \cup \{j\}) - v(S) = w_j (x_j - \mathbb{E}[X_j]) \) for every \( S \), so \( \phi_j = w_j (x_j - \mathbb{E}[X_j]) \): coefficient times distance from the average, exactly what intuition says.
+
+Computing \( \phi_j \) exactly needs \( 2^{d} \) coalitions. Practical algorithms:
+
+- **TreeSHAP** (Lundberg et al., Nature Machine Intelligence 2020): exact for tree ensembles in polynomial time, \( O(T L D^2) \) for \( T \) trees with \( L \) leaves and depth \( D \). Built into XGBoost, LightGBM and CatBoost (`pred_contribs=True` / `pred_contrib=True`).
+- **KernelSHAP**: model-agnostic; samples coalitions and solves a weighted linear regression whose solution is the Shapley values. Slow and approximate.
+- **Linear / Deep / Gradient explainers** for linear models and neural networks.
+
+Global summaries come from local values: mean \( |\phi_j| \) over rows is a global importance; plotting \( \phi_j \) against \( x_j \) (a SHAP dependence plot) shows shape and, via colour, interactions.
+
+## Worked example
+
+> [!EXAMPLE] Exact Shapley values for two features
+> A credit model predicts default probability. Background average \( v(\varnothing) = 0.20 \). For one applicant, knowing only income gives \( v(\{\text{inc}\}) = 0.50 \); only age, \( v(\{\text{age}\}) = 0.30 \); both, the actual prediction \( v(\{\text{inc}, \text{age}\}) = 0.70 \).
+>
+> Two orderings, each with weight \( 1/2 \):
+> - income first: income adds \( 0.50 - 0.20 = 0.30 \), then age adds \( 0.70 - 0.50 = 0.20 \).
+> - age first: age adds \( 0.30 - 0.20 = 0.10 \), then income adds \( 0.70 - 0.30 = 0.40 \).
+>
+> \( \phi_{\text{inc}} = (0.30 + 0.40)/2 = 0.35 \), \( \phi_{\text{age}} = (0.20 + 0.10)/2 = 0.15 \). Check: \( 0.20 + 0.35 + 0.15 = 0.70 \).
+
+```diagram
+{"type":"array","title":"SHAP waterfall for one applicant","rows":[{"label":"running total","cells":["0.20","","",""],"marks":{"0":"base","1":"+ income","2":"+ age","3":"= f(x)"}}],
+ "steps":[
+  {"rows":[{"label":"running total","cells":["0.20","","",""],"marks":{"0":"base","1":"+ income","2":"+ age","3":"= f(x)"},"hl":[0]}],"note":"Start from the average prediction over the background data, φ0 = 0.20."},
+  {"rows":[{"label":"running total","cells":["0.20","0.55","",""],"marks":{"0":"base","1":"+0.35 income","2":"+ age","3":"= f(x)"},"hl":[1]}],"note":"Income's Shapley value +0.35: its average marginal contribution over both orderings."},
+  {"rows":[{"label":"running total","cells":["0.20","0.55","0.70",""],"marks":{"0":"base","1":"+0.35 income","2":"+0.15 age","3":"= f(x)"},"hl":[2]}],"note":"Age adds +0.15. Order on the chart is cosmetic; the values do not depend on it."},
+  {"rows":[{"label":"running total","cells":["0.20","0.55","0.70","0.70"],"marks":{"0":"base","1":"+0.35 income","2":"+0.15 age","3":"= f(x)"},"ok":[3]}],"note":"Efficiency: base + contributions equals the model's actual output 0.70 exactly."}]}
+```
+
+Notice the interaction: income's contribution depends on whether age is known (0.30 vs 0.40). Shapley values split that interaction credit evenly; SHAP *interaction values* can report it separately.
+
+## In code
+
+> [!TRY] Permutation importance, PD/ICE and brute-force Shapley without extra libraries
+> ```python
+> import itertools, math
+> import numpy as np
+> from sklearn.ensemble import GradientBoostingRegressor
+> from sklearn.inspection import permutation_importance, partial_dependence
+> from sklearn.linear_model import LinearRegression
+> from sklearn.model_selection import train_test_split
+>
+> rng = np.random.default_rng(0)
+> n = 2000
+> x1, x2 = rng.normal(size=n), rng.normal(size=n)
+> x3 = rng.integers(0, 2, size=n)                         # binary switch that interacts with x1
+> y = 3 * x1 + 1.5 * x2**2 + 2 * x3 * x1 + rng.normal(size=n)
+> X = np.column_stack([x1, x2, x3])                       # (n, 3)
+> X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.3, random_state=0)
+> gbm = GradientBoostingRegressor(random_state=0).fit(X_tr, y_tr)
+>
+> # 1) permutation importance on HELD-OUT data (drop in R^2)
+> pi = permutation_importance(gbm, X_te, y_te, n_repeats=10, random_state=0)
+> print("perm importance:", np.round(pi.importances_mean, 3))      # ≈ [1.55 0.27 0.08]
+>
+> # 2) PD and ICE for x1: ICE slopes differ by x3 (the interaction)
+> pdp = partial_dependence(gbm, X_te, [0], kind="both", grid_resolution=5)
+> ice, grid = pdp["individual"][0], pdp["grid_values"][0]          # ice: (n_rows, 5)
+> slopes = (ice[:, -1] - ice[:, 0]) / (grid[-1] - grid[0])
+> print("ICE slope x3=0:", slopes[X_te[:, 2] == 0].mean().round(2), " x3=1:", slopes[X_te[:, 2] == 1].mean().round(2))
+>
+> # 3) exact interventional Shapley values by enumerating coalitions (fine for d <= ~10)
+> def shapley(f, x, background):
+>     d = len(x); phi = np.zeros(d)
+>     def v(S):                                            # features in S fixed to x, others from background
+>         Z = background.copy(); Z[:, list(S)] = x[list(S)]
+>         return f(Z).mean()
+>     for j in range(d):
+>         others = [k for k in range(d) if k != j]
+>         for r in range(d):
+>             for S in itertools.combinations(others, r):
+>                 w = math.factorial(r) * math.factorial(d - r - 1) / math.factorial(d)
+>                 phi[j] += w * (v(S + (j,)) - v(S))
+>     return phi, v(())
+>
+> x = np.array([1.0, 2.0, 1.0])
+> phi, base = shapley(gbm.predict, x, X_tr[:200])
+> print("base", base.round(2), "phi", phi.round(2), "sum", (base + phi.sum()).round(2), "f(x)", gbm.predict(x[None])[0].round(2))
+>
+> lin = LinearRegression().fit(X_tr, y_tr)                 # linear model: phi_j = w_j (x_j - mean_j)
+> print(np.allclose(shapley(lin.predict, x, X_tr[:200])[0], lin.coef_ * (x - X_tr[:200].mean(axis=0))))
+> ```
+> With `pip install shap`, compare against `shap.TreeExplainer(gbm, X_tr[:200]).shap_values(x[None])`: the numbers match the brute force.
+
+## Pitfalls
+
+> [!PITFALL] Importance is not causation
+> A high SHAP value for "number of hospital visits" in a mortality model means the model leans on it, not that visits cause death. Explanations describe the fitted function; causal claims need causal methods (experiments, causal inference).
+
+> [!PITFALL] Explaining a bad model
+> Interpret only a model that validates well. Importances from an overfit model describe its noise-fitting, and MDI happily reports importance for features the model memorised.
+
+> [!PITFALL] PD plots in empty regions
+> Setting `age = 20` for every row also creates 20-year-olds with 30 years of work experience. The PD curve then averages predictions on impossible inputs. Check the feature's distribution (rug plot) and prefer ALE plots when features are strongly correlated.
+
+> [!INTERVIEW] "How would you explain a gradient-boosted model's decision to a customer?"
+> Use TreeSHAP for that row: contributions relative to the average prediction that sum exactly to the score; report the top features pushing toward decline as reason codes. Mention caveats: correlated features share credit unpredictably, the baseline (background data) changes the numbers, and explanations are not causal. For global behaviour, add permutation importance on held-out data and PD/ICE plots; for regulated settings, consider an interpretable-by-design model (GAM/EBM, scorecard).
+
+> [!DEEP] What experts know about interpretation
+> **Interventional vs observational SHAP.** \( v(S) \) can be defined by *intervening* (sample the missing features independently of \( x_S \), as above) or *conditioning* (sample them from \( P(X_C \mid x_S) \)). Interventional SHAP is "true to the model": a feature the model never reads gets 0. Conditional SHAP is "true to the data": a feature correlated with an important one shares credit even if the model ignores it (Chen, Janizek, Lundberg and Lee, 2020; Janzing, Minorics and Blöbaum, 2020). TreeSHAP's `feature_perturbation="interventional"` vs `"tree_path_dependent"` is this choice. Neither is wrong; they answer different questions.
+>
+> **Correlation breaks most tools.** Permutation and interventional SHAP evaluate the model off the data manifold. Remedies: grouped permutation of correlated blocks; conditional permutation importance (Strobl et al., 2008); drop-column importance (refit without the feature: honest but costly, and it measures what the *data* can replace, not what the model uses); **ALE plots** (Apley and Zhu, 2020), which accumulate local finite differences within the data's conditional distribution and so avoid impossible points.
+>
+> **The Rashomon effect** (Breiman, 2001). Many models with almost identical accuracy rely on different features. An importance ranking is a property of *one* model; "model class reliance" (Fisher, Rudin and Dominici, JMLR 2019) bounds how much *any* good model in the class must rely on a feature, which is the robust statement. Retrain with a few seeds and check that your story survives.
+>
+> **LIME** (Ribeiro, Singh and Guestrin, 2016) fits a weighted linear model to perturbed samples around one point. It is fast and flexible but unstable: kernel width and sampling change the explanation, and it lacks SHAP's additivity guarantee. KernelSHAP is LIME with the specific kernel and loss that recover Shapley values.
+>
+> **Interpretable by design.** Rudin (Nature Machine Intelligence, 2019) argues that for high-stakes decisions you should use models that are interpretable themselves rather than explaining black boxes. On tabular data, **GAMs** \( g(\mathbb{E}[y]) = \beta_0 + \sum_j f_j(x_j) \) (plus a few pairwise terms) are often within a point of boosting: Explainable Boosting Machines (Lou, Caruana and Gehrke, 2012; InterpretML) learn each \( f_j \) with boosted shallow trees, and the shape functions *are* the explanation, exactly.
+>
+> **Counterfactual explanations** (Wachter, Mittelstadt and Russell, 2017) answer "what is the smallest change that flips the decision?" ("with income ₹8,000 higher, you would be approved"). Customers find them actionable; they must be constrained to feasible, actionable features (you cannot ask someone to be younger).
+>
+> **Using interpretation for debugging.** The highest-value use in practice: a top feature that should not be there (an ID, a timestamp, a post-outcome field) is the fastest leak detector there is; SHAP dependence plots expose wrong-signed or jumpy effects; comparing mean \( |\phi| \) between training and recent traffic reveals drift in what the model relies on.
+
+> [!REMEMBER]
+> - Name the question: global vs local, "what the model uses" vs "what is true"; no method here is causal.
+> - Prefer permutation importance on held-out data over impurity importance; group correlated features.
+> - SHAP gives additive per-row contributions (base + Σφ = prediction); PD/ICE show shape, and fanning ICE lines reveal interactions.
+
+### Check yourself
+- Why is impurity-based (MDI) importance unreliable? :: It is computed on training data and biased toward high-cardinality/continuous features, so noise columns can rank high.
+- How is permutation importance computed and on which data? :: Shuffle one column in held-out data and measure the score drop, averaged over several shuffles.
+- What does it mean when ICE curves fan out instead of running parallel? :: The feature interacts with others, so the partial dependence average hides heterogeneous effects.
+- State SHAP's additivity property. :: The base value (average prediction) plus the per-feature SHAP values equals the model's output for that row.
+- Two features are highly correlated; what happens to their permutation importances? :: Both can look small because each covers for the other; permute them as a group.
+
+### Flashcards
+- Global vs local explanation :: Global: how the model behaves overall; local: why one row got its prediction.
+- Permutation importance :: Drop in held-out score after shuffling a feature; model-agnostic.
+- Partial dependence :: Average prediction as one feature is set to each value for all rows.
+- ICE curve :: One row's prediction as a single feature varies; PD is their average.
+- Shapley value :: Average marginal contribution of a feature over all coalitions/orderings.
+- SHAP efficiency :: \( \hat{f}(x) = \phi_0 + \sum_j \phi_j \) with \( \phi_0 \) the average prediction.
+- TreeSHAP :: Exact, polynomial-time Shapley values for tree ensembles (Lundberg et al., 2020).
+- ALE plot :: Accumulated local effects; a PD alternative that stays on the data distribution for correlated features.
+
+# End-to-end project: Titanic with a scikit-learn Pipeline
+<!-- mins: 20 | tags: project, pipeline, sklearn, workflow -->
+
+> [!TLDR]
+> A complete, leak-free tabular ML project in nine steps: frame the task and baseline, explore, split first, put all preprocessing in a `ColumnTransformer` inside a `Pipeline`, compare models by cross-validation (mean ± std), tune the promising one, touch the test set once, save the whole pipeline, then iterate with error analysis. Titanic (predict survival for 891 passengers) is the vehicle; the same template runs churn, fraud and credit models in industry.
+
+## The problem
 
 Individual techniques only become a skill when you chain them into a complete, leak-free workflow. This lesson walks through a full supervised learning project on the classic Titanic dataset (predict which passengers survived), in the order a professional would do it. The same template applies to churn, fraud, credit or any tabular problem.
 
-## Step 1: frame the problem
+What usually goes wrong in a first project is not the algorithm. It is a leaked column, a scaler fitted before the split, a test set peeked at twenty times, or a model saved without its preprocessing.
+
+## The intuition
+
+> [!ANALOGY]
+> Think of the Pipeline as a sealed kitchen recipe card. Whoever cooks (a CV fold, the final fit, the production server) follows the identical card, measures ingredients only from their own pantry (training rows), and the dish is judged by tasters who never saw the kitchen (the test set).
+
+```diagram
+{"type":"flow","title":"The Titanic pipeline","gap":[175,88],"nodes":[
+ {"id":"raw","label":"Raw DataFrame","sub":"8 feature columns","kind":"store","col":0,"row":0.5},
+ {"id":"num","label":"Numeric","sub":"median impute + flag → scale","col":1,"row":0},
+ {"id":"cat","label":"Categorical","sub":"mode impute → one-hot","col":1,"row":1},
+ {"id":"m","label":"Model","sub":"logreg / forest / GBM","col":2,"row":0.5,"hl":true}],
+ "edges":[{"from":"raw","to":"num","label":"Age, Fare, ..."},{"from":"raw","to":"cat","label":"Sex, Pclass, ..."},{"from":"num","to":"m"},{"from":"cat","to":"m"}],
+ "groups":[{"label":"Pipeline: fit on train folds, saved as one object","nodes":["num","cat","m"]}],
+ "caption":"Preprocessing and model are one object, so every CV fold and the production server apply exactly the same steps."}
+```
+
+> [!KEY]
+> Split first, then let a single Pipeline own every step that learns from data. Compare models with CV on the training split; use the test split exactly once.
+
+## How it works
+
+### Step 1: frame the problem
 
 - **Task**: binary classification. Input: passenger attributes. Output: probability of survival.
 - **Label**: `Survived` (1/0). Known for 891 passengers.
@@ -5082,7 +5359,7 @@ Individual techniques only become a skill when you chain them into a complete, l
 - **Baseline**: always predict the majority class ("died"), about 62% accuracy. Any model must beat this.
 - **Prediction-time availability**: only use information known before the outcome. The OpenML version of this dataset includes `boat` (lifeboat number) and `body` (body identification number): both are only known *because of* the outcome. Using them is target leakage and produces a near-perfect, useless model.
 
-## Step 2: load and explore (EDA)
+### Step 2: load and explore (EDA)
 
 ```python
 import pandas as pd
@@ -5095,9 +5372,20 @@ print(df.groupby("Sex")["Survived"].mean())           # female 0.742, male 0.189
 print(df.groupby("Pclass")["Survived"].mean())        # 1st 0.630, 2nd 0.473, 3rd 0.242
 ```
 
+```diagram
+{"type":"bars","title":"Survival rate by group (EDA)","unit":"","items":[
+ {"label":"All passengers","value":0.384},
+ {"label":"Female","value":0.742,"hl":true},
+ {"label":"Male","value":0.189},
+ {"label":"1st class","value":0.630},
+ {"label":"2nd class","value":0.473},
+ {"label":"3rd class","value":0.242}],
+ "caption":"Sex and class alone separate survivors far better than the 0.38 base rate: these will dominate any model."}
+```
+
 Findings that shape the model: sex and class are hugely predictive ("women and children first", upper decks nearer lifeboats); age is missing for 20% of rows; cabin is mostly missing (drop it, or extract the deck letter as an extension); name and ticket are free text (drop for a first version).
 
-## Step 3: features and split
+### Step 3: features and split
 
 ```python
 from sklearn.model_selection import train_test_split
@@ -5112,7 +5400,7 @@ X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.2, stratify=y, rando
 
 Rule: features computed **within one row** (like FamilySize) are safe before splitting. Anything computed **across rows** (means, medians, encodings, scalers) must be fitted on training data only, which is what the pipeline guarantees.
 
-## Step 4: preprocessing pipeline
+### Step 4: preprocessing pipeline
 
 ```python
 from sklearn.compose import ColumnTransformer
@@ -5134,7 +5422,7 @@ raw DataFrame
    └── categorical  ──> mode impute ──> one-hot ──────────────────────────┴──> model
 ```
 
-## Step 5: compare models with cross-validation
+### Step 5: compare models with cross-validation
 
 ```python
 from sklearn.model_selection import cross_val_score
@@ -5154,9 +5442,17 @@ for name, m in models.items():
 # baseline ≈ 0.617, logreg ≈ 0.796, forest ≈ 0.789
 ```
 
+```diagram
+{"type":"bars","title":"5-fold CV accuracy on the training split","width":260,"unit":"","items":[
+ {"label":"Majority baseline","value":0.617,"note":"floor"},
+ {"label":"Logistic regression","value":0.796,"hl":true,"note":"± ~0.03"},
+ {"label":"Random forest","value":0.789,"note":"± ~0.03"}],
+ "caption":"Both real models beat the baseline by ~18 points; the 0.7-point gap between them is well inside the fold-to-fold noise."}
+```
+
 Note the standard deviations (about 0.02–0.05): differences of one or two points between models are within noise.
 
-## Step 6: tune
+### Step 6: tune
 
 ```python
 from sklearn.model_selection import GridSearchCV
@@ -5167,7 +5463,7 @@ grid.fit(X_tr, y_tr)
 print(grid.best_params_, grid.best_score_)              # e.g. depth 8, leaf 3, ≈ 0.82
 ```
 
-## Step 7: final evaluation on the test set, once
+### Step 7: final evaluation on the test set, once
 
 ```python
 from sklearn.metrics import classification_report, confusion_matrix
@@ -5177,9 +5473,7 @@ print(confusion_matrix(y_te, pred))                      # ≈ [[102 8] [26 43]]
 print(classification_report(y_te, pred, digits=3))       # accuracy ≈ 0.81
 ```
 
-Reading the result: precision for survivors is high (0.84) but recall is lower (0.62): the model misses about a third of survivors, typically men who survived or women in third class who did not. If recall mattered more, lower the decision threshold using `predict_proba`.
-
-## Step 8: save and use
+### Step 8: save and use
 
 ```python
 import joblib
@@ -5192,9 +5486,34 @@ print(model.predict_proba(new)[:, 1])                    # low survival probabil
 
 Saving the whole pipeline means production applies exactly the same preprocessing as training, preventing training/serving skew.
 
-## Step 9: iterate
+### Step 9: iterate
 
 Ideas, each validated with CV on the training set: extract title from names (Mr, Mrs, Master, Miss), deck letter from cabin, ticket group sizes; try gradient boosting; calibrate probabilities; inspect errors to find patterns the model misses.
+
+## Worked example
+
+Reading the Step 7 result on the 179 test passengers:
+
+```diagram
+{"type":"matrix","title":"Test-set confusion matrix (tuned forest)","rows":["actual died","actual survived"],"cols":["pred died","pred survived"],"scale":"heat",
+ "values":[[102,8],[26,43]],"hl":[[1,0]],
+ "caption":"26 survivors predicted as died: recall for survivors is only 43 / 69 = 0.62."}
+```
+
+- Accuracy \( = (102 + 43)/179 = 0.81 \).
+- Precision (survived) \( = 43/(43 + 8) = 0.84 \): when it says "survived", it is usually right.
+- Recall (survived) \( = 43/(43 + 26) = 0.62 \): it misses about a third of survivors.
+
+Precision for survivors is high (0.84) but recall is lower (0.62): the model misses about a third of survivors, typically men who survived or women in third class who did not. If recall mattered more, lower the decision threshold using `predict_proba`.
+
+> [!MATH] How precise is a 179-row test score?
+> A test accuracy \( \hat{p} \) on \( n \) independent rows has standard error
+>
+> $$
+> \operatorname{SE} = \sqrt{\frac{\hat{p}(1 - \hat{p})}{n}} = \sqrt{\frac{0.81 \times 0.19}{179}} \approx 0.029
+> $$
+>
+> so a 95% interval is roughly \( 0.81 \pm 0.057 \), i.e. 0.75 to 0.87. Two models 2 points apart on this test set are statistically indistinguishable. To compare two classifiers on the *same* test rows, use McNemar's test on the rows where they disagree.
 
 ## The checklist
 
@@ -5209,40 +5528,73 @@ Ideas, each validated with CV on the training set: extract title from names (Mr,
 8 save the whole pipeline; document metrics and data version
 ```
 
-## Try it
+## In code
 
-Run the steps above in order in one Colab notebook (they share variables), or run this condensed version:
+> [!TRY] The condensed project with a Title feature
+> Run the steps above in order in one Colab notebook (they share variables), or run this condensed version:
+> ```python
+> import pandas as pd
+> from sklearn.model_selection import train_test_split, cross_val_score
+> from sklearn.compose import ColumnTransformer
+> from sklearn.pipeline import Pipeline
+> from sklearn.impute import SimpleImputer
+> from sklearn.preprocessing import OneHotEncoder, StandardScaler
+> from sklearn.ensemble import HistGradientBoostingClassifier
+> from sklearn.linear_model import LogisticRegression
+>
+> df = pd.read_csv("https://raw.githubusercontent.com/datasciencedojo/datasets/master/titanic.csv")
+> df["FamilySize"] = df["SibSp"] + df["Parch"] + 1
+> df["Title"] = df["Name"].str.extract(r",\s*([^\.]+)\.")[0]              # 'Mr', 'Mrs', 'Master', ...
+> df["Title"] = df["Title"].where(df["Title"].isin(["Mr", "Mrs", "Miss", "Master"]), "Rare")
+> y = df["Survived"]
+> X = df[["Pclass", "Sex", "Age", "SibSp", "Parch", "Fare", "Embarked", "FamilySize", "Title"]]
+> num, cat = ["Age", "SibSp", "Parch", "Fare", "FamilySize"], ["Pclass", "Sex", "Embarked", "Title"]
+> X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.2, stratify=y, random_state=42)
+>
+> pre = ColumnTransformer([
+>     ("num", Pipeline([("imp", SimpleImputer(strategy="median")), ("sc", StandardScaler())]), num),
+>     ("cat", Pipeline([("imp", SimpleImputer(strategy="most_frequent")),
+>                       ("oh", OneHotEncoder(handle_unknown="ignore", sparse_output=False))]), cat),
+> ])
+> for m in [LogisticRegression(max_iter=1000), HistGradientBoostingClassifier(max_depth=3, random_state=0)]:
+>     pipe = Pipeline([("pre", pre), ("model", m)])
+>     cv = cross_val_score(pipe, X_tr, y_tr, cv=5).mean()
+>     test = pipe.fit(X_tr, y_tr).score(X_te, y_te)
+>     print(f"{type(m).__name__:32s} CV {cv:.3f}  test {test:.3f}")
+> ```
+> Extension: print the 20 test passengers with the largest \( |y - \hat{p}| \) and look for a pattern before adding any feature.
 
-```python
-import pandas as pd
-from sklearn.model_selection import train_test_split, cross_val_score
-from sklearn.compose import ColumnTransformer
-from sklearn.pipeline import Pipeline
-from sklearn.impute import SimpleImputer
-from sklearn.preprocessing import OneHotEncoder, StandardScaler
-from sklearn.ensemble import HistGradientBoostingClassifier
-from sklearn.linear_model import LogisticRegression
+## Pitfalls
 
-df = pd.read_csv("https://raw.githubusercontent.com/datasciencedojo/datasets/master/titanic.csv")
-df["FamilySize"] = df["SibSp"] + df["Parch"] + 1
-df["Title"] = df["Name"].str.extract(r",\s*([^\.]+)\.")[0]              # 'Mr', 'Mrs', 'Master', ...
-df["Title"] = df["Title"].where(df["Title"].isin(["Mr", "Mrs", "Miss", "Master"]), "Rare")
-y = df["Survived"]
-X = df[["Pclass", "Sex", "Age", "SibSp", "Parch", "Fare", "Embarked", "FamilySize", "Title"]]
-num, cat = ["Age", "SibSp", "Parch", "Fare", "FamilySize"], ["Pclass", "Sex", "Embarked", "Title"]
-X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.2, stratify=y, random_state=42)
+> [!PITFALL] Leaky columns look like brilliant features
+> `boat` and `body` (OpenML version) push accuracy to ~0.98. Any feature that is suspiciously strong deserves the question "would I know this at prediction time?"
 
-pre = ColumnTransformer([
-    ("num", Pipeline([("imp", SimpleImputer(strategy="median")), ("sc", StandardScaler())]), num),
-    ("cat", Pipeline([("imp", SimpleImputer(strategy="most_frequent")),
-                      ("oh", OneHotEncoder(handle_unknown="ignore", sparse_output=False))]), cat),
-])
-for m in [LogisticRegression(max_iter=1000), HistGradientBoostingClassifier(max_depth=3, random_state=0)]:
-    pipe = Pipeline([("pre", pre), ("model", m)])
-    cv = cross_val_score(pipe, X_tr, y_tr, cv=5).mean()
-    test = pipe.fit(X_tr, y_tr).score(X_te, y_te)
-    print(f"{type(m).__name__:32s} CV {cv:.3f}  test {test:.3f}")
-```
+> [!PITFALL] Group leakage through families and tickets
+> Families share a ticket and largely share a fate. A random split puts some family members in train and others in test, and features like "ticket group survival rate" then leak labels across the split. Use `GroupKFold` by ticket when you build group features.
+
+> [!PITFALL] Chasing the leaderboard
+> Kaggle's public leaderboard scores a small slice of the test set; dozens of submissions overfit it. Honest Titanic models land around 0.77–0.82; perfect scores come from looking up the historical passenger list, not from ML.
+
+> [!INTERVIEW] "You have 2 hours and a CSV. What do you do?"
+> Frame (label, metric, baseline, leakage check), quick EDA, split, a Pipeline with a linear model and a boosted-tree model compared by CV, one round of tuning, a single test evaluation with a confusion matrix, then error analysis by slice. Say out loud what you would do next with more time; the process is what is being graded.
+
+> [!DEEP] What a senior practitioner adds to this project
+> **Why logistic regression ties the forest.** With 712 training rows and a signal dominated by two or three features (sex, class, age-via-title), the achievable accuracy is capped by irreducible noise: two third-class men of the same age and fare had different fates for reasons not in the data. When the Bayes error is high and \( n \) is small, flexible models have little extra signal to find and more variance to pay for. Gradient boosting usually wins on large tabular data, not on 712 rows.
+>
+> **Title is a compressed feature.** "Master" encodes *young boy*, which is exactly the interaction (male × child) a linear model cannot form on its own. It also gives a better Age imputation: impute the median age *per title* inside the pipeline instead of the global median.
+>
+> **Repeated CV for model selection.** Five-fold CV on 712 rows has fold-to-fold std around 0.03. `RepeatedStratifiedKFold(n_splits=5, n_repeats=10)` averages 50 fits, shrinking the standard error of the mean roughly threefold, so you can tell 1-point differences apart more reliably (they are still correlated, so do not treat the 50 scores as independent for a t-test; use corrected tests such as Nadeau and Bengio's).
+>
+> **Probabilities, not just labels.** If downstream decisions use the probability (e.g. prioritising), check calibration with a reliability plot and the Brier score; forests are typically under-confident at the extremes, and `CalibratedClassifierCV` fixes it (see "Imbalanced data and probability calibration").
+>
+> **Error analysis by slice.** Compute accuracy per (sex, class) cell on out-of-fold predictions (`cross_val_predict`). Typical finding: the model predicts "female survives, male dies" and is nearly always right for 1st/2nd-class women and adult men, wrong for third-class women and boys. That tells you which feature to engineer next (family size for third-class women, Title for boys).
+>
+> **Reproducibility.** Pin `random_state`, library versions (`sklearn.__version__`), and a hash of the data file next to the saved model; record CV mean ± std, test score and the confusion matrix in a short model card. A joblib file is only safe to load with the same scikit-learn version and from a trusted source (it executes pickled code).
+
+> [!REMEMBER]
+> - Frame first: label, metric, baseline, and "is this column known at prediction time?"
+> - Split first; a Pipeline owns imputation, encoding, scaling and the model; compare by CV mean ± std.
+> - Touch the test set once, read the confusion matrix, save the whole pipeline, then iterate via error analysis.
 
 ### Interview angle
 
@@ -5263,15 +5615,42 @@ for m in [LogisticRegression(max_iter=1000), HistGradientBoostingClassifier(max_
 - Final evaluation :: One test-set evaluation plus confusion matrix and error analysis.
 - `joblib.dump(pipeline)` :: Persists preprocessing and model together for consistent serving.
 - Titanic strongest signals :: Sex and passenger class.
+- Test-set standard error :: \( \sqrt{\hat{p}(1-\hat{p})/n} \); about ±0.03 for 179 rows at 81% accuracy.
 
 # ML system design basics
-<!-- mins: 13 | tags: system-design, mlops, monitoring, ab-testing, drift -->
+<!-- mins: 20 | tags: system-design, mlops, monitoring, ab-testing, drift -->
 
-## Why this exists
+> [!TLDR]
+> A production ML system is a loop, not a model: frame the business goal as an ML task, build labelled data and consistent features, train a simple-first model, serve it within a latency budget, roll it out through shadow, canary and A/B tests, then monitor for skew and drift and retrain. Offline metrics (AUC, RMSE) gate a model; online metrics (revenue, fraud losses) decide. Most failures live around the model: leaked or delayed labels, training/serving skew, feedback loops and silent drift.
+
+## The problem
 
 A model in a notebook creates no value. A model in production meets a different world: live data that drifts, latency budgets, feature pipelines that can break, and business metrics that may not move even when offline metrics improve. ML system design interviews test whether you can think end to end. Most of the work in real ML systems is everything around the model.
 
-## Step 1: problem framing
+> [!KEY]
+> Design the loop: data → features → training → serving → monitoring → back to data. A great model inside a broken loop silently decays; a decent model inside a healthy loop keeps improving.
+
+## The intuition
+
+> [!ANALOGY]
+> Shipping a model is like opening a restaurant, not cooking one great dinner. You need reliable suppliers (data pipelines), the same recipe in every kitchen (feature consistency), a soft opening before the big launch (shadow and canary), customer feedback (online metrics), and someone who notices when the suppliers quietly change the ingredients (drift monitoring).
+
+```diagram
+{"type":"flow","title":"The production ML loop","gap":[168,92],"nodes":[
+ {"id":"src","label":"Event logs + labels","kind":"store","col":0,"row":0},
+ {"id":"fs","label":"Feature store","sub":"one definition","kind":"store","col":1,"row":0,"hl":true},
+ {"id":"tr","label":"Training + offline eval","col":2,"row":0},
+ {"id":"reg","label":"Model registry","kind":"store","col":2,"row":1},
+ {"id":"srv","label":"Serving","sub":"< 50 ms","col":1,"row":1},
+ {"id":"mon","label":"Monitoring","sub":"drift, skew, KPIs","col":0,"row":1}],
+ "edges":[{"from":"src","to":"fs"},{"from":"fs","to":"tr","label":"point-in-time"},{"from":"tr","to":"reg","label":"if gates pass"},
+ {"from":"reg","to":"srv","label":"deploy"},{"from":"fs","to":"srv","label":"online features","style":"dashed"},{"from":"srv","to":"mon"},{"from":"mon","to":"src","label":"retrain trigger","style":"dashed"}],
+ "caption":"The feature store feeds both training and serving with the same definitions; monitoring closes the loop by triggering retraining."}
+```
+
+## How it works
+
+### Step 1: problem framing
 
 Turn a vague business goal into an ML task.
 
@@ -5285,21 +5664,31 @@ constraints:     < 50 ms latency, 2,000 transactions/second, explainable decline
 
 Questions to ask: Is ML needed, or would rules do? What is the label and how is it collected? How noisy and delayed is it? What happens on errors (cost of false positives vs negatives)? What is a non-ML baseline?
 
-## Step 2: data
+### Step 2: data
 
 Sources, volume, freshness; how labels are obtained (logs, human annotation, implicit feedback such as clicks); sampling and class balance; privacy and consent; train/validation/test splits by **time** for anything that will predict the future.
 
 Beware **feedback loops**: a recommender trained on clicks only sees items it already chose to show; a fraud model's blocked transactions never get a label.
 
-## Step 3: features and the feature pipeline
+### Step 3: features and the feature pipeline
 
 Batch features (user's 30-day purchase count, computed daily) vs real-time features (transactions in the last 5 minutes, computed from a stream). A **feature store** keeps one definition of each feature and serves the same values to training (historical, point-in-time correct) and to serving (low latency).
 
-## Step 4: model
+### Step 4: model
 
 Start simple (logistic regression, gradient boosted trees) and only add complexity when the gain is worth the cost in latency, maintenance and interpretability. Consider multi-stage designs for scale: a cheap model narrows millions of candidates to hundreds, an expensive model ranks those (the standard architecture of recommendation and search systems).
 
-## Offline vs online metrics
+```diagram
+{"type":"bars","title":"Multi-stage ranking funnel (items per request)","log":true,"width":220,"unit":"","items":[
+ {"label":"Catalogue","value":10000000},
+ {"label":"Retrieval (ANN)","value":1000,"note":"cheap"},
+ {"label":"Ranking model","value":100,"hl":true,"note":"costly"},
+ {"label":"Re-rank + rules","value":20},
+ {"label":"Shown to user","value":10}],
+ "caption":"Each stage spends more compute per item on fewer items, so the expensive model only ever scores hundreds."}
+```
+
+### Offline vs online metrics
 
 **Offline metrics** are computed on held-out historical data: AUC, log loss, RMSE, precision@k. Fast and cheap.
 
@@ -5307,7 +5696,7 @@ Start simple (logistic regression, gradient boosted trees) and only add complexi
 
 They often disagree. An offline AUC gain might not move revenue because the metric is a poor proxy, the historical data is biased by the old system, or the change affects only cases that do not matter commercially. Offline metrics gate a model; online experiments decide.
 
-## Training/serving skew
+### Training/serving skew
 
 The model sees different data in production than in training. Causes:
 
@@ -5318,17 +5707,32 @@ The model sees different data in production than in training. Causes:
 
 Prevention: shared feature code or a feature store, saving the full pipeline, logging the features actually used at serving time and training on those logs, and comparing feature distributions between training and serving.
 
-## Drift
+### Drift
 
 The world changes after deployment.
 
-- **Data (covariate) drift**: the input distribution `P(x)` changes. New user demographics, a new phone model, inflation changing prices.
-- **Label (prior) drift**: `P(y)` changes. Fraud rate doubles during holidays.
-- **Concept drift**: the relationship `P(y | x)` changes. Fraudsters adapt; what used to be a safe pattern becomes risky.
+```diagram
+{"type":"compare","title":"Three kinds of drift","cols":[
+ {"title":"Data (covariate) drift","points":["P(x) changes","New phone model, inflation","Rule may still hold"],"verdict":"Watch inputs"},
+ {"title":"Label (prior) drift","points":["P(y) changes","Fraud doubles at Diwali","Thresholds / calibration shift"],"verdict":"Watch base rates"},
+ {"title":"Concept drift","points":["P(y | x) changes","Fraudsters adapt","Old patterns now wrong"],"verdict":"Retrain","hl":true}]}
+```
+
+- **Data (covariate) drift**: the input distribution \( P(x) \) changes. New user demographics, a new phone model, inflation changing prices.
+- **Label (prior) drift**: \( P(y) \) changes. Fraud rate doubles during holidays.
+- **Concept drift**: the relationship \( P(y \mid x) \) changes. Fraudsters adapt; what used to be a safe pattern becomes risky.
 
 Detect by monitoring distributions (population stability index, KS test, simple statistics per feature), prediction distributions, and performance once labels arrive. Respond by retraining on recent data (scheduled, or triggered by drift alerts).
 
-## Monitoring checklist
+The **population stability index** compares a feature's binned distribution at training time (\( e_b \), fraction of training rows in bin \( b \)) with production (\( a_b \)):
+
+$$
+\operatorname{PSI} = \sum_{b} (a_b - e_b)\,\ln\frac{a_b}{e_b}
+$$
+
+It is a symmetrised KL divergence. Rule of thumb: below 0.1 stable, 0.1 to 0.25 moderate shift, above 0.25 significant.
+
+### Monitoring checklist
 
 ```text
 system:      latency (p50, p99), throughput, errors, timeouts, resource use
@@ -5340,13 +5744,22 @@ business:    the KPI the model is meant to move
 
 Plus a fallback: if the model service fails, what happens? (A rule-based default, the previous model, or fail-open/fail-closed by policy.)
 
-## Deployment and A/B testing
+### Deployment and A/B testing
 
 Before full rollout:
 
 - **Shadow mode**: the new model receives live traffic and logs predictions, but its decisions are not used. Catches crashes, latency issues and skew safely.
 - **Canary**: route a small percentage of traffic to the new model and watch for problems.
 - **A/B test**: randomly assign users to control (old model) and treatment (new model); compare the primary online metric.
+
+```diagram
+{"type":"timeline","title":"A safe rollout of model v2","lanes":["v1 (current)","v2 (new)"],"unit":"days","max":21,"tick":3,"width":400,"spans":[
+ {"lane":"v1 (current)","start":0,"end":21,"label":"serves decisions","kind":"work"},
+ {"lane":"v2 (new)","start":0,"end":5,"label":"shadow","kind":"idle"},
+ {"lane":"v2 (new)","start":5,"end":7,"label":"canary 1%","kind":"comm"},
+ {"lane":"v2 (new)","start":7,"end":21,"label":"A/B test 50% of users","kind":"work","hl":true}],
+ "markers":[{"at":5,"label":"no crashes, skew OK"},{"at":21,"label":"decide"}]}
+```
 
 A/B testing essentials:
 
@@ -5355,6 +5768,24 @@ A/B testing essentials:
 - Compute the required sample size; run for full weekly cycles; do not stop early when the result looks good ("peeking" inflates false positives).
 - Use a significance test (p-value / confidence interval) to judge whether the difference is real.
 - Watch for novelty effects and network effects (users influencing each other).
+
+## Worked example
+
+> [!EXAMPLE] Picking the fraud threshold from costs
+> A missed fraud costs ₹5,000; wrongly blocking a good transaction costs about ₹100 (support call, annoyed customer). Block when the expected cost of allowing exceeds that of blocking: \( p \times 5000 > (1 - p) \times 100 \), i.e.
+>
+> \( p > \frac{100}{100 + 5000} \approx 0.02 \).
+>
+> So block at a calibrated 2% fraud probability, not 50%. This only works if the model's probabilities are calibrated, which is why calibration is a production concern.
+
+> [!MATH] How many users does an A/B test need?
+> For a conversion rate near \( p \), significance level \( \alpha \) and power \( 1 - \beta \), detecting an absolute lift \( \delta \) needs roughly, per arm,
+>
+> $$
+> n \approx \frac{2\,(z_{1-\alpha/2} + z_{1-\beta})^2\, p(1 - p)}{\delta^2}
+> $$
+>
+> where \( z_q \) is the standard normal quantile. With \( p = 0.05 \), \( \alpha = 0.05 \) (\( z = 1.96 \)), 80% power (\( z = 0.84 \)) and \( \delta = 0.0025 \) (a 5% relative lift): \( n \approx 2 \times 7.84 \times 0.0475 / 6.25\times10^{-6} \approx 119{,}000 \) users per arm. Halving \( \delta \) quadruples \( n \).
 
 ## A template for design interviews
 
@@ -5369,31 +5800,61 @@ A/B testing essentials:
 8 monitoring and retraining: drift, skew, alerts, retrain cadence
 ```
 
-## Try it
+> [!INTERVIEW] "Design a fraud detection system"
+> Walk the template aloud and say the non-obvious parts: labels are delayed (chargebacks take weeks), blocked transactions are never labelled (feedback loop; keep a small random holdout that is allowed through or reviewed), real-time velocity features need a streaming pipeline, thresholds come from costs and review capacity, and drift is adversarial (fraudsters adapt), so retrain frequently and monitor recall on fresh labels.
 
-Simulate covariate drift detection with a simple distribution comparison:
+## In code
 
-```python
-import numpy as np
-from scipy.stats import ks_2samp
+> [!TRY] Detect covariate drift with PSI and KS
+> Simulate covariate drift detection with a simple distribution comparison:
+> ```python
+> import numpy as np
+> from scipy.stats import ks_2samp
+>
+> rng = np.random.default_rng(0)
+> train_amounts = rng.lognormal(mean=3.0, sigma=0.8, size=20_000)    # training-time feature
+> live_same = rng.lognormal(mean=3.0, sigma=0.8, size=5_000)         # production, no drift
+> live_drift = rng.lognormal(mean=3.3, sigma=0.8, size=5_000)        # production, prices rose
+>
+> def psi(expected, actual, bins=10):
+>     edges = np.quantile(expected, np.linspace(0, 1, bins + 1))      # bins from training data
+>     edges[0], edges[-1] = -np.inf, np.inf
+>     e = np.histogram(expected, edges)[0] / len(expected)
+>     a = np.histogram(actual, edges)[0] / len(actual)
+>     e, a = np.clip(e, 1e-6, None), np.clip(a, 1e-6, None)
+>     return np.sum((a - e) * np.log(a / e))                          # population stability index
+>
+> for name, live in [("no drift", live_same), ("drift", live_drift)]:
+>     print(f"{name:9s} PSI={psi(train_amounts, live):.3f}  KS p-value={ks_2samp(train_amounts, live).pvalue:.3g}")
+> # Rule of thumb: PSI < 0.1 stable, 0.1-0.25 moderate shift, > 0.25 significant shift
+> ```
+> Then try 500,000 live rows with a tiny shift (mean 3.02): the KS p-value becomes "significant" while PSI stays tiny. With big data, prefer effect-size measures like PSI over p-values for alerting.
 
-rng = np.random.default_rng(0)
-train_amounts = rng.lognormal(mean=3.0, sigma=0.8, size=20_000)    # training-time feature
-live_same = rng.lognormal(mean=3.0, sigma=0.8, size=5_000)         # production, no drift
-live_drift = rng.lognormal(mean=3.3, sigma=0.8, size=5_000)        # production, prices rose
+## Pitfalls
 
-def psi(expected, actual, bins=10):
-    edges = np.quantile(expected, np.linspace(0, 1, bins + 1))      # bins from training data
-    edges[0], edges[-1] = -np.inf, np.inf
-    e = np.histogram(expected, edges)[0] / len(expected)
-    a = np.histogram(actual, edges)[0] / len(actual)
-    e, a = np.clip(e, 1e-6, None), np.clip(a, 1e-6, None)
-    return np.sum((a - e) * np.log(a / e))                          # population stability index
+> [!PITFALL] Point-in-time leakage in training data
+> Joining today's value of "number of chargebacks on this card" onto a transaction from three months ago leaks the future. Training features must be reconstructed *as of* each event's timestamp (point-in-time joins), exactly as serving would have seen them.
 
-for name, live in [("no drift", live_same), ("drift", live_drift)]:
-    print(f"{name:9s} PSI={psi(train_amounts, live):.3f}  KS p-value={ks_2samp(train_amounts, live).pvalue:.3g}")
-# Rule of thumb: PSI < 0.1 stable, 0.1-0.25 moderate shift, > 0.25 significant shift
-```
+> [!PITFALL] Peeking at the A/B test
+> Checking daily and stopping the first time \( p < 0.05 \) can push the real false-positive rate above 20%. Fix the sample size in advance, or use a sequential test designed for continuous monitoring.
+
+> [!DEEP] What experts know about production ML
+> **Hidden technical debt.** Sculley et al. (NeurIPS 2015) observed that the model is a small box in a large system of data collection, feature extraction, configuration, serving and monitoring, and named the debts: *entanglement* (CACE: changing anything changes everything), undeclared consumers of predictions, unstable data dependencies, and glue code. Google's "Rules of ML" (Zinkevich) adds the practical corollary: launch a simple model with a solid pipeline first; most early gains come from features and data, not model class.
+>
+> **Feedback loops and counterfactual evaluation.** When the model decides what gets labelled (blocked transactions, items shown), naive retraining reinforces its own blind spots. Remedies: keep a small randomised exploration slice, log the *propensity* (probability the logging policy took each action) and evaluate new policies offline with inverse propensity scoring, \( \hat{V} = \frac{1}{n}\sum_i \frac{\pi_{\text{new}}(a_i \mid x_i)}{\pi_{\text{log}}(a_i \mid x_i)} r_i \). Without logged propensities, offline evaluation of a recommender is biased toward the old policy.
+>
+> **Delayed labels.** Fraud labels mature over 30 to 90 days; conversions within days. Monitor *proxy* signals immediately (score distribution, rule hit rates, manual review outcomes) and true performance only on matured cohorts; train with a label-maturity cut-off so recent "negatives" that are actually undiscovered positives do not poison the data.
+>
+> **Log-and-wait features.** The most reliable cure for skew is to log the exact feature vector the server used at prediction time, join the label when it arrives, and train on those logs. Training and serving then use the same bytes by construction.
+>
+> **Better experiments.** CUPED (Deng et al., Microsoft, 2013) subtracts the part of the metric predicted by pre-experiment behaviour, often cutting variance (and required sample size) by 30 to 50%. Always check for *sample ratio mismatch* (a 50/50 split that came out 50.8/49.2 on millions of users signals a bug, not luck). For rankers, *interleaving* (mixing both rankers' results in one list and counting clicks) detects differences with 10 to 100 times fewer users than A/B tests. Sequential tests (e.g. always-valid p-values, mSPRT) make continuous monitoring legitimate.
+>
+> **Latency engineering.** Options in rough order of effort: precompute predictions in batch when inputs are known in advance; cache by key; use a smaller model (distillation from a large teacher); quantise; split retrieval (two-tower embeddings with approximate nearest-neighbour search) from ranking. Always budget p99, not p50.
+
+> [!REMEMBER]
+> - Frame first: task, label (and its delay), decision rule from costs, offline and online metrics, a non-ML baseline.
+> - Consistency beats cleverness: one feature definition, point-in-time training data, log served features, save the whole pipeline.
+> - Roll out via shadow → canary → A/B with a pre-registered metric and sample size; monitor skew, drift and the business KPI, and retrain.
 
 ### Interview angle
 
@@ -5402,7 +5863,7 @@ Typical prompts: "design a fraud detection system", "design a news feed ranker",
 ### Check yourself
 - Why can offline and online metrics disagree? :: Offline metrics are proxies on historical, system-biased data; the business outcome depends on user behaviour and on which cases change.
 - What is training/serving skew and one way to prevent it? :: Production features differ from training features; prevent with shared feature code or a feature store and saving the full pipeline.
-- Distinguish data drift from concept drift. :: Data drift: P(x) changes; concept drift: P(y|x), the relationship itself, changes.
+- Distinguish data drift from concept drift. :: Data drift: \( P(x) \) changes; concept drift: \( P(y \mid x) \), the relationship itself, changes.
 - What is shadow mode? :: Running a new model on live traffic and logging its predictions without acting on them.
 - Why is peeking at an A/B test and stopping early a problem? :: Repeated checking inflates the false-positive rate; decide sample size in advance.
 
@@ -5411,17 +5872,36 @@ Typical prompts: "design a fraud detection system", "design a news feed ranker",
 - Offline vs online metrics :: Offline: computed on held-out historical data (AUC); online: live business outcomes (CTR, revenue).
 - Training/serving skew :: Mismatch between features at training time and at serving time.
 - Feature store :: One definition of each feature, served consistently for training and low-latency inference.
-- Covariate drift :: Input distribution P(x) shifts after deployment.
-- Concept drift :: The mapping P(y|x) changes, e.g. fraudsters adapting.
+- Covariate drift :: Input distribution \( P(x) \) shifts after deployment.
+- Concept drift :: The mapping \( P(y \mid x) \) changes, e.g. fraudsters adapting.
 - A/B test essentials :: Randomise by user, pre-register the metric and sample size, guardrails, no early peeking.
 - Feedback loop :: The model's own decisions shape its future training data.
 
 # Classic ML interview questions: rapid fire
-<!-- mins: 14 | tags: interview, review, rapid-fire -->
+<!-- mins: 16 | tags: interview, review, rapid-fire -->
+
+> [!TLDR]
+> The highest-frequency classical ML interview questions, each with a crisp, defensible answer: fundamentals (overfitting, bias-variance, leakage), models (linear, trees, ensembles, SVMs, kNN, k-means, PCA), optimisation, evaluation, practical data handling, and interpretation/probability. Answer aloud first, then check; every answer should survive the follow-up "why?".
 
 ## How to use this lesson
 
 These are short, high-frequency questions with crisp answers. Say each answer aloud before reading it. If you cannot explain one, revisit its lesson. Interviewers usually follow up with "why?" or "give an example", so know the reasoning, not just the phrase.
+
+```diagram
+{"type":"mindmap","width":520,"center":"Rapid fire","branches":[
+ {"label":"Fundamentals","items":["Overfitting","Bias-variance","Leakage"]},
+ {"label":"Models","items":["Linear / logistic","Trees + ensembles","SVM, kNN, k-means"]},
+ {"label":"Optimisation","items":["Gradient descent","Mini-batches","Backprop"]},
+ {"label":"Evaluation","items":["Precision / recall","ROC-AUC","Time-series CV"],"hl":true},
+ {"label":"Practical","items":["Missing values","Categoricals","Offline vs online"]},
+ {"label":"Probability + XAI","items":["MLE view","Calibration","SHAP"]}]}
+```
+
+> [!KEY] The answer pattern that impresses
+> Definition in one sentence, then the mechanism (why it works), then a trade-off or failure mode, then a concrete example. Four short sentences beat one long paragraph.
+
+> [!PITFALL] Reciting without reasoning
+> Memorised phrases ("random forest reduces variance") collapse at the first "why?". For each answer, be ready to derive or illustrate it: a two-line formula, a tiny example, or the failure case.
 
 ## Fundamentals
 
@@ -5432,7 +5912,7 @@ Supervised learns a mapping from inputs to given labels (regression, classificat
 The model fits noise in the training data; training error is low while validation error is much higher. Detect with a held-out set or cross-validation and learning curves.
 
 **Q: Explain the bias-variance trade-off.**
-Expected error = bias² + variance + noise. Simple models err systematically (bias); flexible models are sensitive to the sample (variance). Choose complexity to minimise the sum.
+Expected error = bias² + variance + noise, i.e. \( \mathbb{E}[(y - \hat{f}(x))^2] = \operatorname{Bias}[\hat{f}(x)]^2 + \operatorname{Var}[\hat{f}(x)] + \sigma^2 \). Simple models err systematically (bias); flexible models are sensitive to the sample (variance). Choose complexity to minimise the sum.
 
 **Q: Why do we need a validation set and a test set?**
 Validation guides choices (hyperparameters, model selection); every choice made with it biases it upward. The test set, used once, gives an unbiased final estimate.
@@ -5521,36 +6001,71 @@ Training/serving skew, data or concept drift, leakage in offline evaluation, a n
 They handle heterogeneous, unscaled features, missing values and interactions natively and are data-efficient; neural nets need structured inputs (images, text) and lots of data to shine.
 
 **Q: Generative vs discriminative models?**
-Generative models learn `P(x|y)` and `P(y)` (Naive Bayes); discriminative models learn `P(y|x)` directly (logistic regression, most neural nets).
+Generative models learn \( P(x \mid y) \) and \( P(y) \) (Naive Bayes); discriminative models learn \( P(y \mid x) \) directly (logistic regression, most neural nets).
 
 **Q: What is cross-entropy and why is it the loss for LLMs?**
-`-log` of the probability the model assigns to the correct class or token: the negative log-likelihood of a categorical distribution. Perplexity is its exponential.
+\( -\log p_\theta(y \mid x) \), the negative log of the probability the model assigns to the correct class or token: the negative log-likelihood of a categorical distribution. Perplexity is its exponential.
+
+## Probability and interpretation
+
+**Q: Why is MSE the "right" loss for linear regression?**
+Minimising MSE is maximum likelihood when the noise is Gaussian with constant variance; cross-entropy is maximum likelihood for Bernoulli labels. Change the noise model (counts, heavy tails) and the loss should change too (Poisson, Huber).
+
+**Q: What is a generalized linear model?**
+A linear predictor \( \eta = w^\top x \) passed through a link function to the mean of an exponential-family distribution: identity/Gaussian (linear regression), logit/Bernoulli (logistic), log/Poisson (counts).
+
+**Q: What does it mean for a classifier to be calibrated, and how do you fix it?**
+Among rows scored 0.8, about 80% are positive. Check with a reliability diagram or Brier score; fix with Platt scaling or isotonic regression fitted on held-out data.
+
+**Q: Permutation importance vs impurity importance?**
+Permutation: score drop on held-out data when a column is shuffled (model-agnostic, honest). Impurity (MDI): training-data split gains, biased toward high-cardinality features.
+
+**Q: What is SHAP?**
+Shapley values from game theory: each feature's average marginal contribution over all coalitions; per row they sum exactly to prediction minus the average prediction. TreeSHAP computes them exactly for tree ensembles.
+
+**Q: How do you detect anomalies without labels?**
+Model "normal" and score deviation: robust z-scores or Mahalanobis distance, Isolation Forest, LOF, or reconstruction error; set the threshold from the alert budget and validate on the few labelled cases.
 
 ## Try it
 
-Quiz yourself with a script that shuffles the questions:
+> [!TRY] Shuffle-quiz yourself
+> Quiz yourself with a script that shuffles the questions:
+> ```python
+> import random
+>
+> qa = {
+>     "Bias-variance decomposition": "E[err] = bias^2 + variance + noise",
+>     "L1 vs L2": "L1 sparsity (exact zeros); L2 smooth shrinkage (weight decay)",
+>     "ROC-AUC meaning": "P(random positive scored above random negative)",
+>     "Gradient boosting fits": "negative gradient (residuals) with small trees, sequentially",
+>     "Random forest adds to bagging": "random feature subset at each split",
+>     "k-means steps": "assign to nearest centroid, update centroid to mean",
+>     "Precision": "TP / (TP + FP)",
+>     "Recall": "TP / (TP + FN)",
+>     "Leakage example": "scaler fitted before split; target-derived feature",
+>     "Why scale features for GD": "rounder loss surface, no zig-zag",
+>     "SHAP additivity": "base value + sum of SHAP values = prediction",
+>     "Calibration fix": "Platt or isotonic on held-out data",
+> }
+> items = list(qa.items())
+> random.shuffle(items)
+> for q, a in items[:5]:
+>     input(f"Q: {q}  (press Enter to reveal)")   # in Colab, an input box appears
+>     print("A:", a, "\n")
+> ```
 
-```python
-import random
+> [!DEEP] Follow-ups that separate seniors from juniors
+> - **"Does adding trees to a random forest overfit?"** No in the sense that test error does not rise with more trees (it converges); yes in the sense that deep, unpruned trees can overfit noisy data, controlled by `min_samples_leaf` and `max_features`.
+> - **"Why can't you just use accuracy and a 0.5 threshold?"** The threshold should come from costs and base rates: with miss cost \( C_{FN} \) and false-alarm cost \( C_{FP} \), predict positive when \( p > C_{FP}/(C_{FP} + C_{FN}) \), which assumes calibrated \( p \).
+> - **"Is ROC-AUC good for imbalanced data?"** It is insensitive to the base rate, so it can look excellent while precision at any useful threshold is poor; PR-AUC reflects the rare class.
+> - **"Why does L1 give sparsity, geometrically?"** The L1 ball has corners on the axes; the loss contours usually first touch it at a corner, where some coordinates are exactly zero.
+> - **"Why do neural nets not dominate tabular data?"** Tabular features are heterogeneous and irregular (Grinsztajn et al., NeurIPS 2022): trees handle uninformative features and sharp, non-smooth target functions better, while nets are biased toward smooth functions.
+> - **"Your offline AUC rose but the A/B test is flat. Now what?"** Check the A/B setup (sample ratio mismatch, power), then skew between offline features and served features, then whether the improved slice matters to the business metric.
 
-qa = {
-    "Bias-variance decomposition": "E[err] = bias^2 + variance + noise",
-    "L1 vs L2": "L1 sparsity (exact zeros); L2 smooth shrinkage (weight decay)",
-    "ROC-AUC meaning": "P(random positive scored above random negative)",
-    "Gradient boosting fits": "negative gradient (residuals) with small trees, sequentially",
-    "Random forest adds to bagging": "random feature subset at each split",
-    "k-means steps": "assign to nearest centroid, update centroid to mean",
-    "Precision": "TP / (TP + FP)",
-    "Recall": "TP / (TP + FN)",
-    "Leakage example": "scaler fitted before split; target-derived feature",
-    "Why scale features for GD": "rounder loss surface, no zig-zag",
-}
-items = list(qa.items())
-random.shuffle(items)
-for q, a in items[:5]:
-    input(f"Q: {q}  (press Enter to reveal)")   # in Colab, an input box appears
-    print("A:", a, "\n")
-```
+> [!REMEMBER]
+> - Answer in four beats: definition, mechanism, trade-off, example.
+> - The recurring themes are generalisation (bias-variance, leakage, validation) and matching the metric and loss to the real goal.
+> - Every "it depends" must be followed by what it depends on.
 
 ### Check yourself
 - In one sentence each: bagging reduces what, boosting reduces what? :: Bagging mainly reduces variance; boosting mainly reduces bias.
@@ -5566,5 +6081,5 @@ for q, a in items[:5]:
 - Imbalanced data toolkit :: PR-AUC/F1, stratified splits, class weights, resampling on train only, threshold tuning.
 - Time-series validation :: Train on past, validate on future; never shuffle.
 - Offline-great, online-poor :: Suspect skew, drift, leakage, or a proxy metric misaligned with the goal.
-- Generative vs discriminative :: `P(x|y)P(y)` vs `P(y|x)`.
+- Generative vs discriminative :: \( P(x \mid y)P(y) \) vs \( P(y \mid x) \).
 - Cross-entropy for LLMs :: Negative log-probability of the correct next token; perplexity = exp(loss).

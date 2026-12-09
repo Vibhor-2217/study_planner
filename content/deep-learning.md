@@ -3485,20 +3485,38 @@ output (2x2)
 
 Each output value says how strongly the "left side bright, right side dark" pattern appears at that location. In a CNN the kernel values are **learned**, not hand-set. (Technically deep learning "convolution" is cross-correlation, the kernel is not flipped; it makes no difference when the kernel is learned.)
 
+> [!MATH] The operation in one line
+> For one input channel and stride \( s \):
+> $$
+> Y[i,j] = b + \sum_{u=0}^{k-1}\sum_{v=0}^{k-1} K[u,v]\; X[s\,i+u,\; s\,j+v]
+> $$
+> \( X \) is the input, \( K \) the \( k \times k \) kernel, \( b \) a bias, \( (i, j) \) the output position. With \( C_{in} \) channels add a third sum over channels \( c \) and give the kernel a channel index, \( K[c,u,v] \). The same \( K \) appears for every \( (i, j) \): that is weight sharing.
+
+> [!KEY]
+> Shift the input by one pixel and the feature map shifts by one pixel (equivariance). The network does not need to relearn a pattern at each position, which is where the huge parameter saving comes from.
+
 ## Channels and filters
 
 Real inputs have channels (RGB = 3). A filter spans **all** input channels: shape `(C_in, k, k)`. It produces one output channel (a **feature map**). A conv layer has `C_out` filters, so its weight shape is `(C_out, C_in, k, k)`.
 
-Parameters: `C_out * (C_in * k * k + 1)`. For `nn.Conv2d(3, 64, 3)`: `64 * (27 + 1) = 1,792`. Compare with 150 million for the Linear layer.
+Parameters:
+
+$$
+\text{params} = C_{out}\,(C_{in}\,k^2 + 1)
+$$
+
+For `nn.Conv2d(3, 64, 3)`: \( 64 \cdot (27 + 1) = 1{,}792 \). Compare with 150 million for the Linear layer.
 
 ## Stride, padding and the shape formula
 
-- **Padding** `p`: add `p` rows/columns of zeros around the border so edges get processed and size can be preserved.
-- **Stride** `s`: move the kernel `s` pixels at a time; stride 2 halves the size.
+- **Padding** \( p \): add \( p \) rows/columns of zeros around the border so edges get processed and size can be preserved.
+- **Stride** \( s \): move the kernel \( s \) pixels at a time; stride 2 halves the size.
 
-```text
-out = floor((n + 2p - k) / s) + 1
-```
+$$
+n_{out} = \left\lfloor \frac{n + 2p - k}{s} \right\rfloor + 1
+$$
+
+Here \( n \) is the input height (or width) and \( k \) the kernel size. The padded input has \( n + 2p \) pixels; the kernel's left edge can sit at positions \( 0, s, 2s, \dots \) as long as it still fits, which is \( \lfloor (n + 2p - k)/s \rfloor + 1 \) positions.
 
 Examples on `n = 32`:
 
@@ -3509,7 +3527,7 @@ Examples on `n = 32`:
 | 3 | 1 | 2 | 16 |
 | 7 | 3 | 2 | 16 (ResNet stem) |
 
-Our hand example: `(4 + 0 - 3) / 1 + 1 = 2`.
+Our hand example: \( (4 + 0 - 3)/1 + 1 = 2 \).
 
 ## Pooling
 
@@ -3519,11 +3537,48 @@ Our hand example: `(4 + 0 - 3) / 1 + 1 = 2`.
 
 ## Receptive field
 
-The receptive field of a unit is the region of the input that can affect it. One 3x3 conv: 3x3. Two stacked: 5x5. Three: 7x7. In general `n` stacked 3x3 stride-1 convs see `(2n + 1) x (2n + 1)`. Pooling and stride make it grow much faster. Deep layers see the whole image, which is how they recognise whole objects.
+The receptive field of a unit is the region of the input that can affect it. One 3x3 conv: 3x3. Two stacked: 5x5. Three: 7x7. In general \( n \) stacked 3x3 stride-1 convs see \( (2n + 1) \times (2n + 1) \). Pooling and stride make it grow much faster. Deep layers see the whole image, which is how they recognise whole objects.
+
+```diagram
+{"type":"array","title":"Receptive field of three stacked 3-wide convs (1-D view)","rows":[
+ {"label":"layer 3","cells":["","","","","●","","","",""],"hl":[4],"indices":false},
+ {"label":"layer 2","cells":["","","","","","","","",""],"indices":false},
+ {"label":"layer 1","cells":["","","","","","","","",""],"indices":false},
+ {"label":"input","cells":["","","","","","","","",""],"indices":false}],
+ "note":"One unit in layer 3.",
+ "steps":[
+  {"rows":[{"label":"layer 3","cells":["","","","","●","","","",""],"hl":[4],"indices":false},{"label":"layer 2","cells":["","","","","","","","",""],"hl":[3,4,5],"indices":false},{"label":"layer 1","cells":["","","","","","","","",""],"indices":false},{"label":"input","cells":["","","","","","","","",""],"indices":false}],"note":"It reads 3 units of layer 2."},
+  {"rows":[{"label":"layer 3","cells":["","","","","●","","","",""],"hl":[4],"indices":false},{"label":"layer 2","cells":["","","","","","","","",""],"hl":[3,4,5],"indices":false},{"label":"layer 1","cells":["","","","","","","","",""],"hl":[2,3,4,5,6],"indices":false},{"label":"input","cells":["","","","","","","","",""],"indices":false}],"note":"Those 3 together read 5 units of layer 1 (each step adds k − 1 = 2)."},
+  {"rows":[{"label":"layer 3","cells":["","","","","●","","","",""],"hl":[4],"indices":false},{"label":"layer 2","cells":["","","","","","","","",""],"hl":[3,4,5],"indices":false},{"label":"layer 1","cells":["","","","","","","","",""],"hl":[2,3,4,5,6],"indices":false},{"label":"input","cells":["","","","","","","","",""],"ok":[1,2,3,4,5,6,7],"indices":false}],"note":"And 7 input pixels: 2·3 + 1. In 2-D that is a 7×7 window."}],
+ "caption":"Each stride-1 layer widens the window by k − 1; strides multiply later growth."}
+```
+
+> [!MATH] Receptive field with strides
+> For layers \( l = 1..L \) with kernel sizes \( k_l \) and strides \( s_l \), the receptive field of a unit in layer \( L \) is
+> $$
+> r_L = 1 + \sum_{l=1}^{L} (k_l - 1)\prod_{i=1}^{l-1} s_i
+> $$
+> Each layer adds \( k_l - 1 \) of its own input units, and one unit of that input spans \( \prod_{i<l} s_i \) pixels. Three 3x3 stride-1 convs: \( 1 + 2 + 2 + 2 = 7 \). ResNet's stem (7x7 stride 2, then 3x3 max pool stride 2): \( 1 + 6 + 2 \cdot 2 = 11 \) pixels after just two layers.
 
 Two 3x3 convs cover the same 5x5 area as one 5x5 conv with fewer parameters (`2 * 9 = 18` vs `25` per channel pair) and an extra non-linearity. This was VGG's insight.
 
 ## Shape trace of a small CNN
+
+```diagram
+{"type":"flow","title":"SmallCNN shape trace","gap":[190,62],"nodes":[
+ {"id":"t0","label":"(N, 1, 28, 28)","kind":"tensor","col":0,"row":0},
+ {"id":"t1","label":"(N, 32, 28, 28)","kind":"tensor","col":0,"row":1},
+ {"id":"t2","label":"(N, 32, 14, 14)","kind":"tensor","col":0,"row":2},
+ {"id":"t3","label":"(N, 64, 14, 14)","kind":"tensor","col":0,"row":3},
+ {"id":"t4","label":"(N, 64, 7, 7)","kind":"tensor","col":0,"row":4,"hl":true},
+ {"id":"t5","label":"(N, 3136)","kind":"tensor","col":0,"row":5},
+ {"id":"t6","label":"(N, 128)","kind":"tensor","col":0,"row":6},
+ {"id":"t7","label":"(N, 10) logits","kind":"tensor","col":0,"row":7}],
+ "edges":[{"from":"t0","to":"t1","label":"conv 3×3, 32, p=1 + ReLU"},{"from":"t1","to":"t2","label":"maxpool 2"},
+ {"from":"t2","to":"t3","label":"conv 3×3, 64, p=1 + ReLU"},{"from":"t3","to":"t4","label":"maxpool 2"},
+ {"from":"t4","to":"t5","label":"flatten 64·7·7"},{"from":"t5","to":"t6","label":"Linear + ReLU"},{"from":"t6","to":"t7","label":"Linear"}],
+ "caption":"Padding 1 keeps H and W; each pool halves them; channels grow. Flatten size = C·H·W at the end of features."}
+```
 
 ```python
 import torch
@@ -3566,47 +3621,92 @@ Swap this into the MNIST script from the PyTorch lesson: it reaches about 99% ac
 
 Plain networks got **worse** past a certain depth, even on training data: a 56-layer plain net had higher training error than a 20-layer one. That is not overfitting; it is an optimisation failure (the "degradation problem").
 
-ResNet's fix: each block learns a residual `F(x)` and adds the input back:
+ResNet's fix: each block learns a residual \( F(x) \) and adds the input back:
 
-```text
-x ----------------------------+
-|                             |  identity shortcut
-+-> conv-BN-ReLU-conv-BN = F(x)
-                              |
-                      y = relu(F(x) + x)
+```diagram
+{"type":"flow","title":"Residual block: y = ReLU(F(x) + x)","gap":[170,80],"nodes":[
+ {"id":"x","label":"x","sub":"(N, C, H, W)","kind":"tensor","col":0,"row":0},
+ {"id":"c1","label":"conv 3×3 → BN → ReLU","col":1,"row":0},
+ {"id":"c2","label":"conv 3×3 → BN","sub":"= F(x)","col":2,"row":0},
+ {"id":"add","label":"+","kind":"op","col":2,"row":1,"hl":true},
+ {"id":"r","label":"ReLU","col":2,"row":2},
+ {"id":"y","label":"y","sub":"same shape as x","kind":"tensor","col":1,"row":2}],
+ "edges":[{"from":"x","to":"c1"},{"from":"c1","to":"c2"},{"from":"c2","to":"add"},
+ {"from":"x","to":"add","label":"identity shortcut","hl":true},
+ {"from":"add","to":"r"},{"from":"r","to":"y"}],
+ "caption":"The shortcut carries x untouched; the block only has to learn the change F(x). If shapes differ, the shortcut becomes a 1×1 conv."}
 ```
 
 Why it works:
 
-- If the best thing a block can do is nothing, it only needs `F(x) = 0`, which is easy (weights near zero). Learning an identity map through plain layers is hard.
-- Gradients get a highway: `y = x + F(x)` gives `∂y/∂x = 1 + ∂F/∂x`, so the gradient reaching early layers always includes the direct term and does not vanish through depth.
+- If the best thing a block can do is nothing, it only needs \( F(x) = 0 \), which is easy (weights near zero). Learning an identity map through plain layers is hard.
+- Gradients get a highway: \( y = x + F(x) \) gives \( \frac{\partial y}{\partial x} = I + \frac{\partial F}{\partial x} \), so the gradient reaching early layers always includes the direct term and does not vanish through depth.
 
-When `F` changes the shape (stride 2 or more channels), the shortcut uses a 1x1 conv to match. Residual connections are now everywhere, including every transformer block.
+> [!MATH] Why the highway survives many blocks
+> In the pre-activation ResNet (He et al., 2016, "Identity Mappings in Deep Residual Networks") each block is exactly \( x_{l+1} = x_l + F_l(x_l) \). Unrolling from block \( l \) to block \( L \):
+> $$
+> x_L = x_l + \sum_{i=l}^{L-1} F_i(x_i) \quad\Rightarrow\quad \frac{\partial \mathcal{L}}{\partial x_l} = \frac{\partial \mathcal{L}}{\partial x_L}\left(I + \frac{\partial}{\partial x_l}\sum_{i=l}^{L-1} F_i(x_i)\right)
+> $$
+> The first term passes the gradient from the top straight to block \( l \), with no product of Jacobians. A plain network has only a product \( \prod_i \partial x_{i+1}/\partial x_i \), which shrinks or explodes exponentially with depth.
+
+> [!ANALOGY]
+> A plain deep net is a long game of telephone: each person must re-say the whole message. A ResNet hands everyone the original note and asks only for corrections in the margin.
+
+When \( F \) changes the shape (stride 2 or more channels), the shortcut uses a 1x1 conv to match. Residual connections are now everywhere, including every transformer block.
 
 ## Try it
 
-```python
-import torch, torch.nn.functional as F
-X = torch.tensor([[1., 2, 0, 1], [0, 1, 3, 1], [2, 1, 0, 0], [1, 0, 1, 2]]).view(1, 1, 4, 4)  # (N,C,H,W)
-K = torch.tensor([[1., 0, -1]] * 3).view(1, 1, 3, 3)    # (C_out, C_in, k, k)
-out = F.conv2d(X, K)                                      # stride 1, no padding
-print(out)                                                # [[[[0., 2.], [-1., -1.]]]]
-print(F.max_pool2d(out, 2))                               # [[[[2.]]]]
-print(F.conv2d(X, K, padding=1).shape)                    # (1, 1, 4, 4): "same" size
-```
+> [!TRY] Check the hand convolution with PyTorch
+> ```python
+> import torch, torch.nn.functional as F
+> X = torch.tensor([[1., 2, 0, 1], [0, 1, 3, 1], [2, 1, 0, 0], [1, 0, 1, 2]]).view(1, 1, 4, 4)  # (N,C,H,W)
+> K = torch.tensor([[1., 0, -1]] * 3).view(1, 1, 3, 3)    # (C_out, C_in, k, k)
+> out = F.conv2d(X, K)                                      # stride 1, no padding
+> print(out)                                                # [[[[0., 2.], [-1., -1.]]]]
+> print(F.max_pool2d(out, 2))                               # [[[[2.]]]]
+> print(F.conv2d(X, K, padding=1).shape)                    # (1, 1, 4, 4): "same" size
+> # conv == matmul on unfolded patches (im2col):
+> cols = F.unfold(X, kernel_size=3)                         # (1, 9, 4): 4 patches of 9 values
+> print((K.view(1, 9) @ cols).view(1, 1, 2, 2))             # same [[0, 2], [-1, -1]]
+> ```
 
 ## Pitfalls
 
-- Mixing up `(N, C, H, W)` with `(N, H, W, C)`.
-- Computing the flatten size wrong. Trick: pass a dummy tensor through `features` and print the shape, or use `nn.LazyLinear`.
-- Forgetting that a 1x1 convolution is a per-pixel Linear layer across channels (useful for changing channel count cheaply).
+> [!PITFALL]
+> - Mixing up `(N, C, H, W)` with `(N, H, W, C)`.
+> - Computing the flatten size wrong. Trick: pass a dummy tensor through `features` and print the shape, or use `nn.LazyLinear`.
+> - Forgetting that a 1x1 convolution is a per-pixel Linear layer across channels (useful for changing channel count cheaply).
+> - Believing CNNs are perfectly shift-invariant: strided convs and pooling alias, so a one-pixel shift can change the prediction (Zhang, 2019, "Making Convolutional Networks Shift-Invariant Again").
+
+> [!DEEP] What CNN experts know
+> **Conv is a matmul.** im2col unfolds every \( k \times k \times C_{in} \) patch into a column, so a conv becomes \( (C_{out}, C_{in}k^2) \times (C_{in}k^2, H_{out}W_{out}) \). cuDNN picks between im2col-GEMM, implicit GEMM, Winograd (fewer multiplies for 3x3) and FFT (large kernels) per layer; `torch.backends.cudnn.benchmark = True` lets it time them for fixed input sizes.
+>
+> **Cost.** A conv layer does \( 2\,H_{out}W_{out}\,C_{out}\,C_{in}\,k^2 \) FLOPs. `Conv2d(64, 64, 3)` on a 56x56 map is about 231 MFLOPs for one image, from only 37K parameters: convs are compute-heavy and parameter-light, the opposite of fully connected layers.
+>
+> **Depthwise-separable convs (MobileNet, Xception).** Split a conv into a depthwise \( k \times k \) conv per channel (`groups=C_in`) and a 1x1 pointwise conv. Cost ratio versus a full conv is \( \frac{1}{C_{out}} + \frac{1}{k^2} \), about 8–9× cheaper for 3x3. Grouped convs (ResNeXt) sit in between.
+>
+> **Dilated convs** insert gaps between kernel taps to grow the receptive field without downsampling (DeepLab for segmentation, WaveNet for audio).
+>
+> **Effective receptive field** (Luo et al., 2016). The theoretical receptive field is a square, but the influence of input pixels is roughly Gaussian and concentrated in the centre, and it occupies only a fraction of the theoretical area. One motivation for large kernels (ConvNeXt's 7x7, RepLKNet's 31x31) and for attention.
+>
+> **Inductive bias trade-off.** Locality and weight sharing are strong priors that help with small data. Vision Transformers drop most of them and win only with large data or heavy augmentation; modern CNNs (ConvNeXt, 2022) match ViTs when given the same training recipe.
+>
+> **Memory layout.** On tensor-core GPUs, `model.to(memory_format=torch.channels_last)` stores NHWC and often speeds up mixed-precision convs noticeably.
 
 ### Interview angle
 
 Expect the output-size formula, parameter counting for a conv layer, "why convolutions over fully connected layers for images?" (locality, weight sharing, equivariance, far fewer parameters) and "why do residual connections help?" (easy identity, gradient highway, solves degradation).
 
+> [!INTERVIEW]
+> When asked to count, show the formula, then plug in: "`Conv2d(16, 32, 3)` has \( 32 \cdot (16 \cdot 9 + 1) = 4{,}640 \) parameters; on a 32x32 input with padding 1 the output is (N, 32, 32, 32)." Then add one expert remark: FLOPs scale with \( H \cdot W \) while parameters do not, which is why early high-resolution layers dominate compute.
+
+> [!REMEMBER]
+> - Output size \( \lfloor (n + 2p - k)/s \rfloor + 1 \); params \( C_{out}(C_{in}k^2 + 1) \); weight shape `(C_out, C_in, k, k)`.
+> - Receptive field grows by \( k - 1 \) per stride-1 layer; strides multiply growth.
+> - Residual \( y = x + F(x) \): identity is free and the gradient has a direct path, so depth trains.
+
 ### Check yourself
-- Output size for n=32, k=5, p=2, s=1? And k=3, p=1, s=2? :: 32 and 16 (from floor((n + 2p - k)/s) + 1).
+- Output size for n=32, k=5, p=2, s=1? And k=3, p=1, s=2? :: 32 and 16 (from \( \lfloor (n + 2p - k)/s \rfloor + 1 \)).
 - Parameters in `nn.Conv2d(16, 32, 3)`? :: 32 * (16*3*3 + 1) = 4,640.
 - Receptive field of three stacked 3x3 stride-1 convs? :: 7x7.
 - What problem did ResNet solve, and how? :: Degradation (deeper plain nets train worse); residual blocks `y = F(x) + x` make identity easy and give gradients a direct path.
@@ -3621,9 +3721,14 @@ Expect the output-size formula, parameter counting for a conv layer, "why convol
 - Receptive field :: Input region that influences a unit; n stacked 3x3 convs give (2n+1)x(2n+1).
 - Residual connection :: `y = F(x) + x`; easy identity, gradient highway; enables very deep nets.
 - 1x1 convolution :: Per-pixel linear map across channels; changes channel count cheaply.
+- Depthwise-separable conv :: Per-channel k×k conv (groups=C_in) then 1×1 pointwise; cost ≈ 1/C_out + 1/k² of a full conv.
+- im2col :: Unfold patches into columns so a convolution becomes one big matrix multiply.
 
 # Transfer learning and fine-tuning pretrained models
-<!-- mins: 12 | tags: deep-learning, transfer-learning, fine-tuning, torchvision, timm -->
+<!-- mins: 16 | tags: deep-learning, transfer-learning, fine-tuning, torchvision, timm -->
+
+> [!TLDR]
+> Do not train from scratch when someone has already trained a big model on millions of examples. Keep the pretrained **backbone**, swap in a new **head** for your classes, train the head first (feature extraction), then optionally unfreeze the top layers with a smaller learning rate (fine-tuning). Match the pretraining preprocessing exactly and watch out for BatchNorm statistics in "frozen" layers.
 
 ## The problem
 
@@ -3631,11 +3736,41 @@ You need to classify 5 kinds of skin lesion and you have 2,000 labelled images. 
 
 **Transfer learning**: start from a model pretrained on a large dataset and adapt it to your task. It is the default way to do deep learning in practice, for images, text (BERT, LLMs) and audio.
 
+> [!ANALOGY]
+> Hiring an experienced chef for your new restaurant: you do not teach them to hold a knife, you teach them your menu. Feature extraction is "follow my recipes with your existing skills"; fine-tuning is "adjust your habits a little for my kitchen", gently, so they do not forget how to cook.
+
 ## Why it works
 
 Early layers of a CNN learn generic features (edges, colour blobs, textures). Later layers learn more task-specific ones (dog faces, wheels). The final Linear layer maps features to the original 1000 ImageNet classes.
 
 So: keep the feature extractor (the **backbone**), replace the final layer (the **head**) with one for your classes, and train.
+
+```diagram
+{"type":"stack","title":"ResNet-18 for a 5-class task","layers":[
+ {"label":"new head: Linear(512 → 5)","sub":"trainable","tag":"out","hl":true},
+ {"label":"global average pool","sub":"no params"},
+ {"label":"layer4: object parts, task-specific","sub":"frozen"},
+ {"label":"layer3: shapes, motifs","sub":"frozen"},
+ {"label":"layer2: textures","sub":"frozen"},
+ {"label":"layer1 + stem: edges, colour blobs","sub":"frozen","tag":"in"}],
+ "side":[{"label":"train","from":0,"to":0},{"label":"pretrained backbone","from":1,"to":5}],
+ "note":"Phase 1, feature extraction: only the new head learns.",
+ "steps":[
+  {"note":"Phase 1, feature extraction: only the new head learns."},
+  {"layers":[
+   {"label":"new head: Linear(512 → 5)","sub":"lr 1e-3","tag":"out","hl":true},
+   {"label":"global average pool","sub":"no params"},
+   {"label":"layer4: object parts, task-specific","sub":"lr 1e-4","hl":true},
+   {"label":"layer3: shapes, motifs","sub":"frozen"},
+   {"label":"layer2: textures","sub":"frozen"},
+   {"label":"layer1 + stem: edges, colour blobs","sub":"frozen","tag":"in"}],
+   "side":[{"label":"train","from":0,"to":2},{"label":"frozen","from":3,"to":5}],
+   "note":"Phase 2, fine-tuning: unfreeze the most task-specific stage with a 10× smaller lr."}],
+ "caption":"General features at the bottom are reused as-is; specific features at the top are adapted first."}
+```
+
+> [!KEY]
+> Unfreeze from the top down. The higher a layer, the more specific to the original task its features are, so it gains most from adapting and loses least by moving.
 
 ## Two strategies
 
@@ -3649,6 +3784,20 @@ So: keep the feature extractor (the **backbone**), replace the final layer (the 
 | Large | Fine-tune top layers or all | Fine-tune everything |
 
 A common recipe: train the head with the backbone frozen for a few epochs, then unfreeze and fine-tune everything at a learning rate about 10x lower.
+
+```diagram
+{"type":"timeline","title":"Two-phase recipe","width":420,"lanes":["head","layer4","layer1-3"],"unit":"epoch","max":8,"tick":1,"spans":[
+ {"lane":"head","start":0,"end":3,"label":"lr 1e-3"},
+ {"lane":"head","start":3,"end":8,"label":"lr 1e-3 → decay"},
+ {"lane":"layer4","start":0,"end":3,"label":"frozen","kind":"idle"},
+ {"lane":"layer4","start":3,"end":8,"label":"lr 1e-4","hl":true},
+ {"lane":"layer1-3","start":0,"end":8,"label":"frozen (or lr 1e-5 with lots of data)","kind":"idle"}],
+ "markers":[{"at":3,"label":"unfreeze"}],
+ "caption":"Train the random head first so its large early gradients do not wreck the pretrained features, then unfreeze."}
+```
+
+> [!MATH] Why the head goes first and why fine-tuning uses a small lr
+> A freshly initialised head produces random logits, so the gradient flowing back into the backbone at step 0 is essentially noise with a large norm. Training the head alone first is a **linear probe**: with frozen features \( \phi(x) \), fitting \( W\phi(x) + b \) with cross-entropy is a convex problem (logistic regression), so it converges reliably. Once the head is sensible, backbone gradients carry signal. A small lr keeps the weights near their pretrained values \( w_0 \); some recipes make this explicit with the L2-SP penalty \( \frac{\alpha}{2}\lVert w - w_0 \rVert^2 \) (Li et al., 2018), which decays towards the pretrained weights instead of towards zero.
 
 ## With torchvision
 
@@ -3675,6 +3824,9 @@ optimizer = torch.optim.AdamW(trainable, lr=1e-3) # 3. optimise only the head
 
 Then train with the usual loop. Use `preprocess` (or matching transforms plus augmentation) for your images. Using different normalisation from pretraining is a silent accuracy killer.
 
+> [!KEY] Preprocessing is part of the model
+> The pretrained weights expect a specific input distribution: image size, resize/crop policy, channel order and the exact mean/std (ImageNet: mean (0.485, 0.456, 0.406), std (0.229, 0.224, 0.225)). Feed anything else and the first layer sees inputs it was never trained on.
+
 ## Fine-tuning with discriminative learning rates
 
 ```python
@@ -3699,6 +3851,9 @@ for m in model.modules():
     if isinstance(m, nn.BatchNorm2d):
         m.eval()                 # freeze running statistics too
 ```
+
+> [!PITFALL]
+> `model.train()` is called at the start of every epoch in most loops, and it flips the BatchNorm layers back to train mode. Put the "BN to eval" loop right after every `model.train()` call (or override `train()` in a wrapper module), not just once before training.
 
 ## With timm
 
@@ -3730,18 +3885,55 @@ train_dl = DataLoader(train_ds, batch_size=32, shuffle=True, num_workers=2)
 
 ## Try it
 
-In Colab: download a small dataset (for example torchvision's `Flowers102` or any folder of images), run feature extraction with ResNet-18 for 3 epochs, then unfreeze `layer4` and fine-tune 3 more epochs. Compare against the same architecture trained from scratch (`weights=None`).
+> [!TRY] Feature extraction vs fine-tuning vs scratch
+> In Colab: download a small dataset (for example torchvision's `Flowers102` or any folder of images), run feature extraction with ResNet-18 for 3 epochs, then unfreeze `layer4` and fine-tune 3 more epochs. Compare against the same architecture trained from scratch (`weights=None`).
+>
+> Count what you are actually training at each phase:
+> ```python
+> import torch.nn as nn
+> from torchvision.models import resnet18
+> m = resnet18(weights=None)                         # structure only; weights do not matter for counting
+> for p in m.parameters(): p.requires_grad = False
+> m.fc = nn.Linear(512, 5)
+> count = lambda: sum(p.numel() for p in m.parameters() if p.requires_grad)
+> print("phase 1:", count())                         # 2,565
+> for p in m.layer4.parameters(): p.requires_grad = True
+> print("phase 2:", count())                         # 2,565 + 8,393,728
+> ```
 
 ## Pitfalls
 
-- Forgetting to replace the head (model still outputs 1000 classes; the loss may even run if labels are below 1000).
-- Wrong preprocessing (different mean/std or image size than pretraining).
-- Fine-tuning everything with a large learning rate: "catastrophic forgetting" of pretrained features.
-- Passing all parameters to the optimizer while frozen: harmless in PyTorch (parameters whose `.grad` is `None` are skipped), but passing only trainable ones is clearer and makes later unfreezing explicit.
+> [!PITFALL]
+> - Forgetting to replace the head (model still outputs 1000 classes; the loss may even run if labels are below 1000).
+> - Wrong preprocessing (different mean/std or image size than pretraining).
+> - Fine-tuning everything with a large learning rate: "catastrophic forgetting" of pretrained features.
+> - Passing all parameters to the optimizer while frozen: harmless in PyTorch (parameters whose `.grad` is `None` are skipped), but passing only trainable ones is clearer and makes later unfreezing explicit.
+> - Unfreezing later but keeping the old optimizer: newly unfrozen parameters are not in its parameter list, so they never update. Rebuild the optimizer (or add a param group).
+
+> [!DEEP] Fine-tuning research that changes practice
+> **What transfers.** Yosinski et al. (2014, "How transferable are features in deep neural networks?") showed first-layer features are general and last-layer features specific, and that splitting a network in the middle hurts partly because neighbouring layers co-adapt. Kornblith et al. (2019) found that better ImageNet accuracy predicts better fine-tuning accuracy across many datasets, much less so for frozen features.
+>
+> **LP-FT.** Kumar et al. (2022) showed full fine-tuning with a random head can distort pretrained features and hurt out-of-distribution accuracy; linear-probe first, then fine-tune ("LP-FT") keeps the features intact and does better both in and out of distribution. The two-phase recipe above is this idea.
+>
+> **Layer-wise learning-rate decay (LLRD).** Give layer \( l \) of \( L \) the rate \( \eta_l = \eta\,\gamma^{L-l} \) with \( \gamma \approx 0.65\text{–}0.9 \): standard for fine-tuning BERT/ELECTRA and BEiT/ViT-style models. It is the continuous version of "unfreeze from the top".
+>
+> **Weight-space ensembling.** WiSE-FT (Wortsman et al., 2022) linearly interpolates the zero-shot and fine-tuned weights, \( \theta = (1-\alpha)\theta_0 + \alpha\theta_{ft} \), recovering robustness lost by fine-tuning at almost no cost. That interpolation works at all says fine-tuned weights stay in the same basin as the pretrained ones.
+>
+> **Small batches and BN.** With batch sizes of 2–8 (detection, segmentation), BatchNorm statistics are useless, so detection codebases use `FrozenBatchNorm2d` (fixed affine transform) or GroupNorm.
+>
+> **Modern backbones.** Self-supervised (DINOv2) and image-text (CLIP, SigLIP) backbones often give stronger frozen features than supervised ImageNet ones; a linear probe on them is a very strong baseline. Parameter-efficient fine-tuning (adapters, LoRA, BitFit) trains well under 1% of the weights; details in the GenAI track.
 
 ### Interview angle
 
 "You have 1,000 labelled images; how would you build a classifier?" Answer: pretrained backbone, new head, augmentation, feature extraction first then fine-tune with lower lr, validate carefully. Follow-up: "Which layers would you unfreeze first and why?" The last ones, because they are most task-specific.
+
+> [!INTERVIEW]
+> Add the details that show practice: "I would match the backbone's preprocessing, keep frozen BatchNorm in eval mode, use discriminative learning rates (head 1e-3, top stage 1e-4), and compare against a linear probe and a from-scratch baseline so I know what pretraining bought me."
+
+> [!REMEMBER]
+> - New head, freeze backbone, train head; then unfreeze top-down with a ~10× smaller lr.
+> - Preprocessing must match pretraining; frozen BatchNorm must be in eval mode.
+> - Small or similar data: feature extraction. Large or different data: fine-tune more.
 
 ### Check yourself
 - Feature extraction vs fine-tuning? :: Feature extraction freezes the backbone and trains only the new head; fine-tuning also updates (some) pretrained weights, usually with a lower lr.
@@ -3759,9 +3951,14 @@ In Colab: download a small dataset (for example torchvision's `Flowers102` or an
 - `weights.transforms()` :: torchvision's preprocessing matching the pretrained weights.
 - `timm.create_model(name, pretrained=True, num_classes=k)` :: Loads a pretrained vision model with a new k-class head.
 - Frozen BatchNorm trap :: Running stats still update in train mode; call `.eval()` on frozen BN layers.
+- LP-FT :: Linear-probe (train head on frozen features) first, then fine-tune; preserves pretrained features and OOD accuracy.
+- Layer-wise lr decay :: Layer l gets lr·γ^(L−l), so lower layers move less during fine-tuning.
 
 # Sequence models: RNNs, LSTMs and GRUs
-<!-- mins: 14 | tags: deep-learning, rnn, lstm, gru, sequences -->
+<!-- mins: 18 | tags: deep-learning, rnn, lstm, gru, sequences -->
+
+> [!TLDR]
+> An RNN reads a sequence one step at a time, updating a hidden state with the same weights at every step. Training multiplies one Jacobian per step, so gradients vanish or explode over long spans. LSTMs and GRUs add gates and an additive memory path that lets gradients survive. Transformers replaced them because recurrence cannot be parallelised over time, but the recurrent idea is back in state-space models.
 
 ## The problem
 
@@ -3769,31 +3966,42 @@ Text, audio, time series and user event logs are **sequences** of variable lengt
 
 We want a model that reads one element at a time, carries a memory of what it has seen, and uses the **same weights at every step**: weight sharing across time, just as a CNN shares weights across space.
 
+> [!ANALOGY]
+> Reading a novel, you do not reread every previous page for each new sentence. You keep a running summary in your head and update it word by word. The hidden state is that summary; its fixed size is also why you forget minor details from chapter 1.
+
 ## The recurrent neural network (RNN)
 
-At each step `t`, combine the new input `x_t` with the previous **hidden state** `h_{t-1}`:
+At each step \( t \), combine the new input \( x_t \) with the previous **hidden state** \( h_{t-1} \):
 
-```text
-h_t = tanh(W_xh @ x_t + W_hh @ h_{t-1} + b)
-y_t = W_hy @ h_t             (optional output at each step)
-```
+$$
+h_t = \tanh\!\left(W_{xh}\,x_t + W_{hh}\,h_{t-1} + b\right), \qquad y_t = W_{hy}\,h_t
+$$
 
-`h_0` is usually zeros. The hidden state is the network's running summary of the sequence so far.
+\( W_{xh} \) maps the input into the state space, \( W_{hh} \) mixes the previous state, \( b \) is a bias and \( y_t \) is an optional output at each step. \( h_0 \) is usually zeros. The hidden state is the network's running summary of the sequence so far.
 
 Unrolled in time, an RNN is just a deep network with one layer per time step and **tied** weights:
 
-```text
-       x_1        x_2        x_3
-        |          |          |
-h_0 -> [RNN] -h1-> [RNN] -h2-> [RNN] -h3-> ...
-        |          |          |
-       y_1        y_2        y_3
-(the same W_xh, W_hh, b in every box)
+```diagram
+{"type":"flow","title":"An RNN unrolled over 3 steps","gap":[128,80],"nodes":[
+ {"id":"h0","label":"h₀ = 0","kind":"tensor","col":0,"row":1},
+ {"id":"x1","label":"x₁","kind":"tensor","col":1,"row":0},
+ {"id":"x2","label":"x₂","kind":"tensor","col":2,"row":0},
+ {"id":"x3","label":"x₃","kind":"tensor","col":3,"row":0},
+ {"id":"c1","label":"RNN cell","sub":"W_xh, W_hh, b","col":1,"row":1},
+ {"id":"c2","label":"RNN cell","sub":"same weights","col":2,"row":1,"hl":true},
+ {"id":"c3","label":"RNN cell","sub":"same weights","col":3,"row":1},
+ {"id":"y1","label":"y₁","kind":"tensor","col":1,"row":2},
+ {"id":"y2","label":"y₂","kind":"tensor","col":2,"row":2},
+ {"id":"y3","label":"y₃","kind":"tensor","col":3,"row":2}],
+ "edges":[{"from":"h0","to":"c1"},{"from":"c1","to":"c2","label":"h₁"},{"from":"c2","to":"c3","label":"h₂"},
+ {"from":"x1","to":"c1"},{"from":"x2","to":"c2"},{"from":"x3","to":"c3"},
+ {"from":"c1","to":"y1"},{"from":"c2","to":"y2"},{"from":"c3","to":"y3"}],
+ "caption":"One cell, copied across time. Backprop runs right to left through every copy, and the shared weights collect a gradient from each."}
 ```
 
 ## A scalar example by hand
 
-Scalar RNN with `w_x = 1`, `w_h = 0.5`, `b = 0`, input sequence `[1, 0, 0]`, `h_0 = 0`:
+Scalar RNN with \( w_x = 1 \), \( w_h = 0.5 \), \( b = 0 \), input sequence \( [1, 0, 0] \), \( h_0 = 0 \):
 
 ```text
 h_1 = tanh(1*1 + 0.5*0)       = tanh(1.0)   = 0.762
@@ -3805,51 +4013,101 @@ The memory of the first input fades by roughly half every step. That foreshadows
 
 ## Backpropagation through time (BPTT)
 
-To train, unroll the RNN over the sequence, compute the loss, and backprop through the unrolled graph. Because weights are shared, the gradient for `W_hh` is the **sum** of contributions from every time step (fan-out rule from the backprop lesson).
+To train, unroll the RNN over the sequence, compute the loss, and backprop through the unrolled graph. Because weights are shared, the gradient for \( W_{hh} \) is the **sum** of contributions from every time step (fan-out rule from the backprop lesson).
 
-For long sequences, unrolling thousands of steps is expensive, so **truncated BPTT** backprops through only the last `k` steps (for example 64) while carrying the hidden state forward (detached) between chunks.
+> [!MATH] The BPTT gradient
+> Write \( \bar{\partial} h_t / \partial W_{hh} \) for the "local" derivative of step \( t \) holding \( h_{t-1} \) fixed. Then
+> $$
+> \frac{\partial \mathcal{L}}{\partial W_{hh}} = \sum_{t=1}^{T} \frac{\partial \mathcal{L}}{\partial h_t}\,\frac{\bar{\partial} h_t}{\partial W_{hh}}, \qquad \frac{\partial \mathcal{L}}{\partial h_t} = \frac{\partial \mathcal{L}_t}{\partial h_t} + \frac{\partial \mathcal{L}}{\partial h_{t+1}}\frac{\partial h_{t+1}}{\partial h_t}
+> $$
+> The second equation is the backward recursion: the gradient arriving at \( h_t \) is its own loss term plus whatever flows back from the future, multiplied by one Jacobian per step.
+
+For long sequences, unrolling thousands of steps is expensive, so **truncated BPTT** backprops through only the last \( k \) steps (for example 64) while carrying the hidden state forward (detached) between chunks.
 
 ## Vanishing and exploding gradients through time
 
-How does the loss at step `T` affect `h_1`? Chain rule through every step:
+How does the loss at step \( T \) affect \( h_1 \)? Chain rule through every step:
 
-```text
-∂h_T/∂h_1 = ∂h_T/∂h_{T-1} * ... * ∂h_2/∂h_1
-each factor (scalar case) = w_h * tanh'(z_t),  and tanh' <= 1
+$$
+\frac{\partial h_T}{\partial h_1} = \prod_{t=2}^{T} \frac{\partial h_t}{\partial h_{t-1}}, \qquad \text{scalar case: } \frac{\partial h_t}{\partial h_{t-1}} = w_h \tanh'(z_t),\ \ \tanh' \le 1
+$$
+
+With \( w_h = 0.5 \), after 50 steps the factor is at most \( 0.5^{50} \approx 8.9 \times 10^{-16} \): gradients vanish and the RNN cannot learn dependencies far back in time. With large \( w_h \) (or in matrix form, largest singular value above 1) gradients can **explode** instead. Exploding is fixed with gradient clipping; vanishing needs an architectural fix.
+
+```diagram
+{"type":"plot","title":"Upper bound on the gradient after t steps","x":[0,50],"y":[0,2.8],"xlabel":"steps back in time t","ylabel":"|∂h_T/∂h_(T−t)|",
+ "series":[{"label":"w_h = 0.5","fn":"0.5^x"},{"label":"w_h = 0.9","fn":"0.9^x"},{"label":"w_h = 1.02","fn":"1.02^x","style":"dashed"}],
+ "marks":[{"y":1}],
+ "caption":"A per-step factor just below 1 vanishes within tens of steps; just above 1 it grows without bound. Only exactly 1 is safe, which is what the LSTM's additive path approximates."}
 ```
 
-With `w_h = 0.5`, after 50 steps the factor is at most `0.5^50 ≈ 8.9e-16`: gradients vanish and the RNN cannot learn dependencies far back in time. With large `w_h` (or in matrix form, largest singular value above 1) gradients can **explode** instead. Exploding is fixed with gradient clipping; vanishing needs an architectural fix.
+> [!MATH] Matrix version (Pascanu, Mikolov and Bengio, 2013)
+> \( \frac{\partial h_t}{\partial h_{t-1}} = \operatorname{diag}(\tanh'(z_t))\,W_{hh} \). If \( \gamma \ge |\tanh'| \) bounds the derivative and \( \sigma_{\max} \) is the largest singular value of \( W_{hh} \), then
+> $$
+> \left\lVert \frac{\partial h_T}{\partial h_1} \right\rVert \le \left(\gamma\,\sigma_{\max}\right)^{T-1}
+> $$
+> So \( \sigma_{\max} < 1/\gamma \) is sufficient for vanishing. Explosion needs \( \sigma_{\max} > 1/\gamma \) (necessary, not sufficient). Their fix for explosion was gradient-norm clipping, still used everywhere.
 
 ## LSTM: a protected memory lane
 
-The Long Short-Term Memory (Hochreiter and Schmidhuber, 1997) adds a **cell state** `c_t` that is updated mostly by addition, controlled by **gates**. A gate is a sigmoid layer outputting values in (0, 1) that multiply elementwise: 0 = block, 1 = let through.
+The Long Short-Term Memory (Hochreiter and Schmidhuber, 1997) adds a **cell state** \( c_t \) that is updated mostly by addition, controlled by **gates**. A gate is a sigmoid layer outputting values in (0, 1) that multiply elementwise: 0 = block, 1 = let through.
 
-```text
-f_t = sigmoid(W_f @ [h_{t-1}, x_t] + b_f)    forget gate: how much old memory to keep
-i_t = sigmoid(W_i @ [h_{t-1}, x_t] + b_i)    input gate: how much new info to write
-g_t = tanh(W_g @ [h_{t-1}, x_t] + b_g)       candidate new content
-o_t = sigmoid(W_o @ [h_{t-1}, x_t] + b_o)    output gate: how much memory to expose
+$$
+\begin{aligned}
+f_t &= \sigma(W_f\,[h_{t-1}, x_t] + b_f) && \text{forget gate: how much old memory to keep}\\
+i_t &= \sigma(W_i\,[h_{t-1}, x_t] + b_i) && \text{input gate: how much new info to write}\\
+g_t &= \tanh(W_g\,[h_{t-1}, x_t] + b_g) && \text{candidate new content}\\
+o_t &= \sigma(W_o\,[h_{t-1}, x_t] + b_o) && \text{output gate: how much memory to expose}\\
+c_t &= f_t \odot c_{t-1} + i_t \odot g_t && \text{update memory}\\
+h_t &= o_t \odot \tanh(c_t) && \text{hidden state / output}
+\end{aligned}
+$$
 
-c_t = f_t * c_{t-1} + i_t * g_t              update memory (elementwise)
-h_t = o_t * tanh(c_t)                        hidden state / output
+\( [h_{t-1}, x_t] \) is the concatenation of the previous hidden state and the input, \( \sigma \) is the sigmoid and \( \odot \) is elementwise multiplication.
+
+```diagram
+{"type":"flow","title":"LSTM cell: the cell state is a conveyor belt","gap":[128,78],"nodes":[
+ {"id":"cp","label":"c(t−1)","kind":"tensor","col":0,"row":0},
+ {"id":"mf","label":"×","kind":"op","col":1,"row":0},
+ {"id":"add","label":"+","kind":"op","col":2,"row":0,"hl":true},
+ {"id":"ct","label":"c(t)","kind":"tensor","col":3,"row":0},
+ {"id":"f","label":"f = σ(·)","col":1,"row":1},
+ {"id":"mi","label":"×","kind":"op","col":2,"row":1},
+ {"id":"tc","label":"tanh","col":3,"row":1},
+ {"id":"hx","label":"[h(t−1), x(t)]","kind":"tensor","col":0,"row":2},
+ {"id":"i","label":"i = σ(·)","col":1,"row":2},
+ {"id":"g","label":"g = tanh(·)","col":2,"row":2},
+ {"id":"mo","label":"×","kind":"op","col":3,"row":2},
+ {"id":"o","label":"o = σ(·)","col":2,"row":3},
+ {"id":"ht","label":"h(t)","kind":"tensor","col":3,"row":3}],
+ "edges":[{"from":"cp","to":"mf","hl":true},{"from":"mf","to":"add","hl":true},{"from":"add","to":"ct","hl":true},
+ {"from":"f","to":"mf"},{"from":"i","to":"mi"},{"from":"g","to":"mi"},{"from":"mi","to":"add"},
+ {"from":"ct","to":"tc"},{"from":"tc","to":"mo"},{"from":"o","to":"mo"},{"from":"mo","to":"ht"},
+ {"from":"hx","to":"f","style":"dashed"},{"from":"hx","to":"i","style":"dashed"},{"from":"hx","to":"g","style":"dashed","bend":-48},{"from":"hx","to":"o","style":"dashed","bend":20}],
+ "caption":"The top row is the memory lane: one multiply by f and one add per step, no squashing. Gates (σ) decide what to forget, write and expose."}
 ```
 
 Intuition: reading a story, the forget gate drops "the subject is singular" when a new subject appears; the input gate writes the new subject; the output gate decides what is relevant to the next word.
 
-Why gradients survive: along the cell state, `∂c_t/∂c_{t-1} = f_t`. If the forget gate stays near 1, gradients flow back many steps nearly unchanged: an additive "highway", the same idea as ResNet's skip connection. (Initialising the forget-gate bias to 1 is a common trick.)
+Why gradients survive: along the cell state, \( \partial c_t / \partial c_{t-1} = \operatorname{diag}(f_t) \) (plus indirect terms through the gates). If the forget gate stays near 1, gradients flow back many steps nearly unchanged: an additive "highway", the same idea as ResNet's skip connection. (Initialising the forget-gate bias to 1 is a common trick.)
+
+> [!KEY]
+> The vanilla RNN's memory is rewritten through a squashing nonlinearity and a matrix every step. The LSTM's memory is only scaled by a gate and added to. Additive updates are what let gradients (and information) travel far, in LSTMs, ResNets and Transformers alike.
 
 ## GRU: a simpler cousin
 
 The Gated Recurrent Unit (Cho et al., 2014) merges cell and hidden state and uses two gates:
 
-```text
-z_t = sigmoid(W_z @ [h_{t-1}, x_t])            update gate
-r_t = sigmoid(W_r @ [h_{t-1}, x_t])            reset gate
-n_t = tanh(W_n @ [r_t * h_{t-1}, x_t])         candidate
-h_t = (1 - z_t) * h_{t-1} + z_t * n_t          interpolate old and new
-```
+$$
+\begin{aligned}
+z_t &= \sigma(W_z\,[h_{t-1}, x_t]) && \text{update gate}\\
+r_t &= \sigma(W_r\,[h_{t-1}, x_t]) && \text{reset gate}\\
+n_t &= \tanh(W_n\,[r_t \odot h_{t-1}, x_t]) && \text{candidate}\\
+h_t &= (1 - z_t) \odot h_{t-1} + z_t \odot n_t && \text{interpolate old and new}
+\end{aligned}
+$$
 
-Fewer parameters (3 weight blocks vs LSTM's 4), often similar accuracy. (PyTorch's docs swap the roles of `z` and `1 - z`; same model.)
+Fewer parameters (3 weight blocks vs LSTM's 4), often similar accuracy. (PyTorch's docs swap the roles of \( z \) and \( 1 - z \); same model.)
 
 ## In PyTorch
 
@@ -3872,7 +4130,7 @@ logits = head(out[:, -1, :])                      # (4, 16) -> (4, 3)
 # equivalently head(h_n[-1])
 ```
 
-Watch for: `batch_first=True` makes input `(B, T, D)`; the default is `(T, B, D)`. Many bugs come from this. Parameters per LSTM layer: `4 * (H*D_in + H*H + 2*H)` in PyTorch (it keeps two bias vectors).
+Watch for: `batch_first=True` makes input `(B, T, D)`; the default is `(T, B, D)`. Many bugs come from this. Parameters per LSTM layer: \( 4\,(H D_{in} + H^2 + 2H) \) in PyTorch (it keeps two bias vectors).
 
 For variable-length batches, sequences are padded and either packed with `nn.utils.rnn.pack_padded_sequence` or the last **real** step is selected per example.
 
@@ -3886,29 +4144,56 @@ RNNs are not dead: they are cheap at inference (constant memory per step), and m
 
 ## Try it
 
-```python
-import torch
-rnn = torch.nn.RNN(1, 1, batch_first=True, bias=False)
-with torch.no_grad():
-    rnn.weight_ih_l0.fill_(1.0); rnn.weight_hh_l0.fill_(0.5)   # w_x = 1, w_h = 0.5
-out, h = rnn(torch.tensor([[[1.], [0.], [0.]]]))               # (B=1, T=3, D=1)
-print(out.flatten())                                           # [0.7616, 0.3634, 0.1797]
-```
-
-Then make the sequence 50 steps long, call `out[0, -1, 0].backward()` and inspect how small the gradient with respect to the first input is (`x.requires_grad_()` first).
+> [!TRY] Reproduce the hand trace, then watch the gradient vanish
+> ```python
+> import torch
+> rnn = torch.nn.RNN(1, 1, batch_first=True, bias=False)
+> with torch.no_grad():
+>     rnn.weight_ih_l0.fill_(1.0); rnn.weight_hh_l0.fill_(0.5)   # w_x = 1, w_h = 0.5
+> out, h = rnn(torch.tensor([[[1.], [0.], [0.]]]))               # (B=1, T=3, D=1)
+> print(out.flatten())                                           # [0.7616, 0.3634, 0.1797]
+>
+> x = torch.zeros(1, 50, 1); x[0, 0, 0] = 1.0                   # (B=1, T=50, D=1)
+> x.requires_grad_()
+> out, _ = rnn(x)
+> out[0, -1, 0].backward()                                       # loss = last output
+> print(x.grad[0, -1, 0].item(), x.grad[0, 0, 0].item())         # ~1 vs ~1e-15
+> ```
+> The last input's gradient is about 1; the first input's is about \( 10^{-15} \). Swap in `torch.nn.LSTM(1, 1, batch_first=True)` and compare (the LSTM's untrained gradient is not automatically large, but it can learn to keep \( f_t \approx 1 \)).
 
 ## Pitfalls
 
-- Confusing `out` (all steps, top layer) with `h_n` (last step, all layers).
-- Forgetting `batch_first=True`, or using it on one module but not another.
-- Not detaching the hidden state between truncated-BPTT chunks: the graph grows forever and memory explodes.
+> [!PITFALL]
+> - Confusing `out` (all steps, top layer) with `h_n` (last step, all layers).
+> - Forgetting `batch_first=True`, or using it on one module but not another.
+> - Not detaching the hidden state between truncated-BPTT chunks: the graph grows forever and memory explodes.
+> - Taking `out[:, -1]` on a right-padded batch: for short sequences that is a padding step, not the last real token. Use `h_n` with packed sequences or gather at `lengths - 1`.
+
+> [!DEEP] Recurrence, then and now
+> **History of the gates.** The 1997 LSTM had no forget gate; Gers, Schmidhuber and Cummins (2000) added it, and it turned out to be the most important gate. Jozefowicz, Zaremba and Sutskever (2015) searched over 10,000 recurrent architectures and found none that reliably beat an LSTM with forget-gate bias initialised to 1, which on its own closed most of the gap to the GRU.
+>
+> **Bidirectional and stacked RNNs.** A bidirectional RNN runs one RNN forward and one backward and concatenates their states, so every position sees both past and future (fine for tagging and encoders, impossible for generation). Stacking layers (`num_layers=2..4`) with dropout between them was the 2015–2017 recipe for translation (GNMT used 8 layers with residual connections).
+>
+> **Why recurrence is slow, and how to fix it.** Nonlinear recurrences \( h_t = f(h_{t-1}, x_t) \) must run sequentially. But a **linear** recurrence \( h_t = a_t \odot h_{t-1} + b_t \) is associative: \( (a_2, b_2) \circ (a_1, b_1) = (a_2 a_1,\ a_2 b_1 + b_2) \), so a parallel prefix scan computes all \( h_t \) in \( O(\log T) \) depth. That is the trick behind S4, the LRU (Orvieto et al., 2023), Mamba (Gu and Dao, 2023, whose \( a_t, b_t \) depend on the input: "selective"), and minimal GRUs whose gates depend only on \( x_t \) (Feng et al., 2024, "Were RNNs All We Needed?").
+>
+> **Inference trade-off.** A Transformer's KV cache grows linearly with context; an RNN or SSM carries a fixed-size state, so per-token cost and memory are constant. That is why hybrid models (Jamba, some Mamba-Transformer mixes) interleave a few attention layers with many recurrent ones.
+>
+> **Orthogonal and unitary RNNs.** Keeping \( W_{hh} \) orthogonal pins all singular values at 1 and prevents both vanishing and exploding through the linear part; IRNN (Le et al., 2015) simply initialised \( W_{hh} = I \) with ReLU. These work on toy long-memory tasks but gating won in practice.
 
 ### Interview angle
 
-"Why do vanilla RNNs struggle with long sequences and how does LSTM help?" Repeated multiplication by the recurrent Jacobian shrinks gradients; the LSTM's additive cell update with a forget gate gives a gradient path controlled by `f_t`. Then: "Why did transformers replace them?" Parallelism over sequence positions and direct long-range connections.
+"Why do vanilla RNNs struggle with long sequences and how does LSTM help?" Repeated multiplication by the recurrent Jacobian shrinks gradients; the LSTM's additive cell update with a forget gate gives a gradient path controlled by \( f_t \). Then: "Why did transformers replace them?" Parallelism over sequence positions and direct long-range connections.
+
+> [!INTERVIEW]
+> Draw the cell-state line and say: "the vanilla RNN multiplies by \( \operatorname{diag}(\tanh')W_{hh} \) every step, so the gradient is a product of \( T \) matrices; the LSTM's cell path multiplies only by \( f_t \), which the model can hold near 1." Then mention that Mamba-style models bring recurrence back with linear, parallel-scannable updates.
+
+> [!REMEMBER]
+> - RNN: \( h_t = \tanh(W_{xh}x_t + W_{hh}h_{t-1} + b) \), same weights every step; BPTT sums gradients over time.
+> - Gradients through time are a product of Jacobians: vanish or explode. Clip for exploding; gate for vanishing.
+> - LSTM: \( c_t = f_t \odot c_{t-1} + i_t \odot g_t \), an additive memory path. Transformers won on parallelism and path length.
 
 ### Check yourself
-- Write the vanilla RNN update. :: `h_t = tanh(W_xh @ x_t + W_hh @ h_{t-1} + b)`.
+- Write the vanilla RNN update. :: \( h_t = \tanh(W_{xh}x_t + W_{hh}h_{t-1} + b) \).
 - Scalar RNN with w_x=1, w_h=0.5, input [1, 0]: compute h_1 and h_2. :: h_1 = tanh(1) ≈ 0.762, h_2 = tanh(0.381) ≈ 0.363.
 - What are the LSTM's gates and what does each control? :: Forget (keep old cell memory), input (write new candidate), output (expose memory as h_t).
 - Why do gradients survive longer in an LSTM? :: The cell update is additive, so `∂c_t/∂c_{t-1} = f_t`, which can stay near 1 across many steps.
@@ -3922,17 +4207,25 @@ Then make the sequence 50 steps long, call `out[0, -1, 0].backward()` and inspec
 - GRU :: Two gates (update z, reset r); `h_t = (1-z) h_{t-1} + z n_t`; fewer params than LSTM.
 - `nn.LSTM` outputs :: `out` (B, T, H) top layer all steps; `(h_n, c_n)` each (num_layers, B, H).
 - Why transformers beat RNNs :: Parallel over positions in training and O(1) path between any two tokens.
+- Linear recurrence trick (S4, Mamba) :: h_t = a_t ⊙ h_{t−1} + b_t is associative, so a parallel scan computes all steps in O(log T) depth.
+- Forget-gate bias init :: Set to 1 so the LSTM starts by remembering; gradients flow along the cell state from the start.
 
 # Embeddings: dense vectors for discrete things
-<!-- mins: 12 | tags: deep-learning, embeddings, word2vec, nn-embedding -->
+<!-- mins: 16 | tags: deep-learning, embeddings, word2vec, nn-embedding -->
+
+> [!TLDR]
+> An embedding gives every discrete symbol (word, token, user, product) a learned dense vector, stored as one row of a \( (V, d) \) table. Looking up a row is the same as multiplying a one-hot vector by the table. Training pushes symbols used in similar contexts towards similar vectors, so cosine similarity in embedding space becomes "semantic similarity": the engine of word2vec, recommenders, semantic search and every LLM's first layer.
 
 ## The problem
 
 Neural networks do arithmetic on vectors. Words, product IDs, user IDs and tokens are discrete symbols. How do you feed "cat" into a matrix multiply?
 
+> [!ANALOGY]
+> One-hot is a phone book: every person gets their own page, and page numbers say nothing about who is similar. An embedding is a map: every person gets coordinates, and neighbours on the map have something in common. Training draws the map.
+
 ## One-hot encoding and its limits
 
-With a vocabulary of `V` words, represent word `k` as a length-`V` vector with a 1 at position `k`:
+With a vocabulary of \( V \) words, represent word \( k \) as a length-\( V \) vector with a 1 at position \( k \):
 
 ```text
 vocab: [the, cat, dog, sat]
@@ -3942,7 +4235,7 @@ dog -> [0, 0, 1, 0]
 
 Problems:
 
-- Huge and sparse: `V = 50,000` means 50,000-dimensional inputs.
+- Huge and sparse: \( V = 50{,}000 \) means 50,000-dimensional inputs.
 - Every pair of words is equally different: the dot product of any two distinct one-hots is 0. "cat" is as far from "dog" as from "carburettor". Nothing learned about cats transfers to dogs.
 
 ## Dense embeddings
@@ -3955,17 +4248,39 @@ dog -> [ 0.19, -0.35, 0.80, ...]   close to cat
 car -> [-0.62,  0.11, 0.05, ...]   far away
 ```
 
-An **embedding table** is a matrix `E` of shape `(V, d)`. Row `k` is the vector for symbol `k`. Looking up a word is just indexing a row.
+```diagram
+{"type":"plot","title":"A trained embedding space (2-D projection, illustrative)","x":[-3,3],"y":[-3,3],"xlabel":"dim 1","ylabel":"dim 2","series":[
+ {"label":"animals","kind":"scatter","points":[[1.6,1.9],[1.9,1.5],[1.2,1.4],[2.2,2.1]]},
+ {"label":"vehicles","kind":"scatter","points":[[-1.8,-1.2],[-2.2,-1.6],[-1.5,-1.9]]},
+ {"label":"food","kind":"scatter","points":[[1.5,-2.0],[2.1,-1.6]]}],
+ "marks":[{"at":[1.6,1.9],"label":"cat"},{"at":[1.9,1.5],"label":"dog"},{"at":[1.2,1.4],"label":"kitten"},{"at":[2.2,2.1],"label":"puppy"},
+ {"at":[-1.8,-1.2],"label":"car"},{"at":[-2.2,-1.6],"label":"truck"},{"at":[-1.5,-1.9],"label":"bus"},
+ {"at":[1.5,-2.0],"label":"bread"},{"at":[2.1,-1.6],"label":"rice"}],
+ "caption":"Nobody tells the model these groups exist. Words used in similar contexts land near each other because that lowers the training loss."}
+```
+
+An **embedding table** is a matrix \( E \) of shape \( (V, d) \). Row \( k \) is the vector for symbol \( k \). Looking up a word is just indexing a row.
 
 ## The lookup is a matrix multiply
 
-Multiplying a one-hot row vector by `E` selects one row:
+Multiplying a one-hot row vector by \( E \) selects one row:
 
-```text
-one_hot(cat) @ E = [0, 1, 0, 0] @ E = E[1]
+$$
+\operatorname{onehot}(\text{cat})\,E = [0, 1, 0, 0]\,E = E_{1,:}
+$$
+
+```diagram
+{"type":"matrix","title":"one-hot × table = row lookup","items":[
+ {"label":"one-hot","values":[[0,1,0,0]],"hl":[[0,1]]},
+ {"label":"E (4×3)","values":[[0.5,-0.1,0.3],[0.2,-0.4,0.8],[0.2,-0.3,0.8],[-0.6,0.1,0.0]],"hl":[[1,0],[1,1],[1,2]]},
+ {"label":"vector","values":[[0.2,-0.4,0.8]],"hl":[[0,0],[0,1],[0,2]]}],"ops":["×","="],
+ "caption":"Rows of E are the, cat, dog, sat. Every zero in the one-hot wipes out a row; the single 1 copies row 'cat' through. Indexing computes the same thing without the wasted multiplies."}
 ```
 
 So an embedding layer is mathematically a Linear layer (no bias) applied to one-hot inputs, implemented efficiently as indexing. During backprop, only the rows that were looked up receive gradient.
+
+> [!KEY]
+> An embedding table is just a weight matrix you index into. Everything you know about Linear layers (gradients, weight decay, initialisation) applies; the only special part is that each step updates only the rows that appeared in the batch.
 
 ## nn.Embedding
 
@@ -3985,7 +4300,7 @@ print(torch.allclose(vecs, same))                            # True: lookup == o
 
 The inputs must be integer (`long`) ids in `[0, V)`. An id out of range gives "index out of range" on CPU and an opaque "device-side assert triggered" on CUDA.
 
-`padding_idx=0` makes row 0 a fixed zero vector that gets no gradient, for padded positions. Embedding tables are often a large share of a language model's parameters: `50,000 x 768 = 38.4M` parameters in a GPT-2-small-sized vocabulary table.
+`padding_idx=0` makes row 0 a fixed zero vector that gets no gradient, for padded positions. Embedding tables are often a large share of a language model's parameters: \( 50{,}000 \times 768 = 38.4\text{M} \) parameters in a GPT-2-small-sized vocabulary table.
 
 ## word2vec intuition (Mikolov et al., 2013)
 
@@ -3999,27 +4314,44 @@ Idea from linguistics: "you shall know a word by the company it keeps". Words in
 
 Each word gets a vector. The model scores a pair by the dot product of the centre word's vector and the context word's vector, pushed through a sigmoid.
 
-Computing a softmax over a 50,000-word vocabulary for every pair is expensive, so **negative sampling** turns it into binary classification: real pairs should score high (label 1), and `k` random "noise" words paired with the centre should score low (label 0).
+Computing a softmax over a 50,000-word vocabulary for every pair is expensive, so **negative sampling** turns it into binary classification: real pairs should score high (label 1), and \( k \) random "noise" words paired with the centre should score low (label 0).
+
+> [!MATH] The skip-gram negative-sampling (SGNS) loss
+> Each word has two vectors: \( v_w \) when it is the centre and \( u_w \) when it is context. For a real pair (centre \( c \), context \( o \)) and \( k \) negatives \( n_1..n_k \) drawn from the noise distribution \( P_n \):
+> $$
+> \mathcal{L} = -\log\sigma(u_o^\top v_c) - \sum_{i=1}^{k}\log\sigma(-u_{n_i}^\top v_c)
+> $$
+> The first term pulls \( v_c \) towards its real context; the second pushes it away from random words. word2vec samples negatives from the unigram distribution raised to the 3/4 power, \( P_n(w) \propto f(w)^{3/4} \), which boosts rare words relative to "the". Typical \( k \): 5–20 for small corpora, 2–5 for large ones.
 
 The result: words that appear in similar contexts get pushed towards similar vectors. Famous side effect: vector arithmetic captures relations, `vec(king) - vec(man) + vec(woman)` is closest to `vec(queen)` (approximately, and less cleanly than often claimed).
+
+```diagram
+{"type":"plot","title":"Relations as directions (illustrative)","x":[0,4],"y":[0,4],"xlabel":"dim 1","ylabel":"dim 2","series":[
+ {"label":"man → woman","kind":"line","points":[[0.6,0.8],[1.6,1.9]]},
+ {"label":"king → queen","kind":"line","points":[[2.2,1.4],[3.2,2.5]]},
+ {"label":"royalty offset","kind":"line","points":[[0.6,0.8],[2.2,1.4]],"style":"dashed"}],
+ "marks":[{"at":[0.6,0.8],"label":"man"},{"at":[1.6,1.9],"label":"woman"},{"at":[2.2,1.4],"label":"king"},{"at":[3.2,2.5],"label":"queen"}],
+ "caption":"If the 'gender' offset is roughly the same vector everywhere, king − man + woman lands near queen. Real embeddings satisfy this only approximately."}
+```
 
 ## Similarity in embedding space
 
 **Cosine similarity** compares directions and ignores length:
 
-```text
-cos(a, b) = (a · b) / (|a| * |b|)       in [-1, 1]
-```
+$$
+\cos(a, b) = \frac{a \cdot b}{\lVert a \rVert\,\lVert b \rVert} \in [-1, 1]
+$$
 
-Example: `a = [1, 2, 0]`, `b = [2, 4, 1]`, `c = [-1, 0, 2]`.
+\( a \cdot b \) is the dot product and \( \lVert a \rVert \) the Euclidean length. Example: \( a = [1, 2, 0] \), \( b = [2, 4, 1] \), \( c = [-1, 0, 2] \).
 
-```text
-a · b = 2 + 8 + 0 = 10;  |a| = sqrt(5) = 2.236;  |b| = sqrt(21) = 4.583
-cos(a, b) = 10 / 10.247 = 0.976        nearly the same direction
-
-a · c = -1 + 0 + 0 = -1;  |c| = sqrt(5) = 2.236
-cos(a, c) = -1 / 5 = -0.2              unrelated / slightly opposite
-```
+$$
+\begin{aligned}
+a \cdot b &= 2 + 8 + 0 = 10, \quad \lVert a \rVert = \sqrt{5} = 2.236, \quad \lVert b \rVert = \sqrt{21} = 4.583\\
+\cos(a, b) &= 10 / 10.247 = 0.976 \quad \text{(nearly the same direction)}\\
+a \cdot c &= -1 + 0 + 0 = -1, \quad \lVert c \rVert = \sqrt{5} = 2.236\\
+\cos(a, c) &= -1 / 5 = -0.2 \quad \text{(unrelated / slightly opposite)}
+\end{aligned}
+$$
 
 ```python
 a = torch.tensor([1., 2., 0.]); b = torch.tensor([2., 4., 1.]); c = torch.tensor([-1., 0., 2.])
@@ -4042,17 +4374,67 @@ Nearest-neighbour search over normalised embeddings is the engine of semantic se
 
 ## Try it
 
-Train tiny embeddings: build skip-gram pairs from a few sentences, make two `nn.Embedding(V, 16)` tables (centre and context), score pairs with a dot product, train with `BCEWithLogitsLoss` against random negatives, then print each word's nearest neighbours by cosine similarity.
+> [!TRY] Train tiny word2vec embeddings
+> Build skip-gram pairs from a few sentences, make two `nn.Embedding` tables (centre and context), score pairs with a dot product, train against random negatives, then print each word's nearest neighbour by cosine similarity.
+> ```python
+> import torch, torch.nn as nn, torch.nn.functional as F
+> torch.manual_seed(0)
+> corpus = ["the cat eats food", "the dog eats food", "a cat sleeps at home", "a dog sleeps at home",
+>           "the car needs fuel", "the truck needs fuel", "a car drives on roads", "a truck drives on roads"]
+> words = sorted({w for s in corpus for w in s.split()}); idx = {w: i for i, w in enumerate(words)}
+> pairs = [(idx[s[i]], idx[s[j]]) for s in (line.split() for line in corpus)
+>          for i in range(len(s)) for j in range(max(0, i - 2), min(len(s), i + 3)) if i != j]
+> c, o = torch.tensor(pairs).T                          # (P,) centre ids, (P,) context ids
+> V, d, k = len(words), 8, 3
+> centre, ctx = nn.Embedding(V, d), nn.Embedding(V, d)  # two tables, as in word2vec
+> opt = torch.optim.Adam([*centre.parameters(), *ctx.parameters()], lr=0.05)
+> for step in range(500):
+>     neg = torch.randint(0, V, (len(c), k))            # (P, k) random negatives
+>     vc = centre(c)                                    # (P, d)
+>     pos = (vc * ctx(o)).sum(-1)                       # (P,) scores of real pairs
+>     negs = (ctx(neg) @ vc.unsqueeze(-1)).squeeze(-1)  # (P, k, d) @ (P, d, 1) -> (P, k)
+>     loss = -(F.logsigmoid(pos).mean() + F.logsigmoid(-negs).sum(-1).mean())
+>     opt.zero_grad(); loss.backward(); opt.step()
+> E = F.normalize(centre.weight, dim=1)                 # unit rows: dot = cosine
+> for w in ["cat", "dog", "car", "truck"]:
+>     print(w, "->", words[(E @ E[idx[w]]).topk(2).indices[1].item()])   # cat -> dog, car -> truck
+> ```
+> "cat" and "dog" never appear in the same sentence, yet end up neighbours: they share contexts.
 
 ## Pitfalls
 
-- Passing float tensors to `nn.Embedding` (must be integer ids).
-- Comparing embeddings with raw dot products when their norms vary a lot; normalise or use cosine.
-- Assuming static word2vec vectors handle polysemy (they do not).
+> [!PITFALL]
+> - Passing float tensors to `nn.Embedding` (must be integer ids).
+> - Comparing embeddings with raw dot products when their norms vary a lot; normalise or use cosine.
+> - Assuming static word2vec vectors handle polysemy (they do not).
+> - Mixing embeddings from two different models (or two versions of one model) in the same vector index: their spaces are unrelated, so similarities are meaningless.
+
+> [!DEEP] What embedding experts know
+> **word2vec is matrix factorisation.** Levy and Goldberg (2014) showed SGNS with \( k \) negatives is implicitly factorising the shifted pointwise mutual information matrix: at the optimum \( u_o^\top v_c = \operatorname{PMI}(c, o) - \log k \), where \( \operatorname{PMI}(c,o) = \log\frac{P(c,o)}{P(c)P(o)} \). GloVe (Pennington et al., 2014) factorises log co-occurrence counts directly. Neural and count-based methods are closer than they look.
+>
+> **Subwords.** fastText (Bojanowski et al., 2017) represents a word as the sum of its character n-gram vectors, so unseen and misspelled words still get sensible vectors. Modern LLMs sidestep the problem with subword tokenisers (BPE), so the vocabulary is closed.
+>
+> **Weight tying.** Language models often share the input embedding with the output projection (Press and Wolf, 2017): logits are \( h\,E^\top \). It saves \( Vd \) parameters and usually improves perplexity for small models; GPT-2 does this.
+>
+> **Contrastive embeddings.** Sentence and image embeddings for search are trained with InfoNCE: for a batch of \( B \) positive pairs, \( \mathcal{L} = -\log\frac{\exp(s(q, p^+)/\tau)}{\sum_{j=1}^{B}\exp(s(q, p_j)/\tau)} \), using the other examples in the batch as negatives (Sentence-BERT, CLIP, E5). The temperature \( \tau \) (often learned, ~0.01–0.07) controls how sharply near neighbours are separated; bigger batches mean more negatives and better embeddings.
+>
+> **Geometry quirks.** Contextual embeddings are anisotropic: they occupy a narrow cone, so even unrelated sentences can have cosine 0.6+ (Ethayarajh, 2019). Absolute cosine thresholds therefore do not transfer between models; calibrate per model or rank instead.
+>
+> **Serving at scale.** Exact nearest-neighbour search is \( O(Nd) \) per query; production uses approximate indexes such as HNSW graphs or IVF with product quantisation (FAISS, ScaNN). Matryoshka representation learning (Kusupati et al., 2022) trains embeddings whose first 64, 128, ... dimensions are each usable on their own, so you can truncate for cheap search and re-rank with the full vector.
+>
+> **Huge ID spaces.** Recommenders with billions of IDs use the hashing trick (several hash functions into a smaller table), sparse optimizers (`nn.Embedding(..., sparse=True)` with `SparseAdam`) and sharded tables across GPUs; embedding tables can be terabytes.
 
 ### Interview angle
 
 "Why embeddings instead of one-hot?" Dense, low-dimensional, learned similarity, generalisation across related items. "Explain word2vec" (skip-gram, negative sampling). "How would you find similar items?" Normalise embeddings and do (approximate) nearest-neighbour search on cosine similarity.
+
+> [!INTERVIEW]
+> Connect the pieces: "an embedding is a bias-free Linear layer on one-hot inputs; word2vec trains it with a contrastive objective (real vs random pairs); modern retrieval embeddings use the same idea with in-batch negatives and a temperature, then serve with an ANN index like HNSW." That one sentence spans 2013 to today.
+
+> [!REMEMBER]
+> - Embedding = \( (V, d) \) table; lookup = one-hot × \( E \); only looked-up rows get gradient.
+> - Similar contexts → similar vectors (distributional hypothesis); compare with cosine.
+> - word2vec: skip-gram + negative sampling; static vectors. Transformers: contextual vectors.
 
 ### Check yourself
 - Why are one-hot vectors a poor representation for words? :: High-dimensional, sparse, and every pair is equally dissimilar (dot product 0), so nothing transfers between related words.
@@ -4070,9 +4452,14 @@ Train tiny embeddings: build skip-gram pairs from a few sentences, make two `nn.
 - Cosine similarity :: `a·b / (|a||b|)`; direction-based similarity in [-1, 1].
 - Static vs contextual embeddings :: word2vec gives one vector per word; transformers give a vector per word occurrence depending on context.
 - `padding_idx` :: Embedding row fixed at zero with no gradient, for padding tokens.
+- Weight tying :: Share the input embedding matrix with the output projection (logits = h Eᵀ); saves V·d params.
+- InfoNCE :: Contrastive loss: softmax over similarity/τ of the positive vs in-batch negatives; trains retrieval embeddings (CLIP, E5).
 
 # Seq2seq and the birth of attention
-<!-- mins: 13 | tags: deep-learning, seq2seq, attention, bahdanau -->
+<!-- mins: 17 | tags: deep-learning, seq2seq, attention, bahdanau -->
+
+> [!TLDR]
+> Seq2seq maps one sequence to another of a different length with an encoder RNN and a decoder RNN. Squeezing the whole input into one fixed vector was the bottleneck. Attention removed it: at every output step the decoder scores all encoder states, softmaxes the scores into weights and takes a weighted average. Rename the parts query, keys and values and you have the core operation of the Transformer.
 
 ## The problem
 
@@ -4085,13 +4472,21 @@ Sutskever, Vinyals and Le (2014) and Cho et al. (2014) used two RNNs:
 - The **encoder** reads the source sentence and ends with a final hidden state: a fixed-size vector meant to summarise the whole sentence.
 - The **decoder** starts from that vector and generates the target one token at a time, feeding each generated token back in as the next input, until it emits an end-of-sentence token.
 
-```text
-encoder:  the -> black -> cat -> [h_final]
-                                     |
-decoder:                  <s> -> le -> chat -> noir -> </s>
+```diagram
+{"type":"flow","title":"Seq2seq without attention","gap":[170,80],"nodes":[
+ {"id":"e1","label":"enc","sub":"reads 'the'","col":0,"row":0},
+ {"id":"e2","label":"enc","sub":"reads 'black'","col":1,"row":0},
+ {"id":"e3","label":"enc","sub":"reads 'cat'","col":2,"row":0},
+ {"id":"z","label":"h_final","sub":"one fixed-size vector","kind":"tensor","col":2,"row":1,"hl":true},
+ {"id":"d1","label":"dec → le","sub":"input <s>","col":0,"row":2},
+ {"id":"d2","label":"dec → chat","sub":"input 'le'","col":1,"row":2},
+ {"id":"d3","label":"dec → noir","sub":"input 'chat'","col":2,"row":2}],
+ "edges":[{"from":"e1","to":"e2","label":"h₁"},{"from":"e2","to":"e3","label":"h₂"},{"from":"e3","to":"z"},
+ {"from":"z","to":"d1","label":"initial state","hl":true},{"from":"d1","to":"d2"},{"from":"d2","to":"d3"}],
+ "caption":"Everything the decoder knows about the source must pass through h_final: the bottleneck."}
 ```
 
-**Teacher forcing**: during training, the decoder is fed the **true** previous token rather than its own prediction, so every step can be trained in parallel from correct context. At inference you must feed back its own outputs, using greedy decoding or **beam search** (keep the `k` best partial translations at each step).
+**Teacher forcing**: during training, the decoder is fed the **true** previous token rather than its own prediction, so every step can be trained in parallel from correct context. At inference you must feed back its own outputs, using greedy decoding or **beam search** (keep the \( k \) best partial translations at each step).
 
 ## The bottleneck
 
@@ -4099,49 +4494,77 @@ Everything the decoder knows about the source must squeeze through one fixed-siz
 
 ## Bahdanau attention (2014)
 
-Bahdanau, Cho and Bengio ("Neural Machine Translation by Jointly Learning to Align and Translate") asked: why force everything into one vector? Keep **all** encoder hidden states `h_1 ... h_S` and let the decoder, at each output step, **look back** at them and pick what it needs.
+Bahdanau, Cho and Bengio ("Neural Machine Translation by Jointly Learning to Align and Translate") asked: why force everything into one vector? Keep **all** encoder hidden states \( h_1 \dots h_S \) and let the decoder, at each output step, **look back** at them and pick what it needs.
 
-At decoder step `t`, with previous decoder state `s_{t-1}`:
+> [!ANALOGY]
+> A human translator does not memorise the sentence, close the book and then write. While writing each French word, their eyes go back to the relevant English words. Attention gives the decoder eyes.
 
-```text
-1. score each source position:  e_tj = v^T tanh(W @ s_{t-1} + U @ h_j)     (additive score)
-2. normalise:                    alpha_tj = softmax over j of e_tj          (weights sum to 1)
-3. context vector:               c_t = sum over j of alpha_tj * h_j         (weighted average)
-4. decoder step uses c_t along with the previous token to produce s_t and the next word
-```
+At decoder step \( t \), with previous decoder state \( s_{t-1} \):
 
-The weights `alpha_tj` are a soft, differentiable **alignment**: when producing "chat" the model puts most weight on "cat". Nobody labels the alignment; it is learned end-to-end from translation pairs because it lowers the loss.
+$$
+\begin{aligned}
+e_{tj} &= v^\top \tanh(W s_{t-1} + U h_j) && \text{1. score each source position (additive score)}\\
+\alpha_{tj} &= \frac{\exp(e_{tj})}{\sum_{j'} \exp(e_{tj'})} && \text{2. softmax over } j \text{ (weights sum to 1)}\\
+c_t &= \textstyle\sum_j \alpha_{tj}\, h_j && \text{3. context vector: weighted average}
+\end{aligned}
+$$
 
-```text
-            the   black   cat
-le          0.9   0.05    0.05
-chat        0.05  0.1     0.85
-noir        0.05  0.85    0.1      (illustrative attention weights)
+4. The decoder step uses \( c_t \) along with the previous token to produce \( s_t \) and the next word. \( W \), \( U \) and \( v \) are learned; \( S \) is the source length.
+
+The weights \( \alpha_{tj} \) are a soft, differentiable **alignment**: when producing "chat" the model puts most weight on "cat". Nobody labels the alignment; it is learned end-to-end from translation pairs because it lowers the loss.
+
+```diagram
+{"type":"matrix","title":"Attention weights α (illustrative)","rows":["le","chat","noir"],"cols":["the","black","cat"],"scale":"heat","digits":2,
+ "values":[[0.9,0.05,0.05],[0.05,0.1,0.85],[0.05,0.85,0.1]],"hl":[[1,2],[2,1]],
+ "caption":"Row = output word, column = source word; each row sums to 1. The model learned that French puts the adjective after the noun: the alignment crosses."}
 ```
 
 ## Dot-product attention, worked by hand
 
-Luong et al. (2015) simplified the score to a dot product: `e_j = s · h_j`. Example with three encoder states and a decoder query:
+Luong et al. (2015) simplified the score to a dot product: \( e_j = s \cdot h_j \). Example with three encoder states and a decoder query:
 
-```text
-h_1 = [1, 0],  h_2 = [0, 1],  h_3 = [1, 1],   query s = [2, 0]
+$$
+\begin{aligned}
+&h_1 = [1, 0],\quad h_2 = [0, 1],\quad h_3 = [1, 1],\qquad s = [2, 0]\\
+&\text{scores: } s\cdot h_1 = 2,\quad s\cdot h_2 = 0,\quad s\cdot h_3 = 2\\
+&\text{softmax: } e^2 = 7.389,\ e^0 = 1,\ e^2 = 7.389;\ \text{sum} = 15.778\\
+&\alpha = [0.468,\ 0.063,\ 0.468]\\
+&c = 0.468\,[1,0] + 0.063\,[0,1] + 0.468\,[1,1] = [0.937,\ 0.532]
+\end{aligned}
+$$
 
-scores:   s·h_1 = 2,  s·h_2 = 0,  s·h_3 = 2
-softmax:  e^2 = 7.389, e^0 = 1, e^2 = 7.389; sum = 15.778
-alpha  =  [0.468, 0.063, 0.468]
-context = 0.468*[1,0] + 0.063*[0,1] + 0.468*[1,1] = [0.937, 0.532]
+The query "asks for" the first dimension; \( h_1 \) and \( h_3 \) match and dominate the context.
+
+```diagram
+{"type":"flow","title":"Dot-product attention for one query","gap":[160,80],"nodes":[
+ {"id":"q","label":"query s","sub":"(B, E)","kind":"tensor","col":0,"row":0},
+ {"id":"k","label":"keys H","sub":"(B, S, E)","kind":"tensor","col":2,"row":0},
+ {"id":"dot","label":"·","kind":"op","col":1,"row":0},
+ {"id":"sc","label":"scores","sub":"(B, S)","kind":"tensor","col":1,"row":1},
+ {"id":"sm","label":"softmax","sub":"over S","col":0,"row":1,"hl":true},
+ {"id":"a","label":"weights α","sub":"(B, S), sum 1","kind":"tensor","col":0,"row":2},
+ {"id":"ws","label":"Σ","kind":"op","col":1,"row":2},
+ {"id":"v","label":"values H","sub":"(B, S, E)","kind":"tensor","col":2,"row":2},
+ {"id":"c","label":"context","sub":"(B, E)","kind":"tensor","col":1,"row":3}],
+ "edges":[{"from":"q","to":"dot"},{"from":"k","to":"dot"},{"from":"dot","to":"sc"},{"from":"sc","to":"sm"},{"from":"sm","to":"a"},
+ {"from":"a","to":"ws"},{"from":"v","to":"ws"},{"from":"ws","to":"c"}],
+ "caption":"Score, normalise, average. Here keys and values are the same encoder states; the Transformer gives them separate projections."}
 ```
 
-The query "asks for" the first dimension; `h_1` and `h_3` match and dominate the context.
+> [!MATH] Why large dot products make softmax "peaky"
+> If query and key components are independent with mean 0 and variance 1, then \( q \cdot k = \sum_{i=1}^{d} q_i k_i \) has mean 0 and variance \( d \). With \( d = 512 \) the scores have standard deviation about 22, softmax puts nearly all weight on the single largest score, and its gradient (which is \( \alpha_j(\delta_{jk} - \alpha_k) \)) is almost zero everywhere. Dividing by \( \sqrt{d} \) restores unit variance: that is the "scaled" in scaled dot-product attention.
 
 ## The vocabulary that carried forward
 
 Rename the pieces and you have the transformer's core operation:
 
-- **Query**: what the current step is looking for (decoder state `s`).
-- **Keys**: what each position offers for matching (encoder states `h_j`, used in the score).
-- **Values**: what each position contributes if selected (also `h_j` here).
+- **Query**: what the current step is looking for (decoder state \( s \)).
+- **Keys**: what each position offers for matching (encoder states \( h_j \), used in the score).
+- **Values**: what each position contributes if selected (also \( h_j \) here).
 - Output = softmax(query · keys) weighted sum of values.
+
+> [!KEY]
+> Attention is a soft, differentiable dictionary lookup: compare the query with every key, turn the similarities into weights, return the weighted mix of values. Because every position is one hop away, distance in the sequence stops mattering.
 
 ## In code
 
@@ -4173,15 +4596,15 @@ def dot_attention(s, H):                    # Luong-style; s: (B, E), H: (B, S, 
 
 ## Try it
 
-```python
-H = torch.tensor([[[1., 0.], [0., 1.], [1., 1.]]])   # (B=1, S=3, E=2)
-s = torch.tensor([[2., 0.]])                         # (B=1, E=2)
-context, alpha = dot_attention(s, H)
-print(alpha)     # tensor([[0.4683, 0.0634, 0.4683]])
-print(context)   # tensor([[0.9366, 0.5317]])
-```
-
-Now scale the query to `[20, 0]` and watch the weights become nearly one-hot. Large dot products make softmax "peaky", which is why the transformer divides scores by `sqrt(d)`.
+> [!TRY] Reproduce the hand example, then make softmax peaky
+> ```python
+> H = torch.tensor([[[1., 0.], [0., 1.], [1., 1.]]])   # (B=1, S=3, E=2)
+> s = torch.tensor([[2., 0.]])                         # (B=1, E=2)
+> context, alpha = dot_attention(s, H)
+> print(alpha)     # tensor([[0.4683, 0.0634, 0.4683]])
+> print(context)   # tensor([[0.9366, 0.5317]])
+> ```
+> Now scale the query to `[20, 0]` and watch the weights become nearly one-hot. Large dot products make softmax "peaky", which is why the transformer divides scores by \( \sqrt{d} \).
 
 ## From here to transformers
 
@@ -4191,13 +4614,38 @@ That architecture, its components (multi-head attention, positional encodings, c
 
 ## Pitfalls
 
-- Applying softmax over the wrong dimension (over batch or features instead of source positions).
-- Forgetting to mask padding positions, so the model attends to padding.
-- Thinking attention weights are a reliable explanation of model reasoning. They are a useful signal, not a proof.
+> [!PITFALL]
+> - Applying softmax over the wrong dimension (over batch or features instead of source positions).
+> - Forgetting to mask padding positions, so the model attends to padding.
+> - Thinking attention weights are a reliable explanation of model reasoning. They are a useful signal, not a proof.
+> - Masking with a large negative number in fp16 (for example `-1e9`) overflows to `-inf` or NaN; use `torch.finfo(dtype).min` or `float("-inf")` with care (a row that is fully masked then gives NaN).
+
+> [!DEEP] Attention before and around the Transformer
+> **Kernel regression, 1964.** Nadaraya–Watson regression predicts \( \hat{y}(x) = \sum_i \frac{K(x, x_i)}{\sum_j K(x, x_j)}\, y_i \): a similarity-weighted average of stored values. With \( K(q, k) = \exp(q \cdot k) \) this is exactly dot-product attention. d2l.ai teaches attention from this angle: queries, keys and values are just a learned, high-dimensional kernel smoother.
+>
+> **Score functions.** Luong et al. (2015) compared dot \( s^\top h \), general \( s^\top W h \) and concat (Bahdanau's additive). Additive attention behaves better for large \( d \) without scaling; scaled dot-product is as good once divided by \( \sqrt{d} \) and far faster as a single matmul. Luong also proposed "input feeding" (feeding the previous context vector into the next decoder step) and local attention over a window.
+>
+> **Exposure bias.** Teacher forcing trains on perfect prefixes, but inference conditions on the model's own (possibly wrong) prefixes. Scheduled sampling (Bengio et al., 2015) mixes in model predictions during training; in practice large models simply train on enough data that this matters less.
+>
+> **Beam search details.** Raw log-probability sums favour short outputs, so beams use length normalisation, \( \frac{1}{|y|^{\alpha}}\sum_t \log p(y_t \mid y_{<t}, x) \) with \( \alpha \approx 0.6\text{–}1 \) (GNMT), and sometimes a coverage penalty that discourages ignoring source words.
+>
+> **Copying.** Pointer networks (Vinyals et al., 2015) and pointer-generator summarisers (See et al., 2017) use the attention distribution itself as an output distribution over input positions, so the model can copy rare names and numbers from the source.
+>
+> **Is attention explanation?** Jain and Wallace (2019) showed very different attention maps can give the same predictions; Wiegreffe and Pinter (2019) replied that this depends on how you test. The consensus: attention weights show where information was read from, not why a decision was made.
+>
+> **Cost.** Each decoder step attends over \( S \) source states, so a full translation costs \( O(S \cdot T) \) score computations: the same quadratic-in-length cost that self-attention later made famous.
 
 ### Interview angle
 
 "What problem did attention solve in seq2seq?" The fixed-size bottleneck vector: the decoder could not access the details of long inputs. "Walk through attention computation": score, softmax, weighted sum, then name query, key, value. A follow-up: "Why scale dot products by sqrt(d)?" To keep score variance around 1 so softmax does not saturate.
+
+> [!INTERVIEW]
+> Give the computation with shapes: "query (B, E), keys (B, S, E): `H @ s.unsqueeze(-1)` gives scores (B, S); mask padding to −inf; softmax over S; `alpha.unsqueeze(1) @ H` gives the context (B, E)." Then add the variance argument for \( \sqrt{d} \). Shapes plus one derivation is exactly what interviewers probe.
+
+> [!REMEMBER]
+> - Seq2seq bottleneck: the whole source squeezed into one vector; attention lets every output step read every source state.
+> - Attention = score (dot or additive) → softmax over positions → weighted sum of values.
+> - Scale dot products by \( \sqrt{d} \) so softmax does not saturate; always mask padding.
 
 ### Check yourself
 - What is the bottleneck in a vanilla seq2seq model? :: The whole source sentence must be compressed into the encoder's single final hidden state.
@@ -4215,24 +4663,40 @@ That architecture, its components (multi-head attention, positional encodings, c
 - Attention output :: Softmax(query · keys) weighted average of values.
 - Attention as alignment :: Learned soft weights showing which source positions each output step uses.
 - Attention Is All You Need (2017) :: Transformer: drops recurrence, uses self-attention over all positions in parallel.
+- Why scale by √d :: q·k of d unit-variance components has variance d; dividing by √d keeps softmax from saturating.
+- Attention as kernel regression :: Nadaraya–Watson: similarity-weighted average of stored values; exp(q·k) kernel gives dot-product attention.
 
 # Autoencoders, VAEs and GANs: generative models before diffusion
-<!-- mins: 15 | tags: deep-learning, autoencoder, vae, gan, generative -->
+<!-- mins: 20 | tags: deep-learning, autoencoder, vae, gan, generative -->
+
+> [!TLDR]
+> Generative models learn the data distribution so they can create new samples. An autoencoder compresses through a bottleneck but its latent space is not sampleable. A VAE makes it sampleable by encoding to a Gaussian and adding a KL penalty, trained through the reparameterisation trick. A GAN trains a generator against a discriminator: sharp samples, unstable training. Both survive as parts of today's diffusion systems.
 
 ## The problem
 
-Everything so far was **discriminative**: given `x`, predict `y`. **Generative** models learn the data distribution itself so they can produce new samples (faces that do not exist), compress data, fill in missing parts, or flag inputs that look unlike the training data. Three families came before today's diffusion models and LLMs: autoencoders, VAEs and GANs.
+Everything so far was **discriminative**: given \( x \), predict \( y \). **Generative** models learn the data distribution itself so they can produce new samples (faces that do not exist), compress data, fill in missing parts, or flag inputs that look unlike the training data. Three families came before today's diffusion models and LLMs: autoencoders, VAEs and GANs.
 
 ## Autoencoders
 
 An autoencoder learns to copy its input to its output through a narrow **bottleneck**:
 
-```text
-x (784) -> encoder -> z (32) -> decoder -> x_hat (784)
-loss = reconstruction error, e.g. mean((x - x_hat)^2)
+```diagram
+{"type":"flow","title":"Autoencoder","gap":[150,80],"nodes":[
+ {"id":"x","label":"x","sub":"784 pixels","kind":"tensor","col":0,"row":0},
+ {"id":"enc","label":"encoder","col":1,"row":0},
+ {"id":"z","label":"z","sub":"32 numbers","kind":"tensor","col":2,"row":0,"hl":true},
+ {"id":"dec","label":"decoder","col":2,"row":1},
+ {"id":"xh","label":"x̂","sub":"784 pixels","kind":"tensor","col":1,"row":1},
+ {"id":"loss","label":"loss = ‖x − x̂‖²","kind":"note","col":0,"row":1}],
+ "edges":[{"from":"x","to":"enc"},{"from":"enc","to":"z"},{"from":"z","to":"dec"},{"from":"dec","to":"xh"},{"from":"xh","to":"loss","style":"dashed"},{"from":"x","to":"loss","style":"dashed"}],
+ "caption":"The bottleneck forces a compact code: 784 numbers must be rebuilt from 32. No labels needed."}
 ```
 
-Because `z` is much smaller than `x`, the network cannot memorise pixel by pixel. It must learn a compact code capturing the most important structure. No labels are needed: this is **self-supervised** learning.
+$$
+\mathcal{L}_{\text{recon}} = \frac{1}{n}\sum_{i=1}^{n} (x_i - \hat{x}_i)^2
+$$
+
+Because \( z \) is much smaller than \( x \), the network cannot memorise pixel by pixel. It must learn a compact code capturing the most important structure. No labels are needed: this is **self-supervised** learning.
 
 Uses:
 
@@ -4240,34 +4704,56 @@ Uses:
 - **Denoising**: corrupt the input, train to reconstruct the clean version.
 - **Anomaly detection**: train on normal data; inputs with high reconstruction error are suspicious (fraud, defects).
 
-Why not generate by feeding random `z` into the decoder? Because the plain autoencoder's latent space has no imposed structure. Codes of real images sit in scattered islands; a random `z` usually lands in a gap and decodes to garbage.
+Why not generate by feeding random \( z \) into the decoder? Because the plain autoencoder's latent space has no imposed structure. Codes of real images sit in scattered islands; a random \( z \) usually lands in a gap and decodes to garbage.
 
 ## Variational autoencoders (VAE)
 
 Kingma and Welling (2013) made the latent space usable for sampling. Two changes:
 
-1. The encoder outputs a **distribution** for each input, a mean `mu` and a log-variance `logvar` per latent dimension, instead of a single point.
-2. The loss adds a **KL divergence** term that pulls each of these distributions towards a standard normal `N(0, I)`.
+1. The encoder outputs a **distribution** for each input, a mean \( \mu \) and a log-variance \( \log\sigma^2 \) per latent dimension, instead of a single point.
+2. The loss adds a **KL divergence** term that pulls each of these distributions towards a standard normal \( \mathcal{N}(0, I) \).
 
-```text
-loss = reconstruction(x, x_hat) + KL( N(mu, sigma^2) || N(0, 1) )
-KL per dimension = -0.5 * (1 + logvar - mu^2 - exp(logvar))
-```
+$$
+\mathcal{L} = \underbrace{\text{recon}(x, \hat{x})}_{\text{be accurate}} + \underbrace{\mathrm{KL}\big(\mathcal{N}(\mu, \sigma^2)\,\|\,\mathcal{N}(0, 1)\big)}_{\text{stay near the prior}}, \qquad \mathrm{KL}_{\text{per dim}} = -\tfrac{1}{2}\left(1 + \log\sigma^2 - \mu^2 - \sigma^2\right)
+$$
 
-The two terms pull against each other. Reconstruction wants distinct, precise codes. KL wants every code to look like `N(0, 1)`, so codes overlap and fill the space smoothly. The result: sampling `z ~ N(0, I)` and decoding gives plausible new data, and walking between two codes morphs smoothly.
+The two terms pull against each other. Reconstruction wants distinct, precise codes. KL wants every code to look like \( \mathcal{N}(0, 1) \), so codes overlap and fill the space smoothly. The result: sampling \( z \sim \mathcal{N}(0, I) \) and decoding gives plausible new data, and walking between two codes morphs smoothly.
 
-KL check by hand: `mu = 0, logvar = 0` (exactly standard normal) gives `-0.5 * (1 + 0 - 0 - 1) = 0`. `mu = 1, logvar = 0` gives `-0.5 * (1 + 0 - 1 - 1) = 0.5`: penalised for drifting from the origin.
+KL check by hand: \( \mu = 0, \log\sigma^2 = 0 \) (exactly standard normal) gives \( -\frac{1}{2}(1 + 0 - 0 - 1) = 0 \). \( \mu = 1, \log\sigma^2 = 0 \) gives \( -\frac{1}{2}(1 + 0 - 1 - 1) = 0.5 \): penalised for drifting from the origin.
+
+> [!MATH] Where the VAE loss comes from: the ELBO
+> We want to maximise \( \log p_\theta(x) = \log\int p_\theta(x \mid z)\,p(z)\,dz \), which is intractable. Introduce the encoder \( q_\phi(z \mid x) \) and apply Jensen's inequality:
+> $$
+> \log p_\theta(x) \ge \mathbb{E}_{q_\phi(z\mid x)}\big[\log p_\theta(x \mid z)\big] - \mathrm{KL}\big(q_\phi(z \mid x)\,\|\,p(z)\big) = \text{ELBO}
+> $$
+> The gap is exactly \( \mathrm{KL}(q_\phi(z\mid x)\,\|\,p_\theta(z\mid x)) \ge 0 \). The first term is the reconstruction (BCE for Bernoulli pixels, MSE for Gaussian); the second is the KL penalty. For two Gaussians it has the closed form above, summed over latent dimensions. Minimising the VAE loss = maximising a lower bound on the data log-likelihood.
 
 ## The reparameterisation trick
 
-The encoder outputs `mu` and `sigma`, then we **sample** `z`. You cannot backprop through a random sampling step. Rewrite it so the randomness is an input:
+The encoder outputs \( \mu \) and \( \sigma \), then we **sample** \( z \). You cannot backprop through a random sampling step. Rewrite it so the randomness is an input:
 
-```text
-eps ~ N(0, 1)            sampled, no parameters
-z = mu + sigma * eps     deterministic, differentiable in mu and sigma
+$$
+\epsilon \sim \mathcal{N}(0, I) \ \ \text{(sampled, no parameters)}, \qquad z = \mu + \sigma \odot \epsilon \ \ \text{(deterministic, differentiable in } \mu, \sigma)
+$$
+
+```diagram
+{"type":"flow","title":"VAE forward pass with the reparameterisation trick","gap":[122,78],"nodes":[
+ {"id":"x","label":"x","kind":"tensor","col":0,"row":0},
+ {"id":"enc","label":"encoder","col":1,"row":0},
+ {"id":"mu","label":"μ","kind":"tensor","col":2,"row":0},
+ {"id":"lv","label":"log σ²","kind":"tensor","col":1,"row":1},
+ {"id":"eps","label":"ε ~ N(0, I)","sub":"no gradient needed","kind":"external","col":0,"row":2},
+ {"id":"mul","label":"×","kind":"op","col":1,"row":2},
+ {"id":"add","label":"+","kind":"op","col":2,"row":2,"hl":true},
+ {"id":"z","label":"z","kind":"tensor","col":3,"row":2},
+ {"id":"dec","label":"decoder → x̂","col":3,"row":1}],
+ "edges":[{"from":"x","to":"enc"},{"from":"enc","to":"mu"},{"from":"enc","to":"lv"},
+ {"from":"lv","to":"mul","label":"σ = exp(½ log σ²)"},{"from":"eps","to":"mul"},{"from":"mul","to":"add","label":"σ·ε"},
+ {"from":"mu","to":"add"},{"from":"add","to":"z"},{"from":"z","to":"dec"}],
+ "caption":"Randomness enters from the side (ε). The path from the loss back to μ and σ is only × and +, so ordinary backprop works."}
 ```
 
-Now gradients flow into `mu` and `sigma` through ordinary multiply and add. This trick appears throughout ML wherever sampling must be differentiated.
+Now gradients flow into \( \mu \) and \( \sigma \) through ordinary multiply and add. This trick appears throughout ML wherever sampling must be differentiated.
 
 ```python
 import torch
@@ -4306,24 +4792,49 @@ VAE samples tend to be blurry, partly because pixel-wise reconstruction losses a
 
 Goodfellow et al. (2014) took a different route. Two networks play a game:
 
-- The **generator** `G` turns random noise `z` into a fake sample `G(z)`.
-- The **discriminator** `D` sees real and fake samples and outputs the probability that its input is real.
+- The **generator** \( G \) turns random noise \( z \) into a fake sample \( G(z) \).
+- The **discriminator** \( D \) sees real and fake samples and outputs the probability that its input is real.
 
-`D` is trained to tell real from fake. `G` is trained to fool `D`. As `D` gets better at spotting fakes, `G` must produce more realistic samples.
+\( D \) is trained to tell real from fake. \( G \) is trained to fool \( D \). As \( D \) gets better at spotting fakes, \( G \) must produce more realistic samples.
 
-```text
-z ~ N(0, I) -> [G] -> fake image --\
-                                    >--> [D] -> P(real)
-             real image -----------/
+> [!ANALOGY]
+> A forger and a detective. Every time the detective learns a new tell, the forger fixes it. If they improve together, the forgeries become indistinguishable from the real thing. If the detective gets too good too fast, the forger gets no useful feedback and gives up.
+
+```diagram
+{"type":"flow","title":"GAN: two networks, one game","gap":[160,80],"nodes":[
+ {"id":"z","label":"z ~ N(0, I)","kind":"tensor","col":0,"row":0},
+ {"id":"g","label":"Generator G","col":1,"row":0},
+ {"id":"fake","label":"fake image","kind":"tensor","col":2,"row":0},
+ {"id":"real","label":"real image","kind":"store","col":2,"row":2},
+ {"id":"d","label":"Discriminator D","col":2,"row":1,"hl":true},
+ {"id":"p","label":"P(real)","kind":"tensor","col":1,"row":1}],
+ "edges":[{"from":"z","to":"g"},{"from":"g","to":"fake"},{"from":"fake","to":"d"},{"from":"real","to":"d"},{"from":"d","to":"p"},
+ {"from":"p","to":"g","label":"gradient: fool D","style":"dashed"}],
+ "caption":"D learns real → 1, fake → 0. G never sees real data: it learns only through D's gradient."}
 ```
 
 The original objective is a minimax game:
 
-```text
-min over G, max over D:  E_real[log D(x)] + E_z[log(1 - D(G(z)))]
+$$
+\min_G \max_D \; \mathbb{E}_{x \sim p_{\text{data}}}\big[\log D(x)\big] + \mathbb{E}_{z \sim p(z)}\big[\log(1 - D(G(z)))\big]
+$$
+
+In practice \( G \) maximises \( \log D(G(z)) \) instead (the "non-saturating" loss), because early on \( D \) rejects fakes easily and \( \log(1 - D(G(z))) \) has almost no gradient.
+
+```diagram
+{"type":"plot","title":"Generator loss vs how real D thinks the fake is","x":[0.01,0.99],"y":[-4.7,4.7],"xlabel":"D(G(z))","ylabel":"generator loss","series":[
+ {"label":"saturating: log(1 − D)","fn":"log(1-x)"},
+ {"label":"non-saturating: −log D","fn":"-log(x)"}],
+ "marks":[{"x":0.05,"label":"early training"},{"y":0}],
+ "caption":"Early on D(G(z)) ≈ 0. There the saturating curve is nearly flat (tiny gradient) while −log D is steep: same fixed point, much stronger signal."}
 ```
 
-In practice `G` maximises `log D(G(z))` instead (the "non-saturating" loss), because early on `D` rejects fakes easily and `log(1 - D(G(z)))` has almost no gradient.
+> [!MATH] What the GAN game is minimising
+> For a fixed \( G \), maximise \( \int p_{\text{data}}(x)\log D(x) + p_g(x)\log(1 - D(x))\,dx \) pointwise: \( a\log y + b\log(1-y) \) peaks at \( y = a/(a+b) \), so
+> $$
+> D^*(x) = \frac{p_{\text{data}}(x)}{p_{\text{data}}(x) + p_g(x)}
+> $$
+> Plugging \( D^* \) back in gives \( -\log 4 + 2\,\mathrm{JSD}(p_{\text{data}}\,\|\,p_g) \). So with an optimal discriminator, the generator minimises the Jensen–Shannon divergence, which is zero only when \( p_g = p_{\text{data}} \) (then \( D^* = 1/2 \) everywhere).
 
 ## A GAN training step
 
@@ -4369,17 +4880,53 @@ Diffusion models (learn to reverse a gradual noising process) took over image ge
 
 ## Try it
 
-Train the VAE on MNIST for 10 epochs (`transforms.ToTensor()` only, so pixels stay in [0, 1] for BCE), then decode a grid of random `z` and display it with `torchvision.utils.make_grid`. Next, encode two digits and decode 10 points on the line between their `mu` vectors.
+> [!TRY] Sample and interpolate with a VAE
+> Train the VAE on MNIST for 10 epochs (`transforms.ToTensor()` only, so pixels stay in [0, 1] for BCE), then decode a grid of random \( z \) and display it with `torchvision.utils.make_grid`. Next, encode two digits and decode 10 points on the line between their \( \mu \) vectors.
+>
+> First, confirm the KL formula and the reparameterisation gradient on their own:
+> ```python
+> import torch
+> mu = torch.tensor([0., 1.], requires_grad=True); logvar = torch.zeros(2, requires_grad=True)
+> kl = -0.5 * (1 + logvar - mu**2 - logvar.exp())     # per-dimension KL
+> print(kl)                                           # tensor([0.0000, 0.5000])
+> eps = torch.randn(10000, 2)                         # (N, 2) noise, no grad
+> z = mu + torch.exp(0.5 * logvar) * eps              # reparameterised samples
+> z.pow(2).mean(0).sum().backward()                  # sum over dims of E[z_d^2] = mu_d^2 + sigma_d^2
+> print(mu.grad, logvar.grad)                         # ≈ [0, 2] = 2·mu and ≈ [1, 1] = sigma^2
+> ```
 
 ## Pitfalls
 
-- Using `Normalize` (negative pixel values) with a sigmoid output and BCE loss in a VAE.
-- Forgetting `.detach()` on fakes in the discriminator step (wasted computation and unintended generator gradients).
-- Judging a GAN by its loss values instead of looking at samples and using metrics like FID.
+> [!PITFALL]
+> - Using `Normalize` (negative pixel values) with a sigmoid output and BCE loss in a VAE.
+> - Forgetting `.detach()` on fakes in the discriminator step (wasted computation and unintended generator gradients).
+> - Judging a GAN by its loss values instead of looking at samples and using metrics like FID.
+> - Averaging the VAE reconstruction over pixels (`reduction="mean"`) but summing the KL: the KL then dominates by a factor of 784 and every sample decodes to the same blurry average.
+
+> [!DEEP] What generative-model experts know
+> **β-VAE and posterior collapse.** Weighting the KL by \( \beta > 1 \) (Higgins et al., 2017) encourages disentangled latents at the cost of reconstruction. With powerful autoregressive decoders (text VAEs) the opposite failure appears: the decoder ignores \( z \) and the KL goes to 0 ("posterior collapse"). Fixes: KL annealing from 0 to 1 (Bowman et al., 2016) and "free bits" that stop penalising KL below a floor per dimension.
+>
+> **VQ-VAE.** van den Oord et al. (2017) replace the Gaussian latent with the nearest vector from a learned codebook and pass gradients through the non-differentiable lookup with the straight-through estimator. Discrete image tokens from VQ-VAE/VQGAN fed DALL·E 1, MaskGIT and many multimodal LLMs' image tokenisers.
+>
+> **Latent diffusion uses both families.** Stable Diffusion's autoencoder downsamples 8× (a 512×512×3 image becomes a 64×64×4 latent) with a light KL penalty plus a perceptual loss and a patch-GAN discriminator loss to keep details sharp; diffusion then runs in that latent space, about 48× fewer values than pixels.
+>
+> **Why GAN training is unstable.** Real images lie on a thin manifold; early on the real and fake distributions barely overlap, the JSD saturates at \( \log 2 \) and gives no useful gradient. WGAN (Arjovsky et al., 2017) minimises the Earth-Mover distance instead, which requires a 1-Lipschitz critic: first via weight clipping, then via a gradient penalty \( \lambda(\lVert\nabla_{\hat{x}} D(\hat{x})\rVert_2 - 1)^2 \) on interpolated points (WGAN-GP, Gulrajani et al., 2017). Spectral normalisation (Miyato et al., 2018) enforces the Lipschitz bound per layer cheaply and became the default.
+>
+> **Evaluating samples.** FID (Heusel et al., 2017) fits Gaussians to Inception features of real and generated images and computes \( \lVert\mu_r - \mu_g\rVert^2 + \operatorname{Tr}\!\left(\Sigma_r + \Sigma_g - 2(\Sigma_r\Sigma_g)^{1/2}\right) \). Lower is better; it rewards both quality and diversity, is biased for small sample counts (use 50K samples), and depends on the exact Inception weights and resizing, so only compare FIDs computed the same way.
+>
+> **GANs did not disappear.** Adversarial losses still sharpen VAE decoders, power super-resolution, and distil many-step diffusion models into 1–4-step samplers (adversarial diffusion distillation, SDXL-Turbo, 2023).
 
 ### Interview angle
 
 "Explain the reparameterisation trick" and "what are the two terms of the VAE loss?" are standard. For GANs: "describe the training loop", "what is mode collapse?", and "why did diffusion models overtake GANs?" (stable training and better coverage of the distribution).
+
+> [!INTERVIEW]
+> Show you know the theory under the recipes: "the VAE loss is the negative ELBO, a lower bound on \( \log p(x) \); the GAN with an optimal discriminator minimises the Jensen–Shannon divergence, which gives no gradient when the distributions do not overlap, hence WGAN and spectral norm." Then connect to today: Stable Diffusion's VAE plus a GAN loss.
+
+> [!REMEMBER]
+> - Autoencoder: bottleneck reconstruction; latent space not sampleable.
+> - VAE: loss = reconstruction + KL to \( \mathcal{N}(0, I) \) (negative ELBO); \( z = \mu + \sigma\epsilon \) makes sampling differentiable.
+> - GAN: G vs D minimax; use the non-saturating G loss; watch for instability and mode collapse.
 
 ### Check yourself
 - Why can't you sample from a plain autoencoder's latent space? :: Its latent codes have no imposed structure; random points fall in regions the decoder never learned.
@@ -4397,13 +4944,21 @@ Train the VAE on MNIST for 10 epochs (`transforms.ToTensor()` only, so pixels st
 - GAN :: Generator maps noise to samples; discriminator classifies real vs fake; trained adversarially.
 - Non-saturating generator loss :: Maximise log D(G(z)) instead of minimising log(1 - D(G(z))) for stronger early gradients.
 - Mode collapse :: GAN generator covers only a few modes of the data distribution.
+- ELBO :: log p(x) ≥ E_q[log p(x|z)] − KL(q(z|x) ‖ p(z)); the VAE loss is its negative.
+- Optimal GAN discriminator :: D*(x) = p_data / (p_data + p_g); then G minimises 2·JSD − log 4.
 
 # Reading real deep learning code
-<!-- mins: 15 | tags: pytorch, code-reading, resnet, training-script -->
+<!-- mins: 19 | tags: pytorch, code-reading, resnet, training-script -->
+
+> [!TLDR]
+> Reading model code is a procedure, not a talent: find the entry point and config, inventory the submodules in `__init__`, trace a concrete input's shape through every line of `forward`, identify the loss and what the outputs mean, then check the loop against the five canonical steps. Run it tiny with shape hooks to confirm. Most real bugs show up as a shape, mode, device or dimension mistake.
 
 ## The problem
 
 You will spend far more time reading model code (from papers, GitHub, colleagues, or an AI assistant) than writing it from scratch. Reading fluently is a learnable procedure: inventory the modules in `__init__`, trace shapes through `forward`, then check the training loop against the canonical five steps.
+
+> [!ANALOGY] For a C++ reader
+> An `nn.Module` is a class whose constructor allocates the members (layers own their weight tensors) and whose `forward` is `operator()`. `nn.Sequential` is a pipeline of functors. Reading `__init__` is reading the member declarations; reading `forward` is reading the one method that matters, with tensor shapes playing the role of types.
 
 ## Walkthrough 1: a ResNet basic block
 
@@ -4443,7 +4998,22 @@ Questions to ask while reading, with answers:
 - **Why does the 1x1 shortcut exist?** With `stride=2` or a channel change, `x` and `out` have different shapes and cannot be added.
 - **Why no ReLU before the add?** The design (He et al.) keeps the residual branch linear at the end so the block can output values of either sign before the final ReLU.
 
+> [!MATH] Why the conv bias is redundant before BatchNorm
+> For one channel, the conv output is \( u = w * x + b \). BatchNorm computes \( \gamma\,\frac{u - \mu_B}{\sigma_B} + \beta \), where \( \mu_B \) is the batch mean of \( u \). Since \( \mu_B = \operatorname{mean}(w * x) + b \), the \( b \) cancels in \( u - \mu_B \), and \( \sigma_B \) does not depend on \( b \) either. The output is identical for every \( b \), so the gradient with respect to \( b \) is exactly zero: a wasted parameter.
+
 Shape trace for `BasicBlock(64, 128, stride=2)` on `x` of shape `(8, 64, 32, 32)`:
+
+```diagram
+{"type":"flow","title":"Shape tracking through BasicBlock(64, 128, stride=2)","gap":[190,74],"nodes":[
+ {"id":"x","label":"x (8, 64, 32, 32)","kind":"tensor","col":0,"row":0},
+ {"id":"a","label":"(8, 128, 16, 16)","sub":"conv1 3×3 s2, bn1, relu","kind":"tensor","col":0,"row":1},
+ {"id":"b","label":"(8, 128, 16, 16)","sub":"conv2 3×3 s1, bn2","kind":"tensor","col":0,"row":2},
+ {"id":"s","label":"(8, 128, 16, 16)","sub":"shortcut: 1×1 conv s2, bn","kind":"tensor","col":1,"row":1},
+ {"id":"add","label":"+","kind":"op","col":1,"row":2,"hl":true},
+ {"id":"y","label":"out (8, 128, 16, 16)","sub":"relu","kind":"tensor","col":1,"row":3}],
+ "edges":[{"from":"x","to":"a"},{"from":"a","to":"b"},{"from":"b","to":"add"},{"from":"x","to":"s","label":"x itself"},{"from":"s","to":"add"},{"from":"add","to":"y"}],
+ "caption":"Both branches must arrive at exactly the same shape before the +. That constraint is why the 1×1 strided shortcut exists."}
+```
 
 ```text
 conv1 (3x3, s=2, p=1)   (8, 128, 16, 16)    (32 + 2 - 3)//2 + 1 = 16
@@ -4478,6 +5048,20 @@ class SmallResNet(nn.Module):                         # CIFAR-10 sized (32x32 im
 ```
 
 The pattern "each stage halves resolution and doubles channels" is near-universal in CNNs.
+
+```diagram
+{"type":"stack","title":"SmallResNet: where the parameters live","layers":[
+ {"label":"fc: Linear(256 → 10)","sub":"2,570","tag":"out"},
+ {"label":"global avg pool → (N, 256)","sub":"0"},
+ {"label":"layer3 → (N, 256, 8, 8)","sub":"2,099,712","hl":true},
+ {"label":"layer2 → (N, 128, 16, 16)","sub":"525,568"},
+ {"label":"layer1 → (N, 64, 32, 32)","sub":"147,968"},
+ {"label":"stem → (N, 64, 32, 32)","sub":"1,856","tag":"in"}],
+ "caption":"Doubling channels quadruples conv parameters (C_in·C_out), so the last stage holds ~76% of the 2.78M weights, while the early high-resolution stages dominate FLOPs."}
+```
+
+> [!KEY]
+> When you read a model, always produce two numbers per stage: output shape and parameter count. Shapes catch bugs; parameter counts tell you where capacity and memory go.
 
 ## Walkthrough 2: a typical training script
 
@@ -4552,6 +5136,16 @@ Also: `torchinfo.summary(model, input_size=(2, 3, 32, 32))` prints a shape table
 
 ## Reviewing AI-generated PyTorch code: checklist
 
+```diagram
+{"type":"mindmap","center":"Code review","width":520,"branches":[
+ {"label":"Loss","items":["No softmax before CE","Logits (N, C), labels int64 (N,)","Right reduction"],"hl":true},
+ {"label":"Modes","items":["train() / eval()","no_grad in eval","BN, dropout"]},
+ {"label":"Optimizer","items":["zero_grad each step","scheduler after step","right param groups"]},
+ {"label":"Devices","items":["model + batch same device","new tensors: device=x.device"]},
+ {"label":"Shapes","items":["reduce over right dim","(N,) vs (N, 1) broadcast","ModuleList, not list"]},
+ {"label":"Data","items":["no augment in val","test set touched once","loss.item() for logs"]}]}
+```
+
 - Softmax or sigmoid applied before `CrossEntropyLoss` / `BCEWithLogitsLoss`?
 - `model.eval()` and `torch.no_grad()` in evaluation? `model.train()` back afterwards?
 - `zero_grad()` once per step; `scheduler.step()` after `optimizer.step()`, at the intended frequency (per step vs per epoch)?
@@ -4568,11 +5162,53 @@ Start from the paper's figure of the architecture and find the matching class. S
 
 ## Try it
 
-Instantiate `SmallResNet`, attach the shape hook, and run a `(2, 3, 32, 32)` tensor through it. Compare the printed shapes to the comments. Then load `torchvision.models.resnet18()` and `print` it: identify the stem, the four stages, the downsampling shortcuts (`downsample`) and the head.
+> [!TRY] Trace, then compare with your predictions
+> Instantiate `SmallResNet`, attach the shape hook, and run a `(2, 3, 32, 32)` tensor through it. Compare the printed shapes to the comments. Then load `torchvision.models.resnet18()` and `print` it: identify the stem, the four stages, the downsampling shortcuts (`downsample`) and the head.
+>
+> Before running, predict the parameter counts and then check them:
+> ```python
+> blk = BasicBlock(64, 128, stride=2)
+> print(sum(p.numel() for p in blk.parameters()))            # 230,144
+> # = 73,728 (conv1) + 147,456 (conv2) + 8,192 (1x1 shortcut) + 3 BNs x 256
+> m = SmallResNet()
+> for name, child in m.named_children():
+>     print(f"{name:7s} {sum(p.numel() for p in child.parameters()):>10,}")
+> ```
+
+## Pitfalls
+
+> [!PITFALL] Bugs that only show up when you read carefully
+> - `x.view(B, T, H, D).transpose(1, 2)` followed by another `.view(...)` raises "not contiguous"; the fix is `.reshape` or `.contiguous().view`, but check that the dimension order is really what the author intended.
+> - In-place ops (`x += y`, `relu(inplace=True)`) on a tensor autograd still needs: "one of the variables needed for gradient computation has been modified by an inplace operation".
+> - `load_state_dict(..., strict=False)` silently skips mismatched keys: a typo means an untrained layer. Print the returned `missing_keys` and `unexpected_keys`.
+> - Buffers vs parameters: running statistics or masks stored as plain tensor attributes do not move with `.to(device)` and are not saved; they need `register_buffer`.
+
+> [!DEEP] Reading research and production codebases
+> **Optimizer setup tells you the recipe.** Look for a `configure_optimizers`-style function: well-tuned code (nanoGPT, timm, HF) applies weight decay to weight matrices and conv kernels but not to biases or norm gains. nanoGPT's rule is simply "decay every parameter with 2 or more dimensions". Two parameter groups, one with `weight_decay=0.0`, is the giveaway.
+>
+> **Initialisation hides in `_init_weights` / `model.apply(fn)`.** GPT-2-style code scales the output projection of each residual branch by \( 1/\sqrt{2L} \) for \( L \) layers so the residual stream variance does not grow with depth; ResNet code often zero-initialises the last BN's \( \gamma \) in each block so every block starts as the identity.
+>
+> **einsum strings are shape annotations.** `torch.einsum("bhqd,bhkd->bhqk", q, k)` reads: for each batch \( b \) and head \( h \), dot every query \( q \) with every key \( k \) over \( d \). Indices that disappear from the output are summed. Rewrite unfamiliar einsums as matmuls with explicit shapes to check them.
+>
+> **Fast paths.** `F.scaled_dot_product_attention` dispatches to FlashAttention or memory-efficient kernels; `torch.compile` may "graph break" on Python side effects (printing, `.item()`, data-dependent control flow), silently losing speed; `torch.inference_mode()` is a stricter, faster `no_grad` for serving.
+>
+> **Hugging Face conventions.** A `Config` dataclass holds every size; `PreTrainedModel.from_pretrained` builds the model on the meta device and loads weights; `forward` returns a `ModelOutput` dataclass (`outputs.logits`, `outputs.loss` when labels are passed, with the shift-by-one for causal LMs done inside). Knowing that the loss is computed inside `forward` explains many "where is the loss?" moments.
+>
+> **Distributed guards.** `if rank == 0:` around logging and checkpointing, `DistributedSampler.set_epoch(epoch)` each epoch (forgetting it repeats the same shuffle), and `model.module` to reach the wrapped model inside DDP. Ignore these on a first read, but check them when results differ between 1 and 8 GPUs.
+>
+> **Profiling beats guessing.** `torch.profiler.profile` with `record_shapes=True` shows which ops dominate time and memory; a data loader that keeps the GPU idle shows up as gaps between kernels.
 
 ### Interview angle
 
 Interviewers increasingly show a model snippet and ask for the output shape, the parameter count, or the bug. Narrate: inventory, shape trace, loss, loop. Common planted bugs: double softmax, missing `eval()`, wrong `dim`, shape mismatch in a residual add, labels with the wrong dtype.
+
+> [!INTERVIEW]
+> Think aloud in shapes: "input (8, 64, 32, 32); conv1 has stride 2 so (8, 128, 16, 16); the shortcut must match, hence the 1×1 stride-2 conv; parameters are dominated by the two 3×3 convs, about 221K of the 230K." Being able to count and shape-check on the spot is the fastest way to signal fluency.
+
+> [!REMEMBER]
+> - Procedure: entry point/config → inventory `__init__` → shape-trace `forward` → identify loss → check the loop → run tiny.
+> - Per stage, know output shape and parameter count; residual adds require identical shapes.
+> - Usual planted bugs: softmax before CE, missing eval/no_grad, wrong dim, device mismatch, int64 labels.
 
 ### Check yourself
 - Why are convs before BatchNorm usually `bias=False`? :: BatchNorm subtracts the mean and adds its own beta, which makes the conv bias redundant.
@@ -4590,27 +5226,45 @@ Interviewers increasingly show a model snippet and ask for the output shape, the
 - `AdaptiveAvgPool2d(1)` :: Global average pooling to (N, C, 1, 1) regardless of input size.
 - `zero_grad(set_to_none=True)` :: Sets grads to None instead of zero tensors; slightly faster, the default in recent PyTorch.
 - einops `rearrange` :: Pattern-string reshaping, e.g. "b t (h d) -> b h t d"; reads as a shape annotation.
+- `load_state_dict(strict=False)` danger :: Silently skips mismatched keys; always inspect missing_keys and unexpected_keys.
+- `register_buffer` :: Stores non-trainable state (running stats, masks) that moves with `.to()` and is saved in the state_dict.
 
 # Deep learning interview rapid-fire
-<!-- mins: 15 | tags: deep-learning, interview, review -->
+<!-- mins: 18 | tags: deep-learning, interview, review -->
+
+> [!TLDR]
+> Thirty-second answers to the deep learning questions that come up again and again: foundations, optimisation, regularisation, architectures, PyTorch practice and the numbers to quote. Cover each answer, say yours out loud, then compare. Every answer points back to a full lesson.
 
 ## How to use this lesson
 
 Short questions that appear in ML engineer and applied scientist interviews, with the answer you should be able to give in about 30 seconds. Cover the answer, say yours out loud, then compare. Each points back to an earlier lesson.
 
+```diagram
+{"type":"mindmap","center":"Interview","width":520,"branches":[
+ {"label":"Foundations","items":["non-linearity","backprop","vanishing grads","init"]},
+ {"label":"Optimisation","items":["SGD vs Adam","AdamW","warmup","clipping"]},
+ {"label":"Regularisation","items":["dropout","BN vs LN","weight decay","augment"]},
+ {"label":"Architectures","items":["CNN","ResNet","LSTM","attention"],"hl":true},
+ {"label":"Practice","items":["eval vs no_grad","NaN loss","OOM","DDP vs FSDP"]},
+ {"label":"Modern","items":["double descent","pre-norm","ViT","mixed precision"]}]}
+```
+
+> [!KEY] The shape of a great 30-second answer
+> One-sentence definition, the mechanism in one line (often a formula), one number or trade-off, one modern connection. For example: "Residual connections: \( y = x + F(x) \); the Jacobian is \( I + \partial F/\partial x \), so gradients have a direct path; that is why 100+ layer ResNets and every Transformer train."
+
 ## Foundations
 
-**Why do neural networks need non-linear activations?** Without them, stacked linear layers collapse to one linear map `W'x + b'`, so depth adds no expressive power.
+**Why do neural networks need non-linear activations?** Without them, stacked linear layers collapse to one linear map \( W'x + b' \), so depth adds no expressive power.
 
 **Why ReLU over sigmoid in hidden layers?** ReLU does not saturate for positive inputs (gradient 1), is cheap, and gives sparse activations. Sigmoid's gradient is at most 0.25 and vanishes when saturated.
 
 **What is the vanishing gradient problem?** Backprop multiplies per-layer factors; if they are below 1, gradients shrink exponentially with depth and early layers stop learning. Fixes: ReLU, good init, normalisation, residual connections, LSTMs for sequences.
 
-**Explain backpropagation.** Forward pass caches intermediates; backward pass starts at `∂L/∂L = 1` and applies the chain rule in reverse topological order, upstream gradient times local derivative, summing at fan-out. Costs about one extra forward pass.
+**Explain backpropagation.** Forward pass caches intermediates; backward pass starts at \( \partial L/\partial L = 1 \) and applies the chain rule in reverse topological order, upstream gradient times local derivative, summing at fan-out. Costs about one extra forward pass.
 
 **Why not initialise weights to zero?** Symmetry: all neurons in a layer get identical gradients and stay identical.
 
-**He vs Xavier init?** He uses `Var(w) = 2/n_in` for ReLU; Xavier `2/(n_in + n_out)` for tanh/sigmoid. Both keep activation variance stable across layers.
+**He vs Xavier init?** He uses \( \operatorname{Var}(w) = 2/n_{in} \) for ReLU; Xavier \( 2/(n_{in} + n_{out}) \) for tanh/sigmoid. Both keep activation variance stable across layers.
 
 ## Optimisation
 
@@ -4626,7 +5280,7 @@ Short questions that appear in ML engineer and applied scientist interviews, wit
 
 ## Regularisation and normalisation
 
-**How does dropout work at train vs test?** Train: zero activations with probability p and scale the rest by `1/(1-p)`. Test: identity.
+**How does dropout work at train vs test?** Train: zero activations with probability \( p \) and scale the rest by \( 1/(1-p) \). Test: identity.
 
 **BatchNorm vs LayerNorm?** BatchNorm normalises each feature over the batch and uses running stats at inference; LayerNorm normalises each example over its features and behaves the same at train and test. Transformers use LayerNorm (or RMSNorm) because it is independent of batch size and padding.
 
@@ -4636,15 +5290,15 @@ Short questions that appear in ML engineer and applied scientist interviews, wit
 
 **Why CNNs for images?** Locality, weight sharing and translation equivariance: far fewer parameters than fully connected layers and built-in image priors.
 
-**Conv output size?** `floor((n + 2p - k)/s) + 1`. Conv parameters: `C_out * (C_in * k * k + 1)`.
+**Conv output size?** \( \lfloor (n + 2p - k)/s \rfloor + 1 \). Conv parameters: \( C_{out}(C_{in}k^2 + 1) \).
 
-**Why residual connections?** `y = x + F(x)` makes identity mappings easy and gives gradients a direct path (`∂y/∂x = 1 + ∂F/∂x`), allowing very deep networks.
+**Why residual connections?** \( y = x + F(x) \) makes identity mappings easy and gives gradients a direct path (\( \partial y/\partial x = I + \partial F/\partial x \)), allowing very deep networks.
 
 **LSTM vs vanilla RNN?** LSTM's gated, additive cell state lets gradients flow over long spans; vanilla RNN gradients vanish through repeated multiplication.
 
 **Why did transformers replace RNNs?** Parallel computation over all positions during training and direct connections between any two positions.
 
-**What is an embedding layer?** A learned `(V, d)` lookup table; equivalent to multiplying a one-hot vector by a weight matrix.
+**What is an embedding layer?** A learned \( (V, d) \) lookup table; equivalent to multiplying a one-hot vector by a weight matrix.
 
 **What problem did attention solve?** The fixed-size bottleneck in seq2seq: the decoder can look at all encoder states and take a softmax-weighted average.
 
@@ -4670,6 +5324,18 @@ Short questions that appear in ML engineer and applied scientist interviews, wit
 
 **Transfer learning with little data?** Pretrained backbone, new head, freeze then fine-tune with a lower learning rate, match the pretraining preprocessing, augment.
 
+## Modern architecture and generalisation
+
+**What is double descent?** Test error vs model size falls, rises near the interpolation threshold (parameters ≈ training examples), then falls again as the model grows. Bigger-than-necessary networks generalise well because SGD finds smooth, low-norm interpolating solutions.
+
+**Pre-norm vs post-norm Transformer?** Post-norm normalises after the residual add (original 2017); pre-norm normalises the branch input and leaves the residual stream untouched, so deep stacks train without careful warmup. Almost all modern LLMs are pre-norm (often with RMSNorm).
+
+**Why is attention a general architecture?** It is a learned, content-dependent mixing of a set of tokens with almost no built-in assumptions; anything you can tokenise (text, image patches, audio frames, actions) fits. The price is \( O(n^2) \) cost in sequence length and a need for lots of data.
+
+**ViT vs CNN?** ViT cuts an image into 16×16 patches and runs a Transformer: weak inductive bias, wins with large data or strong augmentation. ConvNeXt (2022) showed a modernised ResNet matches ViTs when trained with the same recipe, so the recipe mattered as much as attention.
+
+**What makes training efficient?** Keep the GPU busy (parallel data loading, pinned memory), use bf16 mixed precision, trade compute for memory with activation checkpointing, emulate large batches with gradient accumulation, and checkpoint state so preemptions cost minutes, not days.
+
 ## Quick numbers to know
 
 | Fact | Value |
@@ -4689,6 +5355,21 @@ Short questions that appear in ML engineer and applied scientist interviews, wit
 - "Can you apply dropout at test time?" Normally no; but Monte Carlo dropout deliberately keeps it on to estimate uncertainty.
 - "Does a lower training loss mean a better model?" Only if validation agrees.
 
+> [!INTERVIEW] When you do not know
+> Reason from first principles out loud: "I have not used X, but if it normalises over the batch it will behave differently at batch size 1, so I would check..." Interviewers score reasoning under uncertainty higher than a memorised but shaky answer.
+
+> [!DEEP] Follow-ups that separate strong candidates
+> - "Why does Adam need bias correction?" \( m_0 = v_0 = 0 \), so early estimates are biased towards 0 by a factor \( 1 - \beta^t \); dividing by it fixes the first few hundred steps.
+> - "Why does BatchNorm help?" Not mainly internal covariate shift: Santurkar et al. (2018) showed it smooths the loss landscape (better-conditioned gradients), allowing larger learning rates.
+> - "Is dropout the same as an ensemble?" Approximately: training samples \( 2^n \) thinned sub-networks with shared weights; weight scaling at test time approximates their geometric-mean prediction.
+> - "Why is cross-entropy preferred to MSE for classification?" With softmax, the CE gradient w.r.t. logits is \( p - y \), never saturating; MSE through a sigmoid or softmax gets multiplied by \( \sigma'(z) \) and vanishes when the model is confidently wrong.
+> - "What is the cost of self-attention?" \( O(n^2 d) \) time and \( O(n^2) \) memory per layer for sequence length \( n \); FlashAttention keeps the time but cuts memory to \( O(n) \) by never materialising the score matrix.
+
+> [!REMEMBER]
+> - Answer pattern: definition, mechanism (formula), one number or trade-off, one modern connection.
+> - Debugging questions want a procedure: init loss, overfit one batch, gradients, lr sweep, curves.
+> - Memory questions want arithmetic: ~16 bytes/param for mixed-precision Adam, plus activations.
+
 ### Check yourself
 - In one sentence, why do residual connections help train deep networks? :: They make identity easy to learn and give gradients a direct path, avoiding the degradation problem.
 - What three things does Adam combine? :: Momentum (first moment), per-parameter RMS scaling (second moment) and bias correction.
@@ -4705,3 +5386,1074 @@ Short questions that appear in ML engineer and applied scientist interviews, wit
 - Fitting big models :: Mixed precision, grad accumulation, activation checkpointing, FSDP/ZeRO.
 - Monte Carlo dropout :: Keeping dropout on at test time and averaging predictions to estimate uncertainty.
 - Degradation problem :: Deeper plain networks get higher training error; solved by ResNet's skip connections.
+- Double descent :: Test error falls, peaks near the interpolation threshold (params ≈ examples), then falls again as models grow.
+- Pre-norm block :: x + F(Norm(x)): the residual stream is never normalised, so deep Transformers train stably.
+
+# Loss landscapes, generalization and double descent in deep nets
+<!-- mins: 20 | tags: deep-learning, generalization, double-descent, loss-landscape, sam -->
+
+> [!TLDR]
+> Classical theory says a model with more parameters than training examples should overfit. Deep nets do the opposite: past the point where they can fit the training set exactly, test error often goes **down** again (double descent). The reason is not capacity but which solution training finds: SGD and its implicit biases pick low-norm, "flat" minima that generalise. Knowing this tells you to make models big and control them with data, regularisation and early stopping, not by shrinking them.
+
+## The problem
+
+The textbook bias–variance picture says: as model size grows, training error falls, test error first falls then rises (overfitting), so pick a medium-sized model. Modern networks have millions to billions more parameters than training examples and still generalise.
+
+Zhang et al. (2017, "Understanding deep learning requires rethinking generalization") made the puzzle sharp: a standard CNN that reaches good test accuracy on CIFAR-10 can also reach **100% training accuracy on randomly shuffled labels**. Same architecture, same optimizer. So "the model is too small to memorise" cannot be why it generalises on real labels.
+
+> [!ANALOGY]
+> A student who could memorise every past exam answer, but whose study habits (the optimizer) make them learn the simplest explanation that fits. Capacity says what they *could* do; the learning process decides what they *actually* do. Generalisation lives in the second.
+
+## The intuition: the second descent
+
+```diagram
+{"type":"plot","title":"Double descent: test error vs model size","x":[0,3],"y":[0,1],"xlabel":"parameters / training examples","ylabel":"error",
+ "series":[{"label":"test","fn":"0.25 + 0.5*exp(-4*x) + 0.06/(abs(x-1)+0.12)"},{"label":"train","fn":"x < 1 ? 0.55*(1-x)^2 : 0","style":"dashed"}],
+ "marks":[{"x":1,"label":"interpolation threshold"}],
+ "caption":"Left of the peak: the classical U-curve. At the threshold the model can just barely fit the data and must contort to do it. Far right: many perfect fits exist and training picks a smooth one."}
+```
+
+Belkin et al. (2019) named the curve; Nakkiran et al. (2019, "Deep Double Descent") showed it in ResNets and Transformers, as a function of model size **and** of training epochs. It is strongest with label noise and without regularisation; good weight decay and early stopping can flatten the peak almost entirely.
+
+> [!KEY]
+> At the **interpolation threshold** there is essentially one way to fit the training data exactly, and it is usually wild (huge weights). With many more parameters there are infinitely many exact fits, and gradient descent picks one of the smallest and smoothest. Over-parameterisation plus a biased optimizer = generalisation.
+
+## How it works: implicit regularisation
+
+The simplest place to see the mechanism is least squares with more parameters than examples.
+
+> [!MATH] Gradient descent finds the minimum-norm solution
+> Let \( F \in \mathbb{R}^{n \times p} \) be features with \( p > n \) and \( F \) of full row rank, and minimise \( \frac{1}{2}\lVert F\beta - y \rVert^2 \) by gradient descent from \( \beta_0 = 0 \). Every gradient \( F^\top(F\beta - y) \) lies in the row space of \( F \), so \( \beta_t \) never leaves it. The only exact fit in the row space is
+> $$
+> \beta^\star = F^\top (F F^\top)^{-1} y = F^{+} y = \arg\min_{\beta:\,F\beta = y} \lVert \beta \rVert_2
+> $$
+> So gradient descent, with no explicit penalty, returns the **minimum-norm interpolator**. As \( p \) grows past \( n \), that minimum norm shrinks (more directions to share the work), and smaller-norm solutions are smoother functions. At \( p \approx n \), \( FF^\top \) is nearly singular and \( \lVert \beta^\star \rVert \) blows up: the peak.
+
+For deep nets the bias is not exactly "minimum norm", but similar effects are well documented:
+
+- **SGD noise.** The gradient noise scale grows with \( \eta / B \) (learning rate over batch size). Noisier training escapes narrow valleys and settles in wide ones (Smith and Le, 2018; Keskar et al., 2017 showed very large batches find sharper minima and generalise worse).
+- **Early stopping** limits how far weights travel from a small initialisation: roughly an L2 penalty.
+- **Architecture and initialisation** bias towards simple functions: small random nets already compute low-frequency, smooth functions ("spectral bias").
+
+## Loss landscapes: sharp and flat minima
+
+```diagram
+{"type":"plot","title":"Flat vs sharp minimum under a train/test shift","x":[-3,3],"y":[0,1.1],"xlabel":"weights (1-D slice)","ylabel":"loss",
+ "series":[{"label":"train loss","fn":"1 - 0.8*exp(-((x+1.5)^2)/0.8) - 0.85*exp(-((x-1.5)^2)/0.03)"},
+ {"label":"test loss (shifted)","fn":"1 - 0.8*exp(-((x+1.25)^2)/0.8) - 0.85*exp(-((x-1.75)^2)/0.03)","style":"dashed"}],
+ "marks":[{"x":-1.5,"label":"flat"},{"x":1.5,"label":"sharp"}],
+ "caption":"The sharp minimum has slightly lower training loss, but a small shift between train and test turns it into a high test loss. The flat minimum barely moves."}
+```
+
+The test loss surface is a slightly shifted copy of the training one (different sample). A minimum in a wide, flat valley stays low under that shift; a narrow one does not. Flatness also means the weights can be perturbed or quantised without damage, and it corresponds to a shorter description of the weights (minimum description length, PAC-Bayes bounds).
+
+> [!PITFALL] Flatness is not the whole story
+> Dinh et al. (2017) showed that for ReLU nets you can rescale layer weights (multiply one layer by \( \alpha \), divide the next by \( \alpha \)) to make any minimum arbitrarily sharp without changing the function. So raw sharpness measures are parameterisation-dependent; useful ones normalise for scale (e.g. relative or adaptive sharpness).
+
+## Worked example: double descent in 15 lines
+
+Random ReLU features (a 2-layer net whose first layer is frozen) fit with the minimum-norm least-squares solution: \( n = 100 \) training points, input dimension 20, noisy targets. Vary the number of features \( p \).
+
+| features \( p \) | train MSE | test MSE | ‖β‖ |
+|---|---|---|---|
+| 10 | 0.556 | 0.709 | 1.3 |
+| 50 | 0.061 | **0.304** | 2.0 |
+| 95 | 0.004 | 2.738 | 6.2 |
+| 100 (= n) | 0.000 | **16.0** | 14.1 |
+| 120 | 0.000 | 0.623 | 2.6 |
+| 500 | 0.000 | 0.123 | 0.7 |
+| 2000 | 0.000 | **0.103** | 0.3 |
+
+Read the table: the classical best is 0.304 at \( p = 50 \). At \( p = n \) the test error explodes 50×, exactly where the weight norm peaks. At \( p = 2000 \), with zero training error, test error is 3× better than the classical optimum, and the norm is the smallest of all.
+
+> [!TRY] Reproduce the table
+> ```python
+> import numpy as np
+> rng = np.random.default_rng(0)
+> n, d, n_test = 100, 20, 2000
+> w_true = rng.normal(size=d) / np.sqrt(d)
+> X = rng.normal(size=(n, d)); Xt = rng.normal(size=(n_test, d))      # (n, d), (n_test, d)
+> y = X @ w_true + 0.3 * rng.normal(size=n); yt = Xt @ w_true         # noisy train, clean test
+> W = rng.normal(size=(d, 2000)) / np.sqrt(d)                         # frozen random first layer
+> for p in [10, 50, 80, 95, 100, 105, 120, 200, 500, 2000]:
+>     F, Ft = np.maximum(X @ W[:, :p], 0), np.maximum(Xt @ W[:, :p], 0)  # (n, p) ReLU features
+>     beta = np.linalg.pinv(F) @ y          # least squares if p < n, minimum-norm fit if p > n
+>     print(p, round(np.mean((F @ beta - y) ** 2), 3), round(np.mean((Ft @ beta - yt) ** 2), 3),
+>           round(np.linalg.norm(beta), 1))
+> ```
+> Then add ridge regularisation (`beta = np.linalg.solve(F.T @ F + lam * np.eye(p), F.T @ y)` with `lam = 1.0`) and watch the peak flatten: explicit regularisation removes double descent.
+
+## In code: sharpness-aware minimisation (SAM)
+
+If flat minima generalise, optimise for flatness directly. SAM (Foret et al., 2021) minimises the worst loss in a small ball around the weights:
+
+$$
+\min_w \; \max_{\lVert \epsilon \rVert_2 \le \rho} \mathcal{L}(w + \epsilon), \qquad \hat{\epsilon} = \rho\,\frac{\nabla \mathcal{L}(w)}{\lVert \nabla \mathcal{L}(w) \rVert_2}
+$$
+
+\( \rho \) is the neighbourhood radius (typically 0.05). The inner max is approximated by one gradient step uphill; the update then uses the gradient measured at that worst nearby point.
+
+```diagram
+{"type":"flow","title":"One SAM step","gap":[180,80],"nodes":[
+ {"id":"w","label":"weights w","kind":"tensor","col":0,"row":0},
+ {"id":"g","label":"g = ∇L(w)","sub":"forward + backward 1","col":1,"row":0},
+ {"id":"e","label":"ε = ρ·g / ‖g‖","sub":"step uphill","col":2,"row":0},
+ {"id":"wp","label":"w + ε","sub":"worst nearby point","kind":"tensor","col":2,"row":1},
+ {"id":"gs","label":"g_SAM = ∇L(w + ε)","sub":"forward + backward 2","col":1,"row":1,"hl":true},
+ {"id":"up","label":"w ← w − η·g_SAM","sub":"update the ORIGINAL w","col":0,"row":1}],
+ "edges":[{"from":"w","to":"g"},{"from":"g","to":"e"},{"from":"e","to":"wp","label":"add to w"},
+ {"from":"wp","to":"gs"},{"from":"gs","to":"up"}],
+ "caption":"Two forward/backward passes per step (about 2× cost). The gradient is taken at the perturbed point but applied at w."}
+```
+
+```python
+import torch
+
+def sam_step(model, loss_fn, x, y, opt, rho=0.05):
+    loss = loss_fn(model(x), y)
+    opt.zero_grad(); loss.backward()                              # 1. g at w
+    params = [p for p in model.parameters() if p.grad is not None]
+    norm = torch.norm(torch.stack([p.grad.norm() for p in params]))  # global grad norm
+    with torch.no_grad():
+        eps = [rho * p.grad / (norm + 1e-12) for p in params]
+        for p, e in zip(params, eps):
+            p.add_(e)                                             # 2. climb to w + eps
+    opt.zero_grad(); loss_fn(model(x), y).backward()              # 3. g at w + eps
+    with torch.no_grad():
+        for p, e in zip(params, eps):
+            p.sub_(e)                                             # 4. return to w
+    opt.step()                                                    # 5. step with the SAM gradient
+    return loss.item()
+```
+
+SAM typically adds 0.5–1.5 points of accuracy on image benchmarks at 2× compute; cheaper variants reuse the perturbation for several steps.
+
+## Pitfalls
+
+> [!PITFALL]
+> - Shrinking a model to "avoid overfitting" and landing near the interpolation threshold: worst of both worlds. Prefer a larger model with weight decay, augmentation and early stopping.
+> - Reading one training run's val curve as proof of overfitting: epoch-wise double descent means val loss can rise and then fall again later in training, especially with noisy labels.
+> - Comparing sharpness numbers across architectures or parameterisations: they are not invariant to weight rescaling.
+> - Expecting double descent to show up in your plots: with tuned regularisation the peak is usually invisible. It is an explanation, not a tuning knob.
+
+> [!DEEP] The modern theory of generalisation, in brief
+> **Benign overfitting.** Bartlett, Long, Lugosi and Tsigler (2020) characterised when the minimum-norm interpolator of noisy linear regression still has near-optimal test error: the data covariance must have many small, roughly equal "junk" directions that absorb the noise harmlessly while a few large directions carry the signal. Deep nets in the "lazy" (neural tangent kernel) regime behave like such kernel interpolators.
+>
+> **Lazy vs feature learning.** In the NTK limit (Jacot et al., 2018) infinitely wide nets barely move their weights and behave like a fixed kernel machine. Real networks generalise better than their NTK because they **learn features**; parameterisations such as μP (Yang and Hu, 2021) keep feature learning alive as width grows and make hyperparameters transfer across sizes.
+>
+> **Mode connectivity.** Independently trained solutions are connected by simple low-loss curves (Garipov et al., 2018; Draxler et al., 2018), and after fine-tuning from a shared pretrained model, often by a straight line ("linear mode connectivity", Frankle et al., 2020). This is why weight averaging works: SWA (Izmailov et al., 2018) averages weights along the tail of training and lands in flatter regions; model soups (Wortsman et al., 2022) average fine-tuned models.
+>
+> **Edge of stability.** With full-batch GD at learning rate \( \eta \), the top Hessian eigenvalue rises until it hovers at \( 2/\eta \) and training continues non-monotonically there (Cohen et al., 2021). The learning rate literally caps the sharpness the optimizer can tolerate: one concrete mechanism behind "large lr → flatter minima".
+>
+> **Grokking.** On small algorithmic datasets, networks can memorise quickly and then, thousands of steps later with weight decay, suddenly generalise (Power et al., 2022). Mechanistic analyses show a slow shift from a memorising circuit to a compact, general one, driven by weight decay preferring the lower-norm solution.
+>
+> **Scaling laws.** In the large-data regime, test loss falls as a smooth power law in parameters \( N \), data \( D \) and compute (Kaplan et al., 2020); Chinchilla (Hoffmann et al., 2022) showed compute-optimal training uses about 20 tokens per parameter. Double descent peaks disappear when data and model grow together: the practical regime for foundation models.
+
+### Interview angle
+
+"Why don't huge neural networks overfit?" and "What is double descent?" are now common in research-flavoured interviews. Answer with the mechanism (implicit bias towards low-norm/flat solutions), the evidence (random-label experiments, double-descent curves) and the practical consequence (scale up, regularise, early-stop).
+
+> [!INTERVIEW]
+> A crisp answer: "Parameter count is a poor proxy for complexity; the same net can memorise random labels. Generalisation comes from which interpolating solution the optimizer selects. For linear models, GD from zero gives the minimum-norm fit, and its norm peaks exactly at \( p = n \): the double-descent spike. Past it, more parameters mean smaller-norm fits and better test error." Mention SAM or SWA as practical tools that exploit flatness.
+
+> [!REMEMBER]
+> - Test error vs size can fall, spike at the interpolation threshold (params ≈ examples), then fall again.
+> - Generalisation comes from implicit bias: GD → minimum-norm solutions; SGD noise and large lr → flatter minima.
+> - Practical rule: big model + weight decay + augmentation + early stopping beats a "right-sized" small model.
+
+### Check yourself
+- What did Zhang et al. (2017) show with random labels? :: The same network can fit random labels perfectly, so model capacity alone cannot explain why it generalises on real labels.
+- Where is the interpolation threshold and what happens there? :: Where parameters ≈ training examples; the model barely fits the data, weights become huge and test error spikes.
+- What solution does gradient descent from zero find for over-parameterised least squares? :: The minimum-norm interpolator \( F^{+}y \).
+- Why might flat minima generalise better? :: The test loss surface is a shifted copy of the training one; a wide valley stays low under the shift while a narrow one does not.
+- What does SAM optimise? :: The worst-case loss in a ball of radius ρ around the weights, using the gradient at w + ρ g/‖g‖.
+
+### Flashcards
+- Double descent :: Test error falls, peaks at the interpolation threshold (params ≈ examples), then falls again as models grow.
+- Interpolation threshold :: Smallest model size that can fit the training data exactly; maximal weight norm and test error.
+- Implicit regularisation :: Bias of the training algorithm (GD, SGD noise, early stopping) towards simple, low-norm solutions without an explicit penalty.
+- Minimum-norm interpolator :: \( \beta = F^{+}y \): the exact fit with smallest ‖β‖; what GD from zero converges to.
+- Sharp vs flat minima :: Flat minima keep low loss under weight or data perturbation and tend to generalise better (scale caveat: Dinh et al., 2017).
+- SAM :: Sharpness-aware minimisation: perturb weights uphill by ρ g/‖g‖, take the gradient there, apply it at w; ~2× cost.
+- Grokking :: Late, sudden generalisation long after memorisation, driven by weight decay favouring a compact solution.
+- Edge of stability :: Under GD the top Hessian eigenvalue settles near 2/η, so the learning rate caps sharpness.
+
+# Normalization and residual connections: why deep nets train at all
+<!-- mins: 20 | tags: deep-learning, normalization, layernorm, rmsnorm, residual, pre-norm -->
+
+> [!TLDR]
+> A deep net is a long product of layers, so signals and gradients shrink or blow up exponentially with depth unless every layer preserves scale. Residual connections give an identity path so the signal is a **sum** of layer contributions instead of a product; normalization keeps each layer's input at unit scale. Together (the pre-norm residual block) they are why 100-layer ResNets and 100-layer Transformers train with a standard learning rate.
+
+## The problem
+
+Stack 50 layers. If each layer multiplies the activation scale by 0.8, the output is \( 0.8^{50} \approx 1.4 \times 10^{-5} \) of the input; at 1.2 it is \( 9{,}100\times \) larger. Backprop multiplies by the same kind of factors, so gradients vanish or explode too. Careful initialisation (He, Xavier) makes the factor about 1 **at step 0**, but training changes the weights, and the balance does not last.
+
+Two architectural ideas fixed this for good: **residual connections** (He et al., 2015) and **normalization layers** (BatchNorm, Ioffe and Szegedy, 2015; LayerNorm, Ba et al., 2016).
+
+> [!ANALOGY]
+> A 50-person relay where each runner must re-carry the whole message drifts badly. Residuals give everyone a shared notebook (the residual stream) they only append to; normalization is each runner re-reading the notebook at a standard font size before writing, so nobody's handwriting swamps the page.
+
+## The intuition: depth as sum, not product
+
+```diagram
+{"type":"plot","title":"Activation scale vs depth (fitted to measurements, 256-wide ReLU MLP)","x":[0,50],"y":[0,7],"xlabel":"layer","ylabel":"activation std",
+ "series":[{"label":"plain, weights 0.8× He","fn":"0.8^x"},
+ {"label":"residual, no norm","fn":"min(1.57^x, 8)"},
+ {"label":"pre-norm residual","fn":"sqrt(1 + 0.7*x)","style":"dashed"},
+ {"label":"pre-norm, branch × 1/√L","fn":"sqrt(1 + 0.7*x/50)"}],
+ "caption":"Plain stacks decay or explode exponentially. Unnormalised residuals explode too. Pre-norm grows only like √depth, and scaling each branch by 1/√L keeps it near 1."}
+```
+
+The curves come from the experiment in the Try-it below. Read them as three regimes: exponential (plain, or residual without control), polynomial \( \sqrt{L} \) (pre-norm), and flat (pre-norm plus branch scaling).
+
+> [!KEY]
+> A residual block computes \( x_{l+1} = x_l + F_l(x_l) \), so the output of the whole network is \( x_0 + \sum_l F_l(\cdot) \): a sum of contributions with an untouched identity path. Normalising the **input** of each \( F_l \) keeps every contribution the same size no matter how big the running sum gets.
+
+## How it works
+
+**Residual connections.** The Jacobian of a residual block is \( I + \partial F_l / \partial x_l \). Through \( L \) blocks the gradient picks up \( \prod_l (I + J_l) \), whose expansion always contains the identity term: the loss gradient reaches the first layer directly (see the CNN lesson's MATH box). Plain stacks have only \( \prod_l J_l \).
+
+**Normalization layers** rescale activations to zero mean and unit variance, then apply a learned scale \( \gamma \) and shift \( \beta \). They differ in **which numbers** they average over:
+
+```diagram
+{"type":"matrix","title":"Which axes each norm averages over, for (N, C, H, W)","rows":["BatchNorm","LayerNorm","InstanceNorm","GroupNorm"],"cols":["N","C","H, W"],
+ "values":[["✓","·","✓"],["·","✓","✓"],["·","·","✓"],["·","groups","✓"]],"hl":[[0,0]],
+ "caption":"✓ = averaged together, · = kept separate. Only BatchNorm mixes examples (N), which is why it behaves differently at train and test time. In Transformers, LayerNorm and RMSNorm normalise each token over its C features."}
+```
+
+$$
+\operatorname{LayerNorm}(x) = \gamma \odot \frac{x - \mu}{\sqrt{\sigma^2 + \epsilon}} + \beta, \qquad \operatorname{RMSNorm}(x) = \gamma \odot \frac{x}{\sqrt{\tfrac{1}{d}\sum_{i} x_i^2 + \epsilon}}
+$$
+
+\( \mu \) and \( \sigma^2 \) are the mean and variance of the \( d \) features of one token (or one example), \( \epsilon \approx 10^{-5} \) avoids division by zero, and \( \gamma, \beta \) are learned per feature. RMSNorm (Zhang and Sennrich, 2019) drops the mean subtraction and \( \beta \): cheaper, and works as well in Transformers; LLaMA, Mistral and most recent LLMs use it.
+
+> [!MATH] Why pre-norm grows like \( \sqrt{L} \) and what fixes it
+> Pre-norm block: \( x_{l+1} = x_l + F_l(\operatorname{Norm}(x_l)) \). The input to \( F_l \) has unit scale regardless of \( x_l \), so \( F_l \)'s output has some fixed variance \( c \), roughly uncorrelated with \( x_l \). Then
+> $$
+> \operatorname{Var}(x_{l+1}) \approx \operatorname{Var}(x_l) + c \quad\Rightarrow\quad \operatorname{Var}(x_L) \approx \operatorname{Var}(x_0) + cL
+> $$
+> Linear growth in variance, \( \sqrt{L} \) in std: harmless. Without the norm, \( F_l \)'s output scales with its input, \( \operatorname{Var}(x_{l+1}) \approx (1 + a)\operatorname{Var}(x_l) \), which is exponential. Multiplying each branch by \( 1/\sqrt{L} \) (GPT-2 scales the output projections' init by \( 1/\sqrt{2L} \)) makes the total added variance \( c \), independent of depth.
+
+## Pre-norm vs post-norm
+
+```diagram
+{"type":"compare","title":"Where the norm goes in a residual block","cols":[
+ {"title":"Post-norm (2017 Transformer, BERT)","points":["x = Norm(x + F(x))","Residual stream is re-normalised every block","Gradient to early layers shrinks with depth","Needs learning-rate warmup; unstable when deep"],"verdict":"Slightly better when it trains"},
+ {"title":"Pre-norm (GPT-2 onwards, ViT, LLaMA)","points":["x = x + F(Norm(x))","Identity path never touched","Well-behaved gradients at any depth","Add a final Norm before the output head"],"verdict":"Default for deep models","hl":true}]}
+```
+
+```diagram
+{"type":"flow","title":"Pre-norm Transformer block","gap":[160,80],"nodes":[
+ {"id":"x","label":"x","sub":"(B, T, C)","kind":"tensor","col":0,"row":0},
+ {"id":"n1","label":"RMSNorm","col":1,"row":0},
+ {"id":"att","label":"Attention","col":2,"row":0},
+ {"id":"a1","label":"+","kind":"op","col":2,"row":1,"hl":true},
+ {"id":"n2","label":"RMSNorm","col":1,"row":1},
+ {"id":"mlp","label":"MLP","col":0,"row":1},
+ {"id":"a2","label":"+","kind":"op","col":0,"row":2,"hl":true},
+ {"id":"y","label":"x'","sub":"(B, T, C)","kind":"tensor","col":1,"row":2}],
+ "edges":[{"from":"x","to":"n1"},{"from":"n1","to":"att"},{"from":"att","to":"a1"},{"from":"x","to":"a1","label":"identity","style":"dashed"},
+ {"from":"a1","to":"n2"},{"from":"n2","to":"mlp"},{"from":"mlp","to":"a2"},{"from":"a1","to":"a2","label":"identity","style":"dashed"},{"from":"a2","to":"y"}],
+ "caption":"Norms sit only on the branches. The dashed residual stream runs from input to output with nothing but additions on it."}
+```
+
+## Worked example: LayerNorm and RMSNorm by hand
+
+One token with features \( x = [1, 2, 3, 6] \), \( \gamma = 1 \), \( \beta = 0 \), \( \epsilon = 0 \):
+
+$$
+\begin{aligned}
+\mu &= (1 + 2 + 3 + 6)/4 = 3, \qquad \sigma^2 = (4 + 1 + 0 + 9)/4 = 3.5, \qquad \sigma = 1.871\\
+\operatorname{LayerNorm}(x) &= [-2, -1, 0, 3]/1.871 = [-1.069,\ -0.535,\ 0,\ 1.604]\\
+\text{rms} &= \sqrt{(1 + 4 + 9 + 36)/4} = \sqrt{12.5} = 3.536\\
+\operatorname{RMSNorm}(x) &= [1, 2, 3, 6]/3.536 = [0.283,\ 0.566,\ 0.849,\ 1.697]
+\end{aligned}
+$$
+
+LayerNorm output has mean 0 and variance 1; RMSNorm keeps the sign pattern and mean offset but fixes the root-mean-square to 1. Both are invariant to rescaling \( x \): \( 10x \) gives the same output, which is exactly the property that stops scale from compounding through depth.
+
+## In code
+
+```python
+import torch
+import torch.nn as nn
+
+class RMSNorm(nn.Module):
+    def __init__(self, d, eps=1e-6):
+        super().__init__()
+        self.eps = eps
+        self.weight = nn.Parameter(torch.ones(d))              # gamma, one per feature
+    def forward(self, x):                                      # x: (B, T, C)
+        rms = x.pow(2).mean(-1, keepdim=True).add(self.eps).rsqrt()   # (B, T, 1) = 1/rms
+        return x * rms * self.weight                           # normalise over C only
+
+class PreNormBlock(nn.Module):
+    def __init__(self, d, mixer, mlp):
+        super().__init__()
+        self.n1, self.n2 = RMSNorm(d), RMSNorm(d)
+        self.mixer, self.mlp = mixer, mlp                      # e.g. attention and a 4x MLP
+    def forward(self, x):                                      # (B, T, C) -> (B, T, C)
+        x = x + self.mixer(self.n1(x))                         # residual stream untouched
+        x = x + self.mlp(self.n2(x))
+        return x
+
+x = torch.tensor([[1., 2., 3., 6.]])
+print(nn.LayerNorm(4, eps=0.0, elementwise_affine=False)(x))   # [-1.069, -0.535, 0, 1.604]
+print(RMSNorm(4, eps=0.0)(x))                                   # [0.283, 0.566, 0.849, 1.697]
+```
+
+> [!TRY] Measure signal propagation through 50 layers
+> ```python
+> import torch, torch.nn as nn, math
+> L, D, B = 50, 256, 512
+> def run(kind):
+>     torch.manual_seed(0)
+>     lins = [nn.Linear(D, D) for _ in range(L)]
+>     for l in lins: nn.init.kaiming_normal_(l.weight, nonlinearity="relu"); nn.init.zeros_(l.bias)
+>     norms = [nn.LayerNorm(D) for _ in range(L)]
+>     h = torch.randn(B, D)                                     # (B, D) unit-variance input
+>     for l, n in zip(lins, norms):
+>         if kind == "plain 0.8x":   h = torch.relu(0.8 * l(h))
+>         elif kind == "residual":   h = h + torch.relu(l(h))
+>         elif kind == "pre-norm":   h = h + torch.relu(l(n(h)))
+>         else:                      h = h + torch.relu(l(n(h))) / math.sqrt(L)
+>     print(f"{kind:18s} std after {L} layers: {h.std().item():.3g}")
+> for k in ["plain 0.8x", "residual", "pre-norm", "pre-norm / sqrt(L)"]: run(k)
+> ```
+> Expect about \( 1.6 \times 10^{-5} \), \( 2 \times 10^{11} \), 5.9 and 1.3. Then backprop `h.pow(2).mean()` and compare the first and last layers' gradient norms in each setting.
+
+## Pitfalls
+
+> [!PITFALL]
+> - BatchNorm with tiny batches (detection, segmentation, per-GPU batch 2): noisy statistics. Use GroupNorm, SyncBatchNorm or frozen BN.
+> - Evaluating a BatchNorm model in train mode (or training in eval mode): different statistics, silently wrong numbers.
+> - Forgetting the final norm after the last pre-norm block: the residual stream has grown like \( \sqrt{L} \) and the output head sees unnormalised inputs.
+> - Applying weight decay to norm gains \( \gamma \): pulls them towards 0 and fights the normalisation; most recipes exclude them.
+> - Assuming LayerNorm makes initialisation irrelevant: the branch output scale still sets how fast the residual stream grows.
+
+> [!DEEP] What normalization and residual experts know
+> **Why post-norm needs warmup.** Xiong et al. (2020, "On Layer Normalization in the Transformer Architecture") showed that at initialisation post-LN Transformers have large gradients near the output that a big learning rate turns into divergence; pre-LN gradients are well-scaled, so warmup becomes optional. Post-LN can reach slightly better final quality, which motivated hybrids: DeepNorm (Wang et al., 2022) uses post-norm with an up-weighted residual \( \operatorname{LN}(\alpha x + F(x)) \) and down-scaled init, training 1,000-layer Transformers.
+>
+> **Normalization-free training.** Fixup (Zhang et al., 2019), SkipInit (De and Smith, 2020) and ReZero (Bachlechner et al., 2020) remove norms by initialising each residual branch to contribute zero (\( x + \alpha F(x) \) with \( \alpha = 0 \)): every block starts as the identity. NFNets (Brock et al., 2021) reached state-of-the-art ImageNet accuracy without BatchNorm using scaled weight standardisation and adaptive gradient clipping. LayerScale (CaiT, Touvron et al., 2021) multiplies each branch by a learned per-channel vector initialised near \( 10^{-5}\text{–}10^{-1} \); ConvNeXt uses it too.
+>
+> **What BatchNorm actually does.** The original "internal covariate shift" story did not survive testing: Santurkar et al. (2018) showed BN improves the smoothness (Lipschitzness) of the loss and gradients, which allows larger learning rates. BN also has a regularising effect from batch noise and makes the weights scale-invariant, so weight decay effectively raises the learning rate over training.
+>
+> **The residual stream view.** In Transformers, think of \( x \) as a shared communication channel of width \( C \): each attention or MLP block reads from it (through a norm) and writes an update into it (Elhage et al., 2021). This picture underlies mechanistic interpretability and explains why removing single middle layers often barely hurts (they write small updates).
+>
+> **Modern quirks.** Pre-norm LLMs develop a few "massive activations", individual residual-stream features thousands of times larger than the rest, acting like fixed biases (Sun et al., 2024); they matter for quantisation. QK-norm (normalising queries and keys before the dot product) prevents attention-logit growth and is common in large and multimodal models. Zhu et al. (2025, "Transformers without Normalization") replaced LayerNorm with Dynamic Tanh, \( \gamma \tanh(\alpha x) + \beta \), matching normalised Transformers on many tasks: evidence that a squashing nonlinearity is a large part of what norms provide.
+
+### Interview angle
+
+"Why do residual connections help?", "BatchNorm vs LayerNorm?", "Why pre-norm?" and "What is RMSNorm?" are standard for any role touching Transformers. Back every answer with the scale argument: products explode or vanish, sums with normalised inputs grow gently.
+
+> [!INTERVIEW]
+> One paragraph that covers it: "Depth multiplies Jacobians, so scale drifts exponentially. Residuals turn the network into a sum with an identity path, so gradients reach early layers. Normalising each branch's input makes every branch contribution unit-scale; in pre-norm the residual stream then grows only like \( \sqrt{L} \), and scaling branch init by \( 1/\sqrt{2L} \) removes even that. LayerNorm or RMSNorm per token, because BatchNorm couples examples and breaks with batch size 1 at inference."
+
+> [!REMEMBER]
+> - Residual: \( x + F(x) \), Jacobian \( I + J \): the identity path keeps gradients alive at any depth.
+> - BatchNorm averages over the batch (train/test differ); LayerNorm and RMSNorm work per token (Transformers use them).
+> - Pre-norm \( x + F(\operatorname{Norm}(x)) \) plus a final norm is the default deep-model block; post-norm needs warmup.
+
+### Check yourself
+- Why does a 50-layer plain network with a per-layer scale factor of 0.8 fail? :: The signal and gradient scale like \( 0.8^{50} \approx 10^{-5} \): they vanish.
+- Which axes does BatchNorm average over for (N, C, H, W), and why does that matter at inference? :: N, H and W per channel; it mixes examples, so inference must use running statistics, which differ from batch statistics.
+- Compute RMSNorm of [1, 2, 3, 6] with γ = 1. :: rms = √12.5 ≈ 3.536, output ≈ [0.283, 0.566, 0.849, 1.697].
+- In a pre-norm residual stack, how does the activation scale grow with depth and why? :: Like √L: each branch adds a fixed-variance update because its input is normalised, so variances add linearly.
+- Why do post-norm Transformers need learning-rate warmup? :: At init their output-side gradients are large; a big learning rate early on diverges. Pre-norm gradients are well-scaled.
+
+### Flashcards
+- Residual block Jacobian :: \( I + \partial F/\partial x \): an identity path for gradients through any depth.
+- LayerNorm :: Normalise each example/token over its features to mean 0, var 1, then scale γ and shift β; same at train and test.
+- RMSNorm :: x / rms(x) · γ: no mean subtraction or β; cheaper; used by LLaMA-style LLMs.
+- BatchNorm :: Normalise each channel over the batch (and space); running stats at inference; breaks with tiny batches.
+- GroupNorm :: Normalise over groups of channels per example; batch-size independent; common in detection.
+- Pre-norm vs post-norm :: Pre: x + F(Norm(x)), stable at depth. Post: Norm(x + F(x)), original Transformer, needs warmup.
+- Branch scaling 1/√(2L) :: GPT-2-style init of residual output projections so the stream variance does not grow with depth.
+- ReZero / SkipInit :: x + αF(x) with α = 0 at init: every block starts as identity; enables training without norms.
+
+# Attention and the Transformer as a general architecture (bridge to GenAI)
+<!-- mins: 22 | tags: deep-learning, attention, transformer, self-attention, architecture -->
+
+> [!TLDR]
+> Self-attention lets every token in a set read from every other token with weights computed from the data itself. A Transformer stacks pre-norm residual blocks of "attention (tokens talk) + MLP (each token thinks)". Because it assumes almost nothing about structure beyond what positional information you give it, the same block handles text, image patches, audio, actions and proteins: turn the input into tokens and it works. This lesson builds the block from parts you already know and hands off to the GenAI track.
+
+## The problem
+
+Each architecture so far hard-codes an assumption about its input. CNNs assume locality on a grid. RNNs assume a strict left-to-right order and squeeze the past into one vector. Seq2seq attention fixed the bottleneck but kept the slow recurrence.
+
+What we want: a layer that (1) lets any element use information from any other in one step, (2) decides **from the content** which elements matter, (3) runs all positions in parallel on a GPU, and (4) works for any data you can cut into a sequence of vectors.
+
+> [!ANALOGY]
+> A meeting where everyone can hear everyone. Each person writes a question on a card (query), wears a name tag describing what they know (key), and holds notes they can share (value). Everyone compares their question with every name tag, listens mostly to the best matches, and updates their own notes. Then each person goes away and thinks alone for a bit (the MLP). Repeat for each layer.
+
+## The intuition: one recipe, many modalities
+
+```diagram
+{"type":"flow","title":"The Transformer as a general recipe","gap":[168,82],"nodes":[
+ {"id":"t","label":"text","sub":"subword tokens","kind":"tensor","col":0,"row":0},
+ {"id":"i","label":"image","sub":"16×16 patches","kind":"tensor","col":0,"row":1},
+ {"id":"a","label":"audio","sub":"spectrogram frames","kind":"tensor","col":0,"row":2},
+ {"id":"e","label":"embed + position","sub":"→ (B, T, C)","col":1,"row":1},
+ {"id":"b","label":"N × Transformer block","sub":"attention + MLP","col":2,"row":1,"hl":true},
+ {"id":"h","label":"task head","sub":"linear layer","col":2,"row":2},
+ {"id":"o","label":"outputs","sub":"next token · class · transcript","kind":"tensor","col":1,"row":2}],
+ "edges":[{"from":"t","to":"e"},{"from":"i","to":"e"},{"from":"a","to":"e"},{"from":"e","to":"b"},{"from":"b","to":"h"},{"from":"h","to":"o"}],
+ "caption":"Only the tokeniser and the head change between GPT, ViT and Whisper-style models; the middle is the same block."}
+```
+
+> [!KEY]
+> A Transformer is a **set processor with positions added**. Attention mixes information across tokens using content-based weights; the MLP transforms each token independently; residuals and norms let you stack dozens of these.
+
+## How it works
+
+**Self-attention.** Start from token vectors \( X \in \mathbb{R}^{T \times C} \). Three learned projections give queries, keys and values for every token, and the seq2seq attention formula is applied with all tokens attending to all tokens:
+
+$$
+Q = XW_Q,\quad K = XW_K,\quad V = XW_V, \qquad \operatorname{Attn}(X) = \operatorname{softmax}\!\left(\frac{QK^\top}{\sqrt{d}} + M\right)V
+$$
+
+\( W_Q, W_K, W_V \in \mathbb{R}^{C \times d} \) are learned, \( d \) is the head size, and \( M \) is a mask: 0 where attention is allowed and \( -\infty \) where it is not (in a **causal** model, token \( t \) may not see tokens after \( t \)). Row \( t \) of the softmax is a probability distribution over the tokens that token \( t \) reads from.
+
+**Multi-head attention.** Run \( h \) attentions in parallel with \( d = C/h \) each, concatenate, and mix with an output projection \( W_O \). Different heads learn different relations (previous token, matching bracket, subject of the verb) at the same cost as one big head.
+
+```diagram
+{"type":"flow","title":"Multi-head causal self-attention, with shapes","gap":[170,72],"nodes":[
+ {"id":"x","label":"x","sub":"(B, T, C)","kind":"tensor","col":0,"row":0},
+ {"id":"lin","label":"Linear C → 3C","sub":"then split into heads","col":1,"row":0},
+ {"id":"qkv","label":"q, k, v","sub":"(B, h, T, d) each","kind":"tensor","col":2,"row":0},
+ {"id":"mm1","label":"q·kᵀ/√d","kind":"op","col":2,"row":1},
+ {"id":"sc","label":"scores","sub":"(B, h, T, T)","kind":"tensor","col":1,"row":1},
+ {"id":"sm","label":"causal mask + softmax","col":0,"row":1,"hl":true},
+ {"id":"mm2","label":"@ v","kind":"op","col":0,"row":2},
+ {"id":"y","label":"heads","sub":"(B, h, T, d)","kind":"tensor","col":1,"row":2},
+ {"id":"out","label":"concat + W_O","sub":"(B, T, C)","col":2,"row":2}],
+ "edges":[{"from":"x","to":"lin"},{"from":"lin","to":"qkv"},{"from":"qkv","to":"mm1"},{"from":"mm1","to":"sc"},{"from":"sc","to":"sm"},
+ {"from":"sm","to":"mm2"},{"from":"mm2","to":"y"},{"from":"y","to":"out"}],
+ "caption":"The only T×T object is the score matrix: that is where the quadratic cost in sequence length lives."}
+```
+
+**The block.** Pre-norm residual wiring (previous lesson) around two sublayers:
+
+$$
+x \leftarrow x + \operatorname{MHA}(\operatorname{Norm}(x)), \qquad x \leftarrow x + \operatorname{MLP}(\operatorname{Norm}(x))
+$$
+
+The MLP is \( \operatorname{Linear}(C \to 4C) \to \text{GELU} \to \operatorname{Linear}(4C \to C) \), applied to each token separately (LLaMA-style models use a gated SwiGLU variant). Attention is the only place tokens exchange information.
+
+> [!MATH] Why positions must be added: permutation equivariance
+> Let \( P \) be a permutation matrix that reorders the tokens. Without a mask, \( (PX)W_Q (PXW_K)^\top = P\,QK^\top P^\top \), and softmax is applied row-wise, so
+> $$
+> \operatorname{Attn}(PX) = P\,\operatorname{softmax}\!\left(\tfrac{QK^\top}{\sqrt d}\right)P^\top P\,V = P\,\operatorname{Attn}(X)
+> $$
+> because \( P^\top P = I \). Shuffling the input just shuffles the output: attention by itself cannot tell "dog bites man" from "man bites dog". Positional information (added learned or sinusoidal vectors, or rotary embeddings that rotate \( q \) and \( k \) by position) breaks this symmetry. For sets, such as objects in a scene or points in a cloud, equivariance is exactly what you want, so you leave positions out.
+
+## Worked example: causal self-attention on three tokens
+
+Tokens \( X = [[1, 0], [0, 1], [1, 1]] \), one head, \( W_Q = W_K = W_V = I \), \( d = 2 \). Scores \( XX^\top/\sqrt{2} \):
+
+$$
+\frac{1}{\sqrt 2}\begin{bmatrix}1 & 0 & 1\\ 0 & 1 & 1\\ 1 & 1 & 2\end{bmatrix} = \begin{bmatrix}0.707 & 0 & 0.707\\ 0 & 0.707 & 0.707\\ 0.707 & 0.707 & 1.414\end{bmatrix}
+$$
+
+Apply the causal mask (drop the upper triangle) and softmax each row:
+
+- Row 1 sees only itself: weight 1.
+- Row 2: \( e^0 = 1,\ e^{0.707} = 2.028 \), so \( [0.330, 0.670] \).
+- Row 3: \( e^{0.707} = 2.028 \) twice and \( e^{1.414} = 4.113 \); sum 8.169, so \( [0.248, 0.248, 0.503] \).
+
+Output row 3 \( = 0.248\,[1,0] + 0.248\,[0,1] + 0.503\,[1,1] = [0.752, 0.752] \).
+
+```diagram
+{"type":"matrix","title":"Causal attention weights from the worked example","rows":["tok 1","tok 2","tok 3"],"cols":["tok 1","tok 2","tok 3"],"scale":"heat","digits":2,
+ "values":[[1,null,null],[0.33,0.67,null],[0.25,0.25,0.5]],"hl":[[2,2]],
+ "caption":"Each row sums to 1; the upper triangle is masked. Token 3 attends most to itself because its key matches its own query best."}
+```
+
+## In code
+
+```python
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+class CausalSelfAttention(nn.Module):
+    def __init__(self, C, n_head):
+        super().__init__()
+        assert C % n_head == 0
+        self.h, self.d = n_head, C // n_head
+        self.qkv = nn.Linear(C, 3 * C)                  # one matmul makes Q, K and V
+        self.proj = nn.Linear(C, C)                     # W_O: mixes the heads back together
+
+    def forward(self, x):                               # x: (B, T, C)
+        B, T, C = x.shape
+        q, k, v = self.qkv(x).split(C, dim=-1)          # each (B, T, C)
+        q, k, v = (t.view(B, T, self.h, self.d).transpose(1, 2) for t in (q, k, v))  # (B, h, T, d)
+        att = (q @ k.transpose(-2, -1)) / self.d ** 0.5                 # (B, h, T, T)
+        mask = torch.ones(T, T, dtype=torch.bool, device=x.device).tril()
+        att = att.masked_fill(~mask, float("-inf")).softmax(dim=-1)     # no peeking ahead
+        y = att @ v                                                     # (B, h, T, d)
+        y = y.transpose(1, 2).contiguous().view(B, T, C)                # concat heads: (B, T, C)
+        return self.proj(y)
+
+class Block(nn.Module):
+    def __init__(self, C, n_head):
+        super().__init__()
+        self.ln1, self.ln2 = nn.LayerNorm(C), nn.LayerNorm(C)
+        self.attn = CausalSelfAttention(C, n_head)
+        self.mlp = nn.Sequential(nn.Linear(C, 4 * C), nn.GELU(), nn.Linear(4 * C, C))
+
+    def forward(self, x):                               # (B, T, C) -> (B, T, C)
+        x = x + self.attn(self.ln1(x))                  # tokens talk to each other
+        x = x + self.mlp(self.ln2(x))                   # each token thinks on its own
+        return x
+
+print(sum(p.numel() for p in Block(768, 12).parameters()))   # 7,087,872 ≈ 12·C²
+```
+
+In production code the four lines from `att = ...` to `att @ v` become one call, `F.scaled_dot_product_attention(q, k, v, is_causal=True)`, which dispatches to FlashAttention-style fused kernels.
+
+> [!TRY] Check the worked example, the fused kernel and the symmetry
+> ```python
+> X = torch.tensor([[1., 0.], [0., 1.], [1., 1.]])                     # (T=3, C=2)
+> s = (X @ X.T / 2 ** 0.5).masked_fill(~torch.ones(3, 3, dtype=torch.bool).tril(), float("-inf"))
+> A = s.softmax(-1); print(A); print(A @ X)                            # rows [1], [.33 .67], [.25 .25 .50]; last output [.75 .75]
+>
+> torch.manual_seed(0)
+> attn = CausalSelfAttention(64, 4); x = torch.randn(2, 10, 64)        # (B, T, C)
+> q, k, v = (t.view(2, 10, 4, 16).transpose(1, 2) for t in attn.qkv(x).split(64, -1))
+> fused = F.scaled_dot_product_attention(q, k, v, is_causal=True).transpose(1, 2).reshape(2, 10, 64)
+> print(torch.allclose(attn(x), attn.proj(fused), atol=1e-6))          # True
+> ```
+> Then remove the mask, permute the tokens with `x[:, torch.randperm(10)]`, and confirm the outputs are permuted the same way.
+
+## Why it is general, and what it costs
+
+Encoder-only, decoder-only and encoder-decoder models are the same block with different masks and heads:
+
+```diagram
+{"type":"compare","title":"Three ways to use the same block","cols":[
+ {"title":"Encoder-only (BERT, ViT)","points":["No mask: every token sees all","Output: one vector per token or a pooled vector","Classification, retrieval, embeddings"],"verdict":"Understand"},
+ {"title":"Decoder-only (GPT, LLaMA)","points":["Causal mask","Trained to predict the next token","Generation, chat, code; scales best"],"verdict":"Generate","hl":true},
+ {"title":"Encoder-decoder (T5, Whisper)","points":["Encoder: full attention over input","Decoder: causal + cross-attention to encoder","Translation, speech-to-text"],"verdict":"Transform"}]}
+```
+
+**Cost.** Per token and layer, the projections and MLP cost about \( 24C^2 \) FLOPs (forward), and attention scores plus the weighted sum about \( 4TC \). Attention dominates only once \( T > 6C \): beyond about 4,600 tokens for \( C = 768 \). Memory for the \( T \times T \) scores is the bigger issue, which FlashAttention removes by never storing them.
+
+**Parameters.** A block has about \( 12C^2 \) weights (\( 4C^2 \) attention, \( 8C^2 \) MLP); \( C = 768 \) gives the 7.09M printed above, and 12 such blocks are GPT-2 small's 85M non-embedding parameters.
+
+## Pitfalls
+
+> [!PITFALL]
+> - Softmax over the wrong axis: it must be over **keys** (the last dimension of the \( T \times T \) scores), so each query's weights sum to 1.
+> - `view` after `transpose` without `.contiguous()` (or use `reshape`): either an error or, with the wrong order of dims, silently scrambled heads.
+> - Forgetting the causal mask when training a generator: the model "cheats" by reading the next token, training loss collapses, and generation is garbage.
+> - Mixing padding and causal masks incorrectly: a fully masked row gives NaN after softmax; make sure every query can see at least itself.
+> - Expecting a small Transformer trained from scratch on a small dataset to beat a CNN or RNN: weak inductive bias needs data or pretraining.
+
+> [!DEEP] What Transformer experts know
+> **Attention is message passing on a complete graph.** Each layer is a graph neural network where every token is connected to every other and edge weights are computed by attention. Restrict the edges (sliding windows, sparse patterns, graph adjacency) and you get Longformer, BigBird or graph Transformers. Yun et al. (2020) proved Transformers with positional encodings are universal approximators of continuous sequence-to-sequence functions.
+>
+> **Heads do interpretable jobs.** Olsson et al. (2022) found "induction heads": a two-layer circuit that looks for the previous occurrence of the current token and copies what followed it. Their appearance coincides with a jump in in-context learning ability during training, a concrete mechanism for "learning from the prompt".
+>
+> **Inference is memory-bound.** Generating one token reuses cached keys and values for all previous tokens (the KV cache), of size \( 2 \times L \times T \times C \) numbers per sequence. Multi-query and grouped-query attention (Shazeer, 2019; Ainslie et al., 2023) share keys and values across heads to shrink it 4–8×; most current LLMs use GQA.
+>
+> **Positions.** Learned absolute embeddings (GPT-2, ViT) do not extrapolate past the training length. RoPE (Su et al., 2021) rotates each query/key pair by an angle proportional to position so their dot product depends only on the **relative** offset; it is the default in LLaMA-family models and can be stretched to longer contexts with interpolation. ALiBi adds a distance-proportional penalty to scores instead.
+>
+> **Mixture of experts.** Replacing the MLP with \( E \) expert MLPs and a router that sends each token to the top \( k \) (Switch, Mixtral, DeepSeek-V3) multiplies parameters while keeping per-token compute roughly constant: the MLP is where most of a Transformer's knowledge capacity lives.
+>
+> **Why it won.** Not because attention is magic, but because the block is a few big matmuls (perfect for GPUs), has a short gradient path between any two positions, and scales predictably: loss falls as a power law in parameters and data (Kaplan et al., 2020). The GenAI track covers tokenisation, RoPE, the KV cache, decoding strategies, pretraining and fine-tuning in depth.
+
+### Interview angle
+
+Expect "explain self-attention with shapes", "why divide by \( \sqrt{d} \)?", "why multiple heads?", "why do Transformers need positional encodings?", "what is the cost in sequence length?" and "encoder vs decoder models". Being able to write `CausalSelfAttention` from memory is now a common screen.
+
+> [!INTERVIEW]
+> Answer in layers: the formula, the shapes (\( (B, h, T, T) \) scores), the reason for each piece (scaling for softmax saturation, heads for multiple relations, mask for causality, positions because attention is permutation-equivariant), then the systems view: \( 12C^2 \) parameters per block, quadratic score memory solved by FlashAttention, KV cache solved by GQA.
+
+> [!REMEMBER]
+> - \( \operatorname{softmax}(QK^\top/\sqrt{d} + M)V \): content-based mixing across tokens; the MLP works per token.
+> - Block = pre-norm residual attention + pre-norm residual MLP; about \( 12C^2 \) parameters.
+> - Attention is permutation-equivariant, so positions must be injected; cost is quadratic in \( T \) for the score matrix.
+
+### Check yourself
+- What are Q, K and V in self-attention and where do they come from? :: Three learned linear projections of the same token vectors: queries ask, keys are matched against, values are mixed.
+- Why must positional information be added to a Transformer? :: Self-attention is permutation-equivariant: shuffling inputs only shuffles outputs, so word order would be invisible.
+- In the worked example, what weights does token 3 put on tokens 1, 2, 3? :: About [0.248, 0.248, 0.503].
+- Roughly how many parameters does a Transformer block with width C have? :: About 12C²: 4C² in attention (Q, K, V, O) and 8C² in the 4× MLP.
+- When does the attention-score computation dominate the FLOPs of a layer? :: When sequence length T exceeds about 6C.
+
+### Flashcards
+- Self-attention :: softmax(QKᵀ/√d + mask)V with Q, K, V projected from the same tokens; each token mixes information from all allowed tokens.
+- Multi-head attention :: h parallel attentions of size C/h, concatenated and projected by W_O; different heads learn different relations.
+- Causal mask :: −∞ above the diagonal of the score matrix so token t cannot see later tokens.
+- Transformer block :: x + MHA(Norm(x)), then x + MLP(Norm(x)); attention = communication, MLP = per-token computation.
+- Permutation equivariance :: Attn(PX) = P·Attn(X); positions (learned, sinusoidal, RoPE) break the symmetry.
+- Encoder vs decoder Transformer :: Encoder: full attention (BERT, ViT). Decoder: causal attention, next-token prediction (GPT).
+- Attention cost :: O(T²) score memory and O(T²C) FLOPs per layer; projections and MLP O(TC²).
+- KV cache :: Stored keys and values of past tokens reused at each generation step; GQA/MQA shrink it.
+
+# Efficient training recipes: data loading, mixed precision, checkpointing, gradient accumulation
+<!-- mins: 20 | tags: deep-learning, pytorch, efficiency, dataloader, mixed-precision, checkpointing -->
+
+> [!TLDR]
+> Efficient training means the GPU never waits and never runs out of memory. Keep it fed with parallel, prefetching data loading; halve memory and double speed with bf16 autocast; trade compute for memory with activation checkpointing; emulate big batches with correctly weighted gradient accumulation; and save complete, atomic training checkpoints so a crash costs minutes. Measure with MFU and a profiler, not by feel.
+
+## The problem
+
+You rent 8 GPUs for a week. Typical first runs waste most of it: the GPU sits idle while Python decodes JPEGs, a batch that would train well does not fit in memory, and a node failure on day 4 means starting again because only the weights were saved. None of this is about the model; it is plumbing, and it decides whether an experiment takes a day or a month.
+
+This lesson is the practical recipe. (The GPU lesson covers the hardware view: memory per parameter, DDP and FSDP.)
+
+> [!ANALOGY]
+> A restaurant kitchen. The chef (GPU) is expensive and fast; if the prep cooks (data workers) are slow, the chef stands idle. Mixed precision is using smaller plates so more fit on the pass. Activation checkpointing is throwing away prep notes and redoing a step when needed. Checkpoints are writing down the full state of every order so a power cut does not lose the evening.
+
+## The intuition: keep the GPU busy
+
+```diagram
+{"type":"timeline","title":"Data loading: serial vs parallel prefetch","width":420,"lanes":["main process","GPU"],"unit":"t","max":9,"tick":1,
+ "spans":[{"lane":"main process","start":0,"end":2,"label":"load b1"},{"lane":"main process","start":3,"end":5,"label":"load b2"},{"lane":"main process","start":6,"end":8,"label":"load b3"},
+ {"lane":"GPU","start":0,"end":2,"label":"idle","kind":"idle"},{"lane":"GPU","start":2,"end":3,"label":"b1"},{"lane":"GPU","start":3,"end":5,"label":"idle","kind":"idle"},{"lane":"GPU","start":5,"end":6,"label":"b2"},{"lane":"GPU","start":6,"end":8,"label":"idle","kind":"idle"},{"lane":"GPU","start":8,"end":9,"label":"b3"}],
+ "note":"num_workers=0: the GPU computes 3 of 9 time units (33% busy).",
+ "steps":[
+  {"note":"num_workers=0: the GPU computes 3 of 9 time units (33% busy)."},
+  {"lanes":["worker 1","worker 2","worker 3","GPU"],
+   "spans":[{"lane":"worker 1","start":0,"end":2,"label":"b1"},{"lane":"worker 1","start":2,"end":4,"label":"b4"},{"lane":"worker 1","start":4,"end":6,"label":"b7"},
+   {"lane":"worker 2","start":0,"end":2,"label":"b2"},{"lane":"worker 2","start":2,"end":4,"label":"b5"},{"lane":"worker 2","start":4,"end":6,"label":"b8"},
+   {"lane":"worker 3","start":0,"end":2,"label":"b3"},{"lane":"worker 3","start":2,"end":4,"label":"b6"},{"lane":"worker 3","start":4,"end":6,"label":"b9"},
+   {"lane":"GPU","start":0,"end":2,"label":"warm-up","kind":"idle"},{"lane":"GPU","start":2,"end":9,"label":"b1 b2 b3 b4 b5 b6 b7","hl":true}],
+   "note":"num_workers=3 with prefetch: after warm-up the GPU never waits (7 batches in the same time)."}],
+ "caption":"Loading must run in parallel with compute. If workers × (1 / load time) ≥ 1 / step time, data is never the bottleneck."}
+```
+
+> [!KEY]
+> Throughput is set by the slowest stage of the pipeline. First make sure data loading is not that stage (GPU utilisation near 100% in `nvidia-smi`, no gaps in the profiler), then make the GPU stage itself cheaper (bf16, fused kernels, `torch.compile`), then fit bigger batches (checkpointing, accumulation).
+
+## How it works
+
+### 1. Data loading
+
+- `num_workers > 0` runs `Dataset.__getitem__` (decode, augment) in separate processes, sidestepping the Python GIL. Start with the number of CPU cores per GPU and tune.
+- `pin_memory=True` puts batches in page-locked host memory so `x.to("cuda", non_blocking=True)` is an asynchronous DMA copy that overlaps with compute.
+- `prefetch_factor` (batches each worker prepares ahead) and `persistent_workers=True` (do not respawn workers each epoch) remove stalls at epoch boundaries.
+- Store data in large sequential shards (tar/WebDataset, Parquet, Arrow, memory-mapped token arrays), not millions of tiny files: random small-file reads are the classic hidden bottleneck on network storage.
+
+### 2. Mixed precision (bf16)
+
+Wrap the forward pass and loss in `torch.autocast(device_type="cuda", dtype=torch.bfloat16)`. Matmuls and convolutions run on tensor cores in bf16; reductions, softmax and losses stay in fp32; master weights and optimizer state stay fp32. bf16 has fp32's exponent range, so no loss scaling is needed (fp16 needs `GradScaler`; see the GPU lesson).
+
+### 3. Activation checkpointing
+
+Backward needs the activations saved during forward; for deep models they dominate memory. Checkpointing stores only the inputs of selected segments and **recomputes** the rest during backward.
+
+```diagram
+{"type":"flow","title":"Activation checkpointing with 2 segments","gap":[150,80],"nodes":[
+ {"id":"x0","label":"x₀ (saved)","kind":"tensor","col":0,"row":0,"hl":true},
+ {"id":"l1","label":"layers 1-2","sub":"activations freed","col":1,"row":0},
+ {"id":"x2","label":"x₂ (saved)","kind":"tensor","col":2,"row":0,"hl":true},
+ {"id":"l2","label":"layers 3-4","sub":"activations freed","col":2,"row":1},
+ {"id":"loss","label":"loss","kind":"tensor","col":1,"row":1}],
+ "edges":[{"from":"x0","to":"l1"},{"from":"l1","to":"x2"},{"from":"x2","to":"l2"},{"from":"l2","to":"loss"}],
+ "note":"Forward: keep only the segment inputs x₀ and x₂; everything inside the segments is freed.",
+ "steps":[
+  {"note":"Forward: keep only the segment inputs x₀ and x₂; everything inside the segments is freed."},
+  {"nodes":[{"id":"x0","label":"x₀ (saved)","kind":"tensor","col":0,"row":0},{"id":"l1","label":"layers 1-2","sub":"activations freed","col":1,"row":0},{"id":"x2","label":"x₂ (saved)","kind":"tensor","col":2,"row":0,"hl":true},{"id":"l2","label":"layers 3-4","sub":"re-run forward, then backprop","col":2,"row":1,"hl":true},{"id":"loss","label":"loss","kind":"tensor","col":1,"row":1}],
+   "note":"Backward reaches segment 2: re-run layers 3-4 from x₂ to rebuild their activations, then backprop through them."},
+  {"nodes":[{"id":"x0","label":"x₀ (saved)","kind":"tensor","col":0,"row":0,"hl":true},{"id":"l1","label":"layers 1-2","sub":"re-run forward, then backprop","col":1,"row":0,"hl":true},{"id":"x2","label":"x₂ (saved)","kind":"tensor","col":2,"row":0},{"id":"l2","label":"layers 3-4","sub":"done, freed again","col":2,"row":1},{"id":"loss","label":"loss","kind":"tensor","col":1,"row":1}],
+   "note":"Then segment 1 from x₀. Peak memory: two saved inputs + one segment's activations. Cost: one extra forward pass."}],
+ "caption":"Memory drops from all layers' activations to roughly one segment's worth, for about 30% more compute."}
+```
+
+> [!MATH] The \( \sqrt{L} \) rule (Chen et al., 2016)
+> Split \( L \) equal layers into \( k \) segments. You store \( k \) segment inputs plus, during backward, one segment's \( L/k \) layers of activations:
+> $$
+> \text{memory} \propto k + \frac{L}{k}, \qquad \frac{d}{dk}\Big(k + \frac{L}{k}\Big) = 0 \;\Rightarrow\; k = \sqrt{L},\ \ \text{memory} \propto 2\sqrt{L}
+> $$
+> A 100-layer net needs about 20 layers' worth of activations instead of 100. Compute rises by one extra forward pass; since backward costs about 2× forward, a step goes from 3 to 4 forward-equivalents: about 33% slower.
+
+### 4. Gradient accumulation, weighted correctly
+
+Run \( K \) micro-batches, call `backward()` on each, step once. Gradients add up in `.grad`, so scale each micro-batch loss so the **sum** equals the loss you actually want.
+
+> [!MATH] Mean of means is not the token mean
+> For language models the target is usually the mean loss over all \( N = \sum_k n_k \) tokens in the step: \( \frac{1}{N}\sum_k \sum_{i} \ell_{k,i} \). Averaging each micro-batch first and dividing by \( K \) gives \( \frac{1}{K}\sum_k \frac{1}{n_k}\sum_i \ell_{k,i} \), which over-weights tokens in short micro-batches. They are equal only when all \( n_k \) are equal. The fix: compute `reduction="sum"` losses and divide by the total token count \( N \) of the whole step (several popular trainers had exactly this bug until 2024).
+
+### 5. Training-state checkpoints
+
+A resumable checkpoint is everything that influences the next step, not just the weights:
+
+```diagram
+{"type":"stack","title":"What a resumable checkpoint contains","layers":[
+ {"label":"model state_dict","sub":"weights + buffers"},
+ {"label":"optimizer state_dict","sub":"Adam m, v, step count","hl":true},
+ {"label":"LR scheduler state","sub":"where in warmup / decay"},
+ {"label":"GradScaler state (fp16 only)","sub":"current loss scale"},
+ {"label":"step, epoch, data position","sub":"which samples were seen"},
+ {"label":"RNG states","sub":"torch, CUDA, NumPy, Python"},
+ {"label":"config + git commit","sub":"to know what you resumed"}],
+ "caption":"Lose the optimizer state and Adam restarts with m = v = 0: the effective step size jumps and the loss spikes after every resume."}
+```
+
+## Worked example: is this run efficient?
+
+A 350M-parameter Transformer trains on 8 A100s (bf16 dense peak 312 TFLOP/s each) with 0.5M tokens per optimizer step and a step time of 2.0 s.
+
+$$
+\begin{aligned}
+\text{achieved} &= \frac{6 \times 350\text{M} \times 0.5\text{M tokens}}{2.0\ \text{s}} = 5.25 \times 10^{14}\ \text{FLOP/s} = 525\ \text{TFLOP/s}\\
+\text{MFU} &= \frac{525}{8 \times 312} = 21\%
+\end{aligned}
+$$
+
+The factor 6 is FLOPs per parameter per token for forward plus backward. 21% is poor for a model this size (40–55% is good), so profile: likely the data pipeline, small micro-batches, an unfused attention, or a sync like `.item()` every step. Recompute MFU after each fix; it is the one number that tells you whether you are wasting the cluster.
+
+## In code
+
+```python
+import torch
+from torch.utils.data import DataLoader
+from torch.utils.checkpoint import checkpoint
+
+train_dl = DataLoader(train_ds, batch_size=micro_bs, shuffle=True,
+                      num_workers=8,             # decode/augment in parallel processes
+                      pin_memory=True,           # page-locked memory: async host-to-GPU copies
+                      persistent_workers=True,   # keep workers alive across epochs
+                      prefetch_factor=4,         # batches each worker prepares ahead
+                      drop_last=True)            # constant shapes: no recompiles
+
+class Net(torch.nn.Module):                      # activation checkpointing inside the model
+    def forward(self, x):                        # x: (B, T, C)
+        for blk in self.blocks:
+            x = checkpoint(blk, x, use_reentrant=False) if self.training else blk(x)
+        return self.head(self.norm(x))
+
+model = torch.compile(Net(cfg).to(device))       # fuse elementwise kernels (PyTorch 2.x)
+opt = torch.optim.AdamW(model.parameters(), lr=3e-4, weight_decay=0.1, fused=True)  # fused: CUDA only
+
+accum = 8
+for i, (x, y) in enumerate(train_dl):
+    x, y = x.to(device, non_blocking=True), y.to(device, non_blocking=True)
+    with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
+        loss = loss_fn(model(x), y) / accum      # equal-sized micro-batches; else weight by tokens
+    loss.backward()                              # outside autocast; grads accumulate in fp32
+    if (i + 1) % accum == 0:
+        torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+        opt.step(); sched.step()                 # schedule counts optimizer steps, not micro-batches
+        opt.zero_grad(set_to_none=True)
+```
+
+```python
+import os, random, numpy as np, torch
+
+def save_checkpoint(path, model, opt, sched, step):
+    state = {"model": model.state_dict(), "optimizer": opt.state_dict(),
+             "scheduler": sched.state_dict(), "step": step,
+             "rng": {"torch": torch.get_rng_state(), "numpy": np.random.get_state(),
+                     "python": random.getstate()}}          # add torch.cuda.get_rng_state_all() on GPU
+    torch.save(state, path + ".tmp")
+    os.replace(path + ".tmp", path)              # atomic rename: a crash never leaves a half-written file
+
+def load_checkpoint(path, model, opt, sched):
+    state = torch.load(path, map_location="cpu", weights_only=False)   # trusted file: contains NumPy state
+    model.load_state_dict(state["model"]); opt.load_state_dict(state["optimizer"])
+    sched.load_state_dict(state["scheduler"])
+    torch.set_rng_state(state["rng"]["torch"]); np.random.set_state(state["rng"]["numpy"])
+    random.setstate(state["rng"]["python"])
+    return state["step"]                         # resume the loop from here
+```
+
+With these two functions, "train 10 steps" and "train 5, save, load into a fresh process, train 5 more" produce bit-identical weights on CPU (on GPU, also enable deterministic algorithms).
+
+> [!TRY] Prove checkpointing and accumulation are exact (CPU is fine)
+> ```python
+> import torch, torch.nn as nn
+> from torch.utils.checkpoint import checkpoint
+> torch.manual_seed(0)
+> blocks = nn.ModuleList([nn.Sequential(nn.Linear(256, 1024), nn.GELU(), nn.Linear(1024, 256)) for _ in range(8)])
+> x = torch.randn(64, 256)                                         # (B, C)
+> def loss_fn(ckpt):
+>     h = x
+>     for b in blocks:
+>         h = h + (checkpoint(b, h, use_reentrant=False) if ckpt else b(h))
+>     return h.pow(2).mean()
+> grads = []
+> for ckpt in (False, True):
+>     blocks.zero_grad(); loss_fn(ckpt).backward(); grads.append(blocks[0][0].weight.grad.clone())
+> print(torch.equal(grads[0], grads[1]))                           # True: same gradients, less memory
+>
+> model = nn.Linear(8, 5); ce = nn.CrossEntropyLoss(reduction="sum")
+> xs = [torch.randn(n, 8) for n in (3, 7, 10)]; ys = [torch.randint(0, 5, (n,)) for n in (3, 7, 10)]
+> model.zero_grad(); (ce(model(torch.cat(xs)), torch.cat(ys)) / 20).backward(); full = model.weight.grad.clone()
+> model.zero_grad()
+> for xb, yb in zip(xs, ys): (ce(model(xb), yb) / 20).backward()   # sum / total count
+> print(torch.allclose(model.weight.grad, full, atol=1e-6))        # True
+> model.zero_grad()
+> for xb, yb in zip(xs, ys): (nn.functional.cross_entropy(model(xb), yb) / 3).backward()   # mean of means
+> print(torch.allclose(model.weight.grad, full, atol=1e-6))        # False
+> ```
+
+## Pitfalls
+
+> [!PITFALL]
+> - Calling `sched.step()` every micro-batch: the schedule runs \( K \times \) too fast and warmup ends early.
+> - Saving only `model.state_dict()`: on resume Adam restarts from zero moments and the loss spikes.
+> - Saving a compiled or DDP-wrapped model: keys get prefixes (`_orig_mod.`, `module.`) and loading into a plain model fails. Save `model.module` / the original module.
+> - Too many workers: each holds a copy of the dataset object and its own prefetch buffer; RAM explodes. Keep heavy objects lazily opened inside workers.
+> - Random augmentation libraries other than torch/NumPy/random are not reseeded per worker; seed them in `worker_init_fn` or workers produce identical "random" crops.
+> - Using `GradScaler` with bf16 (unnecessary) or skipping it with fp16 (gradients underflow).
+> - Gradient accumulation under DDP without `model.no_sync()` on non-final micro-batches: one all-reduce per micro-batch instead of per step.
+
+> [!DEEP] What large-scale training engineers optimise
+> **Sequence packing.** Padding a batch of variable-length documents to the longest one wastes compute on pad tokens. LLM pretraining concatenates documents separated by an end-of-text token into fixed-length rows; newer recipes also block attention across document boundaries (variable-length FlashAttention). For fine-tuning, length bucketing (batch similar lengths together) gives most of the benefit.
+>
+> **Selective recomputation.** Korthikanti et al. (2022) measured Transformer activations at about \( sbh(34 + 5as/h) \) bytes per layer (sequence \( s \), batch \( b \), width \( h \), heads \( a \)) in 16-bit. The \( 5as/h \) term (attention scores, softmax, dropout masks) is large but cheap to recompute, so recomputing only it saves most memory for a few percent of compute. FlashAttention never stores the scores at all, which is why it reduces memory as well as time.
+>
+> **How often to checkpoint.** If saving takes \( \delta \) seconds and the job's mean time between failures is \( M \), the Young–Daly interval \( \tau \approx \sqrt{2\delta M} \) minimises expected lost time. With \( \delta = 60 \) s and \( M = 5 \) h for a large job, \( \tau \approx 25 \) min. Large clusters save asynchronously (copy to CPU, write in the background) and in sharded form (`torch.distributed.checkpoint`) so each rank writes only its slice.
+>
+> **Deterministic, resumable data.** Resuming mid-epoch requires the sampler to skip exactly the samples already seen; streaming datasets (WebDataset, MosaicML Streaming, HF streaming) track a sample index or shard offset per rank. Getting this wrong silently repeats or skips data after every preemption.
+>
+> **Kernel-level wins.** `torch.compile` fuses chains of elementwise ops (activation, bias, dropout, residual add) into one kernel, cutting memory traffic; CUDA graphs remove CPU launch overhead for small models; fused optimizers update all parameters in a few kernels. Combined with bf16 and FlashAttention, these routinely double throughput without touching the model.
+>
+> **Offloading.** When GPU memory is the limit and PCIe bandwidth is not, ZeRO-Offload / FSDP CPU offload keep optimizer state (12 bytes per parameter) in CPU RAM and run the optimizer step there, fitting models several times larger on one GPU at a throughput cost.
+
+### Interview angle
+
+"Your GPU utilisation is 30%; what do you do?", "How do you train with a batch that does not fit in memory?", "What do you save in a checkpoint?" and "What is MFU?" are typical ML-infrastructure questions. Answer with measurement first, then the specific lever.
+
+> [!INTERVIEW]
+> Lead with numbers: "MFU = 6 × params × tokens/s ÷ peak FLOP/s; below about 30% I profile. If the GPU has gaps, it is data loading: more workers, pinned memory, sharded storage. If memory-bound, bf16 autocast, then activation checkpointing (about 33% more compute for roughly √L memory), then accumulation with token-weighted loss. And I checkpoint model, optimizer, scheduler, RNG and data position atomically."
+
+> [!REMEMBER]
+> - Feed the GPU: `num_workers`, `pin_memory`, prefetch, sharded data; verify with utilisation and a profiler.
+> - Memory levers: bf16 autocast, activation checkpointing (\( \approx\sqrt{L} \) memory, +1 forward), gradient accumulation (divide by total tokens).
+> - Checkpoint everything that affects the next step, write atomically, and track MFU.
+
+### Check yourself
+- What do `num_workers` and `pin_memory=True` each buy you? :: Parallel decoding/augmentation in worker processes, and page-locked memory for asynchronous host-to-GPU copies.
+- What does activation checkpointing trade, and what is the optimal number of segments for L layers? :: Compute for memory: one extra forward pass; about √L segments, giving memory ∝ 2√L.
+- Why can "divide each micro-batch mean by K" be wrong for language models? :: Micro-batches have different token counts; the correct step loss is the sum over all tokens divided by the total token count.
+- List four things a resumable checkpoint must include besides weights. :: Optimizer state, scheduler state, step/data position, RNG states (and GradScaler state for fp16).
+- A 350M model processes 0.25M tokens/s on 8 GPUs with 312 TFLOP/s peak each. MFU? :: 6 × 350M × 0.25M = 5.25e14 FLOP/s; 525 / 2,496 ≈ 21%.
+
+### Flashcards
+- `pin_memory=True` :: Page-locked host memory so `.to(device, non_blocking=True)` copies asynchronously.
+- `persistent_workers` / `prefetch_factor` :: Keep DataLoader workers alive across epochs / how many batches each worker prepares ahead.
+- Activation checkpointing :: Store segment inputs only; recompute activations in backward; ≈ √L memory for ≈ 33% more compute.
+- Token-weighted accumulation :: Sum losses over tokens and divide by the step's total token count, not the mean of micro-batch means.
+- Resumable checkpoint :: Model, optimizer, scheduler, scaler, step/data position, RNG states, config; saved atomically (write tmp, then rename).
+- MFU :: Model FLOPs utilisation = 6 · params · tokens/s ÷ peak FLOP/s; 40–55% is good for large Transformers.
+- Sequence packing :: Concatenate documents into fixed-length rows to avoid wasting compute on padding.
+- Young–Daly interval :: Checkpoint every ≈ √(2 · save time · MTBF) to minimise expected lost work.
+
+# Vision Transformers and modern CNNs (ConvNeXt) at a glance
+<!-- mins: 18 | tags: deep-learning, vit, convnext, vision, transformer, cnn -->
+
+> [!TLDR]
+> A Vision Transformer (ViT) cuts an image into 16×16 patches, treats each patch as a token and runs a standard Transformer encoder: almost no image-specific assumptions, so it needs lots of data or strong augmentation, and then it scales beautifully. ConvNeXt answered back by modernising a ResNet step by step with Transformer-era design and training choices, matching Swin Transformers with pure convolutions. Lesson: the training recipe and scale matter as much as attention versus convolution.
+
+## The problem
+
+By 2020 Transformers had taken over NLP, but vision still ran on CNNs. Two questions followed. Can a plain Transformer, with no convolutions, do vision? And if it can, is attention really the reason, or were CNNs simply being trained with an outdated recipe?
+
+> [!ANALOGY]
+> A CNN is a detective told "clues are local and look the same everywhere", so it learns fast from few cases. A ViT is a detective given no hints at all: slower to learn from a handful of cases, but after reading millions it finds patterns the hints would have hidden. ConvNeXt is the first detective retrained with the second one's modern methods, and it turns out to be just as good.
+
+## The intuition: an image as a sequence of patches
+
+```diagram
+{"type":"flow","title":"ViT-B/16 forward pass with shapes","gap":[168,74],"nodes":[
+ {"id":"img","label":"image","sub":"(B, 3, 224, 224)","kind":"tensor","col":0,"row":0},
+ {"id":"pe","label":"patchify + project","sub":"Conv2d k=16, s=16","col":1,"row":0},
+ {"id":"tok","label":"patch tokens","sub":"(B, 196, 768)","kind":"tensor","col":2,"row":0},
+ {"id":"cls","label":"prepend [CLS], add pos","sub":"(B, 197, 768)","col":2,"row":1},
+ {"id":"enc","label":"12 × Transformer block","sub":"pre-norm, full attention","col":1,"row":1,"hl":true},
+ {"id":"c","label":"[CLS] output","sub":"(B, 768)","kind":"tensor","col":0,"row":1},
+ {"id":"head","label":"LayerNorm + Linear","sub":"→ (B, 1000) logits","col":0,"row":2}],
+ "edges":[{"from":"img","to":"pe"},{"from":"pe","to":"tok"},{"from":"tok","to":"cls"},{"from":"cls","to":"enc"},{"from":"enc","to":"c"},{"from":"c","to":"head"}],
+ "caption":"224/16 = 14, so 14 × 14 = 196 patches; each 16×16×3 = 768 numbers is linearly projected to a 768-dim token. From there it is exactly the Transformer block from the attention lesson."}
+```
+
+> [!KEY]
+> "Patchify" is just a convolution whose kernel size equals its stride. Everything after it is the generic Transformer: the only image-specific knowledge left is the patch grid and the position embeddings, which are learned.
+
+## How it works
+
+### ViT (Dosovitskiy et al., 2020, "An Image is Worth 16x16 Words")
+
+1. Split the \( H \times W \) image into \( N = HW/P^2 \) patches of size \( P \times P \) and flatten each to a vector of length \( 3P^2 \).
+2. Project linearly to width \( D \) (equivalently, `Conv2d(3, D, P, stride=P)`).
+3. Prepend a learned `[CLS]` token and add learned position embeddings.
+4. Run \( L \) pre-norm Transformer encoder blocks with full (unmasked) attention.
+5. Classify from the final `[CLS]` vector (or the mean of all tokens).
+
+**The catch: data.** Trained on ImageNet-1k (1.3M images) alone, the original ViT-B/16 scored below 78%, worse than a ResNet of similar cost. Pretrained on JFT-300M it beat the best CNNs (ViT-H/14 reached 88.55% on ImageNet). Without locality and weight sharing built in, the model must learn them from data. DeiT (Touvron et al., 2021) closed the gap on ImageNet-1k alone with heavy augmentation (RandAugment, Mixup, CutMix), stochastic depth, long AdamW schedules and distillation from a CNN teacher: DeiT-B reached 81.8%.
+
+> [!MATH] Tokens, cost and resolution
+> With patch size \( P \), an \( H \times W \) image gives \( N = HW/P^2 \) tokens. Per block, attention scores cost \( O(N^2 D) \) and the projections and MLP \( O(N D^2) \). Doubling resolution quadruples \( N \) and multiplies the score matrix by 16:
+> $$
+> 224^2 \to N = 196, \qquad 448^2 \to N = 784, \qquad 1024^2 \to N = 4096
+> $$
+> At \( D = 768 \) attention dominates once \( N > 6D \approx 4{,}600 \), i.e. around 1,000-pixel images, which is why detection and segmentation backbones (Swin, ViTDet, SAM's encoder) use windowed attention at high resolution. Changing resolution also changes the patch grid, so learned position embeddings are bicubically interpolated to the new grid when fine-tuning.
+
+### Swin and the hierarchy
+
+Swin Transformer (Liu et al., 2021) brought CNN structure back: attention only inside local 7×7-token windows (cost linear in \( N \)), windows shifted between layers so information crosses boundaries, and patch merging that halves resolution and doubles channels per stage, like a ResNet. Swin-T reached 81.3% on ImageNet-1k at 4.5 GFLOPs (vs ResNet-50's 76.1% at 4.1 GFLOPs) and became the go-to detection backbone.
+
+### ConvNeXt (Liu et al., 2022, "A ConvNet for the 2020s")
+
+Start from ResNet-50 and apply Transformer-era choices one at a time, measuring each:
+
+| Step | ImageNet-1k top-1 |
+|---|---|
+| ResNet-50, 2015 recipe | 76.1 |
+| Modern recipe: AdamW, 300 epochs, Mixup/CutMix, RandAugment, stochastic depth, label smoothing | 78.8 |
+| Stage ratio (3, 4, 6, 3) → (3, 3, 9, 3) | 79.4 |
+| "Patchify" stem: 4×4 conv, stride 4 | 79.5 |
+| Depthwise conv (ResNeXt-style), width 64 → 96 | 80.5 |
+| Inverted bottleneck (expand 4× inside the block) | 80.6 |
+| Depthwise conv moved up, kernel 3×3 → 7×7 | 80.6 |
+| GELU, one activation per block | 81.3 |
+| One norm per block, BatchNorm → LayerNorm | 81.5 |
+| Separate downsampling layers | **82.0** |
+
+```diagram
+{"type":"plot","title":"ConvNeXt: modernising a ResNet step by step","x":[0,9],"y":[75,83],"xlabel":"cumulative change (rows of the table)","ylabel":"top-1 %",
+ "series":[{"label":"ResNet-50 → ConvNeXt-T","kind":"line","points":[[0,76.1],[1,78.8],[2,79.4],[3,79.5],[4,80.5],[5,80.6],[6,80.6],[7,81.3],[8,81.5],[9,82.0]]}],
+ "marks":[{"y":81.3,"label":"Swin-T 81.3"},{"at":[1,78.8],"label":"recipe alone +2.7"},{"at":[9,82.0],"label":"82.0"}],
+ "caption":"Almost half the gain is the training recipe; the rest is design borrowed from Transformers. No attention anywhere, and it ends above Swin-T at the same FLOPs."}
+```
+
+The resulting block looks like a Transformer block with the attention replaced by a depthwise convolution:
+
+```diagram
+{"type":"stack","title":"ConvNeXt block (dim C)","layers":[
+ {"label":"x + γ ⊙ (…)","sub":"residual + LayerScale","tag":"out","hl":true},
+ {"label":"Linear 4C → C","sub":"1×1 conv"},
+ {"label":"GELU"},
+ {"label":"Linear C → 4C","sub":"1×1 conv"},
+ {"label":"LayerNorm","sub":"over channels"},
+ {"label":"depthwise conv 7×7","sub":"groups = C","tag":"in"}],
+ "side":[{"label":"channel mixing (MLP)","from":1,"to":3},{"label":"spatial mixing","from":5,"to":5}],
+ "caption":"Spatial mixing per channel (like attention mixes tokens), then a 4× MLP per pixel (exactly a Transformer MLP). One norm, one activation."}
+```
+
+## Worked example: counting ViT-B/16
+
+| Part | Parameters |
+|---|---|
+| Patch embedding: \( 768 \times (3 \cdot 16 \cdot 16) + 768 \) | 590,592 |
+| `[CLS]` token + position embeddings \( (1 + 197) \times 768 \) | 152,064 |
+| 12 blocks × 7,087,872 (≈ \( 12D^2 \) each) | 85,054,464 |
+| Final LayerNorm + head \( 768 \times 1000 + 1000 \) | 770,536 |
+| **Total** | **86,567,656 ≈ 86.6M** |
+
+98% of the weights are in the Transformer blocks; the image-specific part (patch embedding) is under 1%. Compare ConvNeXt-T: 28.6M parameters, 4.5 GFLOPs, 82.1% top-1; ResNet-50: 25.6M, 4.1 GFLOPs.
+
+## In code
+
+```python
+import torch
+import torch.nn as nn
+
+class ViT(nn.Module):
+    def __init__(self, img=224, patch=16, dim=768, depth=12, heads=12, n_classes=1000):
+        super().__init__()
+        self.patch_embed = nn.Conv2d(3, dim, kernel_size=patch, stride=patch)  # patchify + project
+        n = (img // patch) ** 2                                                 # 196 patches
+        self.cls = nn.Parameter(torch.zeros(1, 1, dim))
+        self.pos = nn.Parameter(torch.randn(1, n + 1, dim) * 0.02)              # learned positions
+        layer = nn.TransformerEncoderLayer(dim, heads, dim_feedforward=4 * dim, activation="gelu",
+                                           batch_first=True, norm_first=True, dropout=0.0)  # pre-norm
+        self.blocks = nn.TransformerEncoder(layer, depth, enable_nested_tensor=False)
+        self.norm = nn.LayerNorm(dim)
+        self.head = nn.Linear(dim, n_classes)
+
+    def forward(self, x):                                       # x: (B, 3, 224, 224)
+        x = self.patch_embed(x).flatten(2).transpose(1, 2)      # (B, 768, 14, 14) -> (B, 196, 768)
+        x = torch.cat([self.cls.expand(x.size(0), -1, -1), x], dim=1) + self.pos  # (B, 197, 768)
+        x = self.blocks(x)                                      # (B, 197, 768)
+        return self.head(self.norm(x[:, 0]))                    # [CLS] -> (B, 1000)
+
+class ConvNeXtBlock(nn.Module):
+    def __init__(self, dim, layer_scale_init=1e-6):
+        super().__init__()
+        self.dwconv = nn.Conv2d(dim, dim, kernel_size=7, padding=3, groups=dim)  # depthwise 7x7
+        self.norm = nn.LayerNorm(dim)                           # normalises channels (NHWC below)
+        self.pwconv1 = nn.Linear(dim, 4 * dim)                  # 1x1 conv written as Linear
+        self.act = nn.GELU()
+        self.pwconv2 = nn.Linear(4 * dim, dim)
+        self.gamma = nn.Parameter(layer_scale_init * torch.ones(dim))           # LayerScale
+
+    def forward(self, x):                                       # x: (N, C, H, W)
+        r = x
+        x = self.dwconv(x).permute(0, 2, 3, 1)                  # (N, H, W, C)
+        x = self.pwconv2(self.act(self.pwconv1(self.norm(x))))  # per-pixel MLP
+        return r + (self.gamma * x).permute(0, 3, 1, 2)         # back to (N, C, H, W)
+
+print(sum(p.numel() for p in ViT().parameters()))              # 86,567,656
+print(sum(p.numel() for p in ConvNeXtBlock(96).parameters()))  # 79,296
+```
+
+In practice load pretrained weights instead: `timm.create_model("vit_base_patch16_224", pretrained=True)` or `timm.create_model("convnext_tiny", pretrained=True)`, and fine-tune as in the transfer-learning lesson.
+
+> [!TRY] Patchify is a convolution, and tokens grow fast
+> ```python
+> import torch, torch.nn as nn, torch.nn.functional as F
+> x = torch.randn(1, 3, 224, 224)                                    # (B, 3, H, W)
+> pe = nn.Conv2d(3, 768, kernel_size=16, stride=16)
+> a = pe(x).flatten(2).transpose(1, 2)                               # (1, 196, 768)
+> patches = F.unfold(x, kernel_size=16, stride=16).transpose(1, 2)   # (1, 196, 768): raw 16x16x3 patches
+> b = patches @ pe.weight.view(768, -1).T + pe.bias                  # one Linear on each flattened patch
+> print(torch.allclose(a, b, atol=1e-4))                             # True
+> for res in (224, 384, 512, 1024):
+>     n = (res // 16) ** 2
+>     print(res, "tokens:", n, " score entries per head:", n * n)    # 196 ... 4096 tokens, 16.8M scores
+> ```
+
+## Pitfalls
+
+> [!PITFALL]
+> - Training a ViT from scratch on a small dataset and concluding "Transformers do not work for vision": use pretrained weights or a CNN.
+> - Fine-tuning at a new resolution without interpolating the position embeddings (shape mismatch, or silently wrong positions if forced).
+> - Mixing up patch size and token count: ViT-B/16 at 384 px has 576 tokens, roughly 3× the compute of 224 px, not 1.7×.
+> - Comparing architectures trained with different recipes: a 2015-recipe ResNet versus a 2021-recipe ViT measures the recipe more than the architecture.
+> - Using BatchNorm-era habits on ConvNeXt: it uses LayerNorm, AdamW with weight decay and stochastic depth; SGD with BN-style settings underperforms.
+
+> [!DEEP] What vision-architecture experts know
+> **Self-supervised pretraining made ViTs data-efficient.** MAE (He et al., 2022) masks 75% of patches and trains the ViT to reconstruct them; only visible patches go through the encoder, making pretraining about 3× faster. DINO and DINOv2 (Caron et al., 2021; Oquab et al., 2023) use self-distillation and give frozen features strong enough for linear probes, depth and segmentation. CLIP and SigLIP train ViTs on image-text pairs; most multimodal LLMs use such a ViT as their vision encoder.
+>
+> **Registers.** Darcet et al. (2024, "Vision Transformers Need Registers") found large ViTs repurpose a few low-information background patch tokens as global scratch space, producing high-norm artefact tokens in attention maps; adding a few extra learnable "register" tokens fixes it and improves dense prediction.
+>
+> **Scale erases the inductive-bias gap, both ways.** Smith et al. (2023, "ConvNets Match Vision Transformers at Scale") showed NFNets pretrained on JFT-4B with ViT-level compute match ViTs. With enough data and compute, architecture choice matters much less than scale and recipe; with little data, convolutional priors still win.
+>
+> **ConvNeXt V2 and friends.** ConvNeXt V2 (Woo et al., 2023) adds global response normalisation and masked-autoencoder pretraining for convnets (FCMAE). RepLKNet and SLaK pushed depthwise kernels to 31×31 and beyond. Hybrids (CoAtNet, early-convolution ViTs) use convs early for locality and attention late for global context: an early 3×3-conv stem alone stabilises ViT training (Xiao et al., 2021).
+>
+> **Why ViTs dominate foundation models anyway.** The Transformer is the same block across text, images and audio, so one infrastructure (FlashAttention, sharding, scaling laws) serves all, and image tokens can be fed straight into a language model. ViT-22B (Dehghani et al., 2023) showed vision Transformers keep improving at 22B parameters. For efficient edge deployment, convnets (or hybrids such as MobileViT/EfficientViT) remain common because convolutions are cheap and well-optimised on mobile hardware.
+
+### Interview angle
+
+"How does a Vision Transformer work?", "Why do ViTs need more data than CNNs?", "What is the cost of a ViT in image resolution?" and "What did ConvNeXt show?" are common for computer-vision roles. The strongest answers separate architecture from training recipe and quote token counts.
+
+> [!INTERVIEW]
+> "ViT-B/16 turns a 224 px image into 196 tokens with a stride-16 conv, adds [CLS] and learned positions, and runs 12 pre-norm Transformer blocks: 86.6M parameters, 98% of them in the blocks. It lacks locality and translation equivariance, so it needs large-scale or self-supervised pretraining or DeiT-style augmentation. ConvNeXt showed that 2.7 of the 5.9 points between ResNet-50 and ConvNeXt-T come from the recipe alone, and the rest from Transformer-inspired design without attention."
+
+> [!REMEMBER]
+> - ViT: patches (\( N = HW/P^2 \)) → linear projection (= stride-P conv) + [CLS] + positions → Transformer encoder.
+> - Weak inductive bias: needs big data, self-supervised pretraining or strong augmentation; cost grows with \( N^2 \).
+> - ConvNeXt: ResNet + modern recipe + Transformer-style design (patchify stem, 7×7 depthwise, inverted bottleneck, LN, GELU) = 82% with no attention.
+
+### Check yourself
+- How many tokens does ViT-B/16 produce for a 224×224 image, including [CLS]? :: (224/16)² = 196 patches + 1 [CLS] = 197.
+- Why is the patch embedding equivalent to a convolution? :: A linear map applied to each non-overlapping P×P patch is a conv with kernel size = stride = P.
+- Why did the original ViT underperform ResNets on ImageNet-1k alone? :: It lacks locality and weight-sharing priors, so it needs far more data (or strong augmentation/distillation) to learn them.
+- Of ConvNeXt's 5.9-point gain over ResNet-50, how much came from the training recipe? :: About 2.7 points (76.1 → 78.8); the rest from architecture changes.
+- What replaces attention in a ConvNeXt block? :: A 7×7 depthwise convolution for spatial mixing, followed by a 4× per-pixel MLP.
+
+### Flashcards
+- ViT :: Image → P×P patches → linear embedding + [CLS] + learned positions → Transformer encoder → classify from [CLS].
+- Patchify stem :: Conv with kernel = stride = P: non-overlapping patches projected to tokens (ViT P=16, ConvNeXt P=4).
+- ViT token count :: N = HW/P²; 224 px with P=16 → 196 tokens; attention cost grows with N².
+- DeiT :: Data-efficient ViT training on ImageNet-1k: strong augmentation, stochastic depth, AdamW, distillation token.
+- Swin Transformer :: Hierarchical ViT with shifted-window local attention; linear cost in tokens; strong detection backbone.
+- ConvNeXt :: Modernised ResNet: AdamW recipe, (3,3,9,3) stages, 4×4 stem, 7×7 depthwise, inverted bottleneck, LN, GELU; 82.1% at 4.5 GFLOPs.
+- LayerScale :: Learned per-channel multiplier γ (init ~1e-6) on each residual branch; stabilises deep ViTs and ConvNeXt.
+- MAE :: Masked autoencoder: hide 75% of patches, reconstruct pixels; efficient self-supervised ViT pretraining.

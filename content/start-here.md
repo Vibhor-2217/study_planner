@@ -128,7 +128,7 @@ Before each step, guess what happens next. Then press **Next**. Prediction follo
 
 ```diagram
 {"type":"matrix","title":"Causal attention weights (after softmax)","rows":["The","cat","sat"],"cols":["The","cat","sat"],"scale":"heat","digits":2,
- "values":[[1,null,null],[0.3,0.7,null],[0.1,0.6,0.3]],"hl":[[2,1]],"caption":"Row = the query token. 'sat' attends most to 'cat'; future tokens are masked."}
+ "values":[[1,null,null],[0.3,0.7,null],[0.1,0.6,0.3]],"hl":[[2,1]],"caption":"Illustrative weights. Row = the query token. 'sat' attends most to 'cat'; future tokens are masked."}
 ```
 
 $$

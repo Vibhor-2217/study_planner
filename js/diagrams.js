@@ -6,18 +6,19 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
   const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const tw = (s, size = 13) => {
+  const tw = (s, size = 13, mono = false) => {
+    if (mono) return String(s ?? '').length * 0.61 * size;
     let w = 0;
     for (const ch of String(s ?? '')) w += /[A-Z0-9MW@#%]/.test(ch) ? 0.66 : /[ilj.,:;'|!()[\]{} ]/.test(ch) ? 0.32 : 0.56;
     return w * size;
   };
-  const wrap = (text, maxW, size) => {
+  const wrap = (text, maxW, size, mono = false) => {
     const words = String(text ?? '').split(/\s+/).filter(Boolean);
     if (!words.length) return [''];
     const lines = []; let cur = '';
     for (const w of words) {
       const t = cur ? `${cur} ${w}` : w;
-      if (cur && tw(t, size) > maxW) { lines.push(cur); cur = w; } else cur = t;
+      if (cur && tw(t, size, mono) > maxW) { lines.push(cur); cur = w; } else cur = t;
     }
     lines.push(cur);
     return lines;
@@ -41,20 +42,25 @@
   /* ---------------- flow: boxes and arrows on a grid ---------------- */
   function flow(s, u) {
     need(Array.isArray(s.nodes) && s.nodes.length, 'flow: "nodes" must be a non-empty array');
-    const colW = (s.gap && s.gap[0]) || 190; const rowH = (s.gap && s.gap[1]) || 96;
-    const nodes = s.nodes.map((n) => {
+    const rowH = (s.gap && s.gap[1]) || 96;
+    const sized = s.nodes.map((n) => {
       need(n.id != null && n.label != null, 'flow: every node needs "id" and "label"');
       need(typeof n.col === 'number' && typeof n.row === 'number', `flow: node "${n.id}" needs numeric "col" and "row"`);
       const kind = n.kind || 'box';
+      const mono = kind === 'tensor';
       const maxW = kind === 'op' ? 60 : (n.wide ? 300 : 150);
-      const lines = wrap(n.label, maxW, 13); const sub = n.sub ? wrap(n.sub, maxW, 11) : [];
-      let w = Math.max(...lines.map((l) => tw(l, 13)), ...sub.map((l) => tw(l, 11))) + 28;
-      w = Math.max(kind === 'op' ? 38 : 92, Math.min(w, maxW + 28));
+      const lines = wrap(n.label, maxW, 13, mono); const sub = n.sub ? wrap(n.sub, maxW, 11, mono) : [];
+      // A box fits its longest line; an unbreakable token may exceed maxW, so never clamp below it.
+      let w = Math.max(...lines.map((l) => tw(l, 13, mono)), ...sub.map((l) => tw(l, 11, mono))) + 28;
+      w = Math.max(kind === 'op' ? 38 : 92, w);
       let h = 18 * lines.length + 15 * sub.length + 20;
       if (kind === 'store') h += 12;
       if (kind === 'op') { w = Math.max(40, w); h = w; }
-      return Object.assign({}, n, { kind, lines, sub, w, h, cx: P + n.col * colW + colW / 2, cy: P + n.row * rowH + rowH / 2 + (s.title ? 0 : 0) });
+      return Object.assign({}, n, { kind, lines, sub, w, h });
     });
+    // Columns are at least as wide as the widest non-spanning node plus room for arrows.
+    const colW = Math.max((s.gap && s.gap[0]) || 190, ...sized.filter((n) => !n.wide).map((n) => n.w + 36));
+    const nodes = sized.map((n) => Object.assign(n, { cx: P + n.col * colW + colW / 2, cy: P + n.row * rowH + rowH / 2 }));
     const by = Object.fromEntries(nodes.map((n) => [n.id, n]));
     const maxX = Math.max(...nodes.map((n) => n.cx + n.w / 2)); const maxY = Math.max(...nodes.map((n) => n.cy + n.h / 2));
     let out = '';
@@ -560,7 +566,7 @@
     const n = frames.length;
     const notes = n > 1 || frames[0].note ? `<div class="dg-notes">${frames.map((f, i) => `<p class="dg-note" data-f="${i}"${i ? ' hidden' : ''}>${esc(f.note || '')}</p>`).join('')}</div>` : '';
     const controls = n > 1 ? `<div class="dg-steps"><button type="button" class="dg-btn" data-act="dg-step" data-d="-1" aria-label="Previous step">Prev</button><input type="range" min="0" max="${n - 1}" value="0" data-act="dg-range" aria-label="Step"><span class="dg-count"><b>1</b> / ${n}</span><button type="button" class="dg-btn" data-act="dg-step" data-d="1" aria-label="Next step">Next</button></div>` : '';
-    return `<figure class="dg dg-${type}" data-n="${n}" data-i="0">${head}<div class="dg-scroll">${svg}<button type="button" class="dg-zoom" data-act="dg-zoom" aria-label="Expand diagram">Expand</button></div>${notes}${controls}${cap}</figure>`;
+    return `<figure class="dg dg-${type}" data-n="${n}" data-i="0"><div class="dg-bar">${head}<button type="button" class="dg-zoom" data-act="dg-zoom" aria-label="Expand diagram">Expand</button></div><div class="dg-scroll">${svg}</div>${notes}${controls}${cap}</figure>`;
   }
 
   return { render, types: Object.keys(SVG_TYPES).concat('compare') };

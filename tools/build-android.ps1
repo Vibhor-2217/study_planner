@@ -21,7 +21,7 @@ npx cap sync android
 
 # 3. Build with a JDK 21 (Gradle 8.x cannot run on newer JDKs)
 $jdkCandidates = @("$env:LOCALAPPDATA\nightshift-jdk21", $env:JAVA_HOME, 'C:\Program Files\Android\Android Studio\jbr') | Where-Object { $_ -and (Test-Path "$_\bin\java.exe") }
-foreach ($j in $jdkCandidates) { $v = (& "$j\bin\java.exe" -version 2>&1 | Select-Object -First 1) -join ''; if ($v -match '"21') { $env:JAVA_HOME = $j; break } }
+foreach ($j in $jdkCandidates) { $v = (cmd /c "`"$j\bin\java.exe`" -version 2>&1" | Select-Object -First 1) -join ''; if ($v -match '"21') { $env:JAVA_HOME = $j; break } }
 if (-not $env:ANDROID_HOME) { $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk" }
 Set-Location (Join-Path $root 'android-app\android')
 .\gradlew.bat assembleDebug --no-daemon -q

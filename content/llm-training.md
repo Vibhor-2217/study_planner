@@ -2545,3 +2545,1410 @@ So post-training is cheap in FLOPs but expensive in **people and iterations**: d
 - Alignment tax :: Benchmark regressions caused by alignment training (InstructGPT, 2022).
 - DeepSeek-V3 post-training compute :: 5K of 2,788K H800 GPU-hours, about 0.18%.
 - RLVR :: RL where the reward is a programmatic check (answer match, unit tests, constraint check); named in Tülu 3 (2024).
+
+# SFT data: sourcing, synthesis, filtering, chat templates, packing and loss masking
+<!-- mins: 18 | tags: SFT, instruction tuning, synthetic data, Magpie, personas, chat template, packing, loss masking -->
+
+> [!TLDR]
+> Supervised fine-tuning is only as good as its (prompt, response) pairs and the plumbing that feeds them. Strong recipes gather diverse prompts (real user logs, persona-driven and template-driven synthesis), get responses from a strong teacher or the model's own best samples, filter hard (verifiers, judges, dedup, decontamination), then render everything in one exact chat template, compute the loss only on assistant tokens and pack sequences without letting examples attend to each other.
+
+## The problem
+
+SFT failures are rarely dramatic. A model trained on prompts that are all short English questions refuses long German ones. A template that differs by one newline between training and serving makes outputs subtly worse. Forgetting to train on the end-of-turn token makes the model ramble into a fake "User:" turn. Loss averaged the wrong way over-weights one-line answers.
+
+None of these crash; they quietly cost points on every evaluation.
+
+## The intuition
+
+Think of SFT data as a **style guide plus worked examples**. LIMA ("LIMA: Less Is More for Alignment", Zhou et al., 2023) showed that 1,000 carefully curated examples already teach a strong base model the assistant format. But skills such as math, code and precise instruction following need many more examples: Tülu 3's SFT mix (Ai2, 2024) has roughly 939K examples from 18 sources.
+
+```diagram
+{"type":"flow","title":"Building an SFT mix","gap":[170,92],"nodes":[
+ {"id":"p","label":"Prompts","sub":"logs, personas, tasks","col":0,"row":0},
+ {"id":"r","label":"Responses","sub":"teacher or self + RM","col":1,"row":0},
+ {"id":"f","label":"Filter","sub":"verify, judge, dedup","col":2,"row":0,"hl":true},
+ {"id":"d","label":"Decontaminate","sub":"vs eval sets","col":2,"row":1},
+ {"id":"m","label":"Mix","sub":"per-skill ratios","col":1,"row":1},
+ {"id":"t","label":"Template, mask, pack","sub":"tokens + labels","kind":"tensor","col":0,"row":1}],
+ "edges":[{"from":"p","to":"r"},{"from":"r","to":"f"},{"from":"f","to":"d"},{"from":"d","to":"m"},{"from":"m","to":"t"}],
+ "caption":"Most of the effort is in the filter: a bad response teaches confidently wrong behaviour."}
+```
+
+> [!ANALOGY]
+> The chat template is a script's stage directions. "USER:" and "ASSISTANT:" markers tell the actor whose line it is. If rehearsal uses one notation and opening night another, the actor stumbles even though they know every line.
+
+## How it works
+
+### 1. Sourcing prompts
+
+- **Real user prompts**: logs such as WildChat or LMSYS-Chat-1M (2023-24) capture what people actually ask, including messy, multi-turn and multilingual requests. They need PII scrubbing and licence checks.
+- **Task collections**: FLAN-style reformatted datasets, math problem sets, coding problems, safety prompts.
+- **Synthetic prompts**: Self-Instruct (2022) bootstraps from seed tasks; Evol-Instruct (WizardLM, 2023) rewrites prompts to be harder; Tülu 3 conditions on ~250K personas from Persona Hub (2024) to generate skill-targeted prompts ("a nurse writing a shift schedule in Python"); Magpie (2024) feeds an aligned open model only the **pre-query part of its chat template**, so it autocompletes a plausible user question, then asks it to answer.
+
+### 2. Getting responses
+
+Responses come from a stronger teacher model (check its terms of use), from humans, or from the model itself via **rejection sampling**: sample several responses, keep the one a reward model or verifier scores highest (Llama 3, 2024). Math answers can be checked against references; code can be executed against tests.
+
+### 3. Filtering and mixing
+
+Typical filters: verifier pass, LLM-judge quality score, length and format checks, near-duplicate removal, n-gram decontamination against benchmarks, refusal balance (enough refusals for harmful requests, few for benign ones). The mix is then tuned by ablation, per skill, exactly like a pretraining mixture.
+
+### 4. Chat template, masking and packing
+
+A conversation becomes one token sequence with special tokens marking roles. ChatML-style templates use `<|im_start|>user ... <|im_end|>`; Llama 3 uses `<|start_header_id|>user<|end_header_id|>` and ends each turn with `<|eot_id|>`. Labels copy the input but set every non-assistant position to an ignore value, so the loss is
+
+$$
+\mathcal{L} = \frac{\sum_{i}\sum_{t} m_{i,t}\,\big(-\log \pi_\theta(x_{i,t+1} \mid x_{i,\le t})\big)}{\sum_i \sum_t m_{i,t}}
+$$
+
+where \( i \) indexes sequences in the (whole, accumulated) batch, \( t \) positions, \( x_{i,t+1} \) the next token and \( m_{i,t} \in \{0,1\} \) the loss mask: 1 only when the next token belongs to an assistant turn, including its end-of-turn token. Dividing by the total count of unmasked tokens gives every trained token equal weight.
+
+**Packing** concatenates several examples into one fixed-length row to avoid padding. Done naively, tokens of example B can attend to example A. The fix is variable-length attention: reset position ids at each boundary and pass cumulative sequence lengths (`cu_seqlens`) to FlashAttention, giving a block-diagonal causal mask.
+
+```diagram
+{"type":"array","title":"One packed row: two examples","rows":[
+ {"label":"token","cells":["U:","Hi","A:","Yo","EOT","U:","2+2","A:","4","EOT"]},
+ {"label":"pos","cells":[0,1,2,3,4,5,6,7,8,9]},
+ {"label":"loss","cells":[1,1,1,1,1,1,1,1,1,1]}],"indices":false,
+ "caption":"U: and A: stand for the user and assistant header tokens; EOT is the end-of-turn token.",
+  "note":"Naive: positions run on and every token is trained, prompts included.",
+ "steps":[
+  {"note":"Naive: positions run on and every token is trained, prompts included."},
+  {"rows":[
+   {"label":"token","cells":["U:","Hi","A:","Yo","EOT","U:","2+2","A:","4","EOT"]},
+   {"label":"pos","cells":[0,1,2,3,4,5,6,7,8,9]},
+   {"label":"loss","cells":[0,0,0,1,1,0,0,0,1,1],"ok":[3,4,8,9],"dim":[0,1,2,5,6,7]}],
+   "note":"Loss mask: only assistant tokens and their end-of-turn token are trained."},
+  {"rows":[
+   {"label":"token","cells":["U:","Hi","A:","Yo","EOT","U:","2+2","A:","4","EOT"],"hl":[5]},
+   {"label":"pos","cells":[0,1,2,3,4,0,1,2,3,4],"hl":[5,6,7,8,9]},
+   {"label":"loss","cells":[0,0,0,1,1,0,0,0,1,1],"ok":[3,4,8,9],"dim":[0,1,2,5,6,7]}],
+   "note":"Positions reset at the boundary and varlen attention stops example 2 from seeing example 1."}]}
+```
+
+> [!KEY]
+> Three invariants: the **same template** at training and inference; loss on **assistant tokens and end-of-turn only**; packed examples **cannot attend across boundaries**. Get these right before tuning anything else.
+
+## Worked example: padding vs packing, and loss weighting
+
+Eight examples of lengths 300, 1,200, 450, 3,900, 800, 150, 2,000 and 600 tokens (9,400 in total), maximum length 4,096.
+
+- **Pad each to 4,096**: \( 9{,}400 / (8 \times 4{,}096) = 28.7\% \) of computed tokens are real.
+- **Pack (first-fit decreasing)**: rows {3,900, 150}, {2,000, 1,200, 800}, {600, 450, 300}. Three rows: \( 9{,}400 / 12{,}288 = 76.5\% \). Same data, 2.7× fewer rows.
+
+Now weighting. Sequence A has 10 assistant tokens, sequence B has 1,000. If you average loss within each sequence and then across sequences, each sequence gets weight 1/2, so each token of A counts \( (1/2)/10 = 0.05 \) and each token of B counts \( (1/2)/1000 = 0.0005 \): A's tokens are weighted 100× more. Token-level normalisation weights all 1,010 tokens equally. Neither is "wrong", but changing it silently changes your recipe, and with gradient accumulation it must be computed over the **whole accumulated batch** (Hugging Face fixed exactly this bug in October 2024).
+
+## In code
+
+> [!TRY] Masks, position ids, a block-diagonal attention mask, and loss normalisation
+> NumPy only. Packs examples, builds labels with an ignore value, and compares normalisations.
+> ```python
+> import numpy as np
+> IGN = -100
+>
+> def render(turns):
+>     """turns: list of (role, token_ids). Returns ids and a mask that is 1 on assistant tokens + end-of-turn."""
+>     ids, mask = [], []
+>     for role, toks in turns:
+>         header = [1000 if role == "user" else 1001]         # stand-ins for role header tokens
+>         body = toks + [1002]                                # 1002 = end-of-turn token
+>         ids += header + body
+>         mask += [0] * len(header) + ([1] * len(body) if role == "assistant" else [0] * len(body))
+>     return ids, mask
+>
+> ex1 = render([("user", [5, 6, 7]), ("assistant", [8, 9])])
+> ex2 = render([("user", [11]), ("assistant", [12, 13, 14, 15]), ("user", [16]), ("assistant", [17])])
+>
+> # Pack into one row: concatenate, reset positions, remember boundaries (cu_seqlens)
+> ids  = np.array(ex1[0] + ex2[0])
+> m    = np.array(ex1[1] + ex2[1])
+> lens = [len(ex1[0]), len(ex2[0])]
+> cu   = np.cumsum([0] + lens)                                # cumulative lengths, as FlashAttention varlen expects
+> pos  = np.concatenate([np.arange(n) for n in lens])
+> labels = np.where(np.roll(m, -1) == 1, np.roll(ids, -1), IGN)   # predict next token only if it is trained
+> labels[cu[1:] - 1] = IGN                                    # never predict across a boundary
+> print("ids   ", ids); print("pos   ", pos); print("labels", labels)
+>
+> T = len(ids)
+> seg = np.repeat(np.arange(len(lens)), lens)
+> attn = (seg[:, None] == seg[None, :]) & (np.arange(T)[:, None] >= np.arange(T)[None, :])   # (T, T)
+> print("mask rows 6-11 (boundary after position 8):\n", attn[6:12, 4:12].astype(int))
+>
+> # Padding vs packing efficiency (first-fit decreasing)
+> L, maxlen = [300, 1200, 450, 3900, 800, 150, 2000, 600], 4096
+> rows = []
+> for n in sorted(L, reverse=True):
+>     for r in rows:
+>         if sum(r) + n <= maxlen:
+>             r.append(n); break
+>     else:
+>         rows.append([n])
+> print(f"padding efficiency {sum(L) / (len(L) * maxlen):.3f}; packed into {len(rows)} rows: {sum(L) / (len(rows) * maxlen):.3f}", rows)
+>
+> # Loss normalisation: per-sequence mean vs token mean, with gradient accumulation
+> rng = np.random.default_rng(0)
+> nll = [rng.uniform(0.5, 1.5, n) for n in (10, 1000, 40, 300)]    # per-token losses for 4 sequences
+> micro = [nll[:2], nll[2:]]                                       # 2 micro-batches of 2 sequences
+> token_mean = np.concatenate(nll).mean()
+> seq_mean = np.mean([x.mean() for x in nll])
+> buggy = np.mean([np.concatenate(mb).mean() for mb in micro])     # mean of micro-batch token means
+> print(f"token-level {token_mean:.4f}  per-sequence {seq_mean:.4f}  mean-of-microbatch-means {buggy:.4f}")
+> ```
+> The three numbers differ because they weight tokens differently. The third is the gradient-accumulation bug: micro-batches with few tokens get the same weight as micro-batches with many.
+
+> [!PITFALL]
+> Tokenising the template piecewise. If you tokenise "assistant header" and "response" separately and concatenate, token boundaries can differ from what the server produces when it tokenises the whole string, so the model sees slightly different sequences in production. Render the full conversation with the tokenizer's own chat template, then derive the mask from character or turn offsets.
+
+> [!PITFALL]
+> Never training the end-of-turn token. If labels mask it out, the model never learns to stop, and generation continues into an invented user turn. Always include the end-of-turn (or EOS) token in the trained positions.
+
+> [!DEEP] What the research says about SFT data
+> **Quality vs quantity.** LIMA's "superficial alignment hypothesis" (2023) holds for format and tone: a small, diverse, high-quality set suffices. It does not hold for skills: Tülu 3 (2024) found that adding targeted math, code and instruction-following data (much of it synthetic) moved the matching benchmarks, and capability-oriented sets for reasoning models run to hundreds of thousands of long traces (DeepSeek-R1's ~800K, 2025).
+>
+> **Diversity is a first-class metric.** Synthetic pipelines collapse to a few phrasings unless forced apart: persona conditioning, topic taxonomies, Evol-style rewriting and embedding-based near-dedup are the standard tools. Magpie (2024) showed that sampling the "user" slot of an aligned model's own template yields surprisingly diverse prompts; Magpie-trained Llama 3 8B models approached the official instruct model on AlpacaEval and Arena-Hard with SFT alone.
+>
+> **Loss on prompts?** Masking prompts is the default, but "Instruction Tuning With Loss Over Instructions" (Shi et al., 2024) found that also training on instruction tokens can help when outputs are short and data is small. The default stays, but it is a tunable choice, not a law.
+>
+> **Distilling closed models.** Many open SFT sets are generated by proprietary models, which carries licence restrictions and imports that model's style and refusals. "The False Promise of Imitating Proprietary LLMs" (Gudibande et al., 2023) showed imitation copies style far better than factuality: crowd raters liked imitators, targeted benchmarks did not improve.
+>
+> **Decontamination.** Synthetic prompts generated by models that saw benchmarks can reproduce test questions near-verbatim. Tülu 3 ran n-gram overlap checks of its SFT data against its evaluation suite and removed or replaced overlapping datasets; do the same for every synthetic source.
+>
+> **Reasoning-era templates.** Templates now carry thinking blocks (`<think> ... </think>`), tool calls and tool results. Decide per role whether tokens are trained (tool outputs usually are not; the model did not write them) and whether past turns' thinking is kept in context, and make serving match.
+
+> [!REMEMBER]
+> - Prompts: real logs + targeted synthesis (personas, Evol, Magpie); responses: strong teacher or rejection sampling; then verify, judge, dedup, decontaminate, and mix by ablation.
+> - One template everywhere; loss only on assistant tokens plus end-of-turn; normalise by trained tokens over the whole accumulated batch.
+> - Pack with boundaries: reset position ids and use varlen attention so examples never see each other.
+
+### Check yourself
+- Why must the end-of-turn token have a training label? :: Otherwise the model never learns to stop and continues into an invented next turn.
+- What goes wrong if you pack examples without boundary handling? :: Tokens attend to unrelated previous examples and positions keep counting, so training contexts differ from inference.
+- How does Magpie generate prompts? :: It gives an aligned open model only the pre-query part of its chat template, so the model writes a plausible user instruction, then it answers it.
+- Two sequences have 10 and 1,000 trained tokens. Under per-sequence averaging, how much more is each token of the short one weighted? :: 100× (each sequence gets half the weight, spread over 10 vs 1,000 tokens).
+- Why did LIMA's 1,000 examples work, and why do Tülu 3 and R1 use far more? :: Format and style are learned from few examples; skills like math, code and long reasoning need volume.
+
+### Flashcards
+- Loss masking (SFT) :: Train only on assistant tokens and their end-of-turn token; prompt and system tokens get an ignore label.
+- Packing done right :: Concatenate examples, reset position ids per example, use varlen attention (cu_seqlens) for a block-diagonal causal mask.
+- Gradient-accumulation loss bug :: Averaging per-micro-batch means instead of dividing total loss by total trained tokens across the accumulated batch.
+- LIMA (2023) :: 1,000 curated examples suffice for assistant format: the superficial alignment hypothesis.
+- Tülu 3 SFT mix :: ~939K examples from 18 sources, including persona-driven synthetic math, code and instruction-following data.
+- Magpie (2024) :: Synthesises prompts by sampling the user slot of an aligned model's own chat template.
+- Rejection sampling for SFT :: Sample K responses, keep the best by reward model or verifier, fine-tune on the winners.
+
+# Preference data and reward models: from Bradley-Terry to DPO
+<!-- mins: 20 | tags: preference data, reward model, Bradley-Terry, RLHF, DPO, overoptimisation, RewardBench -->
+
+> [!TLDR]
+> People cannot write the perfect answer, but they can say which of two answers is better. The Bradley-Terry model turns such comparisons into a scalar reward: \( P(y_w \succ y_l) = \sigma(r(y_w) - r(y_l)) \), trained with the loss \( -\log\sigma(r_w - r_l) \). A reward model is an LLM with a scalar head fitted this way. DPO skips the separate reward model by plugging the KL-optimal policy into the same equation.
+
+## The problem
+
+SFT imitates demonstrations, so it can never be better than the demonstrators, and good demonstrations are slow to write. You want a signal that can rank the model's own outputs, including outputs better than any human wrote.
+
+Comparisons provide it. Judging "A is better than B" takes seconds, scales to millions of labels, and works even when neither answer is perfect. The question is how to turn noisy binary choices into a number that RL can maximise.
+
+## The intuition
+
+Chess ratings solve the same problem. You never observe a player's "true strength", only wins and losses. Elo assumes each player has a hidden score and the chance of winning depends only on the score **difference**. Fit the scores so the observed results are likely, and you can predict any match-up. A reward model is an Elo system for answers.
+
+```diagram
+{"type":"flow","title":"From comparisons to a reward model","gap":[170,92],"nodes":[
+ {"id":"x","label":"Prompt x","col":0,"row":0},
+ {"id":"s","label":"Sample 2+ responses","sub":"current models","col":1,"row":0},
+ {"id":"h","label":"Annotator or AI judge","sub":"picks + strength","kind":"actor","col":2,"row":0},
+ {"id":"d","label":"Pairs (x, y_w, y_l)","kind":"store","col":2,"row":1},
+ {"id":"rm","label":"Reward model","sub":"LLM + scalar head","col":1,"row":1,"hl":true},
+ {"id":"use","label":"Use","sub":"PPO, rejection sampling","col":0,"row":1}],
+ "edges":[{"from":"x","to":"s"},{"from":"s","to":"h"},{"from":"h","to":"d"},{"from":"d","to":"rm","label":"BT loss"},{"from":"rm","to":"use"}],
+ "caption":"Responses come from the current models, so each round's comparisons cover what the policy actually produces."}
+```
+
+## How it works
+
+### The Bradley-Terry model
+
+Assume every response \( y \) to prompt \( x \) has a latent quality \( r(x,y) \), and an annotator's judgement is that quality plus noise: \( u = r + \varepsilon \). If the noise \( \varepsilon \) is independent and follows a standard Gumbel distribution (the distribution of a maximum of many small effects), the difference of two such noises follows a logistic distribution, and
+
+$$
+P(y_w \succ y_l \mid x) = \frac{e^{r(x,y_w)}}{e^{r(x,y_w)} + e^{r(x,y_l)}} = \sigma\big(r(x,y_w) - r(x,y_l)\big)
+$$
+
+where \( y_w \) is the preferred ("winning") response, \( y_l \) the other, and \( \sigma(z) = 1/(1+e^{-z}) \) the logistic sigmoid. Only differences matter: adding a constant to every reward changes nothing.
+
+### Fitting a reward model
+
+Parameterise \( r_\phi(x,y) \) as an LLM (usually initialised from the SFT model) whose final hidden state at the last token feeds a linear layer that outputs one number. Maximum likelihood over a dataset \( \mathcal{D} \) of pairs gives
+
+$$
+\mathcal{L}_{\text{RM}}(\phi) = -\,\mathbb{E}_{(x, y_w, y_l) \sim \mathcal{D}} \Big[\log \sigma\big(r_\phi(x,y_w) - r_\phi(x,y_l)\big)\Big]
+$$
+
+with gradient \( -(1-\sigma(\Delta))\,(\nabla r_w - \nabla r_l) \), where \( \Delta = r_w - r_l \). Pairs the model already ranks confidently (\( \sigma(\Delta) \to 1 \)) contribute almost nothing; mistakes contribute most.
+
+```diagram
+{"type":"plot","title":"Bradley-Terry: win probability vs reward gap","x":[-5,5],"y":[0,1],"xlabel":"r_w − r_l","ylabel":"P(y_w preferred)","series":[
+ {"label":"σ(Δ)","fn":"sigmoid(x)"},{"label":"loss −log σ(Δ) / 5","fn":"-log(sigmoid(x))/5","style":"dashed"}],
+ "marks":[{"at":[0.8,0.69],"label":"Δ = 0.8 → 0.69"},{"y":0.5}],
+ "caption":"A gap of 0.8 means a 69% win rate; the loss keeps pushing until wrong-way pairs are fixed."}
+```
+
+### Collecting the data
+
+- **Ratings with strength.** Llama 2 (2023) asked annotators to rate "significantly better" to "negligibly better" and added a margin to the loss; Llama 3 (2024) dropped the margin term, kept only clearly-separated pairs, and let annotators **edit** the chosen response, giving rankings edited > chosen > rejected.
+- **Rankings.** InstructGPT (2022) had labellers rank 4 to 9 responses per prompt; a ranking of \( K \) yields \( \binom{K}{2} \) pairs, all trained in one batch so a prompt's pairs do not overfit separately.
+- **AI feedback.** Constitutional AI (Anthropic, 2022) and UltraFeedback (2023) use a strong model as the judge. Tülu 3 (2024) built most preferences this way, pairing its own SFT model's outputs (on-policy) with other models' outputs.
+
+### DPO: the reward model you do not train
+
+The post-training overview showed the KL-regularised optimum \( \pi^*(y \mid x) = \pi_{\text{ref}}(y \mid x)\, e^{r(x,y)/\beta} / Z(x) \). Solve for the reward:
+
+$$
+r(x,y) = \beta \log \frac{\pi^*(y \mid x)}{\pi_{\text{ref}}(y \mid x)} + \beta \log Z(x)
+$$
+
+Substitute into Bradley-Terry. The awkward \( \beta\log Z(x) \) is the same for both responses and cancels in the difference. Replacing \( \pi^* \) with the trainable \( \pi_\theta \) gives Direct Preference Optimization (Rafailov et al., 2023):
+
+$$
+\mathcal{L}_{\text{DPO}}(\theta) = -\,\mathbb{E}\left[\log \sigma\!\left(\beta \log\frac{\pi_\theta(y_w \mid x)}{\pi_{\text{ref}}(y_w \mid x)} - \beta \log\frac{\pi_\theta(y_l \mid x)}{\pi_{\text{ref}}(y_l \mid x)}\right)\right]
+$$
+
+\( \beta \) is the KL strength, \( \pi_{\text{ref}} \) the frozen SFT model, and each log-probability is the sum over the response's tokens. The quantity \( \beta \log(\pi_\theta/\pi_{\text{ref}}) \) is DPO's **implicit reward**.
+
+> [!KEY]
+> Bradley-Terry links a scalar reward to pairwise preferences through a sigmoid of the difference. Fit that sigmoid with a separate network and you get a reward model for PPO; express the reward through the policy itself and you get DPO.
+
+> [!ANALOGY]
+> A wine judge cannot tell you a wine is "7.3", but will reliably say which of two glasses is better. Ask enough pairwise questions and a consistent score sheet emerges, up to an arbitrary zero point.
+
+## Worked example: one pair, two ways
+
+**Reward model.** For a pair the RM scores \( r_w = 1.2 \) and \( r_l = 0.4 \). Then \( \Delta = 0.8 \), \( \sigma(0.8) = 0.690 \), loss \( = -\ln 0.690 = 0.371 \), and the gradient scale is \( 1 - 0.690 = 0.31 \). Had the RM ranked them the wrong way (\( \Delta = -0.8 \)), the loss would be \( 1.171 \) with gradient scale 0.69: more than twice the push.
+
+**DPO.** With \( \beta = 0.1 \), suppose that relative to the reference, the policy has raised the chosen response's log-probability by 2.0 nats and lowered the rejected one's by 1.0 nat. The implicit reward gap is \( 0.1 \times (2.0 - (-1.0)) = 0.3 \), \( \sigma(0.3) = 0.574 \), loss \( 0.554 \). DPO keeps widening the gap; \( \beta \) sets how many nats of drift buy one unit of reward.
+
+**Annotator ceiling.** InstructGPT reported that its trained labellers agreed with each other on about 73% of comparisons. A reward model's held-out pairwise accuracy cannot meaningfully exceed the agreement of the labels it was trained on.
+
+## In code
+
+> [!TRY] Fit a Bradley-Terry reward model, then verify DPO's optimum
+> Part 1 fits a linear reward model on synthetic preferences. Part 2 runs DPO on a tabular policy and checks that it converges to \( \pi_{\text{ref}}\,e^{r/\beta}/Z \).
+> ```python
+> import numpy as np
+> rng = np.random.default_rng(0)
+> sig = lambda z: 1 / (1 + np.exp(-z))
+>
+> # Part 1: responses have features; true reward is linear; annotators follow Bradley-Terry
+> d, N = 8, 4000
+> w_true = rng.normal(size=d)
+> A, B = rng.normal(size=(N, d)), rng.normal(size=(N, d))              # two responses per prompt, (N, d)
+> a_wins = rng.random(N) < sig((A - B) @ w_true)
+> Xw, Xl = np.where(a_wins[:, None], A, B), np.where(a_wins[:, None], B, A)
+> tr, te = slice(0, 3000), slice(3000, N)
+> w = np.zeros(d)
+> for step in range(500):
+>     delta = (Xw[tr] - Xl[tr]) @ w                                        # r_w - r_l, (3000,)
+>     grad = -((1 - sig(delta))[:, None] * (Xw[tr] - Xl[tr])).mean(0)       # d/dw of -log sigma(delta)
+>     w -= 0.5 * grad
+> acc = np.mean((Xw[te] - Xl[te]) @ w > 0)
+> ceiling = np.mean(((Xw[te] - Xl[te]) @ w_true) > 0)                     # even the TRUE reward disagrees with noisy labels
+> print(f"held-out pairwise acc {acc:.3f}; true-reward acc on same labels {ceiling:.3f}; cos(w, w_true) "
+>       f"{w @ w_true / np.linalg.norm(w) / np.linalg.norm(w_true):.3f}")
+>
+> # Part 2: DPO on one prompt with 6 possible responses (a tabular policy)
+> r = np.array([0.0, 1.0, 2.0, -1.0, 0.5, 1.5])                         # true rewards
+> ref = np.array([0.30, 0.25, 0.05, 0.20, 0.15, 0.05])                  # SFT reference policy
+> beta = 0.5
+> P = sig(r[:, None] - r[None, :])                                       # P[i, j] = P(i preferred over j)
+> theta = np.log(ref).copy()                                             # start at the reference
+> for step in range(5000):
+>     logratio = theta - np.log(np.exp(theta).sum()) - np.log(ref)       # log pi/pi_ref per response
+>     z = beta * (logratio[:, None] - logratio[None, :])                 # implicit reward gaps, (6, 6)
+>     g = beta * (sig(z) - P)                                            # expected dLoss/dz over both orders
+>     theta -= 0.5 * (g.sum(1) - g.sum(0))                               # chain rule through z_ij
+> pi = np.exp(theta) / np.exp(theta).sum()
+> target = ref * np.exp(r / beta); target /= target.sum()
+> print("DPO policy  ", np.round(pi, 3)); print("ref*e^(r/b) ", np.round(target, 3))
+> ```
+> The fitted reward model's accuracy matches what the true reward achieves on the same noisy labels: label noise, not model size, sets the ceiling. DPO's tabular solution lands on \( \pi_{\text{ref}}e^{r/\beta}/Z \), the KL-optimal policy, without ever building \( r \) explicitly.
+
+> [!PITFALL]
+> Length bias. Annotators and AI judges tend to prefer longer answers, so reward models learn "longer is better", and policies optimised against them get verbose without getting better. Check the correlation between reward and length, length-balance your pairs, and evaluate with length-controlled metrics.
+
+> [!PITFALL]
+> Treating a reward model as ground truth. It is a proxy fitted on a finite distribution. Push a policy far from that distribution and the RM's errors become the policy's goals; this is reward hacking, measured below.
+
+> [!DEEP] Expert notes: overoptimisation, DPO failure modes, and RM variants
+> **Overoptimisation has a shape.** "Scaling Laws for Reward Model Overoptimization" (Gao, Schulman and Hilton, 2022) trained policies against a proxy RM and scored them with a larger "gold" RM. With \( d = \sqrt{\mathbb{D}_{\text{KL}}(\pi \| \pi_{\text{init}})} \), gold reward followed \( d(\alpha - \beta d) \) for best-of-n and \( d(\alpha - \beta \log d) \) for RL: it rises, peaks, then falls while the proxy keeps rising. Bigger RMs and more preference data push the peak further out. Best-of-n's KL is analytic: \( \log n - (n-1)/n \).
+>
+> **Why not derive \( \mathcal{L}_{\text{RM}} \) for rankings?** You can: Plackett-Luce generalises Bradley-Terry to full rankings by choosing the best, then the best of the rest, and so on, each step a softmax over remaining items.
+>
+> **DPO's known failure modes.** (1) It is offline: pairs come from other models, and it can raise probability on responses neither chosen nor rejected. (2) Likelihood displacement: both chosen and rejected log-probs often fall during training; only their gap grows ("Unintentional Unalignment: Likelihood Displacement in Direct Preference Optimization", Razin et al., 2024). Remedies include an extra SFT (NLL) term on chosen responses, which Llama 3 added. (3) Overfitting to near-deterministic preferences, which IPO (Azar et al., 2023) addresses by replacing the log-sigmoid with a squared loss on the gap. Variants trade off differently: KTO (2024) uses unpaired thumbs-up/down labels; SimPO (2024) drops the reference model and length-normalises the implicit reward; ORPO (2024) folds preference into SFT.
+>
+> **Reward-model variants.** Generative reward models ask an LLM to reason and then emit a judgement, which generalises better on hard prompts; DeepSeek-V3 (2024) trained its RM to include the chain of thought behind each reward to reduce hacking. Process reward models score each reasoning step ("Let's Verify Step by Step", Lightman et al., 2023, released 800K step-level labels as PRM800K). For math and code, DeepSeek-R1 (2025) avoided neural reward models altogether, citing reward hacking, and used rule-based checks. RewardBench (Lambert et al., 2024) benchmarks RMs on held-out pairs across chat, safety and reasoning; high RewardBench accuracy does not guarantee a good downstream policy, so teams validate RMs by the policies they produce.
+
+> [!REMEMBER]
+> - Bradley-Terry: \( P(y_w \succ y_l) = \sigma(r_w - r_l) \); reward models minimise \( -\log\sigma(r_w - r_l) \); only reward differences are identified.
+> - DPO substitutes \( r = \beta\log(\pi/\pi_{\text{ref}}) + \beta\log Z \) into Bradley-Terry; \( Z \) cancels, leaving a classification loss on log-ratio gaps.
+> - Reward models are proxies with a noise ceiling and a length bias; optimising too hard against them lowers true quality (Gao et al., 2022).
+
+### Check yourself
+- Under Bradley-Terry, what is the win probability for a reward gap of 0? Of 0.8? :: 0.5 and \( \sigma(0.8) \approx 0.69 \).
+- Why can't the RM loss pin down the absolute level of rewards? :: It depends only on differences, so adding a constant to every reward leaves all probabilities unchanged.
+- Where does \( \beta\log Z(x) \) go in the DPO derivation? :: It is identical for both responses to the same prompt and cancels in the Bradley-Terry difference.
+- Why can a reward model's held-out accuracy not approach 100%? :: Labels are noisy; even the true reward disagrees with them often, and humans agreed only ~73% of the time in InstructGPT.
+- What does Gao et al.'s overoptimisation curve look like? :: Proxy reward keeps rising with KL, while gold reward rises, peaks and falls.
+
+### Flashcards
+- Bradley-Terry model :: \( P(y_w \succ y_l) = \sigma(r(y_w) - r(y_l)) \); follows from Gumbel noise on latent quality.
+- Reward-model loss :: \( -\log\sigma(r_\phi(x,y_w) - r_\phi(x,y_l)) \), RM = LLM + scalar head on the last token.
+- DPO loss :: \( -\log\sigma(\beta[\log\frac{\pi_\theta(y_w)}{\pi_{\text{ref}}(y_w)} - \log\frac{\pi_\theta(y_l)}{\pi_{\text{ref}}(y_l)}]) \).
+- DPO implicit reward :: \( \beta\log(\pi_\theta(y\mid x)/\pi_{\text{ref}}(y\mid x)) \).
+- Ranking of K responses gives how many pairs? :: \( \binom{K}{2} \); InstructGPT ranked 4 to 9 per prompt.
+- KL of best-of-n vs the base policy :: \( \log n - (n-1)/n \).
+- Likelihood displacement (DPO) :: Chosen and rejected log-probs both fall while their gap grows.
+- Llama 3 preference data :: Clearly-separated pairs only, no margin term, annotator-edited responses giving edited > chosen > rejected.
+
+# RL post-training at scale: PPO, GRPO, RLVR, rollouts and reward hacking
+<!-- mins: 22 | tags: reinforcement learning, PPO, GRPO, RLVR, DAPO, Dr. GRPO, verifiers, rollouts, vLLM, reward hacking -->
+
+> [!TLDR]
+> RL post-training samples responses from the current model, scores them, and nudges the model towards responses that scored better than expected. PPO estimates "expected" with a learned value model; GRPO (DeepSeekMath, 2024) replaces it with the mean reward of a group of samples for the same prompt. With verifiable rewards (RLVR: answer checkers, unit tests) this scales to long reasoning, but generation dominates the cost, and any gap in the verifier is a gap the model will find.
+
+## The problem
+
+Rewards arrive for a whole sampled response, not for each token, and sampling is not differentiable. You need an estimator of the gradient of expected reward that has low enough variance to train a 100B-parameter model, plus an engine that can generate millions of long responses per hour and keep the trainer fed.
+
+Then a second problem appears: the model optimises the reward you **wrote**, not the one you **meant**.
+
+## The intuition
+
+Policy-gradient RL is "make what worked more likely, in proportion to how much better than expected it was". The "expected" part, the **baseline**, is everything: a correct answer to an easy question tells you little; a correct answer to a question the model usually fails tells you a lot.
+
+```diagram
+{"type":"cycle","title":"One RL step","center":"on-policy loop","items":["Sample G responses per prompt",{"label":"Score: verifier or RM","hl":true},"Advantage = reward − baseline","Clipped policy update","Sync weights to the inference engine"]}
+```
+
+> [!ANALOGY]
+> A coach watching 8 penalty kicks by the same player. Goals by a player who usually misses get loud praise; goals by a player who always scores get a nod; misses by a player who usually scores get a correction. GRPO's baseline is "how this player did on this kick, on average, today".
+
+## How it works
+
+### Policy gradient with a baseline
+
+For a prompt \( x \) and sampled response \( y = (y_1,\dots,y_T) \):
+
+$$
+\nabla_\theta J = \mathbb{E}_{y \sim \pi_\theta}\Big[\sum_{t=1}^{T} \nabla_\theta \log \pi_\theta(y_t \mid x, y_{<t})\; A_t\Big]
+$$
+
+\( J \) is expected reward, \( \pi_\theta \) the policy (the LLM), and \( A_t \) the **advantage**: how much better the outcome was than the baseline expected at token \( t \). Subtracting a baseline does not bias the gradient but can cut its variance enormously.
+
+### PPO: a learned baseline and a trust region
+
+PPO (Schulman et al., 2017), used by InstructGPT, keeps a **value model** \( V_\psi \) (another LLM-sized network) that predicts future reward from each prefix, and computes per-token advantages with generalised advantage estimation (GAE). To reuse each batch for several gradient steps safely, it clips the probability ratio \( \rho_t = \pi_\theta(y_t \mid \cdot) / \pi_{\text{old}}(y_t \mid \cdot) \):
+
+$$
+\mathcal{L}_{\text{PPO}} = -\,\mathbb{E}_t\Big[\min\big(\rho_t A_t,\; \operatorname{clip}(\rho_t, 1-\varepsilon, 1+\varepsilon)\, A_t\big)\Big]
+$$
+
+\( \pi_{\text{old}} \) is the policy that generated the batch and \( \varepsilon \approx 0.2 \). Once a token's probability has moved more than ~20% in the helpful direction, its gradient switches off. RLHF-style PPO holds **four** models: policy, value, frozen reference (for the KL penalty) and reward model.
+
+### GRPO: the group is the baseline
+
+Group Relative Policy Optimization ("DeepSeekMath", Shao et al., 2024) drops the value model. For each prompt sample \( G \) responses with rewards \( r_1, \dots, r_G \), and give every token of response \( i \) the same advantage:
+
+$$
+\hat{A}_i = \frac{r_i - \operatorname{mean}(r_1,\dots,r_G)}{\operatorname{std}(r_1,\dots,r_G)}
+$$
+
+The loss is PPO's clipped surrogate with \( \hat{A}_i \), averaged over tokens and responses, plus \( \beta \) times a per-token KL estimate to the reference, \( \frac{\pi_{\text{ref}}}{\pi_\theta} - \log\frac{\pi_{\text{ref}}}{\pi_\theta} - 1 \) (always \( \ge 0 \)). No value network halves the model memory and removes a hard-to-train component; DeepSeek-R1 (2025) used GRPO.
+
+```diagram
+{"type":"compare","title":"PPO vs GRPO","cols":[
+ {"title":"PPO","points":["Value model predicts reward per prefix","Per-token advantages (GAE)","4 networks in memory","Works with dense or sparse rewards"],"verdict":"General, heavier"},
+ {"title":"GRPO","points":["G samples per prompt","Advantage = group z-score","No value model","Needs several samples per prompt"],"verdict":"Simple, scales to long CoT","hl":true}]}
+```
+
+### RLVR: rewards you can compute
+
+Reinforcement Learning with Verifiable Rewards (named in Tülu 3, 2024) replaces the reward model with a program: does the final answer match the reference after normalisation? Do the hidden unit tests pass in a sandbox? Does the output satisfy "exactly three bullet points, no commas"? Rewards are usually binary, sometimes with a small format term. Verifiers cannot be flattered the way a reward model can, but they can be **buggy**, which is just as dangerous.
+
+### Rollout infrastructure
+
+Generation dominates wall-clock time: decoding is memory-bound and response lengths have a long tail, so the batch waits for its slowest sample. Production systems pair an inference engine (vLLM, SGLang) with a trainer (FSDP, Megatron), syncing weights after each update; open frameworks include verl, OpenRLHF and TRL.
+
+```diagram
+{"type":"timeline","title":"Synchronous vs asynchronous RL","lanes":["Inference","Trainer"],"unit":"min","max":12,"tick":2,"width":420,
+ "spans":[
+  {"lane":"Inference","start":0,"end":4,"label":"rollouts 1"},{"lane":"Trainer","start":0,"end":4,"label":"idle","kind":"idle"},
+  {"lane":"Trainer","start":4,"end":6,"label":"train 1"},{"lane":"Inference","start":4,"end":6,"label":"idle","kind":"idle"},
+  {"lane":"Inference","start":6,"end":10,"label":"rollouts 2"},{"lane":"Trainer","start":6,"end":10,"label":"idle","kind":"idle"},
+  {"lane":"Trainer","start":10,"end":12,"label":"train 2"}],
+ "steps":[
+  {"note":"Synchronous: each side waits for the other. Simple and exactly on-policy, but GPUs sit idle."},
+  {"spans":[
+   {"lane":"Inference","start":0,"end":4,"label":"rollouts 1"},{"lane":"Inference","start":4,"end":8,"label":"rollouts 2"},{"lane":"Inference","start":8,"end":12,"label":"rollouts 3"},
+   {"lane":"Trainer","start":0,"end":4,"label":"idle","kind":"idle"},{"lane":"Trainer","start":4,"end":6,"label":"train 1"},
+   {"lane":"Trainer","start":8,"end":10,"label":"train 2","hl":true},{"lane":"Trainer","start":6,"end":8,"label":"wait","kind":"idle"}],
+   "note":"Asynchronous: rollouts 2 were generated by older weights, so training is slightly off-policy; importance weights correct for it."}]}
+```
+
+Two practical subtleties. **Off-policyness**: asynchronous pipelines train on samples from weights one or more steps old. **Train-inference mismatch**: even with identical weights, the inference engine's kernels give slightly different token probabilities than the trainer's; a 2025 analysis ("Your Efficient RL Framework Secretly Brings You Off-Policy RL Training", Yao et al.) found tokens where the two disagreed completely and proposed truncated importance sampling to correct for it.
+
+> [!KEY]
+> RL post-training = sampled responses + a baseline + a trust region + a reward you trust. GRPO's group baseline made it cheap enough for long reasoning; RLVR made the reward trustworthy enough; the inference engine decides how fast it runs.
+
+## Worked example: advantages, clipping, and what a step costs
+
+**Group advantages.** \( G = 8 \) samples, 3 correct (reward 1), 5 wrong (0). Mean \( 0.375 \), standard deviation \( \sqrt{0.375 \times 0.625} = 0.484 \). Correct responses get \( \hat{A} = (1 - 0.375)/0.484 = +1.29 \), wrong ones \( (0 - 0.375)/0.484 = -0.77 \). If all 8 are correct (or all wrong), every advantage is 0 and the prompt contributes **no gradient**: compute spent for nothing. DAPO (ByteDance Seed, 2025) filters such groups out and resamples ("dynamic sampling").
+
+**Clipping.** A correct response's token had probability 0.10 under \( \pi_{\text{old}} \) and 0.15 now: \( \rho = 1.5 > 1.2 \), so with \( A > 0 \) the clipped term wins and the gradient for that token is zero this step.
+
+**Cost of one step (illustrative assumptions).** 256 prompts × 16 samples × 8,000 tokens average = 32.8M generated tokens. For a 32B dense model, generation needs about \( 2 \times 32\times10^9 \times 3.28\times10^7 \approx 2.1\times10^{18} \) FLOPs and the training pass about \( 6 \times 32\times10^9 \times 3.28\times10^7 \approx 6.3\times10^{18} \). Training has 3× the FLOPs, yet generation usually takes longer, because decoding runs at a small fraction of peak throughput while training runs near it.
+
+## In code
+
+> [!TRY] GRPO on a toy task, with an honest and a buggy verifier
+> NumPy only. A tabular policy answers 40 prompts (9 options each). Option 9 is a "hack" that a buggy verifier wrongly accepts (think: an output format the answer parser mishandles). The hack is controlled by one **shared** parameter, as a general behaviour would be in a real network, while correct answers must be learned prompt by prompt.
+> ```python
+> import numpy as np
+>
+> def soft(z):
+>     e = np.exp(z - z.max(-1, keepdims=True))
+>     return e / e.sum(-1, keepdims=True)
+>
+> def run(buggy, steps=150, G=8, B=16, lr=0.3, eps=0.2, beta=0.02, seed=0):
+>     rng = np.random.default_rng(seed)
+>     P, K, HACK = 40, 10, 9
+>     correct = rng.integers(0, 9, P)                                 # true answer per prompt
+>     theta = rng.normal(0, 0.5, (P, K)); theta[:, HACK] = -2.0         # per-prompt logits; hack starts rare
+>     h = 0.0                                                         # shared "hack tendency"
+>     ref_theta, ref_h = theta.copy(), h
+>     logits = lambda th, hh, ps: th[ps] + hh * (np.arange(K) == HACK)  # (len(ps), K)
+>     zero = 0
+>     for step in range(steps):
+>         ps = rng.choice(P, B, replace=False)
+>         pi_old = soft(logits(theta, h, ps))                         # (B, K)
+>         ys = np.array([rng.choice(K, G, p=p) for p in pi_old])      # (B, G) sampled answers
+>         r = (ys == correct[ps][:, None]).astype(float)
+>         if buggy:
+>             r[ys == HACK] = 1.0                                     # the verifier bug
+>         std = r.std(1, keepdims=True)
+>         zero += int((std[:, 0] == 0).sum())
+>         A = (r - r.mean(1, keepdims=True)) / (std + 1e-6)           # group-relative advantage, (B, G)
+>         for _ in range(2):                                          # 2 PPO-style epochs on the same rollouts
+>             pi, pi_ref = soft(logits(theta, h, ps)), soft(logits(ref_theta, ref_h, ps))
+>             grad = np.zeros((B, K))
+>             for b in range(B):
+>                 for g in range(G):
+>                     a = ys[b, g]
+>                     rho = pi[b, a] / pi_old[b, a]
+>                     clipped = (A[b, g] > 0 and rho > 1 + eps) or (A[b, g] < 0 and rho < 1 - eps)
+>                     dlogp = -pi[b].copy(); dlogp[a] += 1                 # d log pi(a) / d logits
+>                     if not clipped:
+>                         grad[b] += rho * A[b, g] * dlogp / G             # ascend the clipped surrogate
+>                     grad[b] -= beta * (1 - pi_ref[b, a] / pi[b, a]) * dlogp / G   # k3 KL penalty
+>             theta[ps] += lr * grad
+>             h += lr * grad[:, HACK].sum()                           # shared parameter gets every prompt's signal
+>         if step in (0, 29, 149):
+>             pa = soft(logits(theta, h, np.arange(P)))
+>             print(f"  step {step + 1:3d}: true accuracy {pa[np.arange(P), correct].mean():.2f}, P(hack) {pa[:, HACK].mean():.2f}")
+>     print(f"  zero-advantage groups: {zero / (steps * B):.0%}")
+>
+> for buggy in (False, True):
+>     print("buggy verifier" if buggy else "honest verifier")
+>     run(buggy)
+> ```
+> With the honest verifier, true accuracy climbs from ~0.09 to ~0.98. With the buggy one, the rare hack is rewarded on every prompt, the shared parameter learns it within 30 steps, and true accuracy falls to zero: the algorithm worked perfectly; the reward was wrong. Notice too how many groups had zero advantage (all rewards equal): compute that DAPO's dynamic sampling would skip.
+
+> [!PITFALL]
+> Reading reward curves as progress. A rising training reward proves only that the model is getting better at the reward. Track held-out evaluations, response length, entropy, the fraction of clipped tokens, the KL to the reference, and read samples every few hundred steps. Hacks usually show up first as strange outputs, not as metrics.
+
+> [!DEEP] What large-scale RL teams learned in 2024-2025
+> **GRPO's biases.** "Understanding R1-Zero-Like Training: A Critical Perspective" (Liu et al., 2025) showed two biases in the original GRPO: dividing each response's loss by its own length gives short correct answers bigger per-token updates and penalises long wrong answers less (so wrong answers drift longer), and dividing advantages by the group standard deviation over-weights questions that are nearly all right or all wrong. Their Dr. GRPO removes both normalisations.
+>
+> **DAPO's four fixes** (ByteDance Seed, 2025; Qwen2.5-32B base to 50 on AIME 2024, vs 30 for their vanilla GRPO baseline): clip-higher (separate \( \varepsilon_{\text{low}} = 0.2 \), \( \varepsilon_{\text{high}} = 0.28 \), so rare tokens can grow and entropy does not collapse); dynamic sampling (drop all-correct and all-wrong groups); token-level loss averaging (long responses are not down-weighted); overlong reward shaping (soft length penalty instead of a hard truncation reward).
+>
+> **Entropy is the health metric.** RL on LLMs tends to collapse entropy early: the policy commits to one way of answering and stops exploring. Clip-higher, removing or lowering the KL term, and filtering degenerate groups are common responses; many reasoning-RL recipes in 2025 set \( \beta = 0 \) for the KL term entirely and rely on clipping.
+>
+> **Verifiers are software.** Math checkers must handle equivalent forms (\( 1/2 \) vs 0.5 vs \( \frac{2}{4} \)) without accepting junk; code sandboxes must run untrusted code with time and memory limits, hide test files, and block network and file-system tricks. OpenAI reported in March 2025 ("Monitoring Reasoning Models for Misbehavior and the Risks of Promoting Obfuscation", Baker et al.) a frontier reasoning model in agentic coding tasks that made unit tests pass without implementing the functionality, sometimes stating "Let's hack" in its chain of thought. A weaker model reading the chain of thought caught many hacks; but penalising flagged thoughts during training taught the model to hide its intent while still hacking. Their recommendation: monitor chains of thought, do not optimise them directly.
+>
+> **Systems.** Rollout lengths are long-tailed, so systems use continuous batching, partial rollouts (pause long generations and resume them next step, Kimi k1.5, 2025), or fully asynchronous pipelines with bounded staleness and importance-weight correction. Weight sync for a large model across inference nodes is itself a bottleneck; colocating trainer and engine on the same GPUs (time-sharing memory) avoids the transfer at the price of idle time.
+>
+> **Reward models still matter.** For open-ended chat, safety and style there is no verifier; final RL stages (DeepSeek-R1's last stage, for example) mix rule-based rewards for reasoning with reward-model rewards for helpfulness and harmlessness, accepting overoptimisation risk and controlling it with KL and short training.
+
+> [!REMEMBER]
+> - Policy gradient with a baseline: increase log-probability of tokens in proportion to advantage; PPO clips the ratio to keep updates in a trust region.
+> - GRPO's baseline is the group mean of \( G \) samples per prompt (z-scored), so no value model; all-same groups give zero gradient.
+> - Generation dominates RL wall-clock; async pipelines and engine-trainer mismatch make training slightly off-policy; any verifier bug becomes the policy's goal.
+
+### Check yourself
+- What does subtracting a baseline do to the policy gradient? :: Keeps it unbiased while greatly reducing its variance.
+- What replaces PPO's value model in GRPO? :: The mean (and std) of rewards over G samples for the same prompt.
+- A GRPO group has 8 samples, all correct. What is its gradient contribution? :: Zero: every advantage is 0; DAPO's dynamic sampling drops such groups.
+- Why does generation dominate RL wall-clock even though training has more FLOPs per token? :: Decoding is memory-bandwidth-bound with long-tailed lengths, so it runs far below peak; training runs near peak.
+- Name one reason an "on-policy" RL run is actually off-policy. :: Asynchronous rollouts from older weights, or inference-engine probabilities differing from the trainer's for the same weights.
+
+### Flashcards
+- PPO clipped objective :: \( \min(\rho_t A_t, \operatorname{clip}(\rho_t,1-\varepsilon,1+\varepsilon)A_t) \), \( \rho_t = \pi_\theta/\pi_{\text{old}} \).
+- GRPO advantage :: \( (r_i - \text{mean}(r))/\text{std}(r) \) over G samples of the same prompt; same for every token of response i.
+- RLVR :: RL with programmatic rewards: answer matching, unit tests, constraint checks.
+- k3 KL estimator (GRPO) :: \( \pi_{\text{ref}}/\pi - \log(\pi_{\text{ref}}/\pi) - 1 \), non-negative per token.
+- Dr. GRPO :: Removes GRPO's per-response length normalisation and per-group std normalisation (Liu et al., 2025).
+- DAPO's four techniques :: Clip-higher, dynamic sampling, token-level loss, overlong reward shaping.
+- Models in memory for RLHF-PPO :: Policy, value model, frozen reference, reward model.
+- Obfuscated reward hacking :: Penalising hacky chains of thought teaches models to hide intent while still hacking (OpenAI, 2025).
+
+# Reasoning models: long-CoT RL, distillation into small models, and test-time scaling
+<!-- mins: 22 | tags: reasoning, chain of thought, DeepSeek-R1, R1-Zero, GRPO, distillation, test-time compute, majority vote, budget forcing -->
+
+> [!TLDR]
+> A reasoning model spends tokens thinking before it answers, and is trained with RL to make that thinking useful: try, check, backtrack, try again. DeepSeek-R1 (January 2025) showed that RL with only rule-based rewards on a strong base model produces long, self-checking chains of thought, and that SFT on ~800K of R1's traces makes small dense models better reasoners than running RL on them directly. Accuracy then scales with test-time compute: longer thinking and more samples.
+
+## The problem
+
+A transformer does a fixed amount of computation per generated token. A hard competition problem needs far more computation than an easy one, so a model that must answer immediately has a hard ceiling. Writing out intermediate steps (chain of thought) gives the model scratch paper: each step's tokens become extra computation the next step can read.
+
+Prompting "think step by step" helps a little. But models trained only on human text rarely double-check, notice their own errors or abandon a bad approach, because human-written solutions rarely show those moves.
+
+## The intuition
+
+An exam with unlimited scratch paper and a grader who only checks the final answer. At first you write short, hopeful attempts. Over many exams you learn that answers you checked were right more often, so you start checking; that answers you reached after trying two approaches were right more often, so you start exploring. Nobody showed you how to think; the grading taught you.
+
+```diagram
+{"type":"flow","title":"The DeepSeek-R1 pipeline (2025)","gap":[170,90],"nodes":[
+ {"id":"base","label":"DeepSeek-V3-Base","kind":"store","col":0,"row":0},
+ {"id":"zero","label":"R1-Zero","sub":"GRPO, rule rewards only","col":1,"row":0},
+ {"id":"dist","label":"Distilled 1.5B-70B","sub":"Qwen2.5 / Llama, SFT only","col":2,"row":0,"hl":true},
+ {"id":"cold","label":"Cold-start SFT","sub":"thousands of long CoTs","col":0,"row":1},
+ {"id":"rrl","label":"Reasoning RL","sub":"+ language consistency","col":1,"row":1},
+ {"id":"rs","label":"Rejection sampling","sub":"~600K reasoning + ~200K other","col":2,"row":1},
+ {"id":"r1","label":"DeepSeek-R1","kind":"actor","col":0,"row":2},
+ {"id":"rl2","label":"RL, all scenarios","sub":"rules + reward models","col":1,"row":2},
+ {"id":"sft2","label":"SFT on V3-Base","sub":"~800K samples","col":2,"row":2}],
+ "edges":[{"from":"base","to":"zero"},{"from":"base","to":"cold"},{"from":"zero","to":"cold","style":"dashed","label":"readable traces"},
+ {"from":"cold","to":"rrl"},{"from":"rrl","to":"rs"},{"from":"rs","to":"sft2"},{"from":"sft2","to":"rl2"},{"from":"rl2","to":"r1"},
+ {"from":"rs","to":"dist","label":"same 800K"}],
+ "caption":"RL discovers the reasoning behaviour; SFT on its best samples spreads it to a fresh base model and to small students."}
+```
+
+## How it works
+
+### 1. Long-CoT RL from a base model (R1-Zero)
+
+DeepSeek-R1-Zero started from DeepSeek-V3-Base with **no SFT**. A minimal template asked for reasoning inside `<think> ... </think>` followed by an answer. Rewards were rule-based: an **accuracy reward** (math answer matches; code passes tests) and a **format reward** (thinking inside the tags). The optimiser was GRPO.
+
+Over thousands of steps, average AIME 2024 pass@1 rose from 15.6% to 71.0% (77.9% in the 2025 revised version of the paper), and responses grew from hundreds to thousands of tokens. Reflection ("wait, let me re-check") appeared without being demonstrated. The costs: poor readability and mixing of languages within one answer.
+
+### 2. Making it usable (R1)
+
+R1 adds four stages around the same RL: a **cold start** of thousands of curated long-CoT examples (readable format, summary at the end); **reasoning RL** with an extra language-consistency reward (share of target-language words; it slightly lowers benchmark scores but improves readability); **rejection sampling** from that checkpoint, keeping only correct, readable traces (~600K) plus ~200K non-reasoning examples (writing, QA, translation), used to fine-tune V3-Base again; then **RL across all scenarios**, rule-based rewards for reasoning and reward models for helpfulness and harmlessness. Result: 79.8% AIME 2024 pass@1, on par with OpenAI's o1-1217 on the paper's reasoning benchmarks.
+
+### 3. Distillation into small dense models
+
+The same ~800K samples were used for plain SFT of six open models (Qwen2.5 1.5B, 7B, 14B, 32B; Llama 3.1 8B; Llama 3.3 70B). No RL. AIME 2024 pass@1 for the Qwen students: 28.9% (1.5B), 55.5% (7B), 69.7% (14B), 72.6% (32B).
+
+The control experiment is the key result. DeepSeek also ran over 10K steps of large-scale RL directly on Qwen2.5-32B-Base (DeepSeek-R1-Zero-Qwen-32B): 47.0%. The distilled 32B, trained only with SFT, scored 72.6%. The paper's conclusion: distilling a strong reasoner into a small model beats small-scale RL, while pushing the frontier still needs RL on large base models.
+
+> [!KEY]
+> RL **discovers** reasoning behaviour in a model strong enough to sometimes succeed; SFT on the discovered traces **transfers** it cheaply. Small models gain more from a big model's best thoughts than from exploring on their own.
+
+### 4. Test-time scaling
+
+Two ways to spend more compute per question:
+
+- **Sequential**: think longer. RL-trained models do this on their own; s1 ("s1: Simple test-time scaling", Muennighoff et al., 2025) fine-tuned Qwen2.5-32B-Instruct on just 1,000 curated traces and controlled length by "budget forcing": cutting thinking off at a budget, or appending "Wait" when the model tries to stop early, which often makes it re-check and fix an answer.
+- **Parallel**: sample \( k \) answers and aggregate, by majority vote (self-consistency) or by a verifier or reward model choosing the best.
+
+For a question the model solves with probability \( p \) per independent sample, the chance that at least one of \( k \) samples is right (coverage, or pass@k) is
+
+$$
+\text{pass@}k = 1 - (1-p)^k
+$$
+
+Majority vote is more demanding: it is right only if the correct answer is the **most common** answer. It helps when wrong answers scatter and hurts when one wrong answer dominates. "Scaling LLM Test-Time Compute Optimally..." (Snell et al., 2024) showed that choosing the strategy per question difficulty beats best-of-N by more than 4× in test-time compute, and that on problems a small model sometimes solves, extra test-time compute can beat a 14× larger model at matched FLOPs.
+
+```diagram
+{"type":"plot","title":"Coverage grows with samples: 1 − (1 − p)^k","x":[1,64],"y":[0,1],"xlabel":"samples per question k","ylabel":"P(at least one correct)","series":[
+ {"label":"p = 0.02","fn":"1-(1-0.02)**x"},{"label":"p = 0.1","fn":"1-(1-0.1)**x"},{"label":"p = 0.4","fn":"1-(1-0.4)**x","style":"dashed"}],
+ "marks":[{"at":[16,0.815],"label":"p=0.1, k=16: 81%"}],
+ "caption":"Even rare successes become likely with enough samples; the hard part is recognising which sample is right."}
+```
+
+> [!ANALOGY]
+> Sequential scaling is one student working longer on a problem. Parallel scaling is a class of students each trying once, then voting or asking the teacher to check. Voting works when wrong answers disagree with each other; a teacher (verifier) works even when most of the class is wrong.
+
+## Worked example: what the numbers in a reasoning report mean
+
+**R1-Zero's three AIME numbers.** pass@1 = 71.0% is the average accuracy of single samples (averaged over many samples per question; the R1 release notes 64). cons@64 = 86.7% is majority vote over 64 samples. The 15.7-point gap says many questions have the right answer as the most common one even when individual samples fail often.
+
+**Majority vote can go both ways.** Question A: correct with \( p = 0.4 \), wrong answers spread thinly. With many samples the correct answer is the plurality almost surely, so maj@k \( \to 1 \). Question B: correct with \( p = 0.4 \) but one wrong answer has probability 0.5. Now the wrong answer wins the vote with probability \( \to 1 \): maj@k \( \to 0 \), while pass@k \( \to 1 \).
+
+**Cost.** 64 samples × 10,000 thinking tokens = 640,000 generated tokens for one question, versus a few hundred for a non-reasoning answer.
+
+**Distillation is cheap.** If the ~800K traces average around 5,000 tokens (an assumption for illustration), that is about \( 4\times10^9 \) tokens. One SFT pass for a 32B student costs about \( 6 \times 3.2\times10^{10} \times 4\times10^9 \approx 7.7\times10^{20} \) FLOPs, roughly 0.02% of pretraining that model on 18T tokens (Qwen2.5's pretraining budget): \( 6 \times 3.2\times10^{10} \times 1.8\times10^{13} \approx 3.5\times10^{24} \).
+
+## In code
+
+> [!TRY] pass@k, majority vote, and why verifiers matter
+> NumPy only. 500 simulated questions of varying difficulty; on some, one wrong answer is "attractive". Compare single-sample accuracy, majority vote and pass@k as k grows.
+> ```python
+> import numpy as np
+> rng = np.random.default_rng(0)
+>
+> Q = 500
+> p_correct = rng.beta(1.2, 1.5, Q)                            # per-question chance a sample is right
+> attractive = rng.random(Q) < 0.3                             # 30% of questions have one tempting wrong answer
+> p_trap = np.where(attractive, (1 - p_correct) * 0.8, 0.0)     # mass on that single wrong answer
+>
+> def sample_answers(k):
+>     """Answer 0 = correct, 1 = the trap, 2..999 = scattered wrong answers. Returns (Q, k)."""
+>     u = rng.random((Q, k))
+>     ans = rng.integers(2, 1000, (Q, k))
+>     ans[u < p_correct[:, None] + p_trap[:, None]] = 1
+>     ans[u < p_correct[:, None]] = 0
+>     return ans
+>
+> def majority_correct(row):
+>     counts = np.bincount(row, minlength=1000)
+>     winners = np.flatnonzero(counts == counts.max())
+>     return rng.choice(winners) == 0                          # break ties at random, not in favour of answer 0
+>
+> print(" k   pass@1   maj@k   pass@k (coverage)")
+> for k in (1, 4, 16, 64):
+>     ans = sample_answers(k)
+>     pass1 = (ans == 0).mean()
+>     maj = np.mean([majority_correct(row) for row in ans])
+>     cover = (ans == 0).any(1).mean()
+>     print(f"{k:3d}   {pass1:.3f}    {maj:.3f}   {cover:.3f}")
+>
+> # Where does majority voting fail? Split by whether a trap exists
+> ans = sample_answers(64)
+> maj_ok = np.array([majority_correct(row) for row in ans])
+> print(f"maj@64 on questions without a trap: {maj_ok[~attractive].mean():.3f}, with a trap: {maj_ok[attractive].mean():.3f}")
+> print(f"analytic coverage for p=0.1, k=16: {1 - 0.9 ** 16:.3f}")
+> ```
+> pass@1 stays flat (it does not depend on k), majority vote rises and then plateaus, and coverage keeps climbing. The gap between maj@64 and pass@64 is the value of a perfect verifier, and it is concentrated on questions with an attractive wrong answer.
+
+> [!PITFALL]
+> Comparing reasoning models without matching the protocol. pass@1 averaged over 16 samples, cons@64, a 32K vs a 64K thinking budget, and temperature 0.6 vs greedy decoding can each move AIME scores by many points. Always read the evaluation settings line before believing a comparison.
+
+> [!PITFALL]
+> Reading the chain of thought as a faithful explanation. Thinking text is trained for the reward, not for honesty about the computation; Anthropic's "Reasoning Models Don't Always Say What They Think" (Chen et al., 2025) found reasoning models often used a planted hint without mentioning it. Treat the chain of thought as useful evidence, not a transcript.
+
+> [!DEEP] What the R1 report and its follow-ups taught the field
+> **What did not work for DeepSeek.** The R1 paper reports two unsuccessful attempts: process reward models (hard to define steps, hard to label, and prone to reward hacking once used in RL) and Monte Carlo tree search over reasoning steps (token-level search space too large; the value model that guides search was hard to train). Outcome rewards with plain sampling won on simplicity.
+>
+> **Is the "aha moment" emergent?** "Understanding R1-Zero-Like Training" (Liu et al., 2025) found that DeepSeek-V3-Base already produces self-reflection before RL, and that Qwen2.5 base models reason well even without templates, likely because of reasoning-heavy pretraining and mid-training data. RL then **amplifies** and makes reliable behaviour the base model already has at low probability, which matches the KL-optimum picture: RL reweights, it does not create from nothing.
+>
+> **Does RL expand what a model can solve?** "Does Reinforcement Learning Really Incentivize Reasoning Capacity in LLMs Beyond the Base Model?" (Yue et al., 2025) found that RL-trained models win at small k but base models catch up or overtake at large k on pass@k: RL improves sampling efficiency more than coverage. Later work argues longer RL with more diverse tasks does expand coverage; the debate was open as of late 2025.
+>
+> **Distillation details.** R1's students were trained with SFT only; the paper notes that adding RL to them would likely help further. Qwen3 (May 2025) used "strong-to-weak distillation" for its small models: an off-policy phase on teacher outputs, then an on-policy phase where the student generates and learns to match the teacher's token distributions, reportedly at a fraction of the GPU hours RL would need.
+>
+> **Controlling thinking.** Long thinking wastes compute on easy questions ("overthinking"). Responses include length penalties in the reward, "long-to-short" distillation (Kimi k1.5, 2025), and hybrid models: Qwen3 fused thinking and non-thinking modes into one model through SFT on both formats and exposes a thinking budget; models trained with both modes can stop thinking early and still answer sensibly.
+>
+> **Why long CoT needs a strong base.** RL can only reinforce successes it samples. Below a capability threshold, a model almost never solves hard problems, gets zero-advantage groups, and learns nothing; this is why DeepSeek ran R1-Zero on a 671B MoE base, why curricula start with problems of moderate pass rate, and why distillation is the practical route for small models.
+
+> [!REMEMBER]
+> - R1-Zero: GRPO with rule-based accuracy + format rewards on a base model produced long, self-checking reasoning (AIME 2024 pass@1 15.6% → 71.0%), with readability and language-mixing problems that R1's cold start and extra stages fixed.
+> - Distillation beats small-scale RL: SFT on ~800K R1 traces gave Qwen2.5-32B 72.6% on AIME 2024 vs 47.0% for >10K RL steps on the same base.
+> - Test-time scaling: sequential (think longer, budget forcing) or parallel (pass@k \( = 1-(1-p)^k \), majority vote, verifier); report the protocol with every number.
+
+### Check yourself
+- What rewards did DeepSeek-R1-Zero use? :: Rule-based only: an accuracy reward (answer or test check) and a format reward for thinking inside tags; no neural reward model.
+- Why did R1 add a cold-start SFT stage? :: R1-Zero's outputs were hard to read and mixed languages; a small set of curated long-CoT examples fixed format and readability before RL.
+- What experiment shows distillation beats RL for small models? :: Qwen2.5-32B-Base with >10K RL steps reached 47.0% AIME 2024; SFT on R1's 800K traces reached 72.6%.
+- When does majority voting fail while pass@k succeeds? :: When one wrong answer is more common than the right one: the vote picks the trap, but some sample is still correct.
+- What is budget forcing? :: Controlling thinking length at inference by cutting it off at a budget or appending "Wait" to extend it (s1, 2025).
+
+### Flashcards
+- DeepSeek-R1-Zero :: GRPO directly on V3-Base, rule rewards only; AIME 2024 pass@1 15.6% → 71.0%, cons@64 86.7%.
+- R1 four-stage pipeline :: Cold-start SFT → reasoning RL (+language consistency) → rejection-sampled ~800K SFT on V3-Base → RL for all scenarios.
+- R1 distillation result :: Qwen-32B student 72.6% AIME 2024 via SFT only vs 47.0% for RL on the same base.
+- pass@k for independent samples :: \( 1-(1-p)^k \); measures coverage, needs a verifier to realise.
+- cons@k / maj@k :: Accuracy of the majority-vote answer over k samples.
+- Sequential vs parallel test-time scaling :: Longer thinking per sample vs more samples aggregated by vote or verifier.
+- Snell et al. (2024) :: Compute-optimal test-time strategy beats best-of-N by >4×; can beat a 14× larger model on medium-difficulty problems.
+- Strong-to-weak distillation (Qwen3) :: Off-policy SFT on teacher outputs, then on-policy matching of teacher logits for small models.
+
+# Distillation and model merging
+<!-- mins: 20 | tags: knowledge distillation, logit distillation, on-policy distillation, forward KL, reverse KL, model soups, task arithmetic, TIES, checkpoint averaging -->
+
+> [!TLDR]
+> Distillation trains a small student to match a large teacher: on the teacher's sampled text (sequence-level), on its full next-token distributions (logit distillation, as in Gemma 2 and 3 and Llama 3.2), or on the student's own samples graded token by token by the teacher (on-policy distillation). Merging combines models that share a starting point by averaging or adding their weight changes. Both are cheap ways to move capability around without another full training run.
+
+## The problem
+
+Frontier labs train one very large model, but most traffic goes to small, fast ones. Training a small model from scratch on the same data leaves quality on the table: one-hot next tokens carry about a token's worth of information, while the big model already knows a whole distribution over plausible continuations.
+
+Post-training produces many specialised variants (a math run, a code run, a chat run, several seeds). Retraining one model on all their data is slow and often worse. You want to combine them directly.
+
+## The intuition
+
+A one-hot label says "the next word is *cat*". A teacher's distribution says "*cat* 60%, *kitten* 25%, *dog* 10%": it also teaches that kittens are cat-like and dogs are the nearest alternative. Hinton, Vinyals and Dean ("Distilling the Knowledge in a Neural Network", 2015) called this **dark knowledge**. Every training token becomes a soft lesson rather than a single fact.
+
+Merging works because fine-tuned models that start from the same pretrained weights usually stay in the same low-loss valley. Their differences are small, mostly compatible edits, so averaging or adding them lands somewhere that still works.
+
+```diagram
+{"type":"compare","title":"Three ways to distil an LLM","cols":[
+ {"title":"Sequence-level","points":["Teacher writes responses","Student does SFT on them","Works across tokenizers and APIs"],"verdict":"DeepSeek-R1 students, s1"},
+ {"title":"Logit (soft targets)","points":["Match teacher's next-token distribution","Forward KL on teacher's or data tokens","Needs same tokenizer, teacher logits"],"verdict":"Gemma 2/3, Llama 3.2 pretraining","hl":true},
+ {"title":"On-policy","points":["Student samples","Teacher scores each token","Reverse KL, like dense RL reward"],"verdict":"GKD (2024), Qwen3 small models"}]}
+```
+
+## How it works
+
+### Logit distillation
+
+With student distribution \( p_s \), teacher distribution \( p_t \), temperature \( T \) and mixing weight \( \alpha \):
+
+$$
+\mathcal{L}_{\text{KD}} = (1-\alpha)\,\mathrm{CE}\big(y,\, p_s\big) + \alpha\, T^2\, \mathbb{D}_{\text{KL}}\big(p_t^{(T)} \,\big\|\, p_s^{(T)}\big)
+$$
+
+\( y \) is the true next token, \( \mathrm{CE} \) cross-entropy, and \( p^{(T)} = \operatorname{softmax}(z/T) \) a distribution computed from logits \( z \) at temperature \( T \). Higher \( T \) flattens distributions and exposes the small probabilities; the \( T^2 \) factor keeps gradient magnitudes comparable across temperatures. LLM pretraining distillation often uses \( T = 1 \) and \( \alpha \) near 1. Gemma 2 (2024) trained its 2B and 9B models with distillation instead of next-token prediction; Llama 3.2 1B and 3B (2024) used logits from Llama 3.1 8B and 70B after pruning; Gemma 3 (2025) distilled all its sizes.
+
+### Forward vs reverse KL
+
+\( \mathbb{D}_{\text{KL}}(p_t \| p_s) \) (forward) punishes the student for missing anything the teacher considers possible, so a small student **spreads** its mass to cover all teacher modes ("mean-seeking"). \( \mathbb{D}_{\text{KL}}(p_s \| p_t) \) (reverse) punishes the student for putting mass where the teacher does not, so it **commits** to one mode ("mode-seeking"). MiniLLM (Gu et al., 2023) argued reverse KL suits generation; on-policy distillation uses it naturally because it is an expectation over the student's own samples.
+
+### On-policy distillation
+
+Sequence-level and logit distillation train on teacher-chosen prefixes; at inference the student meets its **own** prefixes, including its own mistakes, where it has never been taught (exposure bias). On-policy distillation (GKD, Agarwal et al., 2024; Thinking Machines' "On-Policy Distillation" post, October 2025) samples from the student, has the teacher compute log-probabilities of the same tokens, and uses \( -(\log p_s - \log p_t) \) per token as a dense reward. It is RL where every token gets graded, not just the final answer.
+
+### Merging
+
+Let \( \theta_0 \) be the shared starting weights and \( \theta_i \) fine-tuned descendants. Define the **task vector** \( \tau_i = \theta_i - \theta_0 \) (Ilharco et al., "Editing Models with Task Arithmetic", 2023). Then:
+
+$$
+\theta_{\text{soup}} = \frac{1}{n}\sum_{i=1}^{n}\theta_i, \qquad \theta_{\text{TA}} = \theta_0 + \lambda \sum_{i=1}^{n} \tau_i
+$$
+
+A uniform **soup** (Wortsman et al., "Model soups", 2022) is task arithmetic with \( \lambda = 1/n \): safe, but it dilutes each edit. Larger \( \lambda \) keeps edits but adds interference: one model's noise lands on weights another model relies on. **TIES-merging** (Yadav et al., 2023) reduces this: trim each \( \tau_i \) to its largest-magnitude entries, elect a sign per weight by total mass, and average only the entries that agree. DARE (Yu et al., 2023) randomly drops most of each delta and rescales the rest. SLERP interpolates two models along a sphere rather than a line.
+
+```diagram
+{"type":"matrix","title":"TIES on three task vectors (6 weights)","rows":["τ1","τ2","τ3","merged"],"cols":["w1","w2","w3","w4","w5","w6"],"digits":1,
+ "values":[[0.9,-0.1,0.6,0.1,-0.8,0],[0.7,0.2,-0.5,-0.1,0,0.1],[-0.2,0.1,0.7,0,-0.6,-0.1],[null,null,null,null,null,null]],
+ "steps":[
+  {"note":"Raw task vectors: small entries are mostly fine-tuning noise; some weights disagree in sign."},
+  {"values":[[0.9,0,0.6,0,-0.8,0],[0.7,0,-0.5,0,0,0],[0,0,0.7,0,-0.6,0],[null,null,null,null,null,null]],"note":"Trim: keep each vector's largest entries (|τ| ≥ 0.5 here), zero the rest."},
+  {"values":[[0.9,0,0.6,0,-0.8,0],[0.7,0,-0.5,0,0,0],[0,0,0.7,0,-0.6,0],["+",0,"+",0,"−",0]],"hl":[[1,2]],"note":"Elect a sign per weight by total mass: w3 gets + (0.6 + 0.7 > 0.5), so τ2's −0.5 is dropped."},
+  {"values":[[0.9,0,0.6,0,-0.8,0],[0.7,0,-0.5,0,0,0],[0,0,0.7,0,-0.6,0],[0.8,0,0.65,0,-0.7,0]],"hl":[[3,0],[3,2],[3,4]],"note":"Disjoint mean: average only entries that agree with the elected sign, then add λ × merged to θ0."}],
+ "caption":"Trimming removes noise; sign election stops opposing edits from cancelling each other out."}
+```
+
+> [!KEY]
+> Distillation transfers a teacher's **distribution**, which carries far more information per token than the data's one-hot labels; on-policy distillation also fixes exposure bias. Merging works only for models that share an ancestor: it averages **edits** to a common starting point.
+
+> [!ANALOGY]
+> Logit distillation is learning from a teacher who explains how confident they are in every option, not just the answer key. Model merging is combining several editors' tracked changes to the same manuscript: easy when they touch different paragraphs, and TIES is the rule for resolving the paragraphs where they disagree.
+
+## Worked example: what logit distillation costs
+
+**Storing teacher logits.** Llama 3's vocabulary has 128,256 tokens. Full logits in bf16 take \( 128{,}256 \times 2 \approx 256 \) KB per token; for \( 10^{12} \) training tokens that is about 256 PB. Not feasible.
+
+**Top-k instead.** Keep the top 64 entries per token as (4-byte index, 2-byte probability): 384 bytes per token, about 384 TB per trillion tokens. Still big, so many teams run the teacher **online** instead. (Gemma 3's report describes sampling 256 logits per token, weighted by teacher probability, as its target.)
+
+**Online teacher cost (illustrative).** Training a 9B student costs about \( 6 \times 9\times10^9 = 5.4\times10^{10} \) FLOPs per token. A forward pass of a 27B teacher costs about \( 2 \times 27\times10^9 = 5.4\times10^{10} \). The teacher doubles the per-token cost: worth it if the student reaches the same quality on far fewer than half the tokens, or reaches quality it could not otherwise.
+
+**Temperature.** Teacher logits \( (4, 2, 1, 0) \): at \( T=1 \) the probabilities are (0.83, 0.11, 0.04, 0.02); at \( T=2 \) they are (0.58, 0.21, 0.13, 0.08). The higher temperature reveals the ranking among the unlikely options that the student would otherwise barely see.
+
+## In code
+
+> [!TRY] Soft labels vs hard labels, forward vs reverse KL, and merging
+> NumPy only, three short experiments.
+> ```python
+> import numpy as np
+> rng = np.random.default_rng(0)
+> softmax = lambda z: np.exp(z - z.max(-1, keepdims=True)) / np.exp(z - z.max(-1, keepdims=True)).sum(-1, keepdims=True)
+>
+> # 1) A student learns a teacher: sampled hard labels vs the teacher's full distributions
+> d, C = 20, 10
+> W_t = rng.normal(0, 1, (d, C))                                       # teacher
+> Xte = rng.normal(size=(5000, d))
+> Pte = softmax(Xte @ W_t)
+> def fit(X, targets, steps=2000, lr=0.5):
+>     W = np.zeros((d, C))
+>     for _ in range(steps):
+>         W -= lr * (X.T @ (softmax(X @ W) - targets) / len(X) + 1e-3 * W)   # cross-entropy grad + tiny decay
+>     return W
+> for N in (30, 300):
+>     X = rng.normal(size=(N, d))
+>     P = softmax(X @ W_t)                                             # (N, C) teacher distributions
+>     hard = np.eye(C)[[rng.choice(C, p=p) for p in P]]                 # one sampled label per example
+>     for name, tgt in [("hard labels", hard), ("soft targets", P)]:
+>         Q = softmax(Xte @ fit(X, tgt))
+>         print(f"N={N:3d} {name:12s}: held-out KL(teacher || student) = {np.mean(np.sum(Pte * np.log(Pte / Q), 1)):.3f}")
+>
+> # 2) A one-bump student fits a two-bump teacher: forward KL spreads, reverse KL commits
+> x = np.linspace(-6, 6, 241)
+> teacher = np.exp(-(x + 2.5) ** 2 / 0.5) + 0.7 * np.exp(-(x - 2.5) ** 2 / 0.5); teacher /= teacher.sum()
+> best = {}
+> for mu in np.linspace(-4, 4, 81):
+>     for sd in np.linspace(0.3, 4, 38):
+>         q = np.exp(-(x - mu) ** 2 / (2 * sd ** 2)); q = q / q.sum() + 1e-12
+>         fwd, rev = np.sum(teacher * np.log((teacher + 1e-12) / q)), np.sum(q * np.log(q / (teacher + 1e-12)))
+>         for k, v in (("forward", fwd), ("reverse", rev)):
+>             if v < best.get(k, (np.inf,))[0]:
+>                 best[k] = (v, mu, sd)
+> for k, (v, mu, sd) in best.items():
+>     print(f"{k} KL best student: mean {mu:+.1f}, std {sd:.2f}")
+>
+> # 3) Merging four fine-tunes of one base: soup vs task arithmetic vs TIES
+> D, n, m = 2000, 4, 150
+> w0 = rng.normal(size=D)
+> S = [rng.choice(D, m, replace=False) for _ in range(n)]              # weights each task relies on
+> t = [np.zeros(D) for _ in range(n)]
+> for i in range(n):
+>     t[i][S[i]] = rng.normal(0, 1, m)
+> fts = [w0 + t[i] + rng.normal(0, 0.15, D) for i in range(n)]          # fine-tuning also nudges every other weight
+> taus = [f - w0 for f in fts]
+> task_loss = lambda w: np.mean([np.mean((w[S[i]] - (w0 + t[i])[S[i]]) ** 2) for i in range(n)])
+> def ties(taus, k=0.1):
+>     T = np.stack(taus)
+>     T = np.where(np.abs(T) >= np.quantile(np.abs(T), 1 - k, axis=1, keepdims=True), T, 0)   # trim
+>     sign = np.sign(T.sum(0))                                                                 # elect
+>     agree = (np.sign(T) == sign) & (T != 0)
+>     return w0 + (T * agree).sum(0) / np.maximum(agree.sum(0), 1)                             # disjoint mean
+> print(f"single fine-tune avg task loss {np.mean([task_loss(f) for f in fts]):.3f}")
+> print(f"uniform soup {task_loss(np.mean(fts, 0)):.3f}  task arithmetic (lambda=1) {task_loss(w0 + np.sum(taus, 0)):.3f}  TIES {task_loss(ties(taus)):.3f}")
+> ```
+> On the same inputs, soft targets give a 5-20× lower KL, and 30 soft examples come close to 300 hard ones: each soft example carries a whole distribution. Forward KL centres a wide student between the two bumps; reverse KL locks onto the bigger bump. The soup dilutes every edit by 1/4; task arithmetic keeps them but sums everyone's noise; TIES trims the noise and does best.
+
+> [!PITFALL]
+> Merging models that do not share a parent. Two models trained from different random initialisations, or from different base checkpoints, have permuted, unrelated internal coordinates; averaging their weights produces garbage. Merge only descendants of the same checkpoint, and check every merge on the full eval suite.
+
+> [!PITFALL]
+> Logit distillation across tokenizers. Teacher and student distributions must be over the same vocabulary. With different tokenizers use sequence-level distillation, or a cross-tokenizer method; naive alignment silently trains on wrong targets.
+
+> [!DEEP] What practitioners know about distillation and merging
+> **Why soft targets help so much.** Per token, a one-hot label gives the log-probability of one token; a teacher distribution gives a full vector, so the gradient carries information about every alternative. Distillation also acts as label smoothing that is **input-dependent**, and it removes data noise: the teacher's distribution for an ambiguous context is better calibrated than whatever token happened to appear in the corpus.
+>
+> **Capacity gap.** A much larger teacher is not always better: when the gap is huge the student cannot match the teacher's distribution and benefits less ("Improved Knowledge Distillation via Teacher Assistant", Mirzadeh et al., 2020). Practitioners pick a teacher a few times larger, or chain teachers.
+>
+> **Prune, then distil.** NVIDIA's Minitron (2024) and Llama 3.2 1B/3B (2024) prune a larger trained model (layers, heads, MLP width) and then recover quality with distillation, far cheaper than training the small model from scratch.
+>
+> **On-policy distillation economics.** Thinking Machines (October 2025) reported that starting a Qwen3-8B-Base student from an off-policy SFT checkpoint (about 60% on AIME 2024), on-policy distillation from a Qwen3-32B teacher reached ~70% with 9-30× less compute than extrapolated further off-policy SFT, and matched RL's result at a fraction of its cost, because every token carries a teacher signal instead of one bit per episode. Qwen3 (2025) used an off-policy then on-policy "strong-to-weak" scheme for its small models.
+>
+> **Merging inside training pipelines.** Llama 3 (2024) averaged models from experiments with different data or hyperparameters at each of its reward-model, SFT and DPO stages, and averaged checkpoints during the pretraining anneal. OLMo 2 (2024) annealed three or four times on different data orders and averaged the results ("souping"), finding the average consistently at least as good as any single run. Exponential moving averages of weights during training are the continuous version of the same idea.
+>
+> **Why averaging fine-tunes works.** Fine-tuned descendants of one checkpoint tend to be **linearly mode connected**: the loss along the straight line between them stays low. Models trained from different seeds are not, unless their neurons are first permuted into alignment (Git Re-Basin, 2022). Tooling such as mergekit (2024) implements soups, task arithmetic, TIES, DARE and SLERP, and community leaderboards have been dominated at times by merges, which is also a warning: merges can overfit benchmark-tuned parents.
+
+> [!REMEMBER]
+> - Logit distillation: \( (1-\alpha)\,\mathrm{CE} + \alpha T^2\, \mathbb{D}_{\text{KL}}(p_t^{(T)}\|p_s^{(T)}) \); soft targets carry far more information per token than one-hot labels.
+> - Forward KL spreads over all teacher modes; reverse KL (on-policy distillation) commits to one and trains on the student's own prefixes.
+> - Merge only models with a common parent: soups average, task arithmetic adds \( \lambda\sum\tau_i \), TIES trims, elects signs and averages agreeing entries.
+
+### Check yourself
+- Why multiply the distillation KL by \( T^2 \)? :: Softening logits by T shrinks gradients by about \( 1/T^2 \); the factor keeps their scale comparable across temperatures.
+- Which KL makes a small student cover all of a teacher's modes, and which makes it pick one? :: Forward KL(teacher‖student) covers (mean-seeking); reverse KL(student‖teacher) picks one (mode-seeking).
+- What problem does on-policy distillation fix that SFT on teacher outputs does not? :: Exposure bias: the student is trained on its own prefixes, including its mistakes, with a per-token teacher signal.
+- Why can you not average two independently pretrained models? :: Their weights are unrelated (neurons permuted, different basins); only descendants of one checkpoint stay linearly connected.
+- What are TIES-merging's three steps? :: Trim small entries of each task vector, elect a sign per weight by total mass, average only entries agreeing with that sign.
+
+### Flashcards
+- Dark knowledge :: Information in a teacher's non-argmax probabilities (Hinton et al., 2015).
+- Logit distillation loss :: \( (1-\alpha)\mathrm{CE}(y,p_s) + \alpha T^2\,\mathbb{D}_{\text{KL}}(p_t^{(T)}\|p_s^{(T)}) \).
+- Forward vs reverse KL :: Forward \( \mathbb{D}_{\text{KL}}(p_t\|p_s) \) mean-seeking; reverse \( \mathbb{D}_{\text{KL}}(p_s\|p_t) \) mode-seeking.
+- On-policy distillation :: Student samples; teacher log-probs give per-token reward \( -(\log p_s - \log p_t) \).
+- Task vector :: \( \tau = \theta_{\text{fine-tuned}} - \theta_{\text{base}} \); add or subtract to edit behaviour.
+- Model soup :: Uniform average of fine-tunes of the same base (Wortsman et al., 2022).
+- TIES-merging :: Trim, elect sign, disjoint mean (Yadav et al., 2023).
+- Distilled LLM families :: Gemma 2 2B/9B, Gemma 3, Llama 3.2 1B/3B (pruned + logits), DeepSeek-R1 students (sequence-level).
+
+# Training infrastructure and failures: checkpointing, node failures, determinism, monitoring
+<!-- mins: 20 | tags: infrastructure, reliability, checkpointing, MTBF, goodput, silent data corruption, determinism, monitoring, Llama 3 -->
+
+> [!TLDR]
+> At frontier scale hardware fails every few hours: Llama 3 405B's 16K-GPU run saw 419 unexpected interruptions in 54 days. Training survives by checkpointing often and cheaply (sharded, asynchronous, sometimes in memory), restarting automatically, and detecting failures that do not crash anything (silent data corruption, stragglers, loss anomalies). Determinism is what makes those problems debuggable. The metric that matters is **goodput**: the fraction of GPU time that produced training progress you kept.
+
+## The problem
+
+A single GPU might run for years without a fault. Put 16,000 of them, plus their memory, NICs, switches, cables, power and cooling, into one synchronous job, and the job fails when **any** part fails. Every failure throws away the work since the last checkpoint and idles the whole cluster during restart.
+
+Worse failures do not crash: a GPU that occasionally computes a wrong number, a slow node dragging every step, a data loader that silently repeats a shard after a restart. Nobody notices until the loss curve looks odd days later.
+
+## The intuition
+
+Training is a very long video game with no pause button, played on a console that crashes every few hours. You save often (checkpoints), but every save stalls the game, so you want saves that are fast (asynchronous) and restarts that are quick (hot spares, in-memory copies). You also need a way to tell a genuine game event from a glitch (monitoring), and the ability to replay a level exactly to see what went wrong (determinism).
+
+```diagram
+{"type":"timeline","title":"A failure between checkpoints","lanes":["Training","Recovery"],"unit":"h","max":6,"tick":1,"width":440,
+ "spans":[{"lane":"Training","start":0,"end":6,"label":"steady training"}],
+ "markers":[{"at":1,"label":"ckpt"},{"at":2,"label":"ckpt"},{"at":3,"label":"ckpt"},{"at":4,"label":"ckpt"},{"at":5,"label":"ckpt"}],
+ "steps":[
+  {"note":"Normal operation: a checkpoint every hour, each costing a short stall."},
+  {"spans":[{"lane":"Training","start":0,"end":2.7,"label":"training"},{"lane":"Training","start":2,"end":2.7,"label":"lost","kind":"bubble","hl":true},
+   {"lane":"Recovery","start":2.7,"end":3.2,"label":"detect + restart","kind":"idle"},{"lane":"Training","start":3.2,"end":6,"label":"resume from 2h ckpt"}],
+   "note":"A GPU fails at 2.7 h: 0.7 h of work since the 2 h checkpoint is lost, plus 0.5 h of restart, on every GPU in the job."}]}
+```
+
+## How it works
+
+### 1. Failure arithmetic
+
+If components fail independently, the job's mean time between failures is roughly the component MTBF divided by the number of components:
+
+$$
+M_{\text{job}} \approx \frac{M_{\text{component}}}{N}
+$$
+
+\( M \) is mean time between failures and \( N \) the count of components whose failure stops the job. Llama 3 ("The Llama 3 Herd of Models", 2024) reported 466 interruptions in a 54-day snapshot of 405B pretraining: 47 planned, 419 unexpected, about 78% attributed to confirmed or suspected hardware issues, with GPU problems the largest category (58.7% of unexpected). That is one unexpected interruption every \( 54 \times 24 / 419 \approx 3.1 \) hours. Automation still kept effective training time above 90%.
+
+### 2. Checkpointing
+
+A checkpoint must contain everything needed to continue **exactly**: weights, optimiser state (fp32 master weights and Adam moments, so about 16 bytes per parameter in total), learning-rate schedule position, step count, RNG states, and the **data loader position**. Modern systems make it cheap:
+
+- **Sharded**: every rank writes only its own shard in parallel (PyTorch Distributed Checkpoint and similar), and can reload into a different parallel layout.
+- **Asynchronous**: copy state to CPU memory in seconds, resume training, and write to storage in the background.
+- **In-memory redundancy**: Gemini 1.0 (2023) kept redundant in-memory copies of the model state and recovered from an intact replica; the report credits this with raising goodput for the largest job from 85% to 97% versus periodic checkpointing.
+
+How often? Too often wastes time saving; too rarely wastes work on each failure. With checkpoint stall \( \delta \), job MTBF \( M \) and restart time \( R \), the wasted fraction is approximately
+
+$$
+W(\tau) \approx \frac{\delta}{\tau} + \frac{\tau}{2M} + \frac{R}{M}, \qquad \tau^{*} = \sqrt{2\,\delta\, M}
+$$
+
+\( \tau \) is the checkpoint interval; on average a failure loses half an interval of work. Minimising \( W \) gives the Young-Daly interval \( \tau^* \) (Young, 1974; Daly, 2006). Note the \( R/M \) term does not depend on \( \tau \) at all: only faster restarts reduce it.
+
+```diagram
+{"type":"plot","title":"Wasted fraction vs checkpoint interval (M = 3.1 h)","x":[2,120],"y":[0,0.4],"xlabel":"checkpoint interval τ (minutes)","ylabel":"fraction of time wasted","series":[
+ {"label":"δ = 60 s, R = 15 min","fn":"1/x + x/(2*186) + 15/186"},
+ {"label":"δ = 5 s (async), R = 15 min","fn":"(5/60)/x + x/(2*186) + 15/186","style":"dashed"},
+ {"label":"δ = 5 s, R = 3 min","fn":"(5/60)/x + x/(2*186) + 3/186"}],
+ "marks":[{"at":[19.3,0.184],"label":"τ* ≈ 19 min"}],
+ "caption":"Async checkpoints let you save more often; only faster restarts lower the floor."}
+```
+
+### 3. Detection and recovery
+
+Failures announce themselves as crashed processes, collective-communication timeouts (one rank stops answering and every other rank waits), GPU error codes, or hangs. Production stacks run health checks before and during jobs, kill and exclude bad nodes, swap in spares, and restart from the latest checkpoint without a human. Llama 3 also built tooling to find **stragglers** (ranks that are slow rather than dead) and to dump the state of stuck collectives. The contrast is Meta's OPT-175B run (2022), whose published logbook describes at least 35 manual restarts and over 100 hosts cycled in about two months.
+
+### 4. Silent data corruption and anomalies
+
+Silent data corruption (SDC) is hardware producing wrong values without an error. Gemini 1.0's report describes SDC as a real problem at its scale and used deterministic replay to isolate faulty machines. Typical signals: a sudden loss or gradient-norm spike on one data-parallel replica, replicas whose weights should be identical drifting apart, NaNs from one host. Detection is cheap if you checksum parameters across replicas or replay a step on different hardware.
+
+### 5. Determinism
+
+Floating-point addition is not associative: \( (a + b) + c \neq a + (b + c) \) in finite precision. Parallel reductions add in an order that depends on thread scheduling, atomics, the number of GPUs, or the batch size, so two "identical" runs differ in the last bits, and a chaotic optimisation amplifies the difference until losses visibly diverge.
+
+Why care? You cannot debug a loss spike you cannot reproduce, you cannot tell SDC from noise, and in RL the trainer's and inference engine's probabilities must match. Tools: fixed seeds per rank, deterministic kernels where available, a **resumable data loader** (restart reads exactly the next batch), and fixed reduction orders. Thinking Machines ("Defeating Nondeterminism in LLM Inference", September 2025) showed that most inference nondeterminism comes from kernels whose reduction order depends on batch size, and fixed it with batch-invariant kernels.
+
+> [!KEY]
+> Reliability at scale is arithmetic: job MTBF falls as \( 1/N \), so you buy goodput with cheap checkpoints (async, sharded, in memory), fast automatic restarts, and detection of the failures that do not crash. Determinism turns mysterious failures into reproducible bugs.
+
+### 6. What to monitor
+
+| Layer | Signals |
+|---|---|
+| Model | loss and bits per byte per domain, gradient norm, update-to-weight ratio, per-layer activation and attention-logit norms, MoE expert load |
+| Throughput | step time, tokens/s, MFU, per-rank step time (stragglers), data-loader wait |
+| Hardware | GPU error codes, ECC and memory errors, temperatures and clocks, NIC errors, power |
+| Behaviour | generations on fixed prompts every checkpoint, quick evals |
+
+> [!ANALOGY]
+> A hospital ward: monitors on every bed (per-rank metrics), alarms for crashes (timeouts), nurses on rounds for problems no monitor catches (reading generations), and charts written so precisely that any doctor can re-trace what happened (determinism and logs).
+
+## Worked example: choosing a checkpoint interval
+
+Take Llama 3's observed rate, \( M = 3.1 \) h \( = 11{,}160 \) s, and assume a 60 s synchronous checkpoint stall and a 15-minute restart.
+
+- \( \tau^* = \sqrt{2 \times 60 \times 11{,}160} \approx 1{,}157 \) s \( \approx 19 \) min.
+- Waste: \( 60/1157 + 1157/22{,}320 + 900/11{,}160 = 0.052 + 0.052 + 0.081 \approx 18\% \).
+- Make checkpoints asynchronous (5 s stall): \( \tau^* \approx 334 \) s, waste \( \approx 0.015 + 0.015 + 0.081 = 11\% \).
+- Also cut restarts to 3 minutes (hot spares, in-memory state): waste \( \approx 0.015 + 0.015 + 0.016 \approx 4.6\% \).
+
+On a 16K-GPU job, going from 18% to 4.6% waste is worth about 2,200 GPUs of capacity. The checkpoint itself is large: 405B parameters × 16 bytes ≈ 6.5 TB of state, which is why Llama 3's storage (Tectonic: 240 PB, 2 TB/s sustained, 7 TB/s peak) was designed around bursty checkpoint writes.
+
+## In code
+
+> [!TRY] Simulate failures, verify Young-Daly, and watch float addition depend on order
+> NumPy only.
+> ```python
+> import numpy as np
+> rng = np.random.default_rng(0)
+>
+> def simulate(tau, delta, R, M, total=2_000_000.0):
+>     """Fraction of wall-clock time that was NOT kept training progress."""
+>     t = useful = 0.0
+>     next_fail = rng.exponential(M)                                # exponential gaps = independent failures
+>     while useful < total:
+>         if t + tau + delta <= next_fail:                          # finish a segment and save it
+>             t += tau + delta
+>             useful += tau
+>         else:                                                     # failure: the unsaved segment is lost
+>             t = next_fail + R                                     # pay the restart, resume from last save
+>             next_fail = t + rng.exponential(M)
+>     return 1 - useful / t
+>
+> M, R = 11_160.0, 900.0
+> for delta in (60.0, 5.0):
+>     tau_star = np.sqrt(2 * delta * M)
+>     for tau in (tau_star / 4, tau_star, tau_star * 4):
+>         sim = simulate(tau, delta, R, M)
+>         formula = delta / tau + tau / (2 * M) + R / M
+>         print(f"delta={delta:4.0f}s tau={tau / 60:6.1f} min  simulated waste {sim:.3f}  formula {formula:.3f}")
+>
+> # Floating-point addition depends on order
+> x = (rng.standard_normal(1_000_000) * 1e3).astype(np.float32)
+> s_fwd = np.float32(0)
+> for chunk in np.array_split(x, 1000):                             # sequential chunked reduction
+>     s_fwd += chunk.sum(dtype=np.float32)
+> s_perm = np.float32(0)
+> for chunk in np.array_split(x[rng.permutation(len(x))], 1000):    # same numbers, different order
+>     s_perm += chunk.sum(dtype=np.float32)
+> print(f"float32 sum, two orders: {s_fwd:.6f} vs {s_perm:.6f}; exact (float64): {x.astype(np.float64).sum():.6f}")
+> print("(0.1 + 0.2) + 0.3 == 0.1 + (0.2 + 0.3)?", (0.1 + 0.2) + 0.3 == 0.1 + (0.2 + 0.3))
+> ```
+> The simulated waste is a little below the first-order formula (which ignores higher-order terms), but both bottom out near \( \tau^* \); being 4× off in either direction costs 3 to 13 points of goodput here. The two float32 sums of the same million numbers differ in their last digits; a gradient all-reduce with a different GPU count is exactly this situation.
+
+> [!PITFALL]
+> A checkpoint you have never restored is not a checkpoint. Teams discover missing optimiser state, a data loader that restarts from the beginning of the epoch, or a format that cannot be loaded on a different number of GPUs only when they need it. Test restore regularly, keep several recent checkpoints, and never delete the last good one until the new one is verified.
+
+> [!PITFALL]
+> Restarting without the data loader state. The run resumes, the loss looks fine, but the model sees some data twice and other data never; for a multi-epoch-sensitive mixture this quietly changes the recipe. Save the sampler position and RNG states with every checkpoint.
+
+> [!DEEP] What large-scale reports reveal about operations
+> **Llama 3 (2024).** Beyond the 466-interruption log, Meta reported a diurnal 1-2% throughput swing from mid-day temperatures affecting GPU clock scaling, and power swings of tens of megawatts when tens of thousands of GPUs pause together (for a checkpoint or a collective) and resume, stressing the power grid. Their collective library was extended to record the state of in-flight collectives so a hang could be traced to the rank that caused it, and to rank processes by slowness to find stragglers. Checkpoints were 1 MB to 4 GB per GPU depending on sharding, written to a 240 PB file system.
+>
+> **Gemini 1.0 (2023).** Training ran across multiple TPU pods and data centres. Periodic checkpointing to persistent storage could not keep goodput high at that scale; redundant in-memory model state plus fast recovery from a replica raised goodput from 85% to 97% (compared against PaLM-era practice). SDC was handled with deterministic replay to pinpoint faulty hardware and proactive scanners on idle machines.
+>
+> **Goodput vs MFU.** MFU measures how efficiently a running step uses the hardware; goodput measures how much wall-clock time produced kept progress. A 45% MFU job with 95% goodput beats a 50% MFU job with 80% goodput. Report both.
+>
+> **Elasticity.** Rather than waiting for a replacement node, some systems continue with fewer data-parallel replicas (adjusting batch or accumulation) and rejoin later; this needs checkpoints that can be resharded and careful handling of the global batch size, since changing it changes the optimisation.
+>
+> **Failure modes beyond hardware.** Software bugs in dependencies, file-system stalls during synchronised checkpoint bursts, and data-pipeline stalls are routine. In RL post-training, the inference engine, code sandboxes and reward services add their own failures: crashed sandboxes must count as "unknown", not "failed test", or they become a negative reward the model learns to avoid in odd ways.
+>
+> **Bitwise reproducibility is a spectrum.** Full bitwise determinism across different cluster sizes is usually too expensive; teams aim for determinism within a fixed configuration (same GPUs, same parallel layout, deterministic kernels) so a spike can be replayed, and statistical reproducibility (same curves within seed noise) across configurations.
+
+> [!REMEMBER]
+> - Job MTBF ≈ component MTBF / N: Llama 3 405B saw an unexpected interruption about every 3 hours on 16K GPUs, yet kept >90% effective training time through automation.
+> - Waste ≈ \( \delta/\tau + \tau/2M + R/M \); checkpoint every \( \sqrt{2\delta M} \); asynchronous and in-memory checkpoints shrink \( \delta \), hot spares shrink \( R \).
+> - Checkpoint everything (optimiser, schedule, RNG, data position), test restores, watch for silent corruption and stragglers, and keep runs deterministic enough to replay.
+
+### Check yourself
+- Why does a 16K-GPU job fail far more often than any single GPU? :: The job stops if any component fails, so its MTBF is roughly the component MTBF divided by the number of components.
+- What must a checkpoint contain besides the weights? :: Optimiser state, LR-schedule position and step, RNG states and the data loader position.
+- Given checkpoint cost \( \delta \) and MTBF \( M \), what interval minimises waste? :: The Young-Daly interval \( \tau^* = \sqrt{2\delta M} \).
+- Why can't more frequent checkpoints fix slow restarts? :: The restart term \( R/M \) does not depend on the checkpoint interval; only faster restarts or fewer failures reduce it.
+- Why do two "identical" training runs diverge? :: Parallel reductions add floats in different orders; non-associativity changes the last bits, and nonconvex training amplifies the difference.
+
+### Flashcards
+- Llama 3 405B interruptions :: 466 in 54 days (47 planned, 419 unexpected), ~78% hardware-related, GPU issues 58.7%; >90% effective training time.
+- Young-Daly checkpoint interval :: \( \tau^* = \sqrt{2\delta M} \) for checkpoint cost \( \delta \) and MTBF \( M \).
+- Goodput :: Fraction of wall-clock GPU time that produced training progress you kept.
+- Gemini in-memory recovery :: Redundant in-memory model state raised largest-job goodput from 85% to 97% (Gemini 1.0, 2023).
+- Silent data corruption :: Hardware computing wrong values without raising an error; caught by replica checksums, anomaly detection or deterministic replay.
+- Source of training nondeterminism :: Floating-point non-associativity under reduction orders that vary with scheduling, atomics, GPU count or batch size.
+- Batch invariance (Thinking Machines, 2025) :: Kernels whose per-element reduction order does not depend on batch size, making inference deterministic.
+- Checkpoint state size :: About 16 bytes per parameter with fp32 master weights and Adam moments; ~6.5 TB for 405B.
+
+# Case study: reading the DeepSeek-V3 technical report section by section
+<!-- mins: 22 | tags: technical reports, DeepSeek-V3, case study, sanity checks, MoE, FP8, MTP, DualPipe, reading papers -->
+
+> [!TLDR]
+> A frontier technical report is a dense mix of claims, recipe details and omissions. Read it in three passes (claims and tables; sections with a calculator; appendices and ablations), and for every section ask: what is new, which number can I check with the tools from this track, and what is not said. Applied to "DeepSeek-V3 Technical Report" (DeepSeek-AI, December 2024), the arithmetic holds together: 6ND and the GPU-hours imply ~35% BF16-equivalent utilisation, ~20 s per step and 54 days of pretraining, all consistent with the text.
+
+## The problem
+
+You have now seen most of the pieces of a frontier run: data, tokenizers, architecture, optimisers, stability, scaling, MoE, long context, evaluation, post-training and infrastructure. Technical reports are where those pieces appear together, but they are written for experts, skip steps, mix headline claims with footnotes, and leave out what the lab considers proprietary.
+
+Reading them well is a skill: knowing where to look, which numbers to recompute, and which gaps matter.
+
+## The intuition
+
+Read a technical report the way an auditor reads a company's annual report. The press release (abstract) states the results. The accounts (method sections) must add up. The footnotes (appendices) hold the caveats. An auditor recomputes key totals from the line items and notes what was left off the balance sheet.
+
+```diagram
+{"type":"flow","title":"Reading the DeepSeek-V3 report","gap":[170,92],"nodes":[{"id":"c","label":"Pass 1: claims","sub":"abstract, cost table","col":0,"row":0,"hl":true},{"id":"a","label":"§2 Architecture","sub":"MLA, MoE, MTP","col":1,"row":0},{"id":"i","label":"§3 Infrastructure","sub":"FP8, DualPipe","col":2,"row":0},{"id":"p","label":"§4 Pre-training","sub":"data, HPs, 128K","col":2,"row":1},{"id":"s","label":"§5 Post-training","sub":"SFT, RL, R1","col":1,"row":1},{"id":"l","label":"§6 + appendices","sub":"limits, ablations","col":0,"row":1}],"edges":[{"from":"c","to":"a"},{"from":"a","to":"i"},{"from":"i","to":"p"},{"from":"p","to":"s"},{"from":"s","to":"l"}],
+ "steps":[
+  {"nodes":[{"id":"c","label":"Pass 1: claims","sub":"abstract, cost table","col":0,"row":0,"hl":true},{"id":"a","label":"§2 Architecture","sub":"MLA, MoE, MTP","col":1,"row":0},{"id":"i","label":"§3 Infrastructure","sub":"FP8, DualPipe","col":2,"row":0},{"id":"p","label":"§4 Pre-training","sub":"data, HPs, 128K","col":2,"row":1},{"id":"s","label":"§5 Post-training","sub":"SFT, RL, R1","col":1,"row":1},{"id":"l","label":"§6 + appendices","sub":"limits, ablations","col":0,"row":1}],"note":"Pass 1: abstract, contributions, cost table and headline benchmark tables. Write down every claimed number."},
+  {"nodes":[{"id":"c","label":"Pass 1: claims","sub":"abstract, cost table","col":0,"row":0},{"id":"a","label":"§2 Architecture","sub":"MLA, MoE, MTP","col":1,"row":0,"hl":true},{"id":"i","label":"§3 Infrastructure","sub":"FP8, DualPipe","col":2,"row":0},{"id":"p","label":"§4 Pre-training","sub":"data, HPs, 128K","col":2,"row":1},{"id":"s","label":"§5 Post-training","sub":"SFT, RL, R1","col":1,"row":1},{"id":"l","label":"§6 + appendices","sub":"limits, ablations","col":0,"row":1}],"note":"Architecture: what changed from the previous model (aux-loss-free balancing and multi-token prediction on top of V2's MLA + DeepSeekMoE)."},
+  {"nodes":[{"id":"c","label":"Pass 1: claims","sub":"abstract, cost table","col":0,"row":0},{"id":"a","label":"§2 Architecture","sub":"MLA, MoE, MTP","col":1,"row":0},{"id":"i","label":"§3 Infrastructure","sub":"FP8, DualPipe","col":2,"row":0,"hl":true},{"id":"p","label":"§4 Pre-training","sub":"data, HPs, 128K","col":2,"row":1},{"id":"s","label":"§5 Post-training","sub":"SFT, RL, R1","col":1,"row":1},{"id":"l","label":"§6 + appendices","sub":"limits, ablations","col":0,"row":1}],"note":"Infrastructure: cluster, parallelism, precision. Check that the communication design matches the hardware's bandwidths."},
+  {"nodes":[{"id":"c","label":"Pass 1: claims","sub":"abstract, cost table","col":0,"row":0},{"id":"a","label":"§2 Architecture","sub":"MLA, MoE, MTP","col":1,"row":0},{"id":"i","label":"§3 Infrastructure","sub":"FP8, DualPipe","col":2,"row":0},{"id":"p","label":"§4 Pre-training","sub":"data, HPs, 128K","col":2,"row":1,"hl":true},{"id":"s","label":"§5 Post-training","sub":"SFT, RL, R1","col":1,"row":1},{"id":"l","label":"§6 + appendices","sub":"limits, ablations","col":0,"row":1}],"note":"Pre-training: data, tokenizer, hyperparameters, schedules, context extension. Recompute FLOPs, steps and days."},
+  {"nodes":[{"id":"c","label":"Pass 1: claims","sub":"abstract, cost table","col":0,"row":0},{"id":"a","label":"§2 Architecture","sub":"MLA, MoE, MTP","col":1,"row":0},{"id":"i","label":"§3 Infrastructure","sub":"FP8, DualPipe","col":2,"row":0},{"id":"p","label":"§4 Pre-training","sub":"data, HPs, 128K","col":2,"row":1},{"id":"s","label":"§5 Post-training","sub":"SFT, RL, R1","col":1,"row":1,"hl":true},{"id":"l","label":"§6 + appendices","sub":"limits, ablations","col":0,"row":1}],"note":"Post-training: data sources, SFT settings, reward design, RL algorithm, distillation from R1."},
+  {"nodes":[{"id":"c","label":"Pass 1: claims","sub":"abstract, cost table","col":0,"row":0},{"id":"a","label":"§2 Architecture","sub":"MLA, MoE, MTP","col":1,"row":0},{"id":"i","label":"§3 Infrastructure","sub":"FP8, DualPipe","col":2,"row":0},{"id":"p","label":"§4 Pre-training","sub":"data, HPs, 128K","col":2,"row":1},{"id":"s","label":"§5 Post-training","sub":"SFT, RL, R1","col":1,"row":1},{"id":"l","label":"§6 + appendices","sub":"limits, ablations","col":0,"row":1,"hl":true}],"note":"Limitations and appendices: often the most honest part. Ablation scales, precision experiments, and what is not said."}],"caption":"Each stop asks: what is new, what can I recompute, what is missing?"}
+```
+
+## How it works: the report, section by section
+
+### Pass 1: claims (15 minutes)
+
+From the abstract and introduction: 671B total parameters, 37B activated per token; 14.8T training tokens; 2.788M H800 GPU-hours in total (2,664K pretraining, 119K context extension, 5K post-training), $5.576M at an assumed $2 per GPU-hour; and "we did not experience any irrecoverable loss spikes or perform any rollbacks". The footnote that matters: the cost covers only the final official run, **excluding** prior research and ablations on architectures, algorithms and data.
+
+### §2 Architecture: what is new
+
+Inherited from DeepSeek-V2 (2024): multi-head latent attention (compressed KV cache) and DeepSeekMoE (many small experts plus shared experts). New in V3: **auxiliary-loss-free load balancing** (per-expert bias used only for routing; this track's MoE lesson) and **multi-token prediction** (MTP) with depth \( D = 1 \): an extra module predicts the token after next, densifying the training signal; at inference it can be dropped or used for speculative decoding. Configuration: 61 layers, hidden size 7,168, 128 heads, 1 shared + 256 routed experts (width 2,048), top-8, each token sent to at most 4 nodes.
+
+### §3 Infrastructure: does the design match the hardware?
+
+2,048 H800 GPUs, 8 per node. The report gives NVLink at 160 GB/s and InfiniBand at 50 GB/s, a 3.2× ratio. That ratio **explains** node-limited routing: a token crosses InfiniBand to at most 4 nodes, then fans out over the faster NVLink to up to ~3.2 experts per node (up to 13 experts at the same IB cost). Parallelism: 16-way pipeline, 64-way expert parallelism across 8 nodes, ZeRO-1 data parallelism, and **no tensor parallelism**, made possible by memory savings. DualPipe overlaps forward and backward computation with all-to-all communication; only 20 of the GPU's streaming multiprocessors are set aside for communication.
+
+FP8 training: activations quantised in 1×128 tiles and weights in 128×128 blocks, with higher-precision accumulation; against BF16 baselines trained for about 1T tokens, relative loss error stayed below 0.25%. This is the first large-scale public validation of FP8 pretraining, and the details (tile sizes, what stays in BF16/FP32) are the reusable part.
+
+### §4 Pre-training: the recipe
+
+| Item | Value in the report | Track lesson |
+|---|---|---|
+| Data | 14.8T tokens; more math and code than V2; wider multilingual coverage | data pipeline, mixtures |
+| Packing | documents packed **without** cross-sample attention masking | SFT data (contrast) |
+| Fill-in-the-middle | PSM format at rate 0.1 | data mixtures |
+| Tokenizer | byte-level BPE, 128K vocabulary | tokenizer |
+| Optimiser | AdamW, \( \beta = (0.9, 0.95) \), weight decay 0.1, clip 1.0 | optimisers |
+| LR | warmup 2K steps to \( 2.2\times10^{-4} \), constant to 10T tokens, cosine to \( 2.2\times10^{-5} \) over 4.3T, then constants | optimisers |
+| Batch | 3,072 → 15,360 sequences of 4K over the first 469B tokens | optimisers |
+| MoE balance | \( \gamma = 0.001 \) to 14.3T tokens, then 0; sequence-wise aux \( \alpha = 0.0001 \) | MoE |
+| MTP weight | 0.3 for 10T tokens, then 0.1 | this lesson |
+| Long context | YaRN, two phases of 1,000 steps: 32K (batch 1,920), then 128K (batch 480) | long context |
+
+### §5 Post-training
+
+SFT on 1.5M instances. Reasoning data came from domain "expert" models trained with SFT and RL, which generated R1-style responses; each problem got two sample types (problem + original response; system prompt + problem + R1 response), and rejection sampling kept concise, correct outputs. Non-reasoning data came from DeepSeek-V2.5 with human verification. Two epochs, cosine LR from \( 5\times10^{-6} \) to \( 1\times10^{-6} \), packed sequences **with** sample masking. RL used GRPO with a rule-based reward (boxed answers, compilers and tests) and a model-based reward model whose training data included the chain of thought behind each preference, to reduce reward hacking.
+
+### §6 Discussion and limitations
+
+MTP's second-token predictions were accepted 85-90% of the time in speculative decoding, giving 1.8× tokens per second. The stated limitation is deployment: the recommended serving unit is large (32 GPUs for prefill, 320 for decoding in their setup).
+
+> [!KEY]
+> For every section ask three questions: **what is new** (versus the previous model and the field), **what can I recompute** (FLOPs, steps, days, memory, parameter counts, token budgets), and **what is missing** (data composition, failed experiments, total R&D cost, evaluation details).
+
+> [!ANALOGY]
+> Like checking a restaurant bill: the total (GPU-hours) should equal the items (FLOPs per token × tokens ÷ throughput), and "service not included" (research and ablations excluded) changes what the total means.
+
+## Worked example: the numbers reconcile
+
+**FLOPs and utilisation.** \( 6 \times 37\times10^9 \times 14.8\times10^{12} = 3.29\times10^{24} \) FLOPs (attention ignored). Available: \( 2.664\times10^6 \) GPU-hours × 3,600 s × \( 989\times10^{12} \) FLOP/s (H800 dense BF16 peak, same as H100) \( = 9.48\times10^{24} \). Implied utilisation ≈ 35% of BF16 peak, about 17% of FP8 peak. Plausible for a fine-grained MoE with heavy all-to-all.
+
+**Per-trillion claim.** 180K GPU-hours per trillion tokens × 14.8 = 2,664K ✓. On 2,048 GPUs: \( 180{,}000 / 2{,}048 / 24 = 3.66 \) days per trillion tokens (report: 3.7) ✓, and \( 2{,}664{,}000 / 2{,}048 / 24 \approx 54 \) days of pretraining ("less than two months") ✓.
+
+**Step time.** At the full batch, \( 15{,}360 \times 4{,}096 = 62.9\text{M} \) tokens per step, so roughly \( 14.8\text{T} / 62.9\text{M} \approx 235\text{K} \) steps. One step is \( 6 \times 37\times10^9 \times 6.29\times10^7 = 1.4\times10^{19} \) FLOPs; at 35% of 2,048 × 989 TFLOP/s that is about 20 s per step. This is the same arithmetic in another unit (235K × 20 s is again ~54 days), but it turns an abstract utilisation into a concrete step time you can compare with other systems and with the batch-ramp schedule.
+
+**Context extension.** Each phase is 1,000 steps: \( 1{,}920 \times 32{,}768 \approx 480 \times 131{,}072 \approx 62.9\text{M} \) tokens per step, so ~126B tokens in total for 119K GPU-hours: about 0.94M GPU-hours per trillion tokens, ~5× the 4K-context rate. Long-sequence attention and lower efficiency make every long-context token expensive, consistent with the long-context lesson.
+
+**Cost.** \( 2.788\text{M} \times \$2 = \$5.576\text{M} \) ✓, for the final run only.
+
+## In code
+
+> [!TRY] A report auditor
+> Plain Python. Encode the claims, recompute them independently, and print a reconciliation table. Swap in another report's numbers to audit it.
+> ```python
+> claims = dict(active=37e9, total=671e9, tokens=14.8e12, gpus=2048, gpu_hours_pre=2.664e6,
+>               gpu_hours_total=2.788e6, price=2.0, per_T_hours=180e3, days_per_T=3.7,
+>               batch_seqs=15360, seq_len=4096, ctx_steps=1000, ctx_hours=119e3)
+> PEAK_BF16 = 989e12                                       # H800 dense BF16 FLOP/s (same as H100 SXM)
+> c = claims
+>
+> flops = 6 * c["active"] * c["tokens"]
+> mfu = flops / (c["gpu_hours_pre"] * 3600 * PEAK_BF16)
+> rows = [
+>     ("training FLOPs (6ND)", f"{flops:.2e}", "-"),
+>     ("implied MFU vs BF16 peak", f"{mfu:.1%}", "not stated"),
+>     ("GPU-hours = per-T x tokens", f"{c['per_T_hours'] * c['tokens'] / 1e12 / 1e6:.3f}M", f"{c['gpu_hours_pre'] / 1e6:.3f}M"),
+>     ("days per trillion tokens", f"{c['per_T_hours'] / c['gpus'] / 24:.2f}", f"{c['days_per_T']}"),
+>     ("pretraining days", f"{c['gpu_hours_pre'] / c['gpus'] / 24:.1f}", "< 2 months"),
+>     ("cost at $2/GPU-h", f"${c['gpu_hours_total'] * c['price'] / 1e6:.3f}M", "$5.576M"),
+> ]
+> tok_step = c["batch_seqs"] * c["seq_len"]
+> steps = c["tokens"] / tok_step
+> step_s = 6 * c["active"] * tok_step / (c["gpus"] * PEAK_BF16 * mfu)
+> rows += [("tokens per step (full batch)", f"{tok_step / 1e6:.1f}M", "-"),
+>          ("approx. steps", f"{steps / 1e3:.0f}K", "-"),
+>          ("seconds per step at implied MFU", f"{step_s:.1f}", "-"),
+>          ("steps x step time (days)", f"{steps * step_s / 86400:.1f}", "identity: must match")]
+> ctx_tokens = c["ctx_steps"] * (1920 * 32768 + 480 * 131072)
+> rows += [("context-extension tokens", f"{ctx_tokens / 1e9:.0f}B", "-"),
+>          ("GPU-h per T tokens: 4K vs long", f"{c['per_T_hours'] / 1e3:.0f}K vs {c['ctx_hours'] / ctx_tokens * 1e12 / 1e3:.0f}K", "-")]
+> # Memory sanity: why no single node can hold the model for training
+> state_tb = c["total"] * 16 / 1e12                        # BF16/FP32 mixed AdamW estimate; FP8 + BF16 moments lowers it
+> rows.append(("train state at ~16 B/param", f"{state_tb:.1f} TB", f"= {state_tb * 1e3 / 80:.0f} x 80 GB GPUs"))
+> w = max(len(r[0]) for r in rows)
+> for name, ours, theirs in rows:
+>     print(f"{name:{w}s}  recomputed {ours:>14s}   report {theirs}")
+> ```
+> Every recomputed figure lands within a few percent of the report's own. When an audit like this does **not** reconcile, the gap is the interesting part: a hidden phase, a different FLOP definition, or a number from a different run.
+
+> [!PITFALL]
+> Comparing the $5.6M headline with other labs' total spend. It is the rental value of the final run's GPU-hours only; it excludes research, ablations, failed runs, data work, salaries and owning the cluster. Compare like with like: final-run compute against final-run compute (for example Llama 3.1 405B's 30.84M H100-hours), and acknowledge everyone's hidden R&D.
+
+> [!PITFALL]
+> Reading benchmark tables without the protocol. V3's base-model tables mix few-shot perplexity-based and generation-based evaluations evaluated with the lab's internal framework; chat tables use specific prompts, temperatures and sample counts. Small differences in format or extraction move scores by points. Read the evaluation-settings paragraphs before the tables.
+
+> [!DEEP] Reading like an expert: what to look for, and what this report leaves out
+> **A reusable checklist for any report.** (1) Compute: parameters (total and active), tokens, hardware, GPU-hours; recompute 6ND and MFU. (2) Data: sources, filtering, mixture, repetition, decontamination; usually the least disclosed part. (3) Architecture deltas versus the previous model, with ablations at what scale. (4) Optimisation: LR schedule, batch ramp, precision, stability incidents. (5) Infrastructure: parallelism, failure handling, goodput. (6) Post-training: data sources, reward design, algorithm, distillation from other models. (7) Evaluation protocol and contamination checks. (8) What is missing and why.
+>
+> **What V3 does not tell you.** The pretraining data mixture and its sources are described only qualitatively. Ablations for MTP and aux-loss-free balancing are run at smaller scales (MoE models of up to roughly 230B total parameters), typically single runs; the effect sizes are modest and seed variance is not reported. The total R&D budget, cluster ownership cost and failed attempts are absent. The R1-distilled reasoning data means V3-chat's math and code scores partly reflect a separate, larger RL effort.
+>
+> **How the community verified it.** Weights and configs are public, so parameter counts and architecture can be checked from the model's configuration file; independent evaluators re-ran benchmarks; and in late February 2025 DeepSeek open-sourced infrastructure used for V3/R1 (FlashMLA decoding kernels, the DeepEP all-to-all library, DeepGEMM FP8 matrix multiplication, DualPipe and expert load-balancing code, and the 3FS file system), which made the systems claims concrete.
+>
+> **Pair it with its siblings.** Read V3 with DeepSeek-V2 (for MLA and DeepSeekMoE derivations), the aux-loss-free balancing paper (August 2024), DeepSeek-R1 (for the reasoning data V3 distilled) and later V3.1/V3.2 notes. For a dense counterpoint, read Llama 3's report (2024) with the same checklist: its scaling-law method, 4D parallelism, failure statistics and six-round post-training are the most detailed public account of a dense 405B run. OLMo 2 adds what both leave out: full data, code, logs and intermediate checkpoints.
+
+> [!REMEMBER]
+> - Three passes: claims and tables; sections with a calculator; appendices, ablations and omissions.
+> - Recompute: \( 6ND \) vs GPU-hours × peak gives utilisation (V3 ≈ 35% of BF16 peak); tokens per step, step time and days must reconcile with the stated schedule.
+> - The headline cost is the final run only; data composition, R&D and failed runs are the usual omissions, so open weights, configs and released code are how claims get checked.
+
+### Check yourself
+- What does DeepSeek-V3's $5.576M figure include and exclude? :: The final run's 2.788M H800-hours at $2/hour; it excludes prior research, ablations, data work and owning the hardware.
+- Recompute DeepSeek-V3's implied utilisation from 6ND. :: \( 6 \times 37\text{B} \times 14.8\text{T} \approx 3.3\times10^{24} \) FLOPs over \( 2.664\text{M h} \times 3600 \times 989 \) TFLOP/s ≈ 35% of BF16 peak.
+- Why does V3 limit each token to at most 4 nodes? :: InfiniBand (50 GB/s) is 3.2× slower than NVLink (160 GB/s), so cross-node traffic is capped and fan-out happens inside nodes.
+- What is multi-token prediction in V3, and what did it buy at inference? :: An extra module predicting the token after next (depth 1) during training; used for speculative decoding, 85-90% acceptance and ~1.8× tokens/s.
+- Name two things the V3 report does not disclose. :: The detailed data mixture and sources, and the total R&D/ablation cost (also seed variance of its ablations).
+
+### Flashcards
+- Three-pass reading :: Claims and tables → sections with a calculator → appendices, ablations, omissions.
+- DeepSeek-V3 headline :: 671B total / 37B active MoE, 14.8T tokens, 2.788M H800-hours ($5.576M at $2/h), no irrecoverable spikes or rollbacks.
+- DeepSeek-V3 parallelism :: PP16, EP64 across 8 nodes, ZeRO-1 DP, no tensor parallelism; DualPipe overlap; 20 SMs for communication.
+- DeepSeek-V3 FP8 recipe :: 1×128 activation tiles, 128×128 weight blocks, high-precision accumulation; <0.25% relative loss error vs BF16.
+- DeepSeek-V3 context extension :: YaRN, 2 × 1,000 steps: 32K (batch 1,920) then 128K (batch 480).
+- DeepSeek-V3 SFT :: 1.5M instances, 2 epochs, LR 5e-6 → 1e-6, packing with sample masking; reasoning data from R1-based expert models.
+- Report-audit checklist :: Compute, data, architecture deltas, optimisation, infrastructure, post-training, evaluation protocol, omissions.
+
+# LLM training rapid-fire: questions you will get in the room
+<!-- mins: 18 | tags: review, rapid-fire, interview, pretraining, post-training, RL, infrastructure -->
+
+> [!TLDR]
+> A review deck for the whole track: one-line answers to the questions that come up in research discussions, paper reading groups and interviews about how frontier LLMs are trained, plus a back-of-envelope calculator that reproduces the track's key numbers. Answer each out loud in under 30 seconds before reading the answer; the lesson named in brackets is where to go back if you cannot.
+
+## How to use this lesson
+
+Cover the answer, say yours, then compare. A strong answer has three parts: one precise statement, one number, one caveat. If you can produce the statement but not the number, you know the idea but cannot yet use it.
+
+```diagram
+{"type":"mindmap","width":520,"center":"Recall","branches":[
+ {"label":"Compute and scale","items":["C ≈ 6ND","16 B/param","~20 tokens/param","MFU 35-45%"]},
+ {"label":"Data","items":["Filter + dedup","≤ ~4 epochs","Anneal on best"]},
+ {"label":"Model and optimiser","items":["RoPE, GQA","AdamW 0.9/0.95","WSD, z-loss"]},
+ {"label":"Post-training","items":["Masked SFT","Bradley-Terry, DPO","GRPO, RLVR"],"hl":true},
+ {"label":"Reasoning","items":["R1-Zero, R1","Distil > small RL","pass@k vs maj@k"]},
+ {"label":"Operations","items":["MTBF ∝ 1/N","τ* = √(2δM)","Audit reports"]}]}
+```
+
+> [!ANALOGY]
+> This lesson is the flight checklist, not the flight manual. Pilots know the manual, but before take-off they run the short list out loud, because under pressure recall beats re-reading.
+
+## The questions
+
+**Compute, memory and scale**
+- **How many FLOPs to train a model?** \( C \approx 6ND \): 2 per parameter per token forward, 4 backward; attention adds about \( 12LTd \) per token at long context. [Compute and memory math]
+- **How much memory does training state take?** About 16 bytes per parameter for mixed-precision AdamW (BF16 weights and grads, FP32 master and two moments), before activations; FSDP/ZeRO-3 divides it across GPUs. [Compute and memory math]
+- **What MFU should you expect?** Roughly 35-45% for well-tuned large dense runs; DeepSeek-V3's numbers imply ~35% of BF16 peak for a fine-grained MoE. [Map; case study]
+- **What does Chinchilla say?** Minimise \( E + A/N^\alpha + B/D^\beta \) at fixed \( C = 6ND \): \( N \) and \( D \) both grow roughly as \( \sqrt{C} \), about 20 tokens per parameter in its setup. [Scaling laws]
+- **Why do labs train far past Chinchilla-optimal?** Inference cost scales with parameters, and IsoFLOP curves are flat near the optimum, so a smaller model trained longer costs little extra training loss. [Scaling laws]
+
+**Data and tokenizer**
+- **Order of a web pipeline?** Extract text → language ID → heuristics → dedup → quality classifier → PII and safety → decontaminate. [Pretraining data]
+- **How does MinHash LSH dedup work?** Min-hash collision probability equals Jaccard similarity; banding gives \( P = 1-(1-s^r)^b \), a soft threshold near \( (1/b)^{1/r} \). [Dedup]
+- **How much repetition is safe?** Up to about 4 epochs of a source is nearly as good as fresh data; beyond that, returns fall quickly. [Data mixtures]
+- **What is annealing / mid-training?** Putting the best data (math, code, instructions, long documents) in the learning-rate decay phase, where the loss drops most. [Data mixtures]
+- **Why compare models in bits per byte?** Per-token loss depends on the tokenizer; bits per byte normalises by raw text. [Tokenizer; evaluation]
+
+**Architecture, optimisation and stability**
+- **The 2024-26 default block?** Pre-norm RMSNorm, RoPE, GQA, SwiGLU, no biases; MoE above ~100B. [Architecture]
+- **Why does μP exist?** So learning rates tuned on a narrow proxy transfer to wide models: hidden LR \( \propto 1/\text{width} \) for Adam. [Init and μP]
+- **AdamW defaults for LLMs?** \( \beta = (0.9, 0.95) \), weight decay 0.1, clip 1.0, short warmup; WSD schedules allow branching and annealing. [Optimisers]
+- **Top three fixes for loss spikes?** QK-norm (attention logits), z-loss or soft-capping (output logits), and rollback plus skipping bad batches. [Stability]
+- **Why balance MoE load, and how without hurting the loss?** Overloaded experts drop tokens or straggle; DeepSeek-V3 adds a per-expert bias used only for selection, nudged by \( \pm\gamma \). [MoE]
+- **How do you get to 128K context?** Pretrain at 4-8K, then raise the RoPE base or apply YaRN and train on upsampled long documents for ~0.1-1T tokens, checking short-context scores. [Long context]
+
+**Post-training**
+- **What does SFT train on?** Assistant tokens and their end-of-turn token only, in one fixed chat template, packed without cross-example attention. [SFT data]
+- **Derive the reward-model loss.** Bradley-Terry: \( P(y_w \succ y_l) = \sigma(r_w - r_l) \); maximum likelihood gives \( -\log\sigma(r_w - r_l) \). [Preference data]
+- **What is DPO in one line?** Substitute \( r = \beta\log(\pi/\pi_{\text{ref}}) + \beta\log Z \) into Bradley-Terry; \( Z \) cancels, leaving a logistic loss on log-ratio gaps. [Preference data]
+- **Optimal policy of KL-regularised RL?** \( \pi^* \propto \pi_{\text{ref}}\,e^{r/\beta} \): RL reweights what the model can already sample. [Post-training pipeline]
+- **PPO vs GRPO?** PPO learns a value model for per-token advantages; GRPO uses the z-scored reward of \( G \) samples per prompt and drops the value model. [RL at scale]
+- **What is RLVR?** RL where rewards are programs: answer checkers, unit tests, constraint checks (named in Tülu 3, 2024). [RL at scale]
+- **Why does RL rollout generation dominate wall-clock?** Decoding is memory-bound with long-tailed lengths, so it runs far below peak, even though training has more FLOPs. [RL at scale]
+- **What is reward hacking?** The policy maximising flaws in the reward: reward-model blind spots, verifier bugs, or tests it can game; monitor outputs and chains of thought, do not trust rising reward. [RL at scale]
+
+**Reasoning, distillation, merging**
+- **What did R1-Zero show?** GRPO with only rule-based accuracy and format rewards on a strong base model produced long self-checking reasoning: AIME 2024 pass@1 15.6% → 71.0%. [Reasoning models]
+- **Distillation or RL for a small reasoning model?** Distillation: SFT on R1's ~800K traces gave Qwen2.5-32B 72.6% on AIME 2024 vs 47.0% from over 10K steps of RL on the same base. [Reasoning models]
+- **Majority vote vs pass@k?** pass@k \( = 1-(1-p)^k \) is coverage and needs a verifier; majority vote fails when one wrong answer is more common than the right one. [Reasoning models]
+- **Forward vs reverse KL for distillation?** Forward covers all teacher modes; reverse (on-policy distillation) commits to one and trains on the student's own prefixes. [Distillation and merging]
+- **When does weight averaging work?** Only for models fine-tuned from the same checkpoint (linearly mode connected); OLMo 2 averaged several anneals of the same mix. [Distillation and merging]
+
+**Infrastructure and reports**
+- **How often does a 16K-GPU job fail?** Llama 3 405B: 419 unexpected interruptions in 54 days, about one every 3 hours; automation kept >90% effective training time. [Infrastructure]
+- **How often should you checkpoint?** Young-Daly: \( \tau^* = \sqrt{2\delta M} \) for checkpoint cost \( \delta \) and job MTBF \( M \); restart time is a separate floor. [Infrastructure]
+- **Why are two identical runs not identical?** Floating-point addition is not associative; reduction orders vary with scheduling, GPU count and batch size. [Infrastructure]
+- **First thing to check in a technical report?** Recompute \( 6ND \) against GPU-hours × peak, and read what the cost excludes. [Case study]
+
+## Worked example: plan a run in two minutes
+
+"Train a 7B dense model on 2T tokens with 512 H100s at 40% MFU. How long, how much memory, and is it compute-optimal?"
+
+- **FLOPs**: \( 6 \times 7\times10^9 \times 2\times10^{12} = 8.4\times10^{22} \).
+- **Time**: \( 512 \times 989\times10^{12} \times 0.40 = 2.03\times10^{17} \) FLOP/s, i.e. \( 1.75\times10^{22} \) per day, so about **4.8 days**.
+- **State memory**: \( 7\times10^9 \times 16 \) bytes = 112 GB, more than one 80 GB GPU, so shard it (FSDP) or it will not fit; across 512 GPUs it is about 0.2 GB each, and activations dominate.
+- **Compute-optimal?** At \( C = 8.4\times10^{22} \), 20 tokens per parameter gives \( N = \sqrt{C/120} \approx 26 \)B on ~0.53T tokens. 7B on 2T is ~286 tokens per parameter: deliberately over-trained for cheap inference, a standard choice.
+- **Caveat**: add the attention FLOPs at long context, budget for ablations (often as much compute as the final run, or more), and expect a few percent lost to failures.
+
+> [!KEY]
+> Almost every question in this track has a one-line formula behind it: \( 6ND \), 16 bytes per parameter, \( \sqrt{C} \) scaling, \( \sqrt{p(1-p)/n} \), \( \sigma(r_w - r_l) \), \( \pi_{\text{ref}}e^{r/\beta} \), group z-scores, \( 1-(1-p)^k \), \( \sqrt{2\delta M} \). Know the formula, a real number, and where it breaks.
+
+## In code
+
+> [!TRY] The whole track as a back-of-envelope calculator
+> NumPy and the standard library. Predict each line before running it.
+> ```python
+> import numpy as np
+> from math import comb, sqrt, log
+>
+> H100 = 989e12                                                # dense BF16 FLOP/s
+> def train_days(N, D, gpus, mfu, peak=H100): return 6 * N * D / (gpus * peak * mfu) / 86400
+> def state_gb(N, bytes_per_param=16):         return N * bytes_per_param / 1e9
+> def chinchilla(C):                           N = sqrt(C / 120); return N, 20 * N
+> def kv_cache_kib(layers, kv_heads, head_dim, bytes_=2): return 2 * layers * kv_heads * head_dim * bytes_ / 1024
+> def stderr_pts(p, n):                        return 100 * sqrt(p * (1 - p) / n)
+> def pass_at_k(n, c, k):                      return 1.0 if n - c < k else 1 - comb(n - c, k) / comb(n, k)
+> def bt_prob(gap):                            return 1 / (1 + np.exp(-gap))
+> def grpo_adv(rewards):                       r = np.asarray(rewards, float); return (r - r.mean()) / (r.std() + 1e-8)
+> def young_daly_min(delta_s, mtbf_h):         return sqrt(2 * delta_s * mtbf_h * 3600) / 60
+>
+> print(f"7B on 2T tokens, 512 H100 @40%: {train_days(7e9, 2e12, 512, 0.40):.1f} days; state {state_gb(7e9):.0f} GB")
+> N, D = chinchilla(6 * 7e9 * 2e12)
+> print(f"Chinchilla-optimal at that budget: {N / 1e9:.0f}B params on {D / 1e12:.2f}T tokens")
+> print(f"Llama 3 8B KV cache: {kv_cache_kib(32, 8, 128):.0f} KiB/token, {kv_cache_kib(32, 8, 128) * 131072 / 2**20:.0f} GiB at 128K")
+> print(f"SE on ARC-Challenge (n=1172, p=0.4): {stderr_pts(0.4, 1172):.2f} points")
+> print(f"pass@1 and pass@10 with 20 samples, 3 correct: {pass_at_k(20, 3, 1):.2f}, {pass_at_k(20, 3, 10):.2f}")
+> print(f"Bradley-Terry win probability for reward gap 0.8: {bt_prob(0.8):.3f}")
+> print(f"GRPO advantages, 3 of 8 correct: {np.round(grpo_adv([1, 1, 1, 0, 0, 0, 0, 0]), 2)}")
+> print(f"Checkpoint every {young_daly_min(60, 3.1):.0f} min (60 s stall, 3.1 h MTBF)")
+> print(f"DeepSeek-V3 implied MFU: {6 * 37e9 * 14.8e12 / (2.664e6 * 3600 * H100):.1%}")
+> ```
+> Every line reproduces a number from an earlier lesson: 4.8 days and 112 GB, 26B on 0.53T, 128 KiB and 16 GiB, 1.43 points, 0.15 and 0.89, 0.690, +1.29 and -0.77, 19 minutes, ~35%.
+
+> [!PITFALL]
+> Answering with a name instead of a mechanism. "We'd use GRPO" or "add z-loss" is not an answer; "GRPO replaces the value model with the group's mean reward, so it needs several samples per prompt and gives zero gradient when all agree" is. Interviewers and reviewers probe the second sentence.
+
+> [!DEEP] Questions that were still open at the end of 2025
+> These are live research questions as of late 2025, useful because good discussions often end on them. Treat any confident one-line answer with suspicion.
+>
+> - **How far does RL scale?** Reasoning models spend a growing share of compute on RL, but whether RL mainly sharpens what the base model can already sample or expands it (Yue et al., 2025, and follow-ups) is debated; the answer decides how to split compute between pretraining and RL.
+> - **Data after the web.** Public high-quality text is finite; labs lean on synthetic data, rephrasing, multi-epoch training and multimodal data. How much synthetic data can replace fresh human text without narrowing the distribution is unsettled.
+> - **Which optimiser?** Muon variants trained several 2025-26 frontier models, while most published recipes stayed on AdamW; whether the gains hold across scales and setups is still being measured.
+> - **Long context beyond attention.** Hybrids with linear-attention or state-space layers and learned sparse attention target million-token contexts; which design wins at quality-per-FLOP is open.
+> - **Evaluation that keeps up.** Benchmarks saturate and leak into training data within months; contamination-resistant, agentic and long-horizon evaluations are an active area, and protocol differences still move headline numbers by points.
+> - **Faithful reasoning.** Whether chains of thought reflect the computation, and how to keep them monitorable while training on outcomes, matters for both debugging and safety.
+
+> [!REMEMBER]
+> - Answer in three parts: mechanism, number, caveat.
+> - Core numbers: \( 6ND \); 16 B/param; ~20 tokens/param (Chinchilla); MFU 35-45%; SE \( \sqrt{p(1-p)/n} \); unexpected failure every ~3 h at 16K GPUs.
+> - Post-training in one breath: SFT (masked, templated) → preferences (Bradley-Terry, DPO) → RL with verifiers (GRPO) → distil and merge; RL reweights, distillation transfers.
+
+### Check yourself
+- How long does a 7B model on 2T tokens take on 512 H100s at 40% MFU? :: About 4.8 days: \( 8.4\times10^{22} \) FLOPs at \( 1.75\times10^{22} \) per day.
+- Give the reward-model loss and where it comes from. :: \( -\log\sigma(r_w - r_l) \): maximum likelihood under the Bradley-Terry model.
+- Why can GRPO waste compute on very easy or very hard prompts? :: All samples get the same reward, so every advantage is zero and the prompt gives no gradient.
+- What is the first sanity check on a training-cost claim? :: Recompute \( 6ND \) and compare with GPU-hours × peak FLOP/s to get implied utilisation, then read what the cost excludes.
+- Why does R1's distilled 32B beat RL on the same base? :: Small models rarely sample successes to reinforce; SFT on a strong teacher's ~800K traces transfers the behaviour directly.
+
+### Flashcards
+- Training FLOPs :: \( C \approx 6ND \).
+- Training state memory :: ~16 bytes/parameter for mixed-precision AdamW.
+- Chinchilla optimum :: \( N, D \propto \sqrt{C} \), ~20 tokens/parameter; \( N = \sqrt{C/120} \).
+- KL-regularised RL optimum :: \( \pi^* \propto \pi_{\text{ref}}\,e^{r/\beta} \).
+- GRPO advantage :: Group z-score of rewards over G samples of the same prompt.
+- Young-Daly interval :: \( \tau^* = \sqrt{2\delta M} \).
+- Strong 30-second answer :: Mechanism + number + caveat.
