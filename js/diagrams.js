@@ -13,7 +13,14 @@
     return w * size;
   };
   const wrap = (text, maxW, size, mono = false) => {
-    const words = String(text ?? '').split(/\s+/).filter(Boolean);
+    // Keep bracketed groups like "(B, T, 3C)" together so shape tuples never break mid-way.
+    const words = [];
+    let depth = 0;
+    for (const w of String(text ?? '').split(/\s+/).filter(Boolean)) {
+      const last = words[words.length - 1];
+      if (depth > 0 && last && tw(`${last} ${w}`, size, mono) <= maxW * 1.5) words[words.length - 1] = `${last} ${w}`; else words.push(w);
+      for (const ch of w) { if ('([{'.includes(ch)) depth++; else if (')]}'.includes(ch)) depth = Math.max(0, depth - 1); }
+    }
     if (!words.length) return [''];
     const lines = []; let cur = '';
     for (const w of words) {
@@ -60,7 +67,12 @@
     });
     // Columns are at least as wide as the widest non-spanning node plus room for arrows.
     const colW = Math.max((s.gap && s.gap[0]) || 190, ...sized.filter((n) => !n.wide).map((n) => n.w + 36));
-    const nodes = sized.map((n) => Object.assign(n, { cx: P + n.col * colW + colW / 2, cy: P + n.row * rowH + rowH / 2 }));
+    // Each row is tall enough for its tallest box plus a visible arrow run (>= 40px) to the next row.
+    const maxRow = Math.max(0, ...sized.map((n) => Math.floor(n.row)));
+    const rowHs = Array.from({ length: maxRow + 1 }, (_, r) => Math.max(rowH, ...sized.filter((n) => Math.floor(n.row) === r).map((n) => n.h + 40)));
+    const rowOff = rowHs.reduce((a, h, i) => (a.push(a[i] + h), a), [0]);
+    const rowCy = (row) => { const r = Math.floor(row); const h = rowHs[r] ?? rowH; return P + (rowOff[r] ?? r * rowH) + (row - r) * h + h / 2; };
+    const nodes = sized.map((n) => Object.assign(n, { cx: P + n.col * colW + colW / 2, cy: rowCy(n.row) }));
     const by = Object.fromEntries(nodes.map((n) => [n.id, n]));
     const maxX = Math.max(...nodes.map((n) => n.cx + n.w / 2)); const maxY = Math.max(...nodes.map((n) => n.cy + n.h / 2));
     let out = '';
@@ -566,7 +578,7 @@
     const n = frames.length;
     const notes = n > 1 || frames[0].note ? `<div class="dg-notes">${frames.map((f, i) => `<p class="dg-note" data-f="${i}"${i ? ' hidden' : ''}>${esc(f.note || '')}</p>`).join('')}</div>` : '';
     const controls = n > 1 ? `<div class="dg-steps"><button type="button" class="dg-btn" data-act="dg-step" data-d="-1" aria-label="Previous step">Prev</button><input type="range" min="0" max="${n - 1}" value="0" data-act="dg-range" aria-label="Step"><span class="dg-count"><b>1</b> / ${n}</span><button type="button" class="dg-btn" data-act="dg-step" data-d="1" aria-label="Next step">Next</button></div>` : '';
-    return `<figure class="dg dg-${type}" data-n="${n}" data-i="0"><div class="dg-bar">${head}<button type="button" class="dg-zoom" data-act="dg-zoom" aria-label="Expand diagram">Expand</button></div><div class="dg-scroll">${svg}</div>${notes}${controls}${cap}</figure>`;
+    return `<figure class="dg dg-${type}" data-n="${n}" data-i="0"><div class="dg-head">${head}<button type="button" class="dg-zoom" data-act="dg-zoom" aria-label="Expand diagram">Expand</button></div><div class="dg-scroll">${svg}</div>${notes}${controls}${cap}</figure>`;
   }
 
   return { render, types: Object.keys(SVG_TYPES).concat('compare') };

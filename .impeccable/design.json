@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-09T11:07:00+05:30",
+  "generatedAt": "2026-12-09T21:50:00+05:30",
   "title": "Design System: NIGHTSHIFT",
   "seededFrom": {
     "world": "pop-culture-shelf-streaming-title-card-wall",
@@ -248,6 +248,81 @@
           "oklch(84% 0.019 265)",
           "oklch(95% 0.012 265)"
         ]
+      },
+      "diagram-well": {
+        "role": "neutral",
+        "displayName": "Diagram Well",
+        "canonical": "#0f131a",
+        "tonalRamp": [
+          "oklch(15% 0.011 262)",
+          "oklch(25% 0.017 262)",
+          "oklch(35% 0.022 262)",
+          "oklch(48% 0.025 262)",
+          "oklch(60% 0.025 262)",
+          "oklch(72% 0.023 262)",
+          "oklch(84% 0.017 262)",
+          "oklch(95% 0.011 262)"
+        ]
+      },
+      "diagram-stroke": {
+        "role": "neutral",
+        "displayName": "Diagram Stroke",
+        "canonical": "#3d4554",
+        "tonalRamp": [
+          "oklch(15% 0.020 263)",
+          "oklch(25% 0.031 263)",
+          "oklch(35% 0.038 263)",
+          "oklch(48% 0.044 263)",
+          "oklch(60% 0.044 263)",
+          "oklch(72% 0.040 263)",
+          "oklch(84% 0.031 263)",
+          "oklch(95% 0.020 263)"
+        ]
+      },
+      "diagram-edge": {
+        "role": "neutral",
+        "displayName": "Diagram Edge",
+        "canonical": "#6b7385",
+        "tonalRamp": [
+          "oklch(15% 0.021 266)",
+          "oklch(25% 0.033 266)",
+          "oklch(35% 0.041 266)",
+          "oklch(48% 0.047 266)",
+          "oklch(60% 0.047 266)",
+          "oklch(72% 0.042 266)",
+          "oklch(84% 0.033 266)",
+          "oklch(95% 0.021 266)"
+        ]
+      },
+      "diagram-guide": {
+        "role": "neutral",
+        "displayName": "Diagram Guide",
+        "canonical": "#2e3544",
+        "tonalRamp": [
+          "oklch(15% 0.020 265)",
+          "oklch(25% 0.032 265)",
+          "oklch(35% 0.039 265)",
+          "oklch(48% 0.045 265)",
+          "oklch(60% 0.045 265)",
+          "oklch(72% 0.041 265)",
+          "oklch(84% 0.032 265)",
+          "oklch(95% 0.020 265)"
+        ]
+      },
+      "away-stripe": {
+        "role": "neutral",
+        "displayName": "Away Stripe",
+        "canonical": "#12161e",
+        "tonalRamp": [
+          "oklch(15% 0.013 264)",
+          "oklch(25% 0.020 264)",
+          "oklch(35% 0.024 264)",
+          "oklch(48% 0.028 264)",
+          "oklch(60% 0.028 264)",
+          "oklch(72% 0.025 264)",
+          "oklch(84% 0.020 264)",
+          "oklch(95% 0.013 264)"
+        ]
       }
     },
     "trackPalettes": {
@@ -255,113 +330,208 @@
       "tracks": [
         {
           "id": "start-here",
+          "title": "Start Here",
           "bg": "#191428",
           "fg": "#b6a6ff",
           "motif": "moon"
         },
         {
           "id": "dsa-foundations",
+          "title": "DSA Foundations",
           "bg": "#0f3b3a",
           "fg": "#6fd6c3",
           "motif": "array"
         },
         {
           "id": "dsa-patterns",
+          "title": "DSA Patterns",
           "bg": "#0c2f2a",
           "fg": "#9be89a",
           "motif": "tree"
         },
         {
           "id": "sd-fundamentals",
+          "title": "System Design Fundamentals",
           "bg": "#2e1838",
           "fg": "#c78be6",
           "motif": "boxes"
         },
         {
           "id": "sd-case-studies",
+          "title": "System Design Case Studies",
           "bg": "#3a1830",
           "fg": "#f08ac0",
           "motif": "fanout"
         },
         {
           "id": "os",
+          "title": "Operating Systems",
           "bg": "#3a1418",
           "fg": "#e0785c",
           "motif": "pages"
         },
         {
           "id": "dbms",
+          "title": "DBMS & SQL",
           "bg": "#1b1e4a",
           "fg": "#8c9bff",
           "motif": "btree"
         },
         {
           "id": "networks",
+          "title": "Computer Networks",
           "bg": "#0e2f44",
           "fg": "#59b7e8",
           "motif": "arcs"
         },
         {
           "id": "oop-lld",
+          "title": "OOP & Low-Level Design",
           "bg": "#17321f",
           "fg": "#7bd389",
           "motif": "classes"
         },
         {
           "id": "cpp",
+          "title": "C++ for Interviews",
           "bg": "#1d2633",
           "fg": "#9fb6d1",
           "motif": "braces"
         },
         {
           "id": "python-for-ml",
+          "title": "Python for ML",
           "bg": "#2e3214",
           "fg": "#d3d36a",
           "motif": "snake"
         },
         {
           "id": "math-for-ml",
+          "title": "Math for ML",
           "bg": "#3b220f",
           "fg": "#f0a35e",
           "motif": "contour"
         },
         {
           "id": "ml-foundations",
+          "title": "Machine Learning",
           "bg": "#12333a",
           "fg": "#5fd0e0",
           "motif": "scatter"
         },
         {
           "id": "deep-learning",
+          "title": "Deep Learning",
           "bg": "#301a12",
           "fg": "#ff8f5a",
           "motif": "neurons"
         },
         {
           "id": "genai-llms",
+          "title": "GenAI & LLMs",
           "bg": "#2a0f2e",
           "fg": "#ff6fb1",
           "motif": "attention"
         },
         {
           "id": "ai-frontier",
+          "title": "AI Frontier",
           "bg": "#0d1b33",
           "fg": "#7fb2ff",
           "motif": "rays"
         },
         {
+          "id": "ml-coding",
+          "title": "ML Coding Drills",
+          "bg": "#132530",
+          "fg": "#8fdcff",
+          "motif": "code"
+        },
+        {
+          "id": "rl",
+          "title": "Reinforcement Learning",
+          "bg": "#0f2a22",
+          "fg": "#5fe0a8",
+          "motif": "loop"
+        },
+        {
+          "id": "prob-ml",
+          "title": "Probabilistic ML",
+          "bg": "#1a2440",
+          "fg": "#9ab8ff",
+          "motif": "bell"
+        },
+        {
+          "id": "ml-theory",
+          "title": "Learning Theory & Optimization",
+          "bg": "#26203a",
+          "fg": "#c3a6ff",
+          "motif": "bound"
+        },
+        {
+          "id": "vision-repr",
+          "title": "Vision & Representation Learning",
+          "bg": "#102a33",
+          "fg": "#66d9ef",
+          "motif": "eye"
+        },
+        {
+          "id": "gen-models",
+          "title": "Generative Models",
+          "bg": "#2c1430",
+          "fg": "#f59bd6",
+          "motif": "noise"
+        },
+        {
+          "id": "llm-training",
+          "title": "Training LLMs from Scratch",
+          "bg": "#2d1a10",
+          "fg": "#ffad6b",
+          "motif": "loss"
+        },
+        {
+          "id": "llm-systems",
+          "title": "GPUs & LLM Systems",
+          "bg": "#14261a",
+          "fg": "#8ee06f",
+          "motif": "gpu"
+        },
+        {
+          "id": "applied-ml",
+          "title": "Applied ML & ML System Design",
+          "bg": "#2a2410",
+          "fg": "#e6d36a",
+          "motif": "funnel"
+        },
+        {
+          "id": "ai-safety-interp",
+          "title": "Interpretability, Alignment & Evals",
+          "bg": "#1a1a33",
+          "fg": "#a6a6ff",
+          "motif": "lens"
+        },
+        {
+          "id": "playbook",
+          "title": "Playbook",
+          "bg": "#33190f",
+          "fg": "#ff9a6b",
+          "motif": "target"
+        },
+        {
           "id": "behavioral",
+          "title": "Behavioral & HR",
           "bg": "#33220f",
           "fg": "#e8c07d",
           "motif": "quotes"
         }
       ],
-      "posterRecipe": "200x300 viewBox; track bg rect plus seeded motif in fg (0.06-0.95 opacity) kept in the upper zone (roughly y 18-160) below the number corner; no shade baked in. Lesson and problem tiles render posters with preserveAspectRatio 'xMinYMin meet' on a tile ground of the same track bg (seamless when widened); block, task, card and billboard posters use 'xMidYMin slice'. Legibility comes from the tile's CSS scrim (.tile::before)."
+      "posterRecipe": "200x300 viewBox; track bg rect plus seeded motif in fg (0.06-0.95 opacity) kept in the upper zone (roughly y 18-170) below the number corner; no shade baked in. Variant index v = |n| % 4 (n = lesson index; hashed when non-numeric): moon, code, loop and target each have four compositions (moon: crescent / cratered full moon / moon setting behind a horizon / crescent with constellation; code: indented lines / terminal prompt with cursor / braces around a block / diff; loop: agent-environment / grid-world path / reward curve / action tree; target: rings with dart / staircase / offer letter with check / summit with flag); other motifs vary by seed only. Lesson and problem tiles render posters with preserveAspectRatio 'xMinYMin meet' on a tile ground of the same track bg (seamless when widened); block, task, card and billboard posters use the default 'xMidYMin slice'. The Playbook billboard collage uses three Playbook posters (n 40-42: rings, staircase, offer letter). Legibility comes from the tile's CSS scrim (.tile::before).",
+      "readerUse": "Inside .reader, .flash and .hl-track the track fg is set as --track; callouts, diagrams, highlight marks and the highlight group heading read it (fallbacks: #7fb2ff diagrams/callouts, #a4a9b3 Go deeper, #ffc857 marks)."
     },
     "typographyMeta": {
       "display": {
         "displayName": "Display",
-        "purpose": "Billboard headline, one line 'Day NN ? Topic' with the day span in tx2; lesson titles."
+        "purpose": "Billboard headline, one line 'Day NN — Topic' with the day span in tx2; lesson titles."
       },
       "display-page": {
         "displayName": "Page Display",
@@ -369,7 +539,7 @@
       },
       "headline": {
         "displayName": "Shelf Headline",
-        "purpose": "Row headings above each poster shelf; panel headings at 26px."
+        "purpose": "Row headings above each poster shelf; panel and calendar day-panel headings at 26px; calendar month 30px; highlight group heading 28px in the track hue."
       },
       "title": {
         "displayName": "Poster Title",
@@ -385,7 +555,7 @@
       },
       "prose": {
         "displayName": "Prose",
-        "purpose": "Lesson reading at 72ch."
+        "purpose": "Lesson reading at 72ch (16px on phone) inside the 1000px reader; callout heads Inter 700 at the prose size."
       },
       "prose-heading": {
         "displayName": "Prose Heading",
@@ -393,11 +563,15 @@
       },
       "label": {
         "displayName": "Label",
-        "purpose": "Uppercase buttons, nav, row subtitles, field labels (11-13px, 0.1-0.16em); brand subtitle 11px at 0.42em in tx2."
+        "purpose": "Uppercase buttons, nav, row subtitles, field labels, filter chips (11px .12em), calendar weekday heads and tags, the diagram Expand pill (11px .08em) and the Go deeper Show/Hide (11px 700 .12em); 10-13px, 600-700, .08-.16em. Brand subtitle 11px at 0.42em in tx2."
       },
       "figure": {
         "displayName": "Figure",
-        "purpose": "Every count, time, day number and fraction; tabular."
+        "purpose": "Every count, time, day number and fraction; tabular. In diagrams: cell values, indices, axis ticks, tensor tags, pointers and the step counter."
+      },
+      "diagram-title": {
+        "displayName": "Diagram Title",
+        "purpose": "Caps title above every diagram, compare-column heads and the lightbox bar title."
       }
     },
     "shadows": [
@@ -405,6 +579,11 @@
         "name": "tile-focus-glow",
         "value": "0 18px 40px -14px rgba(255, 200, 87, .28), 0 10px 24px -10px rgba(0, 0, 0, .8)",
         "purpose": "Hovered/focused lesson or problem tile only."
+      },
+      {
+        "name": "floating-toolbar",
+        "value": "0 14px 30px -10px rgba(0, 0, 0, .8)",
+        "purpose": "The transient highlight action bar (.hl-bar) only."
       },
       {
         "name": "tile-scrim",
@@ -420,6 +599,21 @@
         "name": "focus-ring",
         "value": "outline: 2px solid #ffc857; outline-offset: 2px",
         "purpose": "Global :focus-visible."
+      },
+      {
+        "name": "calendar-today-ring",
+        "value": "border-color: #ffc857; box-shadow: inset 0 0 0 1px #ffc857",
+        "purpose": "Today's calendar cell."
+      },
+      {
+        "name": "calendar-ready-ring",
+        "value": "box-shadow: inset 0 0 0 2px #a4a9b3",
+        "purpose": "Interview-ready date in the calendar and its legend swatch."
+      },
+      {
+        "name": "status-scrim",
+        "value": "body::before { position: fixed; top: 0; height: env(safe-area-inset-top); background: #0b0e13; z-index: 35 }",
+        "purpose": "Opaque Night Ground band under the phone status bar (phone breakpoint)."
       }
     ],
     "motion": [
@@ -468,14 +662,62 @@
       {
         "name": "phone",
         "value": "max-width: 900px",
-        "purpose": "Rail -> bottom tab bar; tiles 142x213; block tile 230x150; open problem tile 250x300; billboard art 80% at .45."
+        "purpose": "Rail -> opaque bottom tab bar; status scrim; tiles 142x213; block tile 230x150; open problem tile 250x300; billboard art 80% at .45; diagram Expand pill shown; compare grid one column; calendar 3px gaps, 62px cells."
       },
       {
         "name": "fine-pointer",
         "value": "(hover: hover) and (pointer: fine)",
         "purpose": "Enables the focus-expand / row-lift / dim signature."
+      },
+      {
+        "name": "desktop",
+        "value": "min-width: 901px",
+        "purpose": "Highlight bar docks 24px from the bottom."
+      },
+      {
+        "name": "small-phone",
+        "value": "max-width: 600px",
+        "purpose": "Playbook billboard CTA swaps to 'Read chapter NN'."
       }
-    ]
+    ],
+    "diagramPalette": {
+      "source": "css/app.css .dg-* (rendered by js/diagrams.js)",
+      "types": [
+        "flow",
+        "sequence",
+        "stack",
+        "array",
+        "tree",
+        "graph",
+        "matrix",
+        "plot",
+        "bars",
+        "timeline",
+        "cycle",
+        "mindmap",
+        "nn",
+        "compare"
+      ],
+      "ground": "#0f131a (dg-scroll, lightbox SVG panel, edge-label backing); node fill var(--s1)",
+      "neutral": {
+        "nodeStroke": "#3d4554 1.4",
+        "edge": "#6b7385 1.6",
+        "group": "#2e3544 dashed 5 5 on rgba(255,255,255,.015)",
+        "axis": "#4a5263",
+        "grid": "#1f2430"
+      },
+      "highlight": "stroke var(--track) 2-2.2; fill color-mix(var(--track) 14% nodes / 22% cells / 30% spans, var(--s1)); solid track on bars, filled spans, heat cells (fill-opacity by value); #0b0e13 text on filled spans and strong heat cells",
+      "status": "ok / bad stroke with 14% (nodes) or 18% (cells) mix into s1",
+      "dim": "opacity .32",
+      "series": [
+        "var(--track)",
+        "#a4a9b3",
+        "#7fb2ff",
+        "#f2a65a",
+        "#6fd08c"
+      ],
+      "type": "titles Bebas 20px/1.1 .03em; SVG labels Inter 500-700 10-13px; values, indices, ticks, tensor tags and pointers in JetBrains Mono"
+    }
   },
   "components": [
     {
@@ -539,7 +781,7 @@
       "kind": "card",
       "refersTo": "block-tile",
       "description": "Tonight row: landscape block tile on its track ground, text left, poster art panel on the right 46%; gold-edged when up next.",
-      "html": "<button class=\"ds-block is-next\" style=\"background:#2e1838\"><span class=\"ds-bart\"><svg class=\"ds-bposter\" viewBox=\"0 0 200 300\" preserveAspectRatio=\"xMidYMin slice\" aria-hidden=\"true\"><rect width=\"200\" height=\"300\" fill=\"#2e1838\"/><rect x=\"70\" y=\"22\" width=\"60\" height=\"22\" fill=\"#c78be6\" fill-opacity=\".9\"/><rect x=\"35\" y=\"74\" width=\"30\" height=\"22\" fill=\"#c78be6\" fill-opacity=\".42\"/><rect x=\"85\" y=\"74\" width=\"30\" height=\"22\" fill=\"#c78be6\" fill-opacity=\".42\"/><rect x=\"135\" y=\"74\" width=\"30\" height=\"22\" fill=\"#c78be6\" fill-opacity=\".42\"/><ellipse cx=\"100\" cy=\"128\" rx=\"30\" ry=\"8\" fill=\"#c78be6\" fill-opacity=\".85\"/></svg></span><span class=\"ds-btime\">22:30</span><span class=\"ds-bbody\"><span class=\"ds-btitle\">System design ? Caching</span><span class=\"ds-bmeta\"><span class=\"ds-mono\">1h 30m</span> <span class=\"ds-mono\">0/3</span> done <span class=\"ds-chip\">Up next</span></span></span></button>",
+      "html": "<button class=\"ds-block is-next\" style=\"background:#2e1838\"><span class=\"ds-bart\"><svg class=\"ds-bposter\" viewBox=\"0 0 200 300\" preserveAspectRatio=\"xMidYMin slice\" aria-hidden=\"true\"><rect width=\"200\" height=\"300\" fill=\"#2e1838\"/><rect x=\"70\" y=\"22\" width=\"60\" height=\"22\" fill=\"#c78be6\" fill-opacity=\".9\"/><rect x=\"35\" y=\"74\" width=\"30\" height=\"22\" fill=\"#c78be6\" fill-opacity=\".42\"/><rect x=\"85\" y=\"74\" width=\"30\" height=\"22\" fill=\"#c78be6\" fill-opacity=\".42\"/><rect x=\"135\" y=\"74\" width=\"30\" height=\"22\" fill=\"#c78be6\" fill-opacity=\".42\"/><ellipse cx=\"100\" cy=\"128\" rx=\"30\" ry=\"8\" fill=\"#c78be6\" fill-opacity=\".85\"/></svg></span><span class=\"ds-btime\">22:30</span><span class=\"ds-bbody\"><span class=\"ds-btitle\">System design · Caching</span><span class=\"ds-bmeta\"><span class=\"ds-mono\">1h 30m</span> <span class=\"ds-mono\">0/3</span> done <span class=\"ds-chip\">Up next</span></span></span></button>",
       "css": ".ds-block { position: relative; width: 270px; height: 170px; padding: 0; border-radius: 8px; overflow: hidden; background: var(--s1, #151922); border: 1px solid var(--line, #262c38); text-align: left; color: var(--tx, #e6e6e8); cursor: pointer; transition: border-color .25s; } .ds-block::before { content: ''; position: absolute; inset: 0; z-index: 1; pointer-events: none; background: linear-gradient(to bottom, rgba(11, 14, 19, .72) 0, rgba(11, 14, 19, 0) 22%, rgba(11, 14, 19, 0) 46%, rgba(11, 14, 19, .93) 100%); } .ds-block.is-next { border-color: rgba(255, 200, 87, .55); } .ds-block:hover { border-color: var(--acc, #ffc857); } .ds-block:focus-visible { outline: 2px solid var(--acc, #ffc857); outline-offset: 2px; } .ds-bart { position: absolute; inset: 0 0 0 auto; width: 46%; -webkit-mask-image: linear-gradient(to right, transparent, #000 40%); mask-image: linear-gradient(to right, transparent, #000 40%); } .ds-bposter { position: absolute; inset: 0; width: 100%; height: 100%; } .ds-btime { position: absolute; z-index: 2; top: 12px; left: 12px; font: 400 15px/1 'JetBrains Mono', ui-monospace, monospace; font-variant-numeric: tabular-nums; color: var(--tx, #e6e6e8); } .ds-bbody { position: absolute; z-index: 2; inset: auto 44% 0 0; padding: 12px; display: flex; flex-direction: column; gap: 7px; } .ds-btitle { font: 400 20px/1.02 'Bebas Neue', Oswald, sans-serif; letter-spacing: .03em; color: #fff; } .ds-bmeta { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; font: 11px/1.4 var(--sans, Inter, system-ui, sans-serif); color: var(--tx2, #a4a9b3); } .ds-mono { font-family: 'JetBrains Mono', ui-monospace, monospace; font-variant-numeric: tabular-nums; } .ds-chip { padding: 2px 7px; border-radius: 4px; background: rgba(31, 36, 48, .9); font-weight: 600; white-space: nowrap; }"
     },
     {
@@ -549,32 +791,73 @@
       "description": "Four outlined grade buttons; the grade word carries its hue (Again coral, Hard amber, Good green, Easy blue).",
       "html": "<div class=\"ds-grades\"><button class=\"ds-grade g1\"><b>Again</b><span class=\"ds-mono\">1m</span></button><button class=\"ds-grade g2\"><b>Hard</b><span class=\"ds-mono\">1d</span></button><button class=\"ds-grade g3\"><b>Good</b><span class=\"ds-mono\">3d</span></button><button class=\"ds-grade g4\"><b>Easy</b><span class=\"ds-mono\">7d</span></button></div>",
       "css": ".ds-grades { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; width: 520px; } .ds-grade { display: grid; gap: 2px; padding: 12px 6px; border: 1px solid var(--s3, #2a3040); border-radius: 8px; background: transparent; color: var(--tx, #e6e6e8); cursor: pointer; transition: border-color .2s, background .2s; } .ds-grade b { font: 600 13px/1.2 var(--sans, Inter, system-ui, sans-serif); letter-spacing: .1em; text-transform: uppercase; } .ds-grade .ds-mono { font: 11px 'JetBrains Mono', ui-monospace, monospace; color: var(--tx3, #8a909c); } .ds-grade:hover { background: var(--s2, #1f2430); } .ds-grade:focus-visible { outline: 2px solid var(--acc, #ffc857); outline-offset: 2px; } .g1 b { color: var(--bad, #ff6b6b); } .g2 b { color: var(--mid, #f2a65a); } .g3 b { color: var(--ok, #6fd08c); } .g4 b { color: #7fb2ff; }"
+    },
+    {
+      "name": "Filter Chips",
+      "kind": "chip",
+      "refersTo": "filter-chip-active",
+      "description": "Learn's single-select track-group filter; square 6px tabs, gold outline when active. Also the reader's Deep-mode toggle.",
+      "html": "<div class=\"ds-chips\" role=\"toolbar\"><button class=\"ds-chipbtn on\">All</button><button class=\"ds-chipbtn\">DSA</button><button class=\"ds-chipbtn\">System Design</button><button class=\"ds-chipbtn\">AI</button></div>",
+      "css": ".ds-chips { display: flex; flex-wrap: wrap; gap: 8px; } .ds-chipbtn { min-height: 34px; padding: 0 12px; border: 1px solid var(--s3, #2a3040); border-radius: 6px; background: transparent; color: var(--tx2, #a4a9b3); font: 600 11px/1 var(--sans, Inter, system-ui, sans-serif); letter-spacing: .12em; text-transform: uppercase; cursor: pointer; } .ds-chipbtn:hover { color: var(--tx, #e6e6e8); border-color: var(--tx3, #8a909c); } .ds-chipbtn.on { color: var(--acc, #ffc857); border-color: var(--acc, #ffc857); background: rgba(255, 200, 87, .06); } .ds-chipbtn:focus-visible { outline: 2px solid var(--acc, #ffc857); outline-offset: 2px; }"
+    },
+    {
+      "name": "Callouts",
+      "kind": "card",
+      "refersTo": "callout",
+      "description": "Typed lesson asides with an inline 'Kind: Title' head: track-hued In 30 seconds, coral Common mistake, green Remember, and the collapsible Go deeper with SHOW/HIDE.",
+      "html": "<div class=\"ds-reader\" style=\"--track:#5fd0e0\"><aside class=\"ds-callout ds-c-tldr\"><div class=\"ds-c-head\"><span class=\"ds-c-kind\">In 30 seconds</span></div><p>Almost every ML method is five ingredients: <strong>data</strong>, a <strong>model</strong>, a <strong>loss</strong>, an <strong>optimiser</strong> and an <strong>evaluation</strong>.</p></aside><aside class=\"ds-callout ds-c-pitfall\"><div class=\"ds-c-head\"><span class=\"ds-c-kind\">Common mistake</span><span class=\"ds-c-title\">Tuning on the test set</span></div><p>Every look at the test set leaks into your choices.</p></aside><aside class=\"ds-callout ds-c-remember\"><div class=\"ds-c-head\"><span class=\"ds-c-kind\">Remember</span><span class=\"ds-c-title\">Split before you scale</span></div><p>Fit the scaler on train only.</p></aside><details class=\"ds-callout ds-c-deep\"><summary class=\"ds-c-head\"><span><span class=\"ds-c-kind\">Go deeper</span><span class=\"ds-c-title\">Why the bias-variance split holds</span></span></summary><p>Expand the squared error around the expected predictor and the cross term vanishes.</p></details></div>",
+      "css": ".ds-reader { font: 400 16.5px/1.72 var(--sans, Inter, system-ui, sans-serif); color: #d9dadd; max-width: 72ch; } .ds-callout { display: block; margin: 0 0 16px; padding: 14px 18px; border: 1px solid var(--line, #262c38); border-radius: 10px; background: var(--s1, #151922); } .ds-callout p { margin: 0; } .ds-callout strong { color: #fff; } .ds-c-head { display: block; margin-bottom: 6px; font-weight: 700; color: var(--tx, #e6e6e8); line-height: 1.4; } .ds-c-kind { font-weight: 700; color: var(--tx2, #a4a9b3); } .ds-c-kind + .ds-c-title::before { content: ': '; color: var(--tx3, #8a909c); display: inline-block; white-space: pre; } .ds-c-title { font-weight: 700; color: var(--tx, #e6e6e8); } .ds-c-tldr { border-color: color-mix(in srgb, var(--track, #7fb2ff) 55%, #262c38); background: color-mix(in srgb, var(--track, #7fb2ff) 8%, #151922); font-size: 1.02em; } .ds-c-tldr .ds-c-kind { color: var(--track, #7fb2ff); } .ds-c-pitfall { border-color: rgba(255, 107, 107, .45); background: rgba(255, 107, 107, .05); } .ds-c-pitfall .ds-c-kind { color: var(--bad, #ff6b6b); } .ds-c-remember { border-color: rgba(111, 208, 140, .45); background: rgba(111, 208, 140, .05); } .ds-c-remember .ds-c-kind { color: var(--ok, #6fd08c); } .ds-c-deep { border-color: color-mix(in srgb, var(--track, #a4a9b3) 35%, #262c38); background: color-mix(in srgb, var(--track, #a4a9b3) 5%, #151922); } .ds-c-deep .ds-c-kind { color: var(--track, #a4a9b3); } .ds-c-deep > summary { display: flex; align-items: baseline; gap: 16px; margin: 0; cursor: pointer; list-style: none; } .ds-c-deep > summary::-webkit-details-marker { display: none; } .ds-c-deep > summary .ds-c-title { text-decoration: underline; text-decoration-color: var(--tx3, #8a909c); text-underline-offset: 3px; } .ds-c-deep > summary::after { content: 'Show'; flex: none; margin-left: auto; font-size: 11px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--track, #a4a9b3); } .ds-c-deep[open] > summary { margin-bottom: 8px; } .ds-c-deep[open] > summary::after { content: 'Hide'; } .ds-c-deep > summary:focus-visible { outline: 2px solid var(--acc, #ffc857); outline-offset: 2px; }"
+    },
+    {
+      "name": "Diagram",
+      "kind": "custom",
+      "refersTo": "diagram-well",
+      "description": "JSON-drawn lesson figure: Bebas title row with the phone Expand pill, track-hue duotone SVG on the diagram well with mono values, stepper and caption.",
+      "html": "<figure class=\"ds-dg\" style=\"--track:#9be89a\"><div class=\"ds-dg-head\"><span class=\"ds-dg-title\">Sliding window, step 3</span><button class=\"ds-dg-zoom\">Expand</button></div><div class=\"ds-dg-scroll\"><svg viewBox=\"0 0 360 110\" width=\"360\" height=\"110\" role=\"img\" aria-label=\"array\"><g font-family=\"'JetBrains Mono', ui-monospace, monospace\" font-size=\"13\" text-anchor=\"middle\" dominant-baseline=\"central\"><g class=\"c\"><rect x=\"31\" y=\"30\" width=\"46\" height=\"40\" rx=\"4\"/><text x=\"54\" y=\"50\">2</text></g><g class=\"c hl\"><rect x=\"79\" y=\"30\" width=\"46\" height=\"40\" rx=\"4\"/><text x=\"102\" y=\"50\">5</text></g><g class=\"c hl\"><rect x=\"127\" y=\"30\" width=\"46\" height=\"40\" rx=\"4\"/><text x=\"150\" y=\"50\">1</text></g><g class=\"c hl\"><rect x=\"175\" y=\"30\" width=\"46\" height=\"40\" rx=\"4\"/><text x=\"198\" y=\"50\">3</text></g><g class=\"c\"><rect x=\"223\" y=\"30\" width=\"46\" height=\"40\" rx=\"4\"/><text x=\"246\" y=\"50\">8</text></g><g class=\"c\"><rect x=\"271\" y=\"30\" width=\"46\" height=\"40\" rx=\"4\"/><text x=\"294\" y=\"50\">4</text></g><rect class=\"win\" x=\"76\" y=\"26\" width=\"148\" height=\"48\" rx=\"6\"/><path class=\"ptr\" d=\"M102 76 l-6 9 h12 z M198 76 l-6 9 h12 z\"/><text class=\"ptr\" x=\"102\" y=\"96\" font-size=\"12\">l</text><text class=\"ptr\" x=\"198\" y=\"96\" font-size=\"12\">r</text></g></svg></div><div class=\"ds-dg-steps\"><button class=\"ds-dg-btn\">Prev</button><input type=\"range\" min=\"0\" max=\"5\" value=\"2\"><span class=\"ds-dg-count\"><b>3</b> / 6</span><button class=\"ds-dg-btn\">Next</button></div><figcaption class=\"ds-dg-cap\">The window grows right until the sum breaks the limit, then shrinks from the left.</figcaption></figure>",
+      "css": ".ds-dg { margin: 0; max-width: 560px; font-family: var(--sans, Inter, system-ui, sans-serif); } .ds-dg-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; } .ds-dg-title { font: 400 20px/1.1 'Bebas Neue', Oswald, sans-serif; letter-spacing: .03em; color: var(--tx, #e6e6e8); margin: 0 0 10px; } .ds-dg-zoom { flex: none; margin-bottom: 8px; display: inline-flex; align-items: center; min-height: 30px; padding: 0 10px; border: 1px solid var(--s3, #2a3040); border-radius: 999px; background: rgba(11, 14, 19, .85); color: var(--tx2, #a4a9b3); font: 600 11px/1 var(--sans, Inter, system-ui, sans-serif); letter-spacing: .08em; text-transform: uppercase; cursor: pointer; } .ds-dg-zoom:focus-visible, .ds-dg-btn:focus-visible { outline: 2px solid var(--acc, #ffc857); outline-offset: 2px; } .ds-dg-scroll { overflow-x: auto; padding: 4px 0 6px; border: 1px solid var(--line, #262c38); border-radius: 10px; background: #0f131a; } .ds-dg-scroll svg { display: block; width: 100%; max-width: 360px; height: auto; margin: 0 auto; } .ds-dg .c rect { fill: var(--s1, #151922); stroke: #3d4554; stroke-width: 1.2; } .ds-dg .c text { fill: var(--tx, #e6e6e8); font-weight: 600; } .ds-dg .c.hl rect { fill: color-mix(in srgb, var(--track, #7fb2ff) 22%, #151922); stroke: var(--track, #7fb2ff); stroke-width: 2; } .ds-dg .win { fill: none; stroke: var(--track, #7fb2ff); stroke-width: 1.6; stroke-dasharray: 5 4; } .ds-dg .ptr { fill: var(--track, #7fb2ff); font-weight: 700; } .ds-dg-steps { display: flex; align-items: center; gap: 10px; margin-top: 10px; } .ds-dg-steps input { flex: 1; accent-color: var(--track, #7fb2ff); } .ds-dg-btn { min-height: 34px; padding: 0 14px; border: 1px solid #3a4150; border-radius: 6px; background: transparent; color: var(--tx, #e6e6e8); font: 600 12px/1 var(--sans, Inter, system-ui, sans-serif); letter-spacing: .1em; text-transform: uppercase; cursor: pointer; } .ds-dg-btn:hover { border-color: var(--tx2, #a4a9b3); } .ds-dg-count { font: 12px 'JetBrains Mono', ui-monospace, monospace; color: var(--tx2, #a4a9b3); min-width: 46px; text-align: right; } .ds-dg-cap { font-size: 13.5px; color: var(--tx2, #a4a9b3); margin-top: 10px; max-width: 72ch; }"
+    },
+    {
+      "name": "Highlights",
+      "kind": "custom",
+      "refersTo": "highlight-item",
+      "description": "Track-hued mark in lesson text and its entry on the Highlights page: track heading, lesson link, quoted mark card and text actions.",
+      "html": "<section class=\"ds-hl\" style=\"--track:#ff6fb1\"><h2 class=\"ds-hl-h\">GenAI &amp; LLMs</h2><a class=\"ds-hl-lesson\" href=\"#\">Multi-head attention and shapes <svg viewBox=\"0 0 24 24\" width=\"15\" height=\"15\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M9 5l7 7-7 7\"/></svg></a><article class=\"ds-hl-item\"><blockquote><mark class=\"ds-mark\">One attention head produces one set of weights per token</mark></blockquote><p class=\"ds-hl-note\">Heads split the model width, they do not add to it.</p><div class=\"ds-hl-actions\"><button class=\"ds-link\">Add note</button><button class=\"ds-link\">Make flashcard</button><button class=\"ds-link\">Remove</button></div></article></section>",
+      "css": ".ds-hl { max-width: 820px; font: 15px/1.5 var(--sans, Inter, system-ui, sans-serif); color: var(--tx, #e6e6e8); } .ds-hl-h { font: 400 28px/1 'Bebas Neue', Oswald, sans-serif; letter-spacing: .03em; margin: 0 0 10px; color: var(--track); } .ds-hl-lesson { display: inline-flex; align-items: center; gap: 6px; margin: 14px 0 8px; font-weight: 600; text-decoration: none; color: var(--tx, #e6e6e8); } .ds-hl-lesson:hover { color: var(--acc, #ffc857); } .ds-hl-item { padding: 12px 16px; border: 1px solid var(--line, #262c38); border-radius: 10px; background: var(--s1, #151922); } .ds-hl-item blockquote { margin: 0; font-size: 15.5px; line-height: 1.6; } .ds-mark { background: color-mix(in srgb, var(--track, #ffc857) 30%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; cursor: pointer; box-decoration-break: clone; -webkit-box-decoration-break: clone; } .ds-mark:hover { background: color-mix(in srgb, var(--track, #ffc857) 45%, transparent); } .ds-hl-note { margin: 8px 0 0; color: var(--tx2, #a4a9b3); font-size: 14px; } .ds-hl-actions { display: flex; gap: 16px; margin-top: 8px; } .ds-link { background: none; border: 0; padding: 4px 0; color: var(--tx2, #a4a9b3); font: 12px var(--sans, Inter, system-ui, sans-serif); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; } .ds-link:hover { color: var(--acc, #ffc857); } .ds-link:focus-visible, .ds-hl-lesson:focus-visible { outline: 2px solid var(--acc, #ffc857); outline-offset: 2px; }"
+    },
+    {
+      "name": "Calendar",
+      "kind": "custom",
+      "refersTo": "calendar-cell",
+      "description": "Month grid cells (normal, today in gold, fully done in green, away hatched, interview tag) with the legend.",
+      "html": "<div class=\"ds-cal\"><div class=\"ds-cal-head\"><span>Fri</span><span>Sat</span><span>Sun</span><span>Mon</span></div><div class=\"ds-cal-grid\"><a class=\"ds-cell ds-full\" href=\"#\"><span class=\"ds-d\">11</span><span class=\"ds-l\">Two pointers</span><span class=\"ds-bar\"><span style=\"width:100%\"></span></span></a><a class=\"ds-cell ds-today\" href=\"#\"><span class=\"ds-d\">12</span><span class=\"ds-l\">Sliding window</span><span class=\"ds-bar\"><span style=\"width:40%\"></span></span></a><a class=\"ds-cell\" href=\"#\"><span class=\"ds-d\">13</span><span class=\"ds-l\">Prefix sums &amp; stacks</span><span class=\"ds-tags\"><span class=\"ds-tag\">Colab warm-up</span></span><span class=\"ds-bar\"><span style=\"width:0\"></span></span></a><a class=\"ds-cell ds-away\" href=\"#\"><span class=\"ds-d\">14</span><span class=\"ds-l\">Away</span></a></div><p class=\"ds-legend\"><span><i class=\"lg today\"></i>Today</span><span><i class=\"lg full\"></i>All blocks done</span><span><i class=\"lg away\"></i>Away</span></p></div>",
+      "css": ".ds-cal { width: 520px; font: 15px/1.5 var(--sans, Inter, system-ui, sans-serif); color: var(--tx, #e6e6e8); } .ds-cal-head, .ds-cal-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; } .ds-cal-head span { font-size: 11px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--tx3, #8a909c); padding: 0 4px 6px; } .ds-cell { display: flex; flex-direction: column; gap: 4px; min-height: 104px; padding: 8px; border: 1px solid var(--line, #262c38); border-radius: 8px; background: var(--s1, #151922); text-decoration: none; color: var(--tx, #e6e6e8); overflow: hidden; } .ds-cell:hover { border-color: var(--tx3, #8a909c); } .ds-cell:focus-visible { outline: 2px solid var(--acc, #ffc857); outline-offset: 2px; } .ds-d { font: 600 13px 'JetBrains Mono', ui-monospace, monospace; font-variant-numeric: tabular-nums; } .ds-l { font-size: 12.5px; line-height: 1.3; color: var(--tx2, #a4a9b3); } .ds-tags { display: flex; flex-wrap: wrap; gap: 4px; } .ds-tag { font-size: 10px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--tx2, #a4a9b3); border: 1px solid var(--s3, #2a3040); border-radius: 4px; padding: 1px 5px; } .ds-bar { margin-top: auto; height: 4px; border-radius: 4px; background: var(--s2, #1f2430); overflow: hidden; } .ds-bar span { display: block; height: 100%; background: var(--ok, #6fd08c); } .ds-today { border-color: var(--acc, #ffc857); box-shadow: inset 0 0 0 1px var(--acc, #ffc857); } .ds-full { background: color-mix(in srgb, #6fd08c 10%, #151922); border-color: rgba(111, 208, 140, .45); } .ds-away { background: repeating-linear-gradient(135deg, #151922 0 8px, #12161e 8px 16px); color: var(--tx3, #8a909c); } .ds-away .ds-l { color: var(--tx3, #8a909c); } .ds-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 12px; font-size: 14px; color: var(--tx2, #a4a9b3); } .ds-legend span { display: inline-flex; align-items: center; gap: 6px; } .ds-legend .lg { display: inline-block; width: 14px; height: 14px; border-radius: 3px; border: 1px solid var(--line, #262c38); background: var(--s1, #151922); } .ds-legend .lg.today { border-color: var(--acc, #ffc857); } .ds-legend .lg.full { background: color-mix(in srgb, #6fd08c 25%, #151922); } .ds-legend .lg.away { background: repeating-linear-gradient(135deg, #151922 0 3px, #12161e 3px 6px); }"
     }
   ],
   "narrative": {
     "northStar": "The Late Show Catalogue",
-    "overview": "The study plan is a streaming service you open at 21:00. Every track is a horizontal shelf of poster tiles; tonight is the featured title in a billboard whose right side is a feathered collage of tonight's posters, with the Tonight row of block tiles directly beneath it. The room is dark, the posters carry all the colour, and a single marquee gold marks what you are touching, what to press next and where you are. Nothing looks like a tracker: progress is told through finished titles, carried-over shelves and a tick on the poster, not rings or dashboards.\n\nDensity is catalogue-dense on the wall (rows of 168 × 252 posters, 12px apart, scrolling sideways) and generous in the reader, where Inter at 16.5px on a 72ch measure takes over. Condensed caps (Bebas Neue) are the voice of every title; Inter carries everything you read or operate; JetBrains Mono carries every figure so counts and times line up.\n\nEach poster is authored, not sourced: an SVG duotone drawn on the track's own ground with a subject motif (B-tree keys, a CPU Gantt, packet arcs, an attention heatmap, a NumPy bracket), seeded per lesson so a shelf reads as a series with variation. Motifs sit in the poster's upper zone, below the number corner, leaving the lower half to the title. The tile behind each poster takes the same track ground, so a widened tile reads as one continuous poster. Depth comes from the poster art, one shared scrim and the hover lift, never from shadowed cards at rest.",
+    "overview": "The study plan is a streaming service you open at 21:00. Every track is a horizontal shelf of poster tiles; tonight is the featured title in a billboard whose right side is a feathered collage of tonight's posters, with the Tonight row of block tiles directly beneath it. The room is dark, the posters carry all the colour, and a single marquee gold marks what you are touching, what to press next and where you are. Nothing looks like a tracker: progress is told through finished titles, carried-over shelves and a tick on the poster, not rings or dashboards.\n\nDensity is catalogue-dense on the wall (rows of 168 × 252 posters, 12px apart, scrolling sideways) and generous in the reader, where Inter at 16.5px on a 72ch measure takes over inside a 1000px column that lets diagrams, code and tables run full width. Condensed caps (Bebas Neue) are the voice of every title; Inter carries everything you read or operate; JetBrains Mono carries every figure so counts and times line up.\n\nEach poster is authored, not sourced: an SVG duotone drawn on the track's own ground with a subject motif (B-tree keys, a CPU Gantt, packet arcs, an attention heatmap, a NumPy bracket), seeded per lesson so a shelf reads as a series with variation; four motifs (Start Here's moon, ML Coding's code, RL's loop, Playbook's target) rotate through four distinct compositions so neighbouring posters never repeat. Motifs sit in the poster's upper zone, below the number corner, leaving the lower half to the title. The tile behind each poster takes the same track ground, so a widened tile reads as one continuous poster. Inside a lesson the track's motif hue follows you as a quiet thread (callout labels, diagram highlights, highlight marks), always on the neutral ground. Depth comes from the poster art, one shared scrim and the hover lift, never from shadowed cards at rest.",
     "keyCharacteristics": [
-      "Near-black blue ground with three stepped surfaces; posters are the only saturated colour.",
-      "One gold accent (#ffc857 via `acc`) for focus and hover edges, the primary action, the active nav item and \"you are here\" markers; never on headlines, tags or grades.",
+      "Near-black blue ground with three stepped surfaces; posters are the only saturated colour on the wall.",
+      "One gold accent (#ffc857 via `acc`) for focus and hover edges, the primary action, the active nav item and filter, and \"you are here\" markers; never on headlines, tags or grades.",
       "Condensed caps for titles, Inter for reading and controls, tabular mono for every number.",
       "Horizontal poster shelves with snap scrolling; billboard + rows on every catalogue view.",
-      "Signature interaction: the focused tile widens to reveal its synopsis and actions, its row lifts, the rest of the wall dims."
+      "Signature interaction: the focused tile widens to reveal its synopsis and actions, its row lifts, the rest of the wall dims.",
+      "In the reader, the lesson's track hue becomes a duotone thread through callouts and diagrams drawn on the same dark ground."
     ],
     "rules": [
       {
         "name": "The Rationed Gold Rule",
-        "body": "Gold means \"you are touching this, press this, or you are here.\" It appears on focus and hover edges (with the tile glow), the primary action, the active nav item, the selected segment and position markers; it never colours a headline, tag, grade, brand line or link text, never fills a surface larger than a segmented button, and a screen at rest shows it on at most the primary action, the active nav item and one position marker.",
+        "body": "Gold means \"you are touching this, press this, or you are here.\" It appears on focus and hover edges (with the tile glow), the primary action, the active nav item and active filter chip, the selected segment and position markers; it never colours a headline, tag, grade, brand line or link text, never fills a surface larger than a segmented button, and a screen at rest shows it on at most the primary action, the active nav item, one active filter and one position marker.",
         "section": "colors"
       },
       {
         "name": "The Posters Carry Colour Rule",
-        "body": "Chrome stays in the blue-black neutrals. Saturated colour belongs to track duotones inside posters, the poster tile's own ground (which takes the poster's track `bg` so the art sits seamless), the thin per-track progress bars on Progress, and the status hues on small marks; never tint a card, row or page background with a track colour.",
+        "body": "Chrome stays in the blue-black neutrals. On the wall, saturated colour belongs to track duotones inside posters, the poster tile's own ground (which takes the poster's track `bg` so the art sits seamless), the thin per-track progress bars on Progress, and the status hues on small marks. Inside a track-scoped reading surface (lesson, flashcard, highlight group) the track's motif hue may thread through as `--track`: callout labels and edges, diagram highlights, highlight marks and the highlight group heading, with panel tints kept faint (5–8% fill, 35–55% edge mix). Never tint a page, rail, row or shelf card with a track colour, and never use a track's dark `bg` outside a poster or its tile.",
         "section": "colors"
       },
       {
         "name": "The Titles Are Caps Rule",
-        "body": "Anything that names a thing on the wall (billboard, shelf, poster, panel) is set in the condensed display face; anything you read for longer than a line is Inter.",
+        "body": "Anything that names a thing on the wall (billboard, shelf, poster, panel, diagram) is set in the condensed display face; anything you read for longer than a line is Inter.",
         "section": "typography"
       },
       {
@@ -600,14 +883,17 @@
       "Do keep gold to focus and hover edges with the tile glow, the primary action, the active nav item, the selected segment and \"you are here\" markers.",
       "Do set every count, time and day number in the tabular mono figure style.",
       "Do express depth only on attention: the tile focus glow, the 3px row lift and the 38% dim, all on the `cubic-bezier(.16, 1, .3, 1)` ease and disabled under reduced motion.",
-      "Do keep reading surfaces in Inter at 16.5px / 1.72 on a 72ch measure, with Inter bold for in-lesson headings."
+      "Do keep reading surfaces in Inter at 16.5px / 1.72 on a 72ch measure, with Inter bold for in-lesson headings, inside the 1000px reader where diagrams, code, tables and code-bearing callouts take the full width.",
+      "Do draw lesson figures through the JSON diagram engine: neutral structure on Diagram Well, the lesson's track hue only on what the reader should look at, mono for every value, a Bebas title row and a `tx2` caption.",
+      "Do write asides as typed callouts with the inline \"Kind: Title\" head; keep track hue for teaching kinds, coral for Common mistake, green for Remember, and put optional depth behind Go deeper.",
+      "Do keep the phone shell opaque at both edges: the Night Ground status scrim above, the opaque tab bar below, light system-bar icons."
     ],
     "donts": [
       "Don't turn the plan into a white-card tracker with progress rings; progress is told by finished posters, done ticks, mono fractions and thin bars.",
       "Don't fill large surfaces with gold or use it on headlines, tags, grade words, the brand line or link text.",
-      "Don't tint chrome (cards, rows, page) with track colours or add gradients outside posters, the tile scrim, the billboard masks and the away-day stripe.",
+      "Don't tint chrome (pages, rail, rows, shelf cards) with track colours, let track tints on reader panels exceed a faint wash, or add gradients outside posters, the tile scrim, the billboard and block-art masks and the away-day stripes.",
       "Don't bake shade rects into poster SVGs; one CSS scrim per tile does that job.",
-      "Don't put shadows on tiles or cards at rest.",
+      "Don't put shadows on tiles or cards at rest; the only other shadow is the transient floating highlight bar.",
       "Don't use stock photography, emoji or icon-font glyphs; icons are authored SVG on the 24px / 1.75-stroke grid.",
       "Don't add small uppercase kicker lines above headlines; headlines stand alone, and the day number belongs inside the billboard headline."
     ]

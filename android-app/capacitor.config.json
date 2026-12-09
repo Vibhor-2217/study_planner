@@ -2,5 +2,6 @@
   "appId": "com.vibhor.nightshift",
   "appName": "NIGHTSHIFT",
   "webDir": "www",
-  "android": { "backgroundColor": "#0b0e13" }
+  "android": { "backgroundColor": "#0b0e13" },
+  "plugins": { "SystemBars": { "style": "DARK" } }
 }

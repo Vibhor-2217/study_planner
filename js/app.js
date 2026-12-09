@@ -366,11 +366,31 @@
     const line = (x1, y1, x2, y2, w = 2, a = 0.55) => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${fg}" stroke-width="${w}" stroke-opacity="${a}"/>`;
     const circ = (x, y, rr, a = 1, stroke) => (stroke ? `<circle cx="${x}" cy="${y}" r="${rr}" fill="none" stroke="${fg}" stroke-width="${stroke}" stroke-opacity="${a}"/>` : `<circle cx="${x}" cy="${y}" r="${rr}" fill="${fg}" ${op(a)}/>`);
     const rect = (x, y, w, h, a = 1, stroke) => (stroke ? `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="none" stroke="${fg}" stroke-width="${stroke}" stroke-opacity="${a}"/>` : `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fg}" ${op(a)}/>`);
+    // Variant index: consecutive lessons get different compositions, not just jitter.
+    const v = Number.isFinite(+n) ? Math.abs(+n) % 4 : hash(String(n)) % 4;
     switch (t.motif) {
       case 'moon': {
-        const cx = 70 + r() * 70; const cy = 60 + r() * 40; const rr = 34 + r() * 22; const off = 0.35 + r() * 0.35;
         for (let i = 0; i < 26; i++) parts.push(circ(r() * W, r() * 160, r() * 1.6 + 0.4, 0.3 + r() * 0.6));
-        parts.push(`<circle cx="${cx}" cy="${cy}" r="${rr}" fill="${fg}" fill-opacity=".9"/><circle cx="${cx + rr * off}" cy="${cy - rr * 0.3}" r="${rr * 0.92}" fill="${t.bg}"/>`);
+        if (v === 1) {
+          // full moon with craters
+          const cx = 80 + r() * 40; const cy = 90; const rr = 46;
+          parts.push(circ(cx, cy, rr, 0.85));
+          for (let i = 0; i < 5; i++) parts.push(`<circle cx="${cx - 26 + r() * 52}" cy="${cy - 26 + r() * 52}" r="${4 + r() * 8}" fill="${t.bg}" fill-opacity=".35"/>`);
+        } else if (v === 2) {
+          // moon setting behind a horizon
+          const cx = 60 + r() * 80;
+          parts.push(`<circle cx="${cx}" cy="140" r="52" fill="${fg}" fill-opacity=".9"/>`, `<rect x="0" y="140" width="${W}" height="${H - 140}" fill="${t.bg}"/>`);
+          for (let i = 0; i < 4; i++) parts.push(rect(10 + i * 8, 148 + i * 9, 180 - i * 16, 2, 0.5 - i * 0.1));
+        } else if (v === 3) {
+          // thin crescent tied to a constellation
+          const cx = 140; const cy = 70; const rr = 30;
+          parts.push(`<circle cx="${cx}" cy="${cy}" r="${rr}" fill="${fg}" fill-opacity=".9"/><circle cx="${cx + rr * 0.3}" cy="${cy - rr * 0.18}" r="${rr * 0.95}" fill="${t.bg}"/>`);
+          const pts = Array.from({ length: 5 }, (_, i) => [24 + i * 22 + r() * 10, 90 + r() * 60]);
+          parts.push(`<path d="M${pts.map((p) => p.join(' ')).join(' L')}" fill="none" stroke="${fg}" stroke-width="1.2" stroke-opacity=".45"/>`, ...pts.map(([x, y]) => circ(x, y, 3, 0.95)));
+        } else {
+          const cx = 70 + r() * 70; const cy = 60 + r() * 40; const rr = 34 + r() * 22; const off = 0.35 + r() * 0.35;
+          parts.push(`<circle cx="${cx}" cy="${cy}" r="${rr}" fill="${fg}" fill-opacity=".9"/><circle cx="${cx + rr * off}" cy="${cy - rr * 0.3}" r="${rr * 0.92}" fill="${t.bg}"/>`);
+        }
         break;
       }
       case 'array': {
@@ -482,16 +502,48 @@
         break;
       }
       case 'code': {
-        const lines = 8 + Math.floor(r() * 3); let d = 0; const hot = Math.floor(r() * lines);
-        for (let i = 0; i < lines; i++) { d = Math.max(0, Math.min(3, d + (r() < 0.35 ? 1 : r() < 0.5 ? -1 : 0))); const w = 30 + r() * 80; parts.push(rect(24 + d * 16, 62 + i * 11, w, 5, i === hot ? 0.95 : 0.35)); }
+        if (v === 1) {
+          // terminal: prompt lines and a block cursor
+          for (let i = 0; i < 6; i++) { parts.push(`<path d="M24 ${66 + i * 16} l6 4 -6 4" fill="none" stroke="${fg}" stroke-width="2" stroke-opacity=".7"/>`, rect(38, 67 + i * 16, 20 + r() * 90, 5, i === 5 ? 0.95 : 0.35)); }
+          parts.push(rect(38 + 20 + r() * 60, 146, 9, 14, 0.95));
+        } else if (v === 2) {
+          // braces around a block
+          parts.push(`<text x="22" y="128" font-family="JetBrains Mono, monospace" font-size="76" fill="${fg}" fill-opacity=".85">{</text><text x="132" y="128" font-family="JetBrains Mono, monospace" font-size="76" fill="${fg}" fill-opacity=".85">}</text>`);
+          for (let i = 0; i < 4; i++) parts.push(rect(68, 70 + i * 13, 20 + r() * 40, 5, 0.3 + r() * 0.5));
+        } else if (v === 3) {
+          // diff: removed and added lines
+          for (let i = 0; i < 8; i++) { const add = r() < 0.5; const a = i === 3 || i === 5; parts.push(rect(14, 60 + i * 13, 172, 11, a ? (add ? 0.22 : 0.1) : 0.04), rect(20, 63 + i * 13, 5, 5, a ? 0.95 : 0.2), rect(32, 63 + i * 13, 30 + r() * 110, 5, a ? 0.9 : 0.3)); }
+        } else {
+          const lines = 8 + Math.floor(r() * 3); let d = 0; const hot = Math.floor(r() * lines);
+          for (let i = 0; i < lines; i++) { d = Math.max(0, Math.min(3, d + (r() < 0.35 ? 1 : r() < 0.5 ? -1 : 0))); const w = 30 + r() * 80; parts.push(rect(24 + d * 16, 62 + i * 11, w, 5, i === hot ? 0.95 : 0.35)); }
+        }
         break;
       }
       case 'loop': {
-        // agent ⇄ environment; positions vary per lesson
-        const ax = 20 + r() * 20; const ay = 66 + r() * 20; const ex = 104 + r() * 20; const ey = 112 + r() * 16;
-        parts.push(rect(ax, ay, 62, 40, 0.85), rect(ex, ey, 62, 40, 0.35, 2));
-        parts.push(`<path d="M${ax + 62} ${ay + 16} C ${ex + 30} ${ay - 4}, ${ex + 50} ${ay + 16}, ${ex + 38} ${ey}" fill="none" stroke="${fg}" stroke-width="2.5" stroke-opacity=".8"/><path d="M${ex} ${ey + 22} C ${ax + 30} ${ey + 42}, ${ax + 14} ${ey + 22}, ${ax + 26} ${ay + 40}" fill="none" stroke="${fg}" stroke-width="2.5" stroke-opacity=".5"/>`);
-        parts.push(circ(ex + 38, ey, 4, 1), circ(ax + 26, ay + 40, 4, 1));
+        if (v === 1) {
+          // grid world: a path from start to goal
+          const N = 5; const s = 26; const x0 = 35; const y0 = 50; let cx = 0; let cy = N - 1; const path = [[cx, cy]];
+          while (cx < N - 1 || cy > 0) { if (cx < N - 1 && (cy === 0 || r() < 0.5)) cx++; else cy--; path.push([cx, cy]); }
+          for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) parts.push(rect(x0 + j * s, y0 + i * s, s - 3, s - 3, 0.1));
+          path.forEach(([px, py], k) => parts.push(rect(x0 + px * s, y0 + py * s, s - 3, s - 3, 0.25 + 0.6 * (k / path.length))));
+          parts.push(circ(x0 + (N - 1) * s + s / 2 - 1.5, y0 + s / 2 - 1.5, 6, 1));
+        } else if (v === 2) {
+          // reward curve climbing over episodes
+          let d = ''; let y = 160;
+          for (let x = 14; x <= 190; x += 8) { y = Math.max(64, 160 - 92 * (1 - Math.exp(-(x - 14) / 60)) + (r() - 0.5) * 22); d += `${x > 14 ? 'L' : 'M'}${x} ${y.toFixed(1)} `; parts.push(circ(x, y, 1.6, 0.45)); }
+          parts.push(`<path d="${d}" fill="none" stroke="${fg}" stroke-width="2.6" stroke-opacity=".95"/>`, line(14, 166, 190, 166, 1.2, 0.35));
+        } else if (v === 3) {
+          // action tree from one state
+          const root = [100, 62]; const kids = [[44, 112], [100, 112], [156, 112]]; const best = Math.floor(r() * 3);
+          kids.forEach(([x, y], i) => { parts.push(line(root[0], root[1], x, y, i === best ? 3 : 1.6, i === best ? 0.95 : 0.35), circ(x, y, 9, i === best ? 0.95 : 0.35)); [-14, 14].forEach((o) => parts.push(line(x, y, x + o, 156, 1.2, 0.3), circ(x + o, 156, 5, 0.3))); });
+          parts.push(circ(root[0], root[1], 11, 0.95));
+        } else {
+          // agent ⇄ environment; positions vary per lesson
+          const ax = 20 + r() * 20; const ay = 66 + r() * 20; const ex = 104 + r() * 20; const ey = 112 + r() * 16;
+          parts.push(rect(ax, ay, 62, 40, 0.85), rect(ex, ey, 62, 40, 0.35, 2));
+          parts.push(`<path d="M${ax + 62} ${ay + 16} C ${ex + 30} ${ay - 4}, ${ex + 50} ${ay + 16}, ${ex + 38} ${ey}" fill="none" stroke="${fg}" stroke-width="2.5" stroke-opacity=".8"/><path d="M${ex} ${ey + 22} C ${ax + 30} ${ey + 42}, ${ax + 14} ${ey + 22}, ${ax + 26} ${ay + 40}" fill="none" stroke="${fg}" stroke-width="2.5" stroke-opacity=".5"/>`);
+          parts.push(circ(ex + 38, ey, 4, 1), circ(ax + 26, ay + 40, 4, 1));
+        }
         break;
       }
       case 'bell': {
@@ -550,9 +602,26 @@
         break;
       }
       case 'target': {
-        const cx = 120; const cy = 110;
-        for (let i = 4; i >= 1; i--) parts.push(circ(cx, cy, i * 13, i % 2 ? 0.25 : 0.12));
-        parts.push(circ(cx, cy, 6, 1), line(30 + r() * 20, 60, cx - 3, cy - 3, 2.5, 0.95));
+        if (v === 1) {
+          // staircase: levels climbed toward an offer
+          const steps = 5; const top = Math.floor(r() * 2) + 3;
+          for (let i = 0; i < steps; i++) parts.push(rect(20 + i * 32, 160 - (i + 1) * 20, 30, (i + 1) * 20, i <= top ? 0.25 + i * 0.12 : 0.1));
+          parts.push(circ(35 + top * 32, 160 - (top + 1) * 20 - 10, 7, 1));
+        } else if (v === 2) {
+          // offer letter with a check
+          const x = 44 + r() * 20; const y = 58;
+          parts.push(rect(x, y, 100, 116, 0.14), rect(x, y, 100, 116, 0.6, 2));
+          for (let i = 0; i < 5; i++) parts.push(rect(x + 12, y + 16 + i * 12, 40 + r() * 36, 4, 0.4));
+          parts.push(`<path d="M${x + 58} ${y + 94} l10 10 20 -24" fill="none" stroke="${fg}" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>`);
+        } else if (v === 3) {
+          // summit with a flag
+          const px = 90 + r() * 30;
+          parts.push(`<path d="M10 170 L${px} 72 L190 170 Z" fill="${fg}" fill-opacity=".22"/><path d="M50 170 L${px - 40} 120 L${px} 170 Z" fill="${fg}" fill-opacity=".14"/>`, line(px, 72, px, 40, 2.5, 0.95), `<path d="M${px} 40 h26 l-6 8 6 8 h-26z" fill="${fg}" fill-opacity=".95"/>`);
+        } else {
+          const cx = 100 + r() * 40; const cy = 96 + r() * 28;
+          for (let i = 4; i >= 1; i--) parts.push(circ(cx, cy, i * 13, i % 2 ? 0.25 : 0.12));
+          parts.push(circ(cx, cy, 6, 1), line(30 + r() * 20, 60, cx - 3, cy - 3, 2.5, 0.95));
+        }
         break;
       }
       default: break;
@@ -1110,7 +1179,7 @@
     const ls = LESSONS.playbook || []; const next = ls.find((l) => !isLearned(l.id)) || ls[0];
     const bill = `<section class="billboard has-art playbook-bill" style="--track:${TRACK.playbook.fg}"><div class="bill-art">${[0, 1, 2].map((i) => poster('playbook', 40 + i, `pb${i}`)).join('')}</div>
       <h1>Land the job</h1><p class="bill-sub">How people actually get offers at Google, Meta, Microsoft, NVIDIA, OpenAI and Anthropic, what to fix in your own approach, and a dated plan. Researched and sourced.</p>
-      ${next ? `<div class="bill-actions"><a class="btn primary lg" href="#/lesson/playbook/${next.idx}">${icon('play')}${isLearned(next.id) ? 'Start over' : `Read: ${esc(next.short)}`}</a></div>` : ''}</section>`;
+      ${next ? `<div class="bill-actions"><a class="btn primary lg" href="#/lesson/playbook/${next.idx}">${icon('play')}${isLearned(next.id) ? 'Start over' : `<span class="pb-long">Read: ${esc(next.short)}</span><span class="pb-short">Read chapter ${String(next.idx + 1).padStart(2, '0')}</span>`}</a></div>` : ''}</section>`;
     return bill + row('pb', 'All chapters', `<span class="num">${ls.filter((l) => isLearned(l.id)).length}/${ls.length}</span> read`, ls.map((l) => lessonTile(l.id)).join(''));
   };
 
