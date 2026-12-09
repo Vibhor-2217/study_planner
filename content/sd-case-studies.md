@@ -1,24 +1,19 @@
 # Case study: URL shortener (TinyURL / bit.ly)
-<!-- mins: 12 | tags: case-study, url-shortener, hashing, caching -->
+<!-- mins: 14 | tags: case-study, url-shortener, hashing, caching -->
+
+> [!TLDR]
+> A URL shortener is a giant read-heavy key-value lookup: `code -> long_url`. Writes lease blocks of IDs from a counter, scramble them, and base62-encode them into 7-character codes (no collisions, no per-write coordination). Redirects go through a Redis cache in front of a horizontally sharded key-value store, and click analytics flow asynchronously through Kafka so they never slow a redirect.
 
 A classic warm-up. The system is simple, so the interviewer looks for crisp estimates, a good key generation scheme, and a read-optimised path.
 
 ## Requirements
 
-Functional:
-
-- Given a long URL, return a short URL (e.g. sho.rt/aZ3kP9q).
-- Visiting the short URL redirects to the long URL.
-- Optional: custom aliases, expiry time, basic click analytics.
-
-Out of scope: user accounts management UI, link previews.
-
-Non-functional:
-
-- Very high read availability; redirects must be fast (p99 under about 50 ms server-side).
-- Short codes must be unique and not guessable in sequence (to avoid enumeration), ideally.
-- Durable: a created link should work for years.
-- Read-heavy: roughly 100:1 reads to writes.
+- **Functional:** shorten a long URL to a short one (e.g. sho.rt/aZ3kP9q); visiting the short URL redirects to the long URL; optional custom aliases, expiry time, basic click analytics.
+- **Out of scope:** user accounts management UI, link previews.
+- **Fast, available reads:** redirects p99 under about 50 ms server-side, very high availability.
+- **Unique, non-enumerable codes:** never collide; ideally not guessable in sequence.
+- **Durable:** a created link should work for years.
+- **Read-heavy:** roughly 100:1 reads to writes.
 
 ## Estimates
 
@@ -27,6 +22,12 @@ Non-functional:
 - Storage: each record about 500 bytes (long URL up to 2 KB but average smaller, code, timestamps, owner). 100M/day x 365 x 10 years = 365B records x 500 B = about 180 TB over 10 years.
 - Code length: base62 (a-z, A-Z, 0-9). 62^6 = 56.8 billion, 62^7 = 3.5 trillion. We need 365B over 10 years, so 7 characters.
 - Cache: 20% of daily-read URLs are hot. If 1B distinct URLs read per day, 20% x 1B x 500 B = 100 GB, a small Redis cluster.
+
+```diagram
+{"type":"matrix","title":"Back-of-envelope numbers","rows":["Writes","Reads","Storage (10 y)","Code length","Hot cache"],"cols":["Value","How"],
+ "values":[["1.2K/s avg, 3K/s peak","100M/day ÷ 86,400"],["120K/s avg, 300K/s peak","100 × writes"],["≈ 180 TB","365B rows × 500 B"],["7 chars base62","62^7 ≈ 3.5T > 365B"],["≈ 100 GB","20% × 1B × 500 B"]],
+ "hl":[[1,0]],"caption":"Reads outnumber writes 100 to 1, so the cache, not the database, carries the system."}
+```
 
 Conclusion: reads dominate; caching is the main lever. Storage is large but simple key-value.
 
@@ -51,20 +52,58 @@ Clicks go to a separate analytics pipeline, not the urls table.
 
 ## High-level design
 
-```text
-                     +-------------------+
- Client -- POST ---> |  LB -> Write API  | --> Key generator (ranges from counter / KGS)
-                     +-------------------+          |
-                              |                     v
-                              +-------------> URL store (DynamoDB/Cassandra, sharded by code)
-                                                    ^
- Browser -- GET /code --> CDN/edge? --> LB --> Redirect service --> Redis cache
-                                                    |  (miss) ------+
-                                                    v
-                                            Click events -> Kafka -> Analytics (stream/batch)
+```diagram
+{"type":"flow","title":"URL shortener: write path and read path","gap":[170,104],"nodes":[
+ {"id":"c","label":"Client","kind":"actor","col":0,"row":0},
+ {"id":"w","label":"Write API","sub":"stateless","col":0,"row":1},
+ {"id":"k","label":"Range allocator","sub":"ZooKeeper / DB","col":0,"row":2.2},
+ {"id":"a","label":"ClickHouse","sub":"analytics","kind":"store","col":1,"row":0},
+ {"id":"q","label":"Kafka","sub":"clicks","kind":"queue","col":1,"row":1},
+ {"id":"db","label":"URL store","sub":"KV by code","kind":"store","col":1,"row":2.2},
+ {"id":"b","label":"Browser","kind":"actor","col":2,"row":0},
+ {"id":"r","label":"Redirect svc","sub":"stateless","col":2,"row":1,"hl":true},
+ {"id":"rc","label":"Redis","sub":"code → URL","kind":"cache","col":2,"row":2.2}],
+ "edges":[{"from":"c","to":"w","label":"POST"},{"from":"w","to":"k","label":"lease range"},
+ {"from":"w","to":"db","label":"put"},
+ {"from":"b","to":"r","label":"GET /code"},{"from":"r","to":"rc","label":"1. get"},
+ {"from":"r","to":"db","label":"2. miss"},{"from":"r","to":"q","style":"dashed"},
+ {"from":"q","to":"a","label":"stream","style":"dashed"}],
+ "groups":[{"label":"Write path","nodes":["c","w","k"]},{"label":"Read path","nodes":["b","r","rc"]}],
+ "caption":"The redirect service is the hot path: 300K/s peak, answered mostly from Redis; click events leave asynchronously (dashed)."}
 ```
 
 Read path: redirect service checks Redis for code; on a miss reads the store and fills the cache; responds with a redirect; asynchronously emits a click event.
+
+```diagram
+{"type":"sequence","title":"Shorten, then redirect","actors":["Client","Service","Redis","DB"],"gap":112,"reveal":true,"messages":[
+ {"from":"Client","to":"Service","label":"POST /v1/urls","why":"The client sends the long URL (and optionally a custom alias or expiry)."},
+ {"from":"Service","to":"Service","label":"next id from range","why":"The server takes the next integer from its leased block: no network call, no lock."},
+ {"note":"code = base62(scramble(id))","over":["Service"],"why":"A reversible scramble makes consecutive IDs look random, then base62 turns it into 7 characters."},
+ {"from":"Service","to":"DB","label":"put if absent","why":"Conditional put; it can only fail for a custom alias that is already taken."},
+ {"from":"Service","to":"Client","label":"201 sho.rt/aZ3kP9q","why":"The write is done. Total cost: one DB write."},
+ {"divider":"later: someone clicks"},
+ {"from":"Client","to":"Service","label":"GET /aZ3kP9q","why":"Redirect traffic is 100x the write traffic."},
+ {"from":"Service","to":"Redis","label":"GET code","why":"Popularity is skewed, so most lookups hit the cache."},
+ {"from":"Redis","to":"Service","label":"miss","style":"dashed","why":"On a miss (a cold link) we fall back to the store."},
+ {"from":"Service","to":"DB","label":"get code","why":"A single-key read on the shard that owns the code."},
+ {"from":"Service","to":"Redis","label":"SET code, TTL","why":"Cache-aside fill so the next click is a hit."},
+ {"from":"Service","to":"Client","label":"302 Location: long_url","hl":true,"why":"302 means the browser comes back every time, so we can count clicks and expire links."},
+ {"note":"async: click event to Kafka","over":["Service"],"why":"Analytics never block the redirect."}]}
+```
+
+## Key decisions
+
+> [!KEY] Codes from leased ID ranges, not hashes
+> **Choice:** each write server leases a block of counter values and encodes them locally. **Why:** zero collisions and zero coordination per write. **Cost:** a crashed server wastes the rest of its block (harmless with 3.5T codes), and IDs need scrambling to avoid enumeration.
+
+> [!KEY] Key-value store sharded by code
+> **Choice:** DynamoDB/Cassandra (or sharded MySQL) with `code` as the partition key. **Why:** the only access pattern is a point lookup, which scales linearly with shards. **Cost:** no cheap secondary queries (e.g. "all links by user" needs its own index).
+
+> [!KEY] Cache-aside Redis in front of the store
+> **Choice:** check Redis first, fill on miss, LRU eviction. **Why:** 300K/s peak reads with heavy skew means a ~100 GB cache absorbs most traffic. **Cost:** stale entries after delete/expiry unless you invalidate or use short TTLs.
+
+> [!KEY] 302 by default, analytics async
+> **Choice:** 302 redirects plus click events to Kafka. **Why:** every click is observable and links can be revoked. **Cost:** more load than 301, which browsers would cache.
 
 ## Deep dives
 
@@ -77,7 +116,16 @@ Read path: redirect service checks Redis for code; on a miss reads the store and
 | Range allocation | Each server leases a block of 1M IDs from a coordinator (ZooKeeper/DB), encodes locally | No per-write coordination, no collisions | Lost ranges on crash (fine); still sequential within a range |
 | Pre-generated key service (KGS) | Offline generate random unique codes into a table; servers fetch batches | Random-looking, no collision checks at write time | Extra service and storage; must mark keys used atomically |
 
-Choice: range allocation with a bijective scramble. Each write server leases a range of counter values; before base62-encoding, apply a reversible permutation (e.g. multiply by a large odd constant modulo 62^7 or a small Feistel network) so consecutive IDs produce non-sequential codes. No collisions, no DB check, not trivially enumerable. Custom aliases are inserted with a conditional put (fail if exists).
+Choice: range allocation with a bijective scramble. Each write server leases a range of counter values; before base62-encoding, apply a reversible permutation of the space \( [0, 62^7) \) so consecutive IDs produce non-sequential codes. Two simple options: multiply by a constant \( a \) that is coprime to \( 62^7 \) (odd and not divisible by 31, otherwise two IDs map to the same code) modulo \( 62^7 \), or better, a small keyed Feistel network (format-preserving encryption), which is much harder to reverse-engineer. No collisions, no DB check, not trivially enumerable. Custom aliases are inserted with a conditional put (fail if exists).
+
+```diagram
+{"type":"array","title":"Range allocation over time","rows":[{"label":"blocks","cells":["0-1M","1M-2M","2M-3M","3M-4M","4M-5M"],"indices":false}],
+ "steps":[
+  {"rows":[{"label":"blocks","cells":["0-1M","1M-2M","2M-3M","3M-4M","4M-5M"],"indices":false,"hl":[0]}],"pointers":[{"at":0,"label":"S1"}],"note":"S1 leases [0, 1M): one coordinator write, then a million local allocations."},
+  {"rows":[{"label":"blocks","cells":["0-1M","1M-2M","2M-3M","3M-4M","4M-5M"],"indices":false,"hl":[0,1]}],"pointers":[{"at":0,"label":"S1"},{"at":1,"label":"S2"}],"note":"S2 leases [1M, 2M). The two servers never talk to each other, yet can never collide."},
+  {"rows":[{"label":"blocks","cells":["0-1M","1M-2M","2M-3M","3M-4M","4M-5M"],"indices":false,"hl":[0],"bad":[1]}],"pointers":[{"at":0,"label":"S1"},{"at":1,"label":"S2 dies"}],"note":"S2 crashes halfway. The unused half of its block is simply skipped: we lose IDs, never correctness."},
+  {"rows":[{"label":"blocks","cells":["0-1M","1M-2M","2M-3M","3M-4M","4M-5M"],"indices":false,"ok":[0],"hl":[2,3],"bad":[1]}],"pointers":[{"at":2,"label":"S1"},{"at":3,"label":"S3"}],"note":"S1 exhausts its block and leases the next free one; a new server S3 takes another. The coordinator is touched once per million writes."}]}
+```
 
 ### 2. 301 vs 302 redirect
 
@@ -98,6 +146,24 @@ Choice: 302 if analytics or expiry matter (bit.ly-style); 301 if only cost matte
 
 Emit click events (code, timestamp, referrer, country, user agent) to Kafka asynchronously. A stream job aggregates counts per code per minute into an OLAP store (ClickHouse, Druid). Redirect latency is unaffected even if analytics is down.
 
+## Pitfalls
+
+> [!PITFALL] Hash-and-truncate without a collision plan
+> Truncating MD5 to 7 characters means collisions are a certainty at billions of rows (birthday bound: about 40% chance already at \( \sqrt{62^7} \approx 1.9 \)M random codes). If you propose hashing, you must say "check, then re-hash with a salt".
+
+> [!PITFALL] Picking 301 without mentioning analytics
+> A 301 is cached by browsers, so repeat clicks never reach you. Saying "301 because it is permanent" without the analytics and revocation trade-off is a classic miss.
+
+> [!PITFALL] Putting analytics writes on the redirect path
+> Incrementing a counter row in the URL table on every click turns a read-only hot path into a hot-key write storm. Emit an event and aggregate elsewhere.
+
+> [!DEEP] How real shorteners do it
+> - **Bitly** has served `301 Moved Permanently` with a short `Cache-Control: private, max-age=90` header. That gets the SEO meaning of "permanent" while still forcing browsers back after 90 seconds, so clicks remain countable: a neat third option beyond "301 vs 302".
+> - **Twitter's t.co** wraps every link in a tweet so it can check URLs against malware lists at click time and measure engagement; this is why abuse scanning belongs on both the create and the redirect path.
+> - **Format-preserving encryption:** a 3-4 round Feistel network over the 41-42 bits needed for \( 62^7 \) (with cycle-walking to stay inside the range) gives a keyed bijection. Libraries like Hashids/Sqids do a lighter version of the same idea for public IDs.
+> - **Birthday maths:** with \( N \) possible codes and \( k \) issued random codes, the collision probability is about \( 1 - e^{-k^2/2N} \). For \( N = 62^7 \) it passes 50% near \( k \approx 1.2\sqrt{N} \approx 2.2 \)M, which is why random codes need an existence check and counters do not.
+> - **Multi-region writes:** give each region a disjoint ID range (or a region prefix bit) so regions never need to coordinate on creation.
+
 ## Bottlenecks & follow-ups
 
 - "What if the key generator coordinator dies?" Servers hold leased ranges; coordinator (ZooKeeper/DB with replicas) only needed when a range is exhausted.
@@ -106,12 +172,23 @@ Emit click events (code, timestamp, referrer, country, user agent) to Kafka asyn
 - "Same long URL twice?" Either return a new code (simpler) or look up an index on hash(long_url) (dedup at the cost of an extra index).
 - "Hot partition in the store?" Codes are scrambled, so writes spread evenly; reads absorbed by cache.
 
+> [!INTERVIEW] Likely follow-ups
+> - "Make codes 6 characters." 62^6 = 57B covers about 1.5 years at 100M/day; discuss recycling expired codes or a longer alphabet.
+> - "Design the analytics dashboard." Kafka to a stream aggregator (Flink) to ClickHouse, keyed by (code, minute); approximate uniques with HyperLogLog.
+> - "One link gets 1M clicks/s." In-process cache on every redirect server plus CDN-level redirect caching with a short TTL.
+
+> [!REMEMBER]
+> - Shortener = read-heavy KV lookup; 100:1 reads to writes means cache first, then a sharded KV store.
+> - Leased ID ranges + reversible scramble + base62 gives unique, non-sequential 7-character codes with no per-write coordination.
+> - 302 (or 301 with a short max-age) keeps clicks observable; analytics go async via Kafka.
+
 ### Check yourself
 - Why 7 base62 characters for 365B URLs? :: 62^6 is about 57 billion (too few); 62^7 is about 3.5 trillion (enough headroom).
 - What is the trade-off between 301 and 302? :: 301 is cached by browsers (less load, no analytics, hard to change); 302 hits the server each time (analytics, revocable).
 - Why is hash-and-truncate code generation awkward? :: Truncated hashes collide, so every write needs a DB existence check and retry with a salt.
 - How do you prevent sequential, guessable codes with a counter? :: Apply a reversible permutation/scramble to the integer before base62 encoding (or use a pre-generated random key pool).
 - Why keep click analytics off the redirect path? :: To keep redirects fast and available; analytics is processed asynchronously via Kafka.
+- Why must a multiplicative scramble use a constant coprime to 62^7? :: Otherwise the map is not a bijection and two IDs can produce the same code.
 
 ### Flashcards
 - URL shortener read:write ratio assumption :: About 100:1, so caching dominates the design.
@@ -120,30 +197,34 @@ Emit click events (code, timestamp, referrer, country, user agent) to Kafka asyn
 - Key generation service (KGS) :: Pre-generates unique random codes and hands them out in batches.
 - 302 redirect benefit :: Every click reaches the service, enabling analytics and expiry.
 - URL store access pattern :: Pure key lookup by code: key-value store sharded by code.
+- Birthday bound for random 7-char base62 codes :: About 50% collision chance after roughly 2 million codes, so random codes need an existence check.
 
 # Case study: distributed rate limiter
-<!-- mins: 12 | tags: case-study, rate-limiting, redis -->
+<!-- mins: 14 | tags: case-study, rate-limiting, redis -->
+
+> [!TLDR]
+> A distributed rate limiter is middleware in the API gateway that, for every request, atomically runs a token bucket for `(rule, client)` stored in a sharded Redis cluster (one Lua script = refill + check + decrement). Rules live in a config store pushed to gateways; denied requests get 429 with Retry-After. The design hinges on atomicity across hundreds of gateways, sub-2 ms overhead, and a deliberate fail-open vs fail-closed choice when Redis is unavailable.
 
 ## Requirements
 
-Functional:
-
-- Limit requests per client identity (API key, user ID, or IP) per rule, e.g. 100 req/min per user on /search, 10 req/s per API key overall.
-- Return 429 with Retry-After and rate-limit headers when exceeded.
-- Rules configurable without redeploying (per endpoint, per tier).
-
-Non-functional:
-
-- Low latency overhead: under about 1-2 ms added per request.
-- Highly available: limiter failure must not take down the API (decide fail-open vs fail-closed).
-- Accurate enough: small over-admission is acceptable; large is not.
-- Scale: 1M requests/s across 500 API gateway instances; 50M distinct client keys.
+- **Functional:** limit requests per client identity (API key, user ID, or IP) per rule, e.g. 100 req/min per user on /search, 10 req/s per API key overall.
+- **Functional:** return 429 with Retry-After and rate-limit headers when exceeded; rules configurable without redeploying (per endpoint, per tier).
+- **Low overhead:** under about 1-2 ms added per request.
+- **Highly available:** limiter failure must not take down the API (decide fail-open vs fail-closed).
+- **Accurate enough:** small over-admission is acceptable; large is not.
+- **Scale:** 1M requests/s across 500 API gateway instances; 50M distinct client keys.
 
 ## Estimates
 
 - 1M checks/s, each a Redis operation (or script). A Redis node handles roughly 100K simple ops/s; Lua scripts are heavier, say 50K/s. So about 20-40 Redis primaries, plus replicas.
 - Memory: token bucket = 2 numbers + key, about 100 bytes per key per rule. 50M keys x 2 rules x 100 B = 10 GB. Small.
 - Network: 1M/s x ~200 bytes = 200 MB/s to the Redis cluster; fine within a datacenter.
+
+```diagram
+{"type":"matrix","title":"Rate limiter sizing","rows":["Checks","Redis primaries","Memory","Network","Added latency"],"cols":["Value","How"],
+ "values":[["1M/s","every request is checked"],["20-40 + replicas","1M ÷ 25-50K scripts/s"],["≈ 10 GB","50M × 2 rules × 100 B"],["≈ 200 MB/s","1M/s × 200 B"],["≤ 1-2 ms","one in-DC round trip"]],
+ "hl":[[1,0]],"caption":"Memory is trivial; throughput (scripts per second per shard) decides the cluster size."}
+```
 
 ## API
 
@@ -172,22 +253,82 @@ Admin:
 
 ## High-level design
 
-```text
- Client -> LB -> API Gateway instances (rate-limit middleware) --allowed--> Services
-                      |   ^                     \--denied--> 429
-                      |   | local rule cache (pushed/polled from Rules service)
-                      v   |
-                 Redis Cluster (counters, Lua token bucket)
-                      (sharded by hash slot of rl key; replicas for failover)
+```diagram
+{"type":"flow","title":"Rate limiting in the gateway","gap":[170,104],"nodes":[
+ {"id":"c","label":"Client","kind":"actor","col":1,"row":0},
+ {"id":"cfg","label":"Rules store","sub":"etcd / Postgres","kind":"store","col":2,"row":0},
+ {"id":"g","label":"API gateway","sub":"limiter middleware","col":1,"row":1.25,"hl":true},
+ {"id":"s","label":"Services","col":0,"row":2.45},
+ {"id":"r","label":"Redis Cluster","sub":"Lua token bucket","kind":"cache","col":1,"row":2.45},
+ {"id":"d","label":"429 + Retry-After","kind":"note","col":2,"row":2.45}],
+ "edges":[{"from":"c","to":"g","label":"request"},{"from":"cfg","to":"g","label":"push rules","style":"dashed"},
+ {"from":"g","to":"r","label":"EVALSHA"},{"from":"g","to":"s","label":"allowed"},{"from":"g","to":"d","label":"denied"}],
+ "groups":[{"label":"Hot path","nodes":["g","r"]}],
+ "caption":"The check is one in-datacenter round trip to the Redis shard that owns the key; rules are cached in every gateway."}
 ```
 
 The limiter runs as middleware inside the gateway (no extra network hop to a separate service), calling Redis directly. A separate rate-limit service (like Envoy's global rate limit service) is an alternative when many proxies in different languages need it.
+
+```diagram
+{"type":"sequence","title":"Allowed, then throttled","actors":["Client","Gateway","Redis"],"gap":170,"reveal":true,"messages":[
+ {"from":"Client","to":"Gateway","label":"GET /search","why":"The gateway derives the key: rule 'search' + user_id."},
+ {"from":"Gateway","to":"Redis","label":"EVALSHA bucket(key, now, cost=1)","why":"One script call; Redis runs it atomically, so 500 gateways cannot race."},
+ {"from":"Redis","to":"Redis","label":"refill, check, decrement","why":"tokens = min(cap, tokens + elapsed × rate); allow if tokens ≥ cost."},
+ {"from":"Redis","to":"Gateway","label":"allowed, remaining=41","style":"dashed","why":"Returns the decision plus data for the response headers."},
+ {"from":"Gateway","to":"Client","label":"200 + X-RateLimit-*","why":"Clients see their remaining budget on every response."},
+ {"divider":"a burst empties the bucket"},
+ {"from":"Client","to":"Gateway","label":"GET /search","why":"Same key, bucket now empty."},
+ {"from":"Gateway","to":"Redis","label":"EVALSHA bucket(...)","why":"Same atomic script."},
+ {"from":"Redis","to":"Gateway","label":"denied, retry 600 ms","style":"dashed","why":"Retry time = (cost - tokens) / rate."},
+ {"from":"Gateway","to":"Gateway","label":"cache deny until T","why":"Further requests from this key are rejected locally without touching Redis."},
+ {"from":"Gateway","to":"Client","label":"429 Retry-After: 1","hl":true,"why":"Retry-After is in whole seconds, so round up."}]}
+```
+
+## Key decisions
+
+> [!KEY] Token bucket
+> **Choice:** token bucket per (rule, client). **Why:** two numbers per key, allows controlled bursts, maps cleanly to tiers. **Cost:** bursts up to capacity are allowed by design; if you need smooth per-window counts, use a sliding window counter.
+
+> [!KEY] Atomic Lua script in Redis
+> **Choice:** refill + check + decrement in one script on the shard that owns the key. **Why:** removes read-modify-write races across 500 gateways with no distributed locks. **Cost:** scripts are slower than plain commands (fewer ops/s per shard) and block the shard while running, so keep them tiny.
+
+> [!KEY] Limiter inside the gateway
+> **Choice:** middleware in the gateway calling Redis directly. **Why:** no extra network hop; uniform enforcement for every service. **Cost:** every gateway language/runtime needs the client logic; a separate rate-limit service (Envoy-style) trades one hop for reuse.
+
+> [!KEY] Fail open by default, closed for sensitive endpoints
+> **Choice:** on Redis timeout (about 5 ms), allow with a coarse local limit; deny for login/OTP/payments. **Why:** a limiter outage must not become an API outage. **Cost:** during an outage, abusers get more traffic through on general endpoints.
 
 ## Deep dives
 
 ### 1. Algorithm choice
 
 Token bucket: two values per key, allows controlled bursts, easy to express tiers ("100/min with burst 20"). Sliding window counter is an alternative when you want smooth per-window limits with two counters. Fixed window is too bursty at boundaries; sliding log too memory-hungry at 50M keys. Choice: token bucket.
+
+```diagram
+{"type":"array","title":"Token bucket: capacity 5, refill 1 token/s","rows":[{"label":"bucket","cells":["T","T","T","T","T"],"indices":false}],
+ "steps":[
+  {"rows":[{"label":"bucket","cells":["T","T","T","T","T"],"indices":false,"ok":[0,1,2,3,4]}],"note":"t = 0 s: a new key starts full with 5 tokens."},
+  {"rows":[{"label":"bucket","cells":["T","T","·","·","·"],"indices":false,"ok":[0,1],"dim":[2,3,4]}],"note":"t = 0 s: a burst of 3 requests is allowed instantly; 2 tokens remain. Bursts are a feature."},
+  {"rows":[{"label":"bucket","cells":["T","T","T","T","·"],"indices":false,"ok":[0,1,2,3],"dim":[4]}],"note":"t = 2 s: lazy refill on the next request adds elapsed × rate = 2 tokens. No timer runs per key."},
+  {"rows":[{"label":"bucket","cells":["·","·","·","·","X"],"indices":false,"dim":[0,1,2,3],"bad":[4]}],"note":"t = 2 s: 5 requests arrive. 4 are allowed, the 5th gets 429 with Retry-After = (1 - 0) / 1 = 1 s."},
+  {"rows":[{"label":"bucket","cells":["T","T","T","T","T"],"indices":false,"ok":[0,1,2,3,4]}],"note":"Idle for 5 s, the bucket is full again, which is exactly when the key's TTL lets it expire from Redis."}]}
+```
+
+```lua
+-- KEYS[1] = rl:{rule}:{client}   ARGV = capacity, refill_per_sec, now_ms, cost
+local cap, rate = tonumber(ARGV[1]), tonumber(ARGV[2])
+local now, cost = tonumber(ARGV[3]), tonumber(ARGV[4])
+local s = redis.call('HMGET', KEYS[1], 'tokens', 'ts')
+local tokens = tonumber(s[1]) or cap          -- unseen key starts full
+local ts = tonumber(s[2]) or now
+tokens = math.min(cap, tokens + math.max(0, now - ts) / 1000 * rate)  -- lazy refill; ignore clock going backwards
+local allowed = tokens >= cost
+if allowed then tokens = tokens - cost end
+redis.call('HSET', KEYS[1], 'tokens', tokens, 'ts', now)
+redis.call('PEXPIRE', KEYS[1], math.ceil(cap / rate * 1000))  -- a full bucket needs no state
+local retry_ms = allowed and 0 or math.ceil((cost - tokens) / rate * 1000)
+return {allowed and 1 or 0, math.floor(tokens), retry_ms}
+```
 
 ### 2. Atomicity across 500 gateway instances
 
@@ -208,9 +349,33 @@ If Redis is unreachable or slow (beyond a 5 ms timeout):
 
 Redis replicas with automatic failover; losing a few seconds of counters on failover is acceptable.
 
+```diagram
+{"type":"compare","title":"When Redis is down","cols":[
+ {"title":"Fail open","points":["Allow, with a coarse per-gateway local limit","Limiter outage is invisible to users","Abusers briefly get through"],"verdict":"General APIs","hl":true},
+ {"title":"Fail closed","points":["Deny (429/503) when the check cannot run","Limiter outage becomes an outage","No abuse window"],"verdict":"Login, OTP, payments"}]}
+```
+
 ### 5. Multi-region
 
 Strict global limits need cross-region coordination (adds 100+ ms). Usually: enforce per region with limit split by expected traffic share, or sync counters asynchronously between regions and accept temporary over-admission.
+
+## Pitfalls
+
+> [!PITFALL] GET then SET from the gateway
+> Reading the counter, deciding in the gateway, then writing it back is a race: 500 gateways can all read "1 token left" and all allow. Make the whole step atomic (Lua script, or `INCR` + `EXPIRE` for fixed windows).
+
+> [!PITFALL] Fixed windows without the boundary problem
+> A 100/min fixed window allows 200 requests in two seconds around the minute boundary. If you choose it, say so and say why that is acceptable.
+
+> [!PITFALL] Forgetting the failure mode
+> "Redis is the limiter" without saying what happens when Redis times out is incomplete. Always state fail-open vs fail-closed, per endpoint class.
+
+> [!DEEP] How Stripe, Cloudflare and GitHub do it
+> - **Stripe** ("Scaling your API with rate limiters", 2017) runs four limiters: a request-rate token bucket per user, a concurrent-requests limiter (caps in-flight requests, great for slow expensive endpoints), a fleet-wide load shedder that reserves capacity for critical traffic, and a worker-utilisation shedder that drops low-priority traffic first. All backed by Redis.
+> - **Cloudflare** ("How we built rate limiting capable of scaling to millions of domains", 2017) uses the sliding window counter: estimate = current window count + previous window count × overlap fraction. On 400M requests they measured only 0.003% of requests wrongly allowed or limited, using two counters per key.
+> - **GCRA** (generic cell rate algorithm, from ATM networks) is a token bucket stored as a single timestamp, the "theoretical arrival time": allow if `now ≥ TAT - burst_tolerance`, then `TAT = max(TAT, now) + interval`. One number per key; used by the redis-cell module and many libraries.
+> - **GitHub** (engineering blog, 2021) moved API rate limits to a sharded, replicated Redis setup with Lua scripts, and made the script return the reset time so all replicas agree on headers.
+> - **Clock skew:** if gateways pass `now`, a gateway with a fast clock refills buckets early. Either use Redis `TIME` inside the script (safe with effect replication, the default since Redis 5) or clamp negative elapsed time as the script above does.
 
 ## Bottlenecks & follow-ups
 
@@ -219,6 +384,16 @@ Strict global limits need cross-region coordination (adds 100+ ms). Usually: enf
 - "How do you limit by cost, not count?" Pass cost (e.g. tokens for LLM calls, rows exported) and deduct that many tokens.
 - "How do you change rules live?" Rules stored centrally, pushed to gateways via watch (etcd) or polled every few seconds.
 - "Distributed denial of service?" Rate limiting alone isn't enough against large DDoS; combine with CDN/WAF at the edge.
+
+> [!INTERVIEW] Likely follow-ups
+> - "Limit concurrent requests, not rate." Use a counter incremented on start and decremented on finish, with a TTL-based lease per request so crashed requests do not leak slots (Stripe's concurrent limiter).
+> - "Exact global limit across 3 regions." Either one home region per key (extra latency for remote users) or split the budget per region and rebalance periodically.
+> - "Per-tenant fairness under overload." Load shedding by priority class, not just per-key limits.
+
+> [!REMEMBER]
+> - Token bucket in Redis via one atomic Lua script per (rule, client) key; TTL equals time to refill.
+> - The limiter lives in the gateway; deny decisions can be cached locally; local leased allotments cut Redis load.
+> - Decide failure behaviour explicitly: fail open for general traffic, fail closed for abuse-sensitive endpoints.
 
 ### Check yourself
 - Why is a Lua script used for the token bucket in Redis? :: To make refill, check, and decrement one atomic operation across concurrent gateways.
@@ -234,33 +409,35 @@ Strict global limits need cross-region coordination (adds 100+ ms). Usually: enf
 - Fail closed endpoints :: Login, OTP/SMS sending, payments: abuse-sensitive operations.
 - Rules distribution :: Central config store with watches or polling, cached in gateways.
 - Rate limiter memory estimate :: About 100 bytes per key per rule; 50M keys is roughly 5-10 GB.
+- GCRA :: Token bucket stored as one timestamp (theoretical arrival time) per key; allow if now is at least TAT minus burst tolerance.
 
 # Case study: distributed key-value store / cache
-<!-- mins: 14 | tags: case-study, key-value, dynamo, consistent-hashing -->
+<!-- mins: 16 | tags: case-study, key-value, dynamo, consistent-hashing -->
+
+> [!TLDR]
+> A Dynamo-style key-value store hashes keys onto a consistent-hashing ring of virtual nodes, stores each key on N = 3 replicas in different racks, and lets any node coordinate a request using tunable quorums (W = 2, R = 2). Each node is an LSM tree (commit log, memtable, SSTables). Availability comes from sloppy quorums and hinted handoff; convergence comes from read repair, Merkle-tree anti-entropy and gossip.
 
 Design something like Amazon Dynamo, Cassandra, or a distributed cache. This case tests whether you can combine partitioning, replication, quorums, and storage engines into one coherent system.
 
 ## Requirements
 
-Functional:
-
-- put(key, value), get(key), delete(key).
-- Values up to about 1 MB; keys up to a few hundred bytes.
-- Optional TTL per key.
-
-Non-functional:
-
-- Scale: 100 TB of data, 1M ops/s (read:write about 1:1 to 10:1).
-- Low latency: p99 under 10 ms.
-- Highly available: always writable (AP); tolerate node and rack failures.
-- Tunable consistency per request.
-- Horizontal scalability: add nodes without downtime.
+- **Functional:** put(key, value), get(key), delete(key); values up to about 1 MB, keys up to a few hundred bytes; optional TTL per key.
+- **Scale:** 100 TB of data, 1M ops/s (read:write about 1:1 to 10:1).
+- **Latency:** p99 under 10 ms.
+- **Availability:** always writable (AP); tolerate node and rack failures.
+- **Tunable consistency** per request; **horizontal scalability:** add nodes without downtime.
 
 ## Estimates
 
 - 100 TB x replication factor 3 = 300 TB. At about 4 TB usable per node, about 75 nodes for storage; plan 100 for headroom and compaction space.
 - 1M ops/s / 100 nodes = 10K ops/s per node: comfortable for SSD-backed LSM stores.
-- Average value 10 KB: at 1M ops/s, about 10 GB/s cluster-wide network. With RF=3 writes, internal traffic is higher; 25 Gbps NICs per node needed.
+- Average value 10 KB: at 1M ops/s, about 10 GB/s cluster-wide, so about 100 MB/s of client traffic per node. RF = 3 replication, repair and streaming multiply internal traffic several times, so 10 Gbps NICs suffice and 25 Gbps gives headroom for rebalancing.
+
+```diagram
+{"type":"matrix","title":"Cluster sizing","rows":["Logical data","Stored (RF=3)","Nodes","Ops per node","Network"],"cols":["Value","How"],
+ "values":[["100 TB","requirement"],["300 TB","100 TB × 3"],["≈ 75, plan 100","300 TB ÷ 4 TB + headroom"],["10K ops/s","1M ÷ 100 nodes"],["≈ 10 GB/s","1M ops/s × 10 KB"]],
+ "hl":[[2,0]],"caption":"Storage decides the node count; per-node throughput is then comfortable."}
+```
 
 ## API
 
@@ -278,29 +455,86 @@ Opaque bytes per key. Internally each stored version carries metadata: (key, val
 
 ## High-level design
 
-```text
- Client (or smart client library knowing the ring)
-    |
-    v
- Any node (coordinator for this request)
-    |  hash(key) -> ring -> preference list [N1, N2, N3]
-    +--> N1 --+
-    +--> N2   +--> wait for W acks (write) or R replies (read)
-    +--> N3 --+
-
- Each node:
-   Commit log (append) -> Memtable (in memory) -> flush -> SSTables on disk
-   Bloom filter + sparse index per SSTable; background compaction
-
- Cluster membership and failure detection: gossip protocol
- Anti-entropy: Merkle trees per token range
+```diagram
+{"type":"flow","title":"Leaderless replication on a hash ring","gap":[170,104],"nodes":[
+ {"id":"c","label":"Client","sub":"or smart client","kind":"actor","col":1,"row":0},
+ {"id":"co","label":"Coordinator","sub":"any node","col":1,"row":1.1,"hl":true},
+ {"id":"n1","label":"N1","sub":"rack A","kind":"store","col":0,"row":2.4},
+ {"id":"n2","label":"N2","sub":"rack B","kind":"store","col":1,"row":2.4},
+ {"id":"n3","label":"N3","sub":"rack C","kind":"store","col":2,"row":2.4},
+ {"id":"h","label":"N4 (hint)","sub":"if N3 is down","kind":"store","col":2,"row":1.1},
+ {"id":"note","label":"wait for W acks or R replies","kind":"note","col":0,"row":1.1}],
+ "edges":[{"from":"c","to":"co","label":"put / get"},{"from":"co","to":"n1"},{"from":"co","to":"n2","label":"hash → ring"},{"from":"co","to":"n3"},
+ {"from":"co","to":"h","style":"dashed"},{"from":"h","to":"n3","label":"handoff","style":"dashed"},
+ {"from":"n1","to":"n2","dir":"both","style":"dashed"},{"from":"n2","to":"n3","dir":"both","style":"dashed"}],
+ "groups":[{"label":"N = 3","nodes":["n1","n2","n3"]}],
+ "caption":"Any node coordinates: it sends to all N replicas of k and answers after W (or R) respond. If N3 is down, N4 keeps a hinted copy. Dashed links are gossip, repair and handoff."}
 ```
+
+Each node runs the same storage engine:
+
+```diagram
+{"type":"stack","title":"Inside one node: LSM tree","layers":[
+ {"label":"Commit log","sub":"append-only","tag":"write"},
+ {"label":"Memtable (sorted, RAM)","sub":"then ack","hl":true},
+ {"label":"SSTables L0","sub":"recent flushes"},
+ {"label":"SSTables L1..Ln","sub":"Bloom + index"},
+ {"label":"Block cache","sub":"hot reads","tag":"read"}],
+ "side":[{"label":"Writes: sequential I/O","from":0,"to":1},{"label":"Reads: newest first","from":1,"to":3}]}
+```
+
+Cluster membership and failure detection use a gossip protocol; anti-entropy uses Merkle trees per token range.
+
+```diagram
+{"type":"sequence","title":"Quorum write, then read with read repair (N=3, W=2, R=2)","actors":["Client","Coord","N1","N3"],"gap":112,"reveal":true,"messages":[
+ {"from":"Client","to":"Coord","label":"put(k, v2, ctx)","why":"Any node can coordinate; smart clients pick a replica directly to save a hop."},
+ {"from":"Coord","to":"N1","label":"write v2","why":"The coordinator sends the write to all N = 3 replicas in parallel (N2 not drawn)."},
+ {"from":"Coord","to":"N3","label":"write v2","why":"N3 is slow or partitioned this time."},
+ {"from":"N1","to":"Coord","label":"ack","style":"dashed","why":"First ack."},
+ {"note":"N2 acks too: W = 2 reached","over":["Coord","N1"],"why":"The coordinator does not wait for N3."},
+ {"from":"Coord","to":"Client","label":"ok","why":"Latency is the 2nd-fastest replica, not the slowest."},
+ {"divider":"later: a read"},
+ {"from":"Client","to":"Coord","label":"get(k)","why":"Read at QUORUM."},
+ {"from":"Coord","to":"N1","label":"read k","why":"Ask replicas (often a full read from one and digests from others)."},
+ {"from":"Coord","to":"N3","label":"read k","why":"N3 never got v2."},
+ {"from":"N3","to":"Coord","label":"v1 (stale)","style":"dashed","why":"R = 2 replies are in: v2 from N1, v1 from N3."},
+ {"from":"Coord","to":"Client","label":"v2","why":"R + W > N guarantees at least one reply has the newest acknowledged write; pick it by version."},
+ {"from":"Coord","to":"N3","label":"read repair: v2","hl":true,"why":"The coordinator fixes the stale replica in the background."}]}
+```
+
+## Key decisions
+
+> [!KEY] Consistent hashing with virtual nodes
+> **Choice:** many tokens per physical node on a hash ring. **Why:** adding or removing a node moves only about 1/N of keys, spread across many peers; bigger machines get more tokens. **Cost:** ring metadata to gossip, and range scans across keys are impossible (hashing destroys order).
+
+> [!KEY] Leaderless replication with tunable quorums
+> **Choice:** N = 3 across racks/AZs, W = 2, R = 2 by default, per-request override. **Why:** no leader election on the write path, tolerates one replica down, R + W > N gives overlap. **Cost:** concurrent writes create conflicts that need resolution; no linearizability.
+
+> [!KEY] LSM-tree storage engine
+> **Choice:** commit log + memtable + SSTables with compaction. **Why:** writes are sequential I/O, so write throughput is very high. **Cost:** read amplification (several SSTables per read) and write amplification from compaction; Bloom filters and caches mitigate it.
+
+> [!KEY] Sloppy quorum + hinted handoff
+> **Choice:** if a preferred replica is down, write to the next healthy node with a hint. **Why:** the system stays writable during failures (AP). **Cost:** during failures R + W > N no longer guarantees overlap with the true replicas.
 
 ## Deep dives
 
 ### 1. Partitioning: consistent hashing with virtual nodes
 
 Keys are hashed onto a ring; each physical node owns many virtual node tokens. Adding a node takes small slices from many nodes (only about 1/N of data moves), and a failed node's load spreads evenly. Heterogeneous machines get proportionally more tokens.
+
+```diagram
+{"type":"graph","title":"Ring with virtual nodes (A, B, C own 2 tokens each)","unit":80,"nodes":[
+ {"id":"A1","x":2.5,"y":0},{"id":"k","x":3.79,"y":0.47},{"id":"D1","x":4.47,"y":1.65},{"id":"B1","x":4.23,"y":3.0},{"id":"C1","x":3.18,"y":3.88},
+ {"id":"A2","x":1.82,"y":3.88},{"id":"D2","x":0.77,"y":3.0},{"id":"B2","x":0.53,"y":1.65},{"id":"C2","x":1.21,"y":0.47}],
+ "edges":[{"from":"A1","to":"k"},{"from":"k","to":"B1","directed":true},{"from":"B1","to":"C1"},{"from":"C1","to":"A2"},{"from":"A2","to":"B2"},{"from":"B2","to":"C2"},{"from":"C2","to":"A1"}],
+ "steps":[
+  {"dim":["D1","D2"],"hl":["k"],"notes":{"k":"hash(k)"},"note":"Keys and node tokens hash onto the same ring. D is not in the cluster yet (dimmed)."},
+  {"dim":["D1","D2"],"hl":["B1","C1","A2"],"hlEdges":[["k","B1"],["B1","C1"],["C1","A2"]],"notes":{"B1":"1st","C1":"2nd","A2":"3rd"},"note":"Walk clockwise from k and take the first N = 3 distinct physical nodes: B, C, A."},
+  {"edges":[{"from":"A1","to":"k"},{"from":"k","to":"D1","directed":true},{"from":"D1","to":"B1"},{"from":"B1","to":"C1"},{"from":"C1","to":"A2"},{"from":"A2","to":"D2"},{"from":"D2","to":"B2"},{"from":"B2","to":"C2"},{"from":"C2","to":"A1"}],
+   "hl":["D1","B1","C1"],"hlEdges":[["k","D1"],["D1","B1"],["B1","C1"]],"notes":{"D1":"1st","B1":"2nd","C1":"3rd"},"note":"D joins with tokens D1, D2. Only keys between A1 and D1 (and between A2 and D2) move to D; A drops off k's list."},
+  {"edges":[{"from":"A1","to":"k"},{"from":"k","to":"D1","directed":true},{"from":"D1","to":"B1"},{"from":"B1","to":"C1"},{"from":"C1","to":"A2"},{"from":"A2","to":"D2"},{"from":"D2","to":"B2"},{"from":"B2","to":"C2"},{"from":"C2","to":"A1"}],
+   "dim":["B1","B2"],"hl":["D1","C1","A2"],"notes":{"D1":"1st","C1":"2nd","A2":"3rd (hint)"},"note":"B fails: k's next distinct healthy node, A, takes B's writes with a hint until B returns. B's load spreads over several peers, not one."}]}
+```
 
 ### 2. Replication and quorums
 
@@ -336,6 +570,24 @@ Deletes write tombstones (not immediate removal) so replicas that missed the del
 
 If asked for a distributed cache (like Memcached/Redis cluster) instead of a durable store: same consistent hashing, but no commit log or SSTables (in-memory only, eviction by LRU/LFU), usually RF = 1 or a replica for hot shards, and clients tolerate misses. Focus deep dives on eviction, hot keys, and avoiding stampedes on node loss.
 
+## Pitfalls
+
+> [!PITFALL] "Consistent hashing fixes hot keys"
+> It spreads many keys evenly; it does nothing for one key that gets 1M reads/s. That key still lives on N nodes. Use client-side caching, read from any replica, or split the key.
+
+> [!PITFALL] Treating R + W > N as strong consistency
+> Quorum overlap breaks under sloppy quorums, and even strict quorums are not linearizable (a read concurrent with a write can see the new value, then a later read the old one). Say "read-your-latest-acknowledged-write in normal operation", not "strongly consistent".
+
+> [!PITFALL] Deleting by removing the row
+> Without tombstones, a replica that missed the delete repairs the value back to life. Tombstones must outlive the maximum repair interval.
+
+> [!DEEP] Dynamo, Cassandra, DynamoDB and Facebook's memcache
+> - **Amazon Dynamo** (DeCandia et al., SOSP 2007) introduced this exact recipe for the shopping cart: consistent hashing with virtual nodes, (N, R, W) typically (3, 2, 2), sloppy quorum + hinted handoff, vector clocks with client-side merge, Merkle-tree anti-entropy and gossip membership. A known consequence: deleted cart items could reappear after a merge.
+> - **Cassandra** (Lakshman and Malik, Facebook, 2009) combined Dynamo's ring and replication with Bigtable's column-family model and LSM storage, but chose last-write-wins timestamps instead of vector clocks. Tombstones survive `gc_grace_seconds` (default 10 days), so a node down longer than that must be rebuilt, not repaired. Its failure detector is phi-accrual (Hayashibara et al., 2004).
+> - **Amazon DynamoDB** is not Dynamo: its 2022 USENIX ATC paper describes leader-based Multi-Paxos replication per partition across three AZs, giving strongly consistent reads on request. The industry moved toward consensus per partition once operational simplicity mattered more than always-writable.
+> - **Facebook memcache** (Nishtala et al., NSDI 2013) is the cache variant at scale: leases stop stale sets and thundering herds, a small "gutter" pool absorbs traffic for failed servers instead of rehashing, and invalidations are driven from the MySQL commit log (mcsqueal) so caches never invalidate before the database commits.
+> - **Quorum latency:** with W = 2 of 3, write latency is the 2nd-fastest replica, which cuts tail latency compared to waiting for all three.
+
 ## Bottlenecks & follow-ups
 
 - "How do you add a node?" It picks tokens, streams the corresponding ranges from current owners, then starts serving; gossip propagates the new ring.
@@ -343,6 +595,16 @@ If asked for a distributed cache (like Memcached/Redis cluster) instead of a dur
 - "Large values?" Store large blobs in object storage and keep a pointer.
 - "Strong consistency option?" Use consensus (Raft) per partition, like TiKV/CockroachDB, trading latency and availability during partitions for linearizability.
 - "Multi-datacenter?" Replicate per DC (e.g. 3 replicas per DC), LOCAL_QUORUM for low latency, asynchronous cross-DC replication.
+
+> [!INTERVIEW] Likely follow-ups
+> - "Why not just use Raft everywhere?" Consensus gives linearizability but needs a leader per partition; during a partition the minority side cannot write. Dynamo chose availability for carts.
+> - "How do you bootstrap a new node quickly?" Stream SSTable files for its token ranges (zero-copy streaming) rather than replaying writes.
+> - "How do you pick R and W for a read-heavy workload?" W = N, R = 1 (fast reads, slow and fragile writes) or W = 2, R = 2 balanced; justify with the ratio.
+
+> [!REMEMBER]
+> - Ring + virtual nodes for partitioning; N = 3 replicas across racks; quorums with R + W > N.
+> - Sloppy quorum + hinted handoff keep writes available; read repair, Merkle trees and gossip bring replicas back in sync.
+> - Each node is an LSM tree; deletes are tombstones purged after the repair grace period.
 
 ### Check yourself
 - Why are W=2 and R=2 a good default for N=3? :: R+W > N gives overlap for latest acknowledged writes, and each operation tolerates one replica down.
@@ -361,28 +623,30 @@ If asked for a distributed cache (like Memcached/Redis cluster) instead of a dur
 - Vector clock :: Per-node counters attached to versions to detect concurrent updates.
 
 # Case study: unique ID generator
-<!-- mins: 10 | tags: case-study, ids, snowflake -->
+<!-- mins: 12 | tags: case-study, ids, snowflake -->
+
+> [!TLDR]
+> Generate 64-bit, roughly time-sorted, never-duplicated IDs at 1M/s with sub-millisecond latency by doing it locally: a Snowflake layout packs a 41-bit millisecond timestamp, a 10-bit worker ID and a 12-bit per-millisecond sequence. The only coordination is leasing a unique worker ID (etcd/ZooKeeper) at startup; the dangerous edge cases are clocks moving backwards and duplicate worker IDs.
 
 ## Requirements
 
-Functional:
-
-- Generate unique IDs on demand for many services (tweets, orders, messages).
-- IDs are numeric and fit in 64 bits.
-- IDs are roughly sortable by creation time.
-
-Non-functional:
-
-- Scale: 1M IDs/s across the company at peak; any single service instance up to 10K/s.
-- Latency: under 1 ms (ideally in-process).
-- Highly available: ID generation must never be the reason a write fails.
-- No duplicates, ever, including across datacenters and after restarts.
+- **Functional:** generate unique IDs on demand for many services (tweets, orders, messages); numeric, fit in 64 bits; roughly sortable by creation time.
+- **Scale:** 1M IDs/s across the company at peak; any single service instance up to 10K/s.
+- **Latency:** under 1 ms (ideally in-process).
+- **Availability:** ID generation must never be the reason a write fails.
+- **Uniqueness:** no duplicates, ever, including across datacenters and after restarts.
 
 ## Estimates
 
 - 1M IDs/s. A Snowflake generator produces 4,096 IDs per ms = about 4M/s per node, so throughput is not an issue; availability and uniqueness are.
 - 41-bit millisecond timestamp covers about 69 years from a custom epoch.
 - 10 bits of machine ID = 1,024 concurrent generators. If you have more instances, reduce sequence bits or use a dedicated generator service.
+
+```diagram
+{"type":"matrix","title":"What 64 bits buy you","rows":["Peak demand","Per generator","Lifetime","Generators","Latency"],"cols":["Value","How"],
+ "values":[["1M IDs/s","requirement"],["≈ 4M IDs/s","2^12 per ms × 1,000"],["≈ 69 years","2^41 ms"],["1,024","2^10 worker IDs"],["< 1 µs","in-process, no I/O"]],
+ "hl":[[3,0]],"caption":"Throughput is free; the scarce resource is worker IDs (and keeping them unique)."}
+```
 
 ## API
 
@@ -402,20 +666,59 @@ No data per ID. Only small coordination state: machine ID leases.
 
 ## High-level design
 
+```diagram
+{"type":"flow","title":"Local generation, central worker-ID leases","gap":[170,104],"nodes":[
+ {"id":"o","label":"Order service","sub":"+ Snowflake lib","col":0,"row":0,"hl":true},
+ {"id":"e","label":"etcd","sub":"worker_id leases","kind":"store","col":1,"row":1.2},
+ {"id":"l","label":"Legacy app","sub":"no library","col":2,"row":0},
+ {"id":"s","label":"ID service","sub":"owns worker IDs","col":2,"row":1.2},
+ {"id":"db","label":"Orders DB","sub":"PK = id","kind":"store","col":0,"row":2.4}],
+ "edges":[{"from":"o","to":"e","label":"lease at boot","style":"dashed"},{"from":"s","to":"e","style":"dashed"},
+ {"from":"o","to":"db","label":"insert(id, ...)"},{"from":"l","to":"s","label":"GET /ids?count=100"}],
+ "groups":[{"label":"In-process (preferred)","nodes":["o","db"]},{"label":"Service variant","nodes":["l","s"]}],
+ "caption":"No request ever waits on etcd: it is touched only to claim or renew a worker ID (dashed)."}
+```
+
+The library logic per call:
+
 ```text
- Service instance
-   [ App code ] -> [ Snowflake library ]
-                      |  at startup: acquire worker_id lease from etcd (renew periodically)
-                      |  per call:   ts = now_ms - epoch
-                      |              if ts == last_ts: seq = (seq + 1) & 4095
-                      |                  if seq == 0: spin until next ms
-                      |              else seq = 0
-                      |              if ts < last_ts: clock moved back -> wait or error
-                      v
-   id = (ts << 22) | (datacenter << 17) | (worker << 12) | seq
+ at startup: acquire worker_id lease from etcd (renew periodically)
+ per call:   ts = now_ms - epoch
+             if ts < last_ts: clock moved back -> wait or error
+             if ts == last_ts: seq = (seq + 1) & 4095
+                 if seq == 0: spin until next ms
+             else seq = 0
+             last_ts = ts
+ id = (ts << 22) | (datacenter << 17) | (worker << 12) | seq
 ```
 
 Alternative deployment: a small stateless ID service fleet that each own a worker ID, for languages/services that can't embed the library.
+
+```diagram
+{"type":"sequence","title":"A generator's life: lease, burst, clock step","actors":["App","Snowflake lib","etcd"],"gap":170,"reveal":true,"messages":[
+ {"from":"Snowflake lib","to":"etcd","label":"claim lowest free worker_id","why":"At boot the library creates an ephemeral key, e.g. /idgen/workers/7, with a TTL lease."},
+ {"from":"etcd","to":"Snowflake lib","label":"ok: worker 7, TTL 30 s","style":"dashed","why":"Creation is atomic, so no other live process can hold worker 7."},
+ {"from":"App","to":"Snowflake lib","label":"nextId()","why":"Every call is a pure in-memory operation."},
+ {"from":"Snowflake lib","to":"App","label":"(ts=1000, w=7, seq=0)","style":"dashed","why":"The first ID in millisecond 1000."},
+ {"from":"App","to":"Snowflake lib","label":"nextId() × 4,096","why":"A burst within the same millisecond."},
+ {"from":"Snowflake lib","to":"Snowflake lib","label":"seq wraps: spin to 1001","why":"The 12-bit sequence is exhausted, so wait for the next millisecond instead of reusing a sequence."},
+ {"divider":"NTP steps the clock back 5 ms"},
+ {"from":"App","to":"Snowflake lib","label":"nextId()","why":"Now now_ms < last_ts."},
+ {"from":"Snowflake lib","to":"Snowflake lib","label":"now < last_ts: wait","hl":true,"why":"Generating now could repeat an old (ts, seq) pair. Wait out small steps; alert and fail on large ones."},
+ {"from":"Snowflake lib","to":"etcd","label":"renew lease","why":"Renewal runs in the background, well before the TTL."},
+ {"note":"lease lost (partition): stop generating","over":["Snowflake lib","etcd"],"why":"Another process may now own worker 7; continuing could duplicate IDs."}]}
+```
+
+## Key decisions
+
+> [!KEY] Snowflake layout, generated locally
+> **Choice:** 41-bit ms timestamp + 10-bit worker + 12-bit sequence in an in-process library. **Why:** 64 bits, time-sortable, no network call per ID, millions per second per node. **Cost:** only k-sorted across machines (clock skew), and the ID reveals creation time.
+
+> [!KEY] Worker IDs leased from etcd/ZooKeeper
+> **Choice:** ephemeral, TTL-bound claims; stop generating if the lease is lost. **Why:** uniqueness of worker IDs is the whole uniqueness argument, and autoscaling makes static config unsafe. **Cost:** a dependency at startup; an etcd outage blocks new instances (not running ones).
+
+> [!KEY] Refuse to go back in time
+> **Choice:** if the clock moves backwards, wait (small) or fail loudly (large); run NTP in slew mode. **Why:** reusing a past timestamp with the same worker can repeat an ID. **Cost:** brief stalls of ID generation during clock corrections.
 
 ## Deep dives
 
@@ -454,6 +757,30 @@ Duplicated worker IDs mean duplicate IDs. Options:
 | Encode shard for routing | Put shard ID in worker bits (Instagram) |
 | Hide volume/time | Don't expose raw IDs publicly; map to opaque IDs |
 
+```diagram
+{"type":"matrix","title":"Real-world 64-bit layouts (bits)","rows":["Twitter","Instagram","Discord","Sonyflake"],"cols":["sign","time","machine","sequence"],
+ "values":[["1","41 (1 ms)","10","12"],["-","41 (1 ms)","13 shard","10"],["-","42 (1 ms)","10","12"],["1","39 (10 ms)","16","8"]],
+ "hl":[[1,2]],"caption":"Same idea, different splits. Twitter splits its 10 machine bits into datacenter + worker, Discord into worker + process; Instagram spends 13 bits on a logical shard so the ID tells you where the row lives."}
+```
+
+## Pitfalls
+
+> [!PITFALL] 64-bit IDs in JavaScript
+> JSON numbers above \( 2^{53} \) lose precision in JavaScript, so a Snowflake ID can silently change in a browser. Twitter's API returns both `id` and `id_str` for exactly this reason; send IDs to clients as strings.
+
+> [!PITFALL] "Timestamp + random" as an ID
+> A millisecond timestamp plus a few random bits collides under load (birthday problem within each millisecond). Uniqueness must come from structure (worker ID + sequence), not luck.
+
+> [!PITFALL] Assuming global order
+> Snowflake IDs from different machines are ordered only up to clock skew (milliseconds). Do not use them to decide "which write happened first" across machines.
+
+> [!DEEP] How Twitter, Instagram, Flickr and Discord did it
+> - **Twitter Snowflake** (2010) was a Thrift service built when Twitter left MySQL auto-increment for Cassandra; layout 1 sign + 41 ms timestamp + 5 datacenter + 5 worker + 12 sequence, ZooKeeper for worker IDs.
+> - **Instagram** ("Sharding & IDs at Instagram", 2012) generates IDs inside Postgres: each of thousands of logical shards is a schema with a PL/pgSQL function combining 41 bits of ms since a custom epoch, the 13-bit logical shard ID and a 10-bit per-shard sequence (`nextval mod 1024`). No extra service, and the ID routes itself to its shard.
+> - **Flickr ticket servers** (2010) used MySQL: `REPLACE INTO Tickets64 (stub) VALUES ('a'); SELECT LAST_INSERT_ID();` on two servers configured with `auto_increment_increment = 2` and offsets 1 and 2 (odd and even IDs), so either could fail.
+> - **Discord** uses Snowflakes with a custom epoch of the first second of 2015 and 42 timestamp bits, and sends them to clients as strings.
+> - **UUIDv7** (RFC 9562, 2024): 48-bit Unix ms timestamp + random bits in 128 bits. Time-ordered keys keep B-tree inserts at the right edge of the index; random UUIDv4 keys scatter inserts and cause page splits and cache misses. Choose v7 when 128 bits is acceptable and you want zero coordination.
+
 ## Bottlenecks & follow-ups
 
 - "What if etcd is down?" Existing generators keep running with their current lease until it expires; new instances can't start generating. Use long leases and alert.
@@ -461,11 +788,22 @@ Duplicated worker IDs mean duplicate IDs. Options:
 - "Do IDs leak business info?" They reveal creation time and hint at volume; use opaque public IDs if sensitive.
 - "Need strictly monotonic IDs per entity?" Use per-entity sequence numbers (e.g. message sequence per chat) assigned by the entity's owner shard.
 
+> [!INTERVIEW] Likely follow-ups
+> - "We have 5,000 pods." Lease worker IDs from a larger pool by shrinking sequence bits (e.g. 13 worker + 9 sequence still gives 512K IDs/s per pod), or put generation behind a small ID service.
+> - "Make IDs unguessable." Keep Snowflakes internally and expose an encrypted or random public ID.
+> - "Multi-region?" Reserve datacenter bits so regions never coordinate.
+
+> [!REMEMBER]
+> - Snowflake = 41-bit ms time + 10-bit worker + 12-bit sequence: 64-bit, k-sorted, generated locally.
+> - Uniqueness rests on unique worker IDs (leased, TTL-bound) and never reusing a timestamp (wait if the clock goes back).
+> - IDs reveal creation time and exceed JavaScript's \( 2^{53} \): send them as strings, hide them if sensitive.
+
 ### Check yourself
 - Why is Snowflake preferred over UUIDv4 here? :: It fits 64 bits and is roughly time-sorted, while UUIDv4 is 128-bit and random.
 - How should a generator react when the clock moves backwards? :: Refuse to generate (wait) until the clock passes the last timestamp; alert on large jumps.
 - Why lease worker IDs from etcd/ZooKeeper? :: To guarantee no two live generators share a worker ID, even with autoscaling.
 - What does k-sorted mean for Snowflake IDs? :: IDs are ordered by time only up to clock skew between generators.
+- Why do APIs return 64-bit IDs as strings? :: JavaScript numbers lose precision above 2^53, so the ID could silently change.
 
 ### Flashcards
 - Snowflake ID formula :: (timestamp << 22) | (datacenter << 17) | (worker << 12) | sequence.
@@ -473,31 +811,35 @@ Duplicated worker IDs mean duplicate IDs. Options:
 - Sonyflake layout idea :: 10 ms time units to extend lifetime to about 174 years.
 - ID service batching :: Return many IDs per call to amortise network cost.
 - Worker ID lease lost :: Stop generating until re-acquired to avoid duplicates.
+- Instagram ID layout :: 41 bits ms time, 13 bits logical shard, 10 bits per-shard sequence, generated in Postgres.
+- UUIDv7 :: 128-bit ID with a 48-bit Unix ms timestamp prefix (RFC 9562), time-ordered for index locality.
 
 # Case study: notification system
-<!-- mins: 12 | tags: case-study, notifications, queues -->
+<!-- mins: 14 | tags: case-study, notifications, queues -->
+
+> [!TLDR]
+> A notification system is a queue-driven pipeline: an API validates and de-duplicates requests (idempotency keys), Kafka buffers them by priority, router workers apply preferences, templates, quiet hours and frequency caps, and per-channel queues feed rate-limited senders for APNs/FCM, SMS and email providers. The hard parts are isolation (an OTP must never wait behind a 50M campaign), at-least-once delivery without visible duplicates, and provider limits, cost and failover.
 
 ## Requirements
 
-Functional:
-
-- Send notifications via push (iOS APNs, Android FCM), SMS, and email.
-- Triggered by internal services (order shipped, new message) and by scheduled campaigns (marketing to millions).
-- Respect user preferences (opt-outs per channel and category) and quiet hours.
-- Templates with personalisation; track delivery status (sent, delivered, opened).
-
-Non-functional:
-
-- Scale: 10M push, 1M SMS, 5M email per day; campaigns can enqueue 50M in an hour.
-- Latency: transactional (OTP, security alerts) within seconds; marketing can take minutes to hours.
-- At-least-once delivery, but avoid user-visible duplicates.
-- No single provider outage stops all notifications.
+- **Channels:** push (iOS APNs, Android FCM), SMS, and email.
+- **Triggers:** internal services (order shipped, new message) and scheduled campaigns (marketing to millions).
+- **Respect users:** preferences (opt-outs per channel and category) and quiet hours; templates with personalisation; track delivery status (sent, delivered, opened).
+- **Scale:** 10M push, 1M SMS, 5M email per day; campaigns can enqueue 50M in an hour.
+- **Latency:** transactional (OTP, security alerts) within seconds; marketing can take minutes to hours.
+- **Reliability:** at-least-once delivery, but avoid user-visible duplicates; no single provider outage stops all notifications.
 
 ## Estimates
 
 - Normal load: 16M/day, about 200/s average. Campaign bursts: 50M/hour, about 14K/s. Design for bursts via queues.
 - Notification log: 16M/day x 500 bytes = 8 GB/day, about 3 TB/year. Fits a wide-column store or partitioned SQL with TTL/archival.
 - Third-party limits matter more than our compute: SMS providers and APNs/FCM have rate limits and per-message cost (SMS costs real money per message).
+
+```diagram
+{"type":"matrix","title":"Notification load","rows":["Daily volume","Average rate","Campaign burst","Log storage","Real limit"],"cols":["Value","How"],
+ "values":[["16M/day","10M push + 1M SMS + 5M email"],["≈ 200/s","16M ÷ 86,400"],["≈ 14K/s","50M ÷ 3,600"],["8 GB/day, 3 TB/yr","16M × 500 B"],["provider quotas, cost","SMS is paid per message"]],
+ "hl":[[2,0]],"caption":"Bursts are 70x the average, so queues absorb them; providers, not our servers, set the ceiling."}
+```
 
 ## API
 
@@ -526,28 +868,59 @@ POST /v1/devices {user_id, platform, device_token}   (register push tokens)
 
 ## High-level design
 
-```text
- Services / Campaign scheduler
-        |  POST /notifications
-        v
- Notification API --> validate, dedupe (idempotency key), persist log (PENDING)
-        |
-        v
- Kafka topic "notifications" (partitioned by user_id; separate high/low priority topics)
-        |
-        v
- Router/Enricher workers: fetch preferences, contact info, render template,
-                          apply quiet hours, frequency caps
-        |           |               |
-        v           v               v
-   push queue   sms queue      email queue        (per-channel queues)
-        |           |               |
-   Push workers  SMS workers   Email workers  --(rate limited)--> APNs/FCM, Twilio/SNS, SES/SendGrid
-        |
-        v
- Status updates / provider callbacks (webhooks) --> notification_log, analytics
- Failures --> retry with backoff --> DLQ
+```diagram
+{"type":"flow","title":"Notification pipeline","gap":[170,100],"nodes":[
+ {"id":"s","label":"Services","sub":"order, auth, chat","kind":"actor","col":0,"row":0},
+ {"id":"cs","label":"Campaign svc","sub":"batches of 1,000","kind":"actor","col":2,"row":0},
+ {"id":"api","label":"Notification API","sub":"validate, dedupe","col":1,"row":1},
+ {"id":"log","label":"Notification log","sub":"status per channel","kind":"store","col":0,"row":2.2},
+ {"id":"k","label":"Kafka","sub":"high / low topics","kind":"queue","col":1,"row":2.2},
+ {"id":"r","label":"Router workers","sub":"prefs, template, caps","col":1,"row":3.4,"hl":true},
+ {"id":"p","label":"Prefs cache","sub":"Redis","kind":"cache","col":2,"row":2.8},
+ {"id":"pq","label":"Push queue","kind":"queue","col":0,"row":4.6},
+ {"id":"sq","label":"SMS queue","kind":"queue","col":1,"row":4.6},
+ {"id":"eq","label":"Email queue","kind":"queue","col":2,"row":4.6},
+ {"id":"apns","label":"APNs / FCM","kind":"external","col":0,"row":5.8},
+ {"id":"tw","label":"SMS vendors","sub":"Twilio, SNS","kind":"external","col":1,"row":5.8},
+ {"id":"ses","label":"Email vendors","sub":"SES, SendGrid","kind":"external","col":2,"row":5.8}],
+ "edges":[{"from":"s","to":"api","label":"POST"},{"from":"cs","to":"api","label":"POST"},{"from":"api","to":"log","label":"PENDING"},
+ {"from":"api","to":"k","label":"enqueue"},{"from":"k","to":"r"},{"from":"r","to":"p"},
+ {"from":"r","to":"pq"},{"from":"r","to":"sq"},{"from":"r","to":"eq"},
+ {"from":"pq","to":"apns","label":"rate-limited"},{"from":"sq","to":"tw","label":"failover"},{"from":"eq","to":"ses"}],
+ "groups":[{"label":"Per-channel delivery","nodes":["pq","sq","eq","apns","tw","ses"]}],
+ "caption":"Every hop is a queue, so bursts wait instead of failing; per-channel queues isolate a broken provider."}
 ```
+
+Provider callbacks (webhooks) update the notification log and analytics; failures are retried with backoff and land in a dead-letter queue (DLQ) after N attempts.
+
+```diagram
+{"type":"sequence","title":"OTP push with idempotency and status","actors":["Caller","API","Worker","APNs"],"gap":112,"reveal":true,"messages":[
+ {"from":"Caller","to":"API","label":"POST key=otp-42","why":"The auth service sends an idempotency key, template 'otp', priority high."},
+ {"from":"API","to":"API","label":"new key: log PENDING","why":"Store key -> notification_id with a TTL, and write the log row."},
+ {"from":"API","to":"Caller","label":"202 {id}","why":"Accepted, not sent: the caller never waits for a provider."},
+ {"from":"API","to":"Worker","label":"high-priority topic","style":"dashed","why":"OTP goes to the high topic with its own consumers."},
+ {"from":"Worker","to":"Worker","label":"prefs, render, CAS","why":"Security messages bypass quiet hours; conditional update PENDING -> SENDING claims the send."},
+ {"from":"Worker","to":"APNs","label":"send(token, payload)","why":"HTTP/2 request with apns-collapse-id so a resend replaces, not duplicates, on the device."},
+ {"from":"APNs","to":"Worker","label":"200 OK","style":"dashed","why":"A 410 Unregistered here would mean: deactivate the token, never retry."},
+ {"from":"Worker","to":"Worker","label":"mark SENT","why":"A redelivered queue message now sees SENT and skips the send."},
+ {"divider":"caller times out and retries"},
+ {"from":"Caller","to":"API","label":"POST key=otp-42","why":"Same key, e.g. after a network timeout on the first response."},
+ {"from":"API","to":"Caller","label":"202 {same id}","hl":true,"why":"Dedupe hit: no second OTP is sent."}]}
+```
+
+## Key decisions
+
+> [!KEY] Queues between every stage
+> **Choice:** Kafka after the API, then per-channel queues before senders. **Why:** absorbs 14K/s campaign bursts, decouples callers from providers, enables retries. **Cost:** end-to-end latency and more moving parts to monitor (lag per topic).
+
+> [!KEY] Separate topics by priority and channel
+> **Choice:** high/low topics and push/SMS/email queues, each with its own worker pool. **Why:** an OTP never waits behind a campaign; an SMS vendor outage does not block push. **Cost:** more pools to size; idle capacity reserved for the high lane.
+
+> [!KEY] Idempotency key + conditional status transitions
+> **Choice:** dedupe at the API, CAS PENDING -> SENDING -> SENT per (notification, channel). **Why:** at-least-once queues redeliver; this turns most redeliveries into no-ops. **Cost:** a crash after the provider accepted but before SENT can still duplicate (rare, acceptable unless the provider takes an idempotency key).
+
+> [!KEY] Multiple providers per channel
+> **Choice:** health-based routing across SMS/email vendors, by country for cost. **Why:** no single vendor outage stops delivery. **Cost:** integration work, per-vendor templates and status mapping.
 
 ## Deep dives
 
@@ -564,6 +937,16 @@ Note the inherent gap: if a worker crashes after the provider accepted the messa
 
 Separate topics/queues per priority and per channel. An OTP must not wait behind a 50M-message campaign. Campaign workers have their own pool and lower concurrency. Per-channel queues isolate failures: an SMS provider outage doesn't block push.
 
+```diagram
+{"type":"timeline","title":"Why priority lanes matter","lanes":["one queue","high lane","low lane"],"unit":"minutes","max":62,"tick":10,"width":400,"spans":[
+ {"lane":"one queue","start":0,"end":60,"label":"campaign 50M","kind":"work"},
+ {"lane":"one queue","start":60,"end":62,"label":"OTP","hl":true},
+ {"lane":"high lane","start":0,"end":2,"label":"OTP","hl":true},
+ {"lane":"low lane","start":0,"end":60,"label":"campaign 50M","kind":"work"}],
+ "markers":[{"at":0,"label":"OTP requested"}],
+ "caption":"In one shared FIFO the OTP arrives an hour late (useless); with its own lane it leaves in seconds while the campaign drains in parallel."}
+```
+
 ### 3. Rate limits, cost, and provider failover
 
 - Respect provider throughput limits with token buckets per provider/account.
@@ -574,6 +957,23 @@ Separate topics/queues per priority and per channel. An OTP must not wait behind
 
 A campaign to 50M users isn't one API call per user. The campaign service paginates the audience segment (from a data warehouse or user DB) in batches of 1,000, enqueues batch jobs, and workers expand them. Throttle to a target rate and spread across time zones (send at 10 AM local time).
 
+## Pitfalls
+
+> [!PITFALL] Sending synchronously from the API
+> Calling APNs or Twilio inside the request handler couples your latency and availability to theirs and makes campaign bursts impossible. Accept (202), enqueue, deliver asynchronously.
+
+> [!PITFALL] Retrying everything
+> Retrying an invalid token or an unsubscribed address wastes quota, costs money (SMS) and hurts sender reputation (email). Classify errors: transient (retry with backoff + jitter) vs permanent (update data, stop).
+
+> [!PITFALL] Forgetting the user
+> No preferences, quiet hours or frequency caps means users disable notifications entirely, which is the real failure. Mention them early.
+
+> [!DEEP] How Netflix, LinkedIn and Uber run notifications
+> - **Netflix RENO** (Rapid Event Notification System, tech blog 2022) is event-driven with priority-based queues (separate SQS queues per priority) and a hybrid push + pull model: a push over persistent connections tells devices to pull fresh state, so a lost push only delays, never corrupts.
+> - **LinkedIn Air Traffic Controller** (engineering blog) centralises the decision of whether, when and on which channel to notify a member: it aggregates related notifications, enforces volume caps and picks the best channel, because notification fatigue was costing engagement.
+> - **Uber RAMEN** (Realtime Asynchronous MEssaging Network, engineering blog 2020) keeps long-lived streaming connections (moved to gRPC bidirectional streams) to rider and driver apps for in-app real-time pushes, with APNs/FCM as the fallback when the app is backgrounded.
+> - **Provider details worth knowing:** APNs is HTTP/2 with token (JWT) auth, `apns-collapse-id`, and returns 410 for unregistered tokens; FCM HTTP v1 returns `UNREGISTERED`. Since February 2024 Gmail and Yahoo require bulk senders to authenticate (SPF, DKIM, DMARC), support one-click unsubscribe (RFC 8058) and keep spam complaint rates below 0.3%.
+
 ## Bottlenecks & follow-ups
 
 - "How do you track opens/delivery?" Push: client SDK reports receipt/open; email: tracking pixel and link redirects; SMS: provider delivery receipts via webhooks.
@@ -582,11 +982,22 @@ A campaign to 50M users isn't one API call per user. The campaign service pagina
 - "Template changes?" Version templates; notifications reference a version.
 - "In-app notifications?" Store in a per-user inbox table; deliver live via WebSocket if connected.
 
+> [!INTERVIEW] Likely follow-ups
+> - "Guarantee exactly-once?" Not end to end; at-least-once + idempotent processing + collapse keys on the device is the honest answer.
+> - "Send at 9 AM in every timezone." Bucket the audience by timezone and schedule 24 waves through a delayed queue.
+> - "Measure success?" Delivery rate, open rate, opt-out rate per category; opt-outs are the guardrail metric.
+
+> [!REMEMBER]
+> - API (validate, dedupe) -> Kafka by priority -> router (prefs, templates, caps) -> per-channel queues -> rate-limited senders -> provider callbacks.
+> - Isolation by priority and channel keeps OTPs fast and provider outages contained.
+> - At-least-once + idempotency keys + conditional status updates; retry transient errors only.
+
 ### Check yourself
 - Why separate queues by channel and priority? :: To isolate provider failures and ensure urgent messages (OTP) don't wait behind bulk campaigns.
 - How do you avoid duplicate sends with at-least-once workers? :: Idempotency keys at the API plus conditional status transitions per (notification, channel) before sending.
 - What should happen on an invalid device token error? :: Don't retry; remove or deactivate the token.
 - How do you send a campaign to 50M users without overwhelming providers? :: Batch audience expansion, throttle with rate limiters, spread over time zones.
+- Why should the notification API return 202 instead of 200 after sending? :: It only accepts and enqueues; delivery happens asynchronously so callers never depend on provider latency.
 
 ### Flashcards
 - Push providers :: APNs for iOS, FCM for Android (and web push).
@@ -595,25 +1006,20 @@ A campaign to 50M users isn't one API call per user. The campaign service pagina
 - Frequency cap :: Per-user limit on notifications per category per time window.
 - Provider failover :: Multiple SMS/email vendors with health-based routing.
 - Collapse key :: Push option so newer notifications replace older ones on the device.
+- APNs 410 Unregistered :: The device token is dead: deactivate it and never retry.
 
 # Case study: news feed (Twitter / Instagram)
-<!-- mins: 15 | tags: case-study, news-feed, fan-out, caching -->
+<!-- mins: 17 | tags: case-study, news-feed, fan-out, caching -->
+
+> [!TLDR]
+> A home feed is precomputed: when someone posts, fan-out workers push the post ID into each follower's capped timeline in Redis (fan-out on write), so a feed load is one list read plus hydration from post and user caches. Celebrities break this (100M writes per post), so their posts are pulled and merged at read time: the hybrid model. Estimates (posts/s × average followers) justify the design; IDs-not-objects, cursors and skipping inactive users keep it efficient.
 
 ## Requirements
 
-Functional:
-
-- Users post (text, media).
-- Users follow others.
-- Home feed: recent posts from followed accounts, newest first (optionally ranked).
-- Paginated infinite scroll.
-
-Non-functional:
-
-- Scale: 300M DAU, 500M total users.
-- Feed load latency p99 under 200-300 ms.
-- High availability; eventual consistency is fine (a post may appear in followers' feeds a few seconds late).
-- Read-heavy.
+- **Functional:** users post (text, media); users follow others; home feed of recent posts from followed accounts, newest first (optionally ranked); paginated infinite scroll.
+- **Scale:** 300M DAU, 500M total users; read-heavy.
+- **Latency:** feed load p99 under 200-300 ms.
+- **Availability over consistency:** a post may appear in followers' feeds a few seconds late.
 
 ## Estimates
 
@@ -622,6 +1028,12 @@ Non-functional:
 - Average followers per user: 200. Fan-out on write: 1.7K posts/s x 200 = 340K timeline inserts/s average, about 1M/s peak.
 - Post storage: 150M/day x 1 KB metadata = 150 GB/day, about 55 TB/year. Media separately in object storage (much larger).
 - Timeline cache: store last 800 post IDs per active user x 8 bytes = 6.4 KB; for 300M users about 2 TB of Redis (with overhead, more; can keep only for active users).
+
+```diagram
+{"type":"matrix","title":"Feed numbers","rows":["Feed reads","Posts","Fan-out writes","Post metadata","Timeline cache"],"cols":["Value","How"],
+ "values":[["35K/s avg, 100K/s peak","300M × 10 ÷ 86,400"],["1.7K/s avg, 5K/s peak","300M × 0.5 ÷ 86,400"],["340K/s avg, 1M/s peak","posts/s × 200 followers"],["150 GB/day","150M × 1 KB"],["≈ 2 TB Redis","300M × 800 × 8 B"]],
+ "hl":[[2,0]],"caption":"Fan-out turns 1.7K posts/s into 340K timeline writes/s: that multiplication is the whole design problem."}
+```
 
 ## API
 
@@ -647,24 +1059,54 @@ Snowflake post IDs make "newest first" a sort by ID and give natural cursors.
 
 ## High-level design
 
-```text
- POST /posts
- Client -> LB -> Post service -> posts DB (+ media in S3/CDN)
-                     |
-                     +--> Kafka "post_created"
-                              |
-                              v
-                       Fan-out workers --(get followers from follow graph)--> 
-                              |   for each follower (non-celebrity author):
-                              v   ZADD home:{follower} post_id; trim to 800
-                         Timeline cache (Redis cluster)
-
- GET /feed
- Client -> LB -> Feed service -> 1. read home:{user} from Redis (post IDs)
-                                 2. merge in recent posts from followed celebrities (pull)
-                                 3. hydrate post IDs -> post objects (post cache / DB)
-                                 4. (optional) rank -> return page + cursor
+```diagram
+{"type":"flow","title":"Hybrid fan-out feed","gap":[170,104],"nodes":[
+ {"id":"a","label":"Author","kind":"actor","col":0,"row":0},
+ {"id":"ps","label":"Post service","col":0,"row":1},
+ {"id":"k","label":"Kafka","sub":"post_created","kind":"queue","col":0,"row":2.2},
+ {"id":"fo","label":"Fan-out workers","sub":"skip celebs, inactive","col":0,"row":3.4,"hl":true},
+ {"id":"db","label":"Posts DB","sub":"posts, by_author","kind":"store","col":1,"row":1},
+ {"id":"tl","label":"Timeline cache","sub":"home:{u} → 800 IDs","kind":"cache","col":1,"row":2.2},
+ {"id":"fg","label":"Follow graph","sub":"followee → followers","kind":"store","col":1,"row":3.4},
+ {"id":"r","label":"Reader","kind":"actor","col":2,"row":0},
+ {"id":"fs","label":"Feed service","sub":"merge, rank","col":2,"row":1},
+ {"id":"pc","label":"Post + user cache","sub":"celeb posts too","kind":"cache","col":2,"row":2.2}],
+ "edges":[{"from":"a","to":"ps","label":"POST"},{"from":"ps","to":"db"},{"from":"ps","to":"k","label":"event","style":"dashed"},
+ {"from":"k","to":"fo","style":"dashed"},{"from":"fo","to":"fg"},{"from":"fo","to":"tl","label":"ZADD"},
+ {"from":"r","to":"fs","label":"GET /feed"},{"from":"fs","to":"tl","label":"1. IDs"},{"from":"fs","to":"pc","label":"2. hydrate"}],
+ "groups":[{"label":"Write path","nodes":["a","ps","k","fo"]},{"label":"Read path","nodes":["r","fs","pc"]}],
+ "caption":"Writes do the expensive work once (fan-out); reads become a list lookup plus a multi-get. Celebrity posts skip fan-out and are merged in the feed service; cache misses fall back to the Posts DB."}
 ```
+
+```diagram
+{"type":"sequence","title":"Post, fan-out, then read the feed","actors":["Client","Services","Fan-out","Redis"],"gap":112,"reveal":true,"messages":[
+ {"from":"Client","to":"Services","label":"POST /posts","why":"The post service stores the post with a Snowflake ID (time-ordered)."},
+ {"from":"Services","to":"Client","label":"201 {post_id}","why":"The author is answered immediately; fan-out is not on their path."},
+ {"from":"Services","to":"Fan-out","label":"post_created","style":"dashed","why":"Kafka event, partitioned by author."},
+ {"from":"Fan-out","to":"Fan-out","label":"200 followers: push","why":"Normal author: look up followers in the reverse follow index, skip inactive users."},
+ {"from":"Fan-out","to":"Redis","label":"ZADD home:{f} × 200","why":"Pipelined writes of an 8-byte ID into each follower's sorted set."},
+ {"from":"Fan-out","to":"Redis","label":"trim to 800","why":"ZREMRANGEBYRANK keeps every timeline bounded."},
+ {"divider":"a follower opens the app"},
+ {"from":"Client","to":"Services","label":"GET /feed","why":"Feed service handles the read."},
+ {"from":"Services","to":"Redis","label":"ZREVRANGE home:{u}","why":"One read returns the newest precomputed IDs."},
+ {"from":"Services","to":"Services","label":"merge celeb posts","hl":true,"why":"Pull recent posts of the few celebrities this user follows and merge by ID (time)."},
+ {"from":"Services","to":"Services","label":"hydrate + rank","why":"Multi-get post and user objects from caches; optionally score with a model."},
+ {"from":"Services","to":"Client","label":"20 posts + cursor","why":"Cursor = last post ID, so new posts do not shift pages."}]}
+```
+
+## Key decisions
+
+> [!KEY] Hybrid fan-out
+> **Choice:** push post IDs to followers' timelines for normal authors; pull celebrity posts at read time. **Why:** reads are 20x more frequent than posts and must be fast; pure push breaks on 100M-follower accounts. **Cost:** two code paths and a merge step on every read.
+
+> [!KEY] Timelines hold IDs, not posts
+> **Choice:** capped Redis sorted sets of 8-byte post IDs; hydrate from post/user caches. **Why:** compact (≈ 2 TB for 300M users) and edits/deletes are fixed in one place. **Cost:** an extra multi-get on every feed load.
+
+> [!KEY] Asynchronous fan-out through Kafka
+> **Choice:** the post write returns immediately; workers fan out from a queue. **Why:** authors are never blocked by follower counts; Kafka buffers peaks. **Cost:** followers see posts seconds late (acceptable by requirement).
+
+> [!KEY] Timelines are a cache, not the source of truth
+> **Choice:** rebuild a missing timeline from followees' `posts_by_author`. **Why:** Redis loss or inactive users need no special recovery. **Cost:** a slow first load after eviction.
 
 ## Deep dives
 
@@ -683,6 +1125,19 @@ Hybrid (what Twitter described publicly): push for normal users, pull for celebr
 
 Also skip fan-out to inactive users (not logged in for 30 days); rebuild their timeline on next login via pull.
 
+```diagram
+{"type":"compare","title":"Three fan-out strategies","cols":[
+ {"title":"Push (on write)","points":["Post ID written to every follower's timeline","Feed read = one list lookup","Celebrity post = millions of writes"],"verdict":"Fast reads"},
+ {"title":"Pull (on read)","points":["Nothing extra on post","Feed read merges every followee's recent posts","Slow for users following 1,000 accounts"],"verdict":"Cheap writes"},
+ {"title":"Hybrid","points":["Push for normal authors","Pull for the few celebrities you follow","Skip inactive followers entirely"],"verdict":"What Twitter did","hl":true}]}
+```
+
+```diagram
+{"type":"bars","title":"Timeline writes caused by one post (celebrities → pull)","unit":"writes","log":true,"width":240,"items":[
+ {"label":"Typical user","value":200},{"label":"Popular creator","value":100000},
+ {"label":"Celebrity","value":100000000,"hl":true}]}
+```
+
 ### 2. Timeline storage and hydration
 
 Timelines store only post IDs (8 bytes), not post content. Hydration fetches post objects by ID from a post cache (Redis/Memcached, multi-get), then author info from a user cache. Benefits: an edited or deleted post is fixed in one place; timelines are compact.
@@ -697,6 +1152,23 @@ Chronological is simplest. Ranked feeds (Instagram, Facebook) fetch a larger can
 
 Cursor = last post ID seen (or ranked-session token). For chronological: ZREVRANGEBYSCORE home:{u} (cursor -inf LIMIT 0 20. New posts arriving don't shift pages.
 
+## Pitfalls
+
+> [!PITFALL] Storing full posts in every timeline
+> Copying post bodies into 200 timelines multiplies storage by the follower count and makes edits/deletes a fan-out of their own. Store IDs; hydrate.
+
+> [!PITFALL] Offset pagination
+> `LIMIT 20 OFFSET 40` on a feed that grows at the top shows duplicates and skips posts as new items arrive. Use a cursor (last post ID).
+
+> [!PITFALL] Ignoring the celebrity case
+> Proposing pure fan-out on write without discussing 100M-follower accounts is the most common miss in this question. Bring it up yourself, with the numbers.
+
+> [!DEEP] How Twitter and Facebook actually built feeds
+> - **Twitter** ("Timelines at Scale", Raffi Krikorian, QCon 2012) described fan-out on write into Redis: each home timeline held about 800 tweet IDs, replicated 3x across Redis machines, serving about 300K timeline reads/s while ingesting about 5K tweets/s on average. Delivering one Lady Gaga tweet to roughly 31M followers could take minutes, which is why very large accounts were merged at read time instead.
+> - **Facebook** went the other way: News Feed is largely fan-out on read. Multifeed keeps each user's recent actions in in-memory "leaf" servers; at read time an aggregator queries the leaves for all of a viewer's friends and pages, then ranks thousands of candidates with ML models. Ranking needs the full candidate set anyway, so precomputing a chronological list buys less.
+> - **Ranked feeds change the trade-off:** once a model reorders candidates, the timeline becomes a candidate source (recall), and a separate ranking stage (precision) dominates latency. Instagram moved from chronological to ranked in 2016.
+> - **Fan-out cost is about active followers:** skipping users inactive for 30 days often cuts fan-out writes by more than half, which matters more than any micro-optimisation.
+
 ## Bottlenecks & follow-ups
 
 - "Celebrity posts?" Hybrid pull. Define celebrity by follower threshold (e.g. > 100K).
@@ -705,6 +1177,16 @@ Cursor = last post ID seen (or ranked-session token). For chronological: ZREVRAN
 - "Media?" Uploaded via presigned URLs to S3, served via CDN; posts store references.
 - "Like counts?" Separate counters service with Redis aggregation, eventually consistent.
 - "Unfollow?" Remove that author's posts from the timeline lazily (filter at read using follow set) or via background job.
+
+> [!INTERVIEW] Likely follow-ups
+> - "Where exactly is the celebrity threshold?" Make it dynamic: if follower count × post rate exceeds a fan-out budget, switch the account to pull.
+> - "A user follows 5,000 accounts." Pull merging gets expensive; cap the merged set or precompute for heavy followers.
+> - "How do you show 'new posts available'?" Poll the head of the timeline or push a lightweight signal over a persistent connection.
+
+> [!REMEMBER]
+> - Feed cost = posts/s × average followers; that number decides push vs pull.
+> - Hybrid: push IDs into capped Redis timelines for normal authors, pull and merge celebrity posts at read time; skip inactive users.
+> - Store IDs, hydrate via multi-get; paginate with a cursor (last post ID).
 
 ### Check yourself
 - Why not use pure fan-out on write? :: Celebrity posts would require millions of timeline writes each, causing huge write spikes and delay.
@@ -723,25 +1205,18 @@ Cursor = last post ID seen (or ranked-session token). For chronological: ZREVRAN
 - Feed cursor :: Last seen post ID (Snowflake, time-ordered).
 
 # Case study: chat system (WhatsApp / Messenger)
-<!-- mins: 16 | tags: case-study, chat, websockets, presence -->
+<!-- mins: 18 | tags: case-study, chat, websockets, presence -->
+
+> [!TLDR]
+> Clients hold persistent WebSocket connections to stateless-ish gateways. A chat service assigns each message a per-conversation sequence number, persists it to a wide-column store (the source of truth), acks the sender (one tick), then looks up the recipient's gateway in a connection registry and pushes it (two ticks on device ack, blue on read). Offline users get a push notification and sync "after my last seq" on reconnect, so pushes are an optimisation and the store guarantees no loss and per-conversation order.
 
 ## Requirements
 
-Functional:
-
-- 1:1 chat and group chat (up to about 500 members).
-- Messages delivered in real time when online; stored and delivered when the recipient comes online.
-- Delivery receipts: sent (server got it), delivered (device got it), read.
-- Presence: online / last seen.
-- Multiple devices per user; message history sync.
-- Media (images, video) via attachments.
-
-Non-functional:
-
-- Low latency: under about 200 ms end-to-end within a region.
-- No message loss; per-conversation ordering.
-- High availability.
-- Scale: 500M DAU.
+- **Messaging:** 1:1 chat and group chat (up to about 500 members); real-time delivery when online, stored and delivered when the recipient comes online.
+- **Receipts:** sent (server got it), delivered (device got it), read.
+- **Presence:** online / last seen.
+- **Devices and media:** multiple devices per user with history sync; media (images, video) via attachments.
+- **Non-functional:** under about 200 ms end-to-end within a region; no message loss; per-conversation ordering; high availability; 500M DAU.
 
 ## Estimates
 
@@ -749,6 +1224,12 @@ Non-functional:
 - Storage: 20B x 200 bytes (text + metadata) = 4 TB/day, about 1.5 PB/year before replication. (WhatsApp historically deleted messages from servers after delivery; many products keep history.)
 - Concurrent connections: maybe 30% of DAU online at peak = 150M connections. At 500K per gateway server: 300 gateways, plus headroom.
 - Presence heartbeats: 150M / 30 s = 5M/s, so heartbeats must stay at the gateway layer and be batched.
+
+```diagram
+{"type":"matrix","title":"Chat at 500M DAU","rows":["Messages","Storage","Connections","Gateways","Heartbeats"],"cols":["Value","How"],
+ "values":[["230K/s avg, 700K/s peak","500M × 40 ÷ 86,400"],["4 TB/day, 1.5 PB/yr","20B × 200 B"],["150M concurrent","30% of DAU online"],["≈ 300 + headroom","150M ÷ 500K per box"],["5M/s","150M ÷ 30 s"]],
+ "hl":[[4,0]],"caption":"Heartbeats outnumber messages 20 to 1: presence must be handled at the gateway, never in the database."}
+```
 
 ## API
 
@@ -788,20 +1269,55 @@ The per-conversation sequence number gives ordering and makes sync simple ("give
 
 ## High-level design
 
-```text
- Device A                                                   Device B
-   | wss                                                       ^ wss
-   v                                                           |
- LB -> Gateway G1 --(send)--> Chat service --+--> Message store (Cassandra)
-            ^                    |           |   (assign seq, persist)
-            |                    |           +--> lookup B in Connection registry
-            | ack(seq)           |                  -> B on Gateway G7
-            +--------------------+                  -> route to G7 (RPC / pub-sub) --> push to B
-                                 |
-                                 +--> if B offline: Push notification service (APNs/FCM)
-                                 +--> Kafka "messages" -> search indexing, analytics, multi-device sync
- Media: client uploads to S3 via presigned URL, sends media_ref in message; recipients fetch via CDN
+```diagram
+{"type":"flow","title":"Chat: persist, then route to the recipient's gateway","gap":[170,104],"nodes":[
+ {"id":"a","label":"Alice's phone","kind":"actor","col":0,"row":0},
+ {"id":"g1","label":"Gateway G1","sub":"WebSocket","col":0,"row":1},
+ {"id":"k","label":"Kafka","sub":"indexing","kind":"queue","col":0,"row":2.2},
+ {"id":"cs","label":"Chat service","sub":"seq, persist, route","col":1,"row":2.2,"hl":true},
+ {"id":"b","label":"Bob's phone","kind":"actor","col":2,"row":0},
+ {"id":"g7","label":"Gateway G7","sub":"WebSocket","col":2,"row":1},
+ {"id":"ms","label":"Message store","sub":"(conv, bucket), seq","kind":"store","col":0,"row":3.5},
+ {"id":"reg","label":"Connection registry","sub":"Redis: user → gateway","kind":"cache","col":1,"row":3.5},
+ {"id":"push","label":"APNs / FCM","sub":"if offline","kind":"external","col":2,"row":3.5}],
+ "edges":[{"from":"a","to":"g1","label":"wss"},{"from":"g1","to":"cs","label":"send"},{"from":"cs","to":"ms","label":"1. persist"},
+ {"from":"cs","to":"reg","label":"2. lookup"},{"from":"cs","to":"g7","label":"3. route"},{"from":"g7","to":"b","label":"push"},
+ {"from":"cs","to":"push","label":"offline","style":"dashed"},{"from":"cs","to":"k","style":"dashed"}],
+ "groups":[{"label":"Sender side","nodes":["a","g1"]},{"label":"Recipient side","nodes":["b","g7"]}],
+ "caption":"Persist first (the store is the truth), then deliver: live via the recipient's gateway, or a push notification plus sync later."}
 ```
+
+Media: the client uploads to object storage (S3) via a presigned URL, sends `media_ref` in the message, and recipients fetch it via the CDN.
+
+```diagram
+{"type":"sequence","title":"Send a message with delivery and read receipts","actors":["Alice","Server","Bob"],"gap":170,"reveal":true,"messages":[
+ {"from":"Alice","to":"Server","label":"send {client_msg_id, body}","why":"The client generates client_msg_id so retries can be de-duplicated."},
+ {"from":"Server","to":"Server","label":"dedupe, seq=1043, persist","why":"One owner assigns the next per-conversation seq and writes the message durably."},
+ {"from":"Server","to":"Alice","label":"ack seq=1043  (✓ sent)","why":"Single tick = persisted on the server. Alice stops retrying."},
+ {"from":"Server","to":"Bob","label":"message seq=1043","why":"The registry says Bob is on gateway G7; the message is pushed over his socket."},
+ {"from":"Bob","to":"Server","label":"ack 1043","why":"Bob's device confirms; server sets last_delivered_seq = 1043."},
+ {"from":"Server","to":"Alice","label":"delivered  (✓✓)","why":"Double tick = reached the recipient's device."},
+ {"divider":"Bob opens the chat"},
+ {"from":"Bob","to":"Server","label":"read up_to_seq=1043","why":"One frame marks everything up to 1043 as read: cheap even after 100 messages."},
+ {"from":"Server","to":"Alice","label":"read  (blue ✓✓)","hl":true,"why":"Read receipt; privacy settings can suppress it."},
+ {"divider":"if Bob had been offline"},
+ {"from":"Bob","to":"Server","label":"sync after_seq=1040","why":"On reconnect the client asks for everything after its last seq per conversation."},
+ {"from":"Server","to":"Bob","label":"messages 1041..1043","why":"Missed pushes are harmless: sync from the store closes every gap."}]}
+```
+
+## Key decisions
+
+> [!KEY] Persistent connections through a gateway tier
+> **Choice:** WebSocket (or MQTT) to gateways that hold about 500K connections each; a Redis registry maps user/device to gateway. **Why:** server-initiated delivery in milliseconds without polling. **Cost:** stateful connections make deploys and gateway crashes cause reconnect storms (use jittered backoff).
+
+> [!KEY] Per-conversation sequence numbers
+> **Choice:** one owner (shard by conversation_id) assigns a monotonically increasing seq. **Why:** total order within a chat independent of device clocks, and trivial sync ("after seq N"). **Cost:** a single serialisation point per conversation (fine; one chat is never 10K msg/s).
+
+> [!KEY] Store first, push second
+> **Choice:** persist before acking or delivering; treat pushes as best effort. **Why:** no message loss even if sockets drop; recovery is the same code path as reconnect. **Cost:** a durable write on the latency path (a few ms in a wide-column store).
+
+> [!KEY] Wide-column message store
+> **Choice:** Cassandra/ScyllaDB/HBase keyed by (conversation_id, bucket), clustered by seq. **Why:** 230K writes/s, append-only, range reads by conversation. **Cost:** no ad-hoc queries; search needs a separate index (impossible server-side with E2E encryption).
 
 ## Deep dives
 
@@ -814,6 +1330,15 @@ The per-conversation sequence number gives ordering and makes sync simple ("give
 5. When the recipient opens the chat, client sends read up_to_seq; server updates last_read_seq and notifies sender (read receipt).
 
 Reliability: the sender retries until acked; the client_msg_id makes retries idempotent (server dedupes). The recipient may miss pushes (socket dropped), so on reconnect it syncs: "for each conversation, messages after my last seq". The durable store is the source of truth; pushes are an optimisation.
+
+```diagram
+{"type":"array","title":"Bob's view of one conversation (by seq)","rows":[{"label":"seq","cells":[1040,1041,1042,1043,1044,1045],"indices":false}],
+ "steps":[
+  {"rows":[{"label":"seq","cells":[1040,1041,1042,1043,1044,1045],"indices":false,"ok":[0],"dim":[1,2,3,4,5]}],"pointers":[{"at":0,"label":"delivered, read"}],"note":"Bob's phone has everything up to 1040, then loses its connection."},
+  {"rows":[{"label":"seq","cells":[1040,1041,1042,1043,1044,1045],"indices":false,"ok":[0],"bad":[1,2,3],"dim":[4,5]}],"pointers":[{"at":0,"label":"delivered"}],"note":"1041-1043 are persisted on the server, but the pushes to Bob fail (socket dead). Nothing is lost: the store has them."},
+  {"rows":[{"label":"seq","cells":[1040,1041,1042,1043,1044,1045],"indices":false,"ok":[0,1,2,3],"dim":[4,5]}],"pointers":[{"at":3,"label":"delivered"},{"at":0,"label":"read"}],"note":"Bob reconnects and sends sync after_seq=1040; he receives 1041-1043 and acks, so delivered moves to 1043."},
+  {"rows":[{"label":"seq","cells":[1040,1041,1042,1043,1044,1045],"indices":false,"ok":[0,1,2,3,4,5],"hl":[4,5]}],"pointers":[{"at":5,"label":"delivered, read"}],"note":"New messages arrive live; Bob opens the chat and one read up_to_seq=1045 frame updates both pointers."}]}
+```
 
 ### 2. Ordering
 
@@ -833,6 +1358,23 @@ Heartbeats every 30 s refresh a TTL key; expiry means offline and last_seen = la
 
 Write-heavy (230K/s), append-only, read by conversation in seq order: wide-column store with partition key (conversation_id, bucket) and clustering by seq. Discord stores trillions of messages this way (moved from Cassandra to ScyllaDB); Facebook Messenger used HBase. Bucketing (e.g. by seq range or time) bounds partition size for long-lived conversations.
 
+## Pitfalls
+
+> [!PITFALL] Ordering by timestamps
+> Device clocks are wrong and server clocks across shards skew. Sorting by `created_at` shows replies before questions. Order by the per-conversation seq.
+
+> [!PITFALL] Treating the push as the delivery guarantee
+> If your only path to the recipient is "push over the socket", a dropped connection loses messages. The guarantee must come from durable storage + sync on reconnect.
+
+> [!PITFALL] Presence in the database
+> 5M heartbeats/s written to a database is a self-inflicted outage. Keep presence in gateway memory/Redis with TTLs, and only publish changes to interested, online contacts.
+
+> [!DEEP] How WhatsApp, Discord and Messenger built it
+> - **WhatsApp** ran Erlang on FreeBSD and publicly reported about 2 million concurrent TCP connections on a single server (2012). End-to-end encryption uses the Signal protocol (rolled out to all users in 2016). For multi-device (2021) every device has its own identity key, and the sender's client encrypts each message separately for every device of every recipient (client-side fan-out), so the server still sees only ciphertext.
+> - **Discord** ("How Discord stores billions of messages", 2017) used Cassandra with partition key `(channel_id, bucket)`, where a bucket is a fixed 10-day time window, clustered by Snowflake message ID. In 2022-2023 ("How Discord stores trillions of messages") they moved to ScyllaDB and added Rust "data services" that coalesce concurrent reads of the same hot channel into one database query; p99 read latency fell from 40-125 ms to about 15 ms.
+> - **Facebook Messenger** used MQTT for efficient mobile connections, and its 2014 redesign ("Iris") gave each user a totally ordered queue of updates with a sequence number per device position, so clients sync by asking for "everything after my position": the same idea as per-conversation seq, at the user level.
+> - **Slack** routes each channel to a stateful "channel server" chosen by consistent hashing, with gateway servers holding client WebSockets and subscribing to the channels their users are in.
+
 ## Bottlenecks & follow-ups
 
 - "End-to-end encryption?" With the Signal protocol (WhatsApp), the server stores only ciphertext; keys live on devices. Server can't search or index content; multi-device needs per-device encryption (sender encrypts for each device).
@@ -840,6 +1382,16 @@ Write-heavy (230K/s), append-only, read by conversation in seq order: wide-colum
 - "Gateway server crashes?" Clients reconnect (jittered backoff) to another gateway, re-register, and sync missed messages.
 - "Hot group?" Partition by conversation still concentrates load; acceptable up to group limits; big broadcast channels use the pull model.
 - "Message search?" Index into Elasticsearch asynchronously from Kafka (not possible with E2E encryption, where search is on-device).
+
+> [!INTERVIEW] Likely follow-ups
+> - "Exactly-once display?" At-least-once delivery + client dedupe by message_id/seq gives effectively-once on screen.
+> - "Deploy gateways without dropping 150M sockets?" Drain gradually: stop accepting new connections, ask clients to reconnect elsewhere with jitter, then shut down.
+> - "Typing indicators?" Ephemeral, never persisted, sent only to open-chat subscribers, throttled to one every few seconds.
+
+> [!REMEMBER]
+> - Persist with a per-conversation seq, ack the sender, then route via the connection registry; offline means push notification + sync later.
+> - Receipts are pointers: last_delivered_seq and last_read_seq per member.
+> - Store first, push second: reconnect sync ("after my seq") is what guarantees no loss.
 
 ### Check yourself
 - What do single tick, double tick, and read receipts mean in terms of the system? :: Persisted on server (sender acked), delivered to recipient device (device ack), read (client reported last_read_seq).
@@ -858,23 +1410,18 @@ Write-heavy (230K/s), append-only, read by conversation in seq order: wide-colum
 - client_msg_id :: Client-generated ID for deduplicating retried sends.
 
 # Case study: video streaming (YouTube / Netflix)
-<!-- mins: 15 | tags: case-study, video, transcoding, cdn -->
+<!-- mins: 17 | tags: case-study, video, transcoding, cdn -->
+
+> [!TLDR]
+> Uploads go straight to object storage via presigned multipart URLs, then an orchestrator splits each video at keyframes and transcodes chunks × renditions in parallel into HLS/DASH segments plus manifests. Playback is plain HTTP: the player fetches a manifest and then picks a bitrate per 2-10 s segment (adaptive bitrate), and a CDN with an origin shield serves about 10 Tbps of egress. Storage and egress dominate cost, so encoding effort scales with popularity.
 
 ## Requirements
 
-Functional:
-
-- Creators upload videos (up to several GB).
-- Viewers stream videos on many devices and network conditions, with seeking.
-- Video metadata: title, description, thumbnails; view counts.
-- Out of scope: comments, recommendations (mention briefly), live streaming.
-
-Non-functional:
-
-- Smooth playback: fast start (under 2 s), minimal rebuffering, adapting to bandwidth.
-- Massive read scale; highly available streaming.
-- Uploads can take minutes to process (eventual availability is fine).
-- Cost efficiency: storage and egress dominate costs.
+- **Upload:** creators upload videos (up to several GB); processing can take minutes (eventual availability is fine).
+- **Playback:** stream on many devices and network conditions, with seeking; fast start (under 2 s), minimal rebuffering, adapting to bandwidth.
+- **Metadata:** title, description, thumbnails; view counts.
+- **Out of scope:** comments, recommendations (mention briefly), live streaming.
+- **Non-functional:** massive read scale; highly available streaming; cost efficiency (storage and egress dominate).
 
 ## Estimates
 
@@ -882,6 +1429,12 @@ Non-functional:
 - Transcoded renditions: about 6 resolutions x multiple codecs; total often comparable to or larger than the source. Assume 1.5x raw: 750 TB/day stored, about 270 PB/year (before replication). Storage tiering matters.
 - Views: 1B views/day, average 5 minutes watched at about 3 Mbps = 1B x 300 s x 3 Mb = 9 x 10^17 bits/day, about 10 Tbps average egress. Only a global CDN can serve this.
 - Metadata: 500K/day x 5 KB, tiny by comparison.
+
+```diagram
+{"type":"matrix","title":"Video platform numbers","rows":["Raw uploads","Renditions","Per year","Egress","Metadata"],"cols":["Value","How"],
+ "values":[["500 TB/day","500K × 1 GB"],["750 TB/day","1.5 × raw"],["≈ 270 PB","750 TB × 365"],["≈ 10 Tbps avg","1B × 300 s × 3 Mbps"],["2.5 GB/day","500K × 5 KB"]],
+ "hl":[[3,0]],"caption":"Egress is the number that forces a CDN; storage is the number that forces tiering."}
+```
 
 ## API
 
@@ -906,25 +1459,54 @@ POST /v1/videos/{id}/views {position, watch_time}         -> 204 (analytics, bat
 
 ## High-level design
 
-```text
- UPLOAD
- Creator -> API (create video, presigned multipart URLs) 
-    |-- parts --> Object storage (raw bucket)
-    v
- upload-complete -> Kafka "video_uploaded"
-    v
- Transcoding orchestrator (DAG per video)
-    -> split source into chunks (e.g. 10 s GOP-aligned)
-    -> parallel transcode workers (CPU/GPU fleet): each chunk x each rendition
-    -> merge/package into HLS/DASH segments + manifests
-    -> thumbnails, content moderation, copyright fingerprint
-    -> write to processed bucket; status = READY; notify creator
-
- PLAYBACK
- Viewer app -> API (metadata, manifest URL, signed CDN token)
-           -> CDN edge (cache hit) --miss--> regional shield --> origin (object storage)
-           player picks bitrate per segment (ABR) based on throughput and buffer
+```diagram
+{"type":"flow","title":"Upload pipeline and playback path","gap":[170,104],"nodes":[
+ {"id":"c","label":"Creator","kind":"actor","col":0,"row":0},
+ {"id":"u","label":"Upload API","sub":"presigned parts","col":0,"row":1},
+ {"id":"raw","label":"Raw bucket","sub":"object storage","kind":"store","col":0,"row":2.2},
+ {"id":"k","label":"Kafka","sub":"uploaded","kind":"queue","col":1,"row":2.2},
+ {"id":"t","label":"Transcode DAG","sub":"chunk × rendition","col":1,"row":3.4},
+ {"id":"v","label":"Viewer","kind":"actor","col":2,"row":0},
+ {"id":"e","label":"CDN edge","sub":"segments, manifests","kind":"cache","col":2,"row":1,"hl":true},
+ {"id":"s","label":"Origin shield","sub":"regional cache","kind":"cache","col":2,"row":2.2},
+ {"id":"p","label":"Processed bucket","sub":"HLS / DASH","kind":"store","col":2,"row":3.4}],
+ "edges":[{"from":"c","to":"u","label":"multipart"},{"from":"u","to":"raw","label":"parts"},{"from":"u","to":"k","label":"complete","style":"dashed"},
+ {"from":"k","to":"t","style":"dashed"},{"from":"t","to":"raw","label":"read"},{"from":"t","to":"p"},
+ {"from":"v","to":"e","label":"GET segment"},{"from":"e","to":"s","label":"miss"},{"from":"s","to":"p","label":"miss"}],
+ "groups":[{"label":"Upload path","nodes":["c","u","raw"]},{"label":"Playback path","nodes":["v","e","s"]}],
+ "caption":"Bytes never pass through app servers: uploads go to object storage, plays come from the CDN, and only misses reach the origin."}
 ```
+
+The transcoding orchestrator splits the source into chunks (e.g. 10 s, GOP-aligned), transcodes each chunk × rendition on a CPU/GPU fleet in parallel, packages HLS/DASH segments + manifests, generates thumbnails, runs content moderation and copyright fingerprinting, writes to the processed bucket, sets status = READY and notifies the creator. For playback, the app gets metadata, the manifest URL and a signed CDN token from the API; the player then picks a bitrate per segment (ABR) based on throughput and buffer.
+
+```diagram
+{"type":"sequence","title":"Playback with adaptive bitrate","actors":["Player","API","CDN"],"gap":170,"reveal":true,"messages":[
+ {"from":"Player","to":"API","label":"GET /videos/{id}","why":"Metadata, status and the manifest URL."},
+ {"from":"API","to":"Player","label":"manifest URL + signed token","style":"dashed","why":"The token lets the CDN enforce access without calling back to us."},
+ {"from":"Player","to":"CDN","label":"GET master.m3u8","why":"The master playlist lists every rendition and its bitrate."},
+ {"from":"CDN","to":"Player","label":"240p ... 1080p ladder","style":"dashed","why":"Usually an edge cache hit."},
+ {"from":"Player","to":"CDN","label":"GET 480p/seg_0","why":"Start conservatively so the first frame appears in under 2 s."},
+ {"from":"Player","to":"Player","label":"8 Mbps, buffer 12 s","why":"Measure download throughput and how many seconds are buffered."},
+ {"from":"Player","to":"CDN","label":"GET 1080p/seg_3","why":"Plenty of headroom: ramp up."},
+ {"divider":"network drops to 2 Mbps"},
+ {"from":"Player","to":"Player","label":"buffer draining","why":"1080p (6 Mbps) now downloads slower than real time."},
+ {"from":"Player","to":"CDN","label":"GET 480p/seg_7","hl":true,"why":"Step down before the buffer empties: lower quality instead of a stall."},
+ {"from":"Player","to":"API","label":"POST views (batched)","style":"dashed","why":"Watch-time events are batched and sent asynchronously."}]}
+```
+
+## Key decisions
+
+> [!KEY] Direct-to-object-storage uploads
+> **Choice:** presigned multipart URLs; the API only creates the record and receives "complete". **Why:** gigabytes never touch app servers; parts retry independently on flaky networks. **Cost:** you must clean up abandoned multipart uploads and validate files after the fact.
+
+> [!KEY] Chunked, parallel transcoding as a DAG
+> **Choice:** split at keyframes, fan out chunk × rendition tasks, stitch and package. **Why:** a 1-hour 4K encode drops from hours to minutes; failed chunks retry alone. **Cost:** an orchestrator to run, and chunk boundaries need care for quality and audio sync.
+
+> [!KEY] Segmented HTTP streaming (HLS/DASH) with ABR
+> **Choice:** 2-10 s segments per rendition, manifest-driven, player-side bitrate choice. **Why:** works through any CDN and adapts per segment. **Cost:** many small objects; segment length trades startup/seek speed against request overhead.
+
+> [!KEY] CDN with an origin shield
+> **Choice:** edges → regional shield → object storage origin. **Why:** 10 Tbps can only come from the edge; the shield collapses many edge misses into one origin fetch. **Cost:** egress bills dominate; long-tail videos have poor hit rates.
 
 ## Deep dives
 
@@ -935,6 +1517,16 @@ Why transcode: devices need different codecs (H.264 for compatibility, VP9/AV1/H
 Parallelism: transcoding a 1-hour 4K video serially takes hours. Split at keyframe (GOP) boundaries into chunks, transcode chunks in parallel across many workers, then stitch. A DAG orchestrator (Netflix described its own; generic options include Temporal or Step Functions) tracks tasks, retries failed chunks, and is idempotent per (video, chunk, rendition).
 
 Cost control: transcode popular content into more codecs (expensive AV1 encodes pay off for videos with many views); long-tail videos get fewer renditions, possibly on demand.
+
+```diagram
+{"type":"timeline","title":"Serial vs chunked transcoding (60-min video)","lanes":["serial","worker 1","worker 2","worker 3"],"unit":"minutes","max":64,"tick":10,"width":380,"spans":[
+ {"lane":"serial","start":0,"end":60,"label":"one long encode"},
+ {"lane":"worker 1","start":0,"end":10,"label":"c1"},{"lane":"worker 1","start":10,"end":20,"label":"c4"},
+ {"lane":"worker 2","start":0,"end":10,"label":"c2"},{"lane":"worker 2","start":10,"end":20,"label":"c5"},
+ {"lane":"worker 3","start":0,"end":10,"label":"c3"},{"lane":"worker 3","start":10,"end":20,"label":"c6","hl":true}],
+ "markers":[{"at":21,"label":"stitch"}],
+ "caption":"Six GOP-aligned chunks on three workers finish in a third of the time; with hundreds of workers, wall time approaches one chunk's encode time."}
+```
 
 ### 2. Adaptive bitrate streaming (ABR)
 
@@ -950,6 +1542,14 @@ Each rendition is split into small segments (2-10 s). A manifest (HLS .m3u8 or M
 
 The player downloads segments over plain HTTP, measures throughput and buffer level, and picks the bitrate for the next segment. On a slow network it drops to 480p instead of stalling. Start with a lower bitrate for fast startup, then ramp up. Because segments are plain HTTP objects, any CDN can cache them.
 
+```diagram
+{"type":"bars","title":"A typical bitrate ladder (H.264)","unit":"Mbps","width":260,"items":[
+ {"label":"240p","value":0.4},{"label":"360p","value":0.8},{"label":"480p","value":1.2},
+ {"label":"720p","value":3,"hl":true},{"label":"1080p","value":6},{"label":"4K","value":16}]}
+```
+
+The player climbs this ladder while throughput and buffer allow and steps down before the buffer empties. Newer codecs (VP9, HEVC, AV1) reach the same quality at roughly 30-50% lower bitrates, which is why they are worth encoding for popular titles.
+
 ### 3. CDN strategy
 
 - Popular videos: a small fraction of videos get most views, so edge caches have high hit rates.
@@ -962,6 +1562,24 @@ The player downloads segments over plain HTTP, measures throughput and buffer le
 
 View events are high volume: batch from clients, send to Kafka, aggregate in a stream job, update counters in Redis and flush to the DB periodically. Display counts are approximate and slightly delayed. Metadata reads are cached heavily (CDN for public metadata, Redis).
 
+## Pitfalls
+
+> [!PITFALL] Streaming through your app servers
+> Proxying uploads or video bytes through the API tier wastes bandwidth and caps scale at your fleet. Uploads go to object storage; playback goes to the CDN.
+
+> [!PITFALL] One giant file per resolution
+> Without segments there is no per-segment bitrate switching, seeking means range requests on huge objects, and caches work poorly. Segment everything.
+
+> [!PITFALL] Encoding every video into every codec
+> AV1 encodes can cost many times the CPU of H.264. Most uploads get few views; encode the long tail cheaply and spend compute where the views are.
+
+> [!DEEP] How Netflix and YouTube actually do it
+> - **Per-title encoding** (Netflix tech blog, 2015): instead of one fixed bitrate ladder, Netflix computes a ladder per title from its complexity (a cartoon needs far fewer bits than an action film for the same quality). Later "shot-based" encoding (the Dynamic Optimizer, 2018) chooses settings per shot, judged by **VMAF**, Netflix's open-source perceptual quality metric (2016).
+> - **Netflix Open Connect** puts Netflix-owned cache appliances (OCAs) inside ISP networks and at internet exchanges, filled with predicted popular content during off-peak hours; the control plane steers each client to the best OCA.
+> - **YouTube's Argos VCU** (2021) is a custom video-transcoding chip; Google reported 20-33x better compute efficiency than its previous optimised CPU setup, which made broad VP9/AV1 encoding affordable.
+> - **ABR research:** buffer-based adaptation (Huang et al., SIGCOMM 2014, run on Netflix traffic) chooses bitrate mostly from buffer occupancy and reduced rebuffering versus throughput-based rules; MPC (Yin et al., SIGCOMM 2015) and Pensieve (Mao et al., SIGCOMM 2017, reinforcement learning) optimise a combined quality-of-experience score.
+> - **CMAF** (Common Media Application Format) packages fragmented MP4 segments that both HLS and DASH can reference, so one set of files serves Apple and non-Apple players and halves CDN cache footprint.
+
 ## Bottlenecks & follow-ups
 
 - "Upload over flaky mobile network?" Resumable multipart uploads with per-part retries.
@@ -969,6 +1587,16 @@ View events are high volume: batch from clients, send to Kafka, aggregate in a s
 - "Viral new video?" CDN request collapsing and origin shield prevent origin overload; pre-push to edges if predicted.
 - "Storage cost?" Lifecycle tiering of raw sources and rarely watched renditions to cold storage; delete raw after processing if policy allows.
 - "Live streaming?" Similar segmenting, but low-latency ingest (RTMP/SRT), real-time transcoding, and short segments/LL-HLS.
+
+> [!INTERVIEW] Likely follow-ups
+> - "Thumbnails at scale?" Extract candidates during transcoding, pick with a model, A/B test; serve via the same CDN.
+> - "Resume where I left off?" Store the last position per (user, video) on a heartbeat; read it on play.
+> - "Region-restricted content?" Encode once; enforce with signed tokens/geo checks at the CDN and DRM licences.
+
+> [!REMEMBER]
+> - Upload to object storage, transcode chunk × rendition in parallel, package into HLS/DASH segments + manifests.
+> - The player picks a bitrate per segment from throughput and buffer (ABR); everything is plain HTTP, so CDNs cache it.
+> - Egress and storage dominate cost: CDN + origin shield, tiered storage, encoding effort proportional to popularity.
 
 ### Check yourself
 - Why are videos split into short segments? :: Enables adaptive bitrate switching per segment, seeking, parallel CDN caching over plain HTTP.
@@ -987,23 +1615,18 @@ View events are high volume: batch from clients, send to Kafka, aggregate in a s
 - View counts at scale :: Batch events to Kafka, aggregate in stream, buffer in Redis, eventually consistent display.
 
 # Case study: ride hailing (Uber / Lyft)
-<!-- mins: 16 | tags: case-study, geospatial, matching, real-time -->
+<!-- mins: 18 | tags: case-study, geospatial, matching, real-time -->
+
+> [!TLDR]
+> Drivers stream locations every 4 s (250K/s) into an in-memory geo index sharded by city that maps each H3/geohash cell to its available drivers. A ride request triggers a per-city matching service: look up the pickup cell and neighbouring rings, rank candidates by road ETA, atomically lock one driver (AVAILABLE -> OFFERED) and send a timed offer, falling back to the next on decline. Trips are durable and idempotent; locations are ephemeral; riders watch the driver over a WebSocket.
 
 ## Requirements
 
-Functional:
-
-- Riders request a ride from pickup to dropoff and see ETA and price estimate.
-- Nearby available drivers receive the request; one accepts; the rider is matched.
-- Live location of the driver shown to the rider during pickup and trip.
-- Trip lifecycle: requested, matched, arriving, in progress, completed, paid.
-
-Non-functional:
-
-- Low-latency matching (match within seconds).
-- High availability, especially for location ingest and matching.
-- Consistency: a driver must not be assigned two rides simultaneously; a ride must not be matched to two drivers.
-- Scale: global, but naturally partitioned by city.
+- **Functional:** riders request a ride from pickup to dropoff and see ETA and price estimate; nearby available drivers receive the request, one accepts, the rider is matched; live driver location during pickup and trip; lifecycle requested, matched, arriving, in progress, completed, paid.
+- **Latency:** low-latency matching (within seconds).
+- **Availability:** high, especially for location ingest and matching.
+- **Consistency:** a driver must not be assigned two rides simultaneously; a ride must not be matched to two drivers.
+- **Scale:** global, but naturally partitioned by city.
 
 ## Estimates
 
@@ -1011,6 +1634,12 @@ Non-functional:
 - Rides: 20M/day, about 230/s average, perhaps 2K/s peak globally; each request triggers a geospatial query.
 - Location payload: about 100 bytes; 250K/s x 100 B = 25 MB/s ingest. Storing all location history: 25 MB/s x 86,400 = about 2 TB/day (archived for analytics, not kept in the hot path).
 - Current-location index: 1M drivers x about 100 bytes = 100 MB: fits in memory easily (sharded by city for throughput and isolation).
+
+```diagram
+{"type":"matrix","title":"Ride hailing numbers","rows":["Location updates","Ride requests","Ingest","History","Hot index"],"cols":["Value","How"],
+ "values":[["250K/s","1M drivers ÷ 4 s"],["230/s avg, 2K/s peak","20M ÷ 86,400"],["25 MB/s","250K/s × 100 B"],["≈ 2 TB/day","25 MB/s × 86,400"],["≈ 100 MB","1M × 100 B"]],
+ "hl":[[0,0]],"caption":"Location writes outnumber ride requests 1,000 to 1, yet the whole live index fits in RAM."}
+```
 
 ## API
 
@@ -1041,23 +1670,55 @@ Rider app:
 
 ## High-level design
 
-```text
- Driver apps --(location every 4s)--> Location gateway --> Location service
-                                                            | update driver_loc + cell sets
-                                                            v
-                                                   Geo index (in-memory, sharded by city)
-                                                            ^
- Rider app --request--> Ride service --create ride--> Matching service (per city)
-                             |                         1. query geo index: drivers in nearby cells
-                             |                         2. rank by ETA (routing engine), rating, etc.
-                             |                         3. lock candidate driver, send offer (push/WS)
-                             |                         4. on accept: assign atomically, update ride
-                             v
-                        Rides DB  <---------------------+
-                             |
-                             +--> Kafka (ride events) --> pricing, payments, notifications, analytics
- Rider <--live driver location / status-- Notification gateway (WebSocket) <-- Location service
+```diagram
+{"type":"flow","title":"Location ingest and ride matching","gap":[170,104],"nodes":[
+ {"id":"d","label":"Driver app","kind":"actor","col":0,"row":0},
+ {"id":"l","label":"Location svc","sub":"250K/s","col":0,"row":1},
+ {"id":"k","label":"Kafka","sub":"history","kind":"queue","col":1,"row":1},
+ {"id":"g","label":"Geo index","sub":"H3 cell → drivers","kind":"cache","col":0,"row":3.4},
+ {"id":"r","label":"Rider app","kind":"actor","col":2,"row":0},
+ {"id":"rs","label":"Ride service","sub":"idempotent","col":2,"row":1},
+ {"id":"db","label":"Rides DB","sub":"by city / ride","kind":"store","col":2,"row":2.2},
+ {"id":"m","label":"Matching","sub":"one owner per city","col":1,"row":2.2,"hl":true},
+ {"id":"eta","label":"Routing / ETA","sub":"road graph","kind":"external","col":1,"row":3.4},
+ {"id":"lk","label":"Driver state","sub":"conditional update","kind":"cache","col":2,"row":3.4}],
+ "edges":[{"from":"d","to":"l","label":"loc / 4 s"},{"from":"l","to":"k","style":"dashed"},{"from":"l","to":"g","label":"update cell"},
+ {"from":"r","to":"rs","label":"request"},{"from":"rs","to":"db","label":"create"},{"from":"rs","to":"m","label":"match"},
+ {"from":"m","to":"g","label":"1. nearby"},{"from":"m","to":"eta","label":"2. ETA"},{"from":"m","to":"lk","label":"3. lock"}],
+ "groups":[{"label":"Location ingest","nodes":["d","l"]},{"label":"Ride request","nodes":["r","rs","db"]}],
+ "caption":"Locations live only in memory (history goes to Kafka); matching reads the geo index, ranks by ETA and locks one driver atomically."}
 ```
+
+Ride events go to Kafka for pricing, payments, notifications and analytics. For live tracking, the location service publishes positions of drivers on active trips to the rider's notification gateway (WebSocket).
+
+```diagram
+{"type":"sequence","title":"Ride request and match","actors":["Rider","Ride svc","Matching","Driver"],"gap":112,"reveal":true,"messages":[
+ {"from":"Rider","to":"Ride svc","label":"POST /rides","why":"Carries the quote_id and an Idempotency-Key, so a retry cannot create two rides."},
+ {"from":"Ride svc","to":"Rider","label":"201 MATCHING","style":"dashed","why":"The rider sees a spinner; updates arrive over a WebSocket."},
+ {"from":"Ride svc","to":"Matching","label":"match(ride)","why":"Routed to the matching owner for this city."},
+ {"from":"Matching","to":"Matching","label":"k-ring → rank by ETA","why":"Pickup cell + neighbouring rings give ~20 candidates; the routing engine ranks them by road ETA."},
+ {"from":"Matching","to":"Matching","label":"lock D1","why":"Conditional update AVAILABLE -> OFFERED; 0 rows means another ride got D1 first."},
+ {"from":"Matching","to":"Driver","label":"offer (15 s)","why":"Pushed to D1's app over its persistent connection."},
+ {"from":"Driver","to":"Matching","label":"decline","style":"dashed","why":"Or no answer before the timeout."},
+ {"from":"Matching","to":"Driver","label":"release D1, offer D2","why":"D1 goes back to AVAILABLE; the next-best candidate is locked and offered."},
+ {"from":"Driver","to":"Matching","label":"accept","why":"D2 accepts within the window."},
+ {"from":"Matching","to":"Ride svc","label":"assign D2","hl":true,"why":"One transaction: ride MATCHING -> MATCHED with driver D2, driver OFFERED -> ON_TRIP. Conditional on both states."},
+ {"from":"Ride svc","to":"Rider","label":"MATCHED, ETA 4 min","why":"The rider now subscribes to D2's live location."}]}
+```
+
+## Key decisions
+
+> [!KEY] In-memory geo index sharded by city
+> **Choice:** cell -> set of available drivers in RAM (Redis or a custom service), partitioned by city. **Why:** 250K ephemeral writes/s and only the latest position matters; matching is local. **Cost:** a crashed shard loses positions, but drivers repopulate it within one 4 s update cycle.
+
+> [!KEY] Hierarchical cells (H3 or geohash) with ring expansion
+> **Choice:** precompute each driver's cell; query the pickup cell plus k-rings. **Why:** nearby search becomes a few set lookups, not a scan. **Cost:** cell size tuning (too big = many candidates, too small = many lookups), and edge effects at cell borders, solved by including neighbours.
+
+> [!KEY] Atomic driver lock before the offer
+> **Choice:** conditional update (or Redis `SET NX PX`) AVAILABLE -> OFFERED for the offer window. **Why:** two riders' matchers can never offer the same driver. **Cost:** a lock held for 15 s per offer; declined drivers must be released promptly.
+
+> [!KEY] Rank by ETA, not distance
+> **Choice:** call a routing engine for the top candidates. **Why:** rivers, bridges and one-way streets make straight-line distance misleading. **Cost:** an extra service call per match (fast with precomputed road graphs).
 
 ## Deep dives
 
@@ -1068,6 +1729,15 @@ Rider app:
 Query: for a pickup point, take its cell plus neighbouring rings (H3 k-ring or geohash 8 neighbours), gather available drivers, filter by exact distance. Uber built H3 (hexagons) partly for this: uniform neighbour distances make ring expansion clean.
 
 Stale locations: entries carry timestamps; drivers not updated in 30 s are treated as unavailable (TTL).
+
+```diagram
+{"type":"matrix","title":"Available drivers per cell around a pickup (P)","scale":"heat",
+ "values":[[1,0,2,0,0],[0,1,0,3,1],[2,0,0,1,0],[0,4,1,0,2],[1,0,0,2,0]],
+ "steps":[
+  {"hl":[[2,2]],"note":"Ring 0: the pickup cell itself has 0 available drivers."},
+  {"hl":[[1,1],[1,2],[1,3],[2,1],[2,2],[2,3],[3,1],[3,2],[3,3]],"note":"Ring 1 (the 8 neighbours; 6 with H3 hexagons): 1 + 3 + 1 + 4 + 1 = 10 drivers. Enough candidates, so stop expanding."},
+  {"hl":[[1,3],[3,1]],"note":"Filter by exact distance, then rank by road ETA: the 4 drivers south-west may beat the 3 north-east if a bridge is in the way."}]}
+```
 
 ### 2. Matching
 
@@ -1091,6 +1761,24 @@ Or a Redis SET driver_lock:{d} ride NX PX 15000 for the offer window, followed b
 
 During pickup and trip, the rider subscribes to the driver's location. The location service publishes updates for drivers with active rides to a pub/sub channel; the rider's notification gateway pushes via WebSocket. Client-side interpolation smooths the 4-second updates.
 
+## Pitfalls
+
+> [!PITFALL] Writing every GPS ping to a relational database
+> 250K indexed point updates per second will crush PostGIS or MySQL. Keep current positions in memory; stream history to Kafka and a data lake.
+
+> [!PITFALL] Greedy "nearest driver" without locking
+> Two concurrent requests pick the same nearest driver and both send offers. Always show the atomic state transition (or lock) and the fallback to the next candidate.
+
+> [!PITFALL] Forgetting stale locations
+> A driver whose app died still sits in the cell set. Timestamp every entry and treat drivers silent for 30 s as unavailable.
+
+> [!DEEP] How Uber built it
+> - **H3** (Uber, open-sourced 2018) is a hierarchical hexagonal grid with 16 resolutions. Hexagons have 6 neighbours all at the same centre-to-centre distance (squares have 4 edge and 4 corner neighbours at different distances), which makes k-ring expansion, smoothing and surge-pricing aggregation cleaner. Resolution 8 cells are about 0.7 km² and resolution 9 about 0.1 km².
+> - **Ringpop** (Uber, 2015) sharded in-memory dispatch state across Node.js processes with consistent hashing over SWIM gossip membership, so any process could forward a request to the owner of a driver or city cell.
+> - **Phone as backup** (Matt Ranney, "Scaling Uber's Real-time Market Platform", 2015): driver apps periodically receive an encrypted digest of trip state, so after a datacenter failover the new region can rebuild in-flight trips from the phones.
+> - **Batched matching:** global optimisation over a few seconds of requests (a bipartite assignment minimising total pickup ETA) beats first-come greedy matching in dense areas, at the cost of a small added delay.
+> - **Alternatives:** Google's S2 cells (Hilbert curve over a cube projection) give a 1-D ordering of 2-D space, ideal for range scans in sorted stores; geohash is simpler but cells are rectangles whose size varies with latitude.
+
 ## Bottlenecks & follow-ups
 
 - "Surge pricing?" Stream job computes supply/demand per H3 cell per minute; price multiplier per cell; quotes lock the price for a few minutes.
@@ -1098,6 +1786,16 @@ During pickup and trip, the rider subscribes to the driver's location. The locat
 - "Hot city (New Year's Eve)?" Shard large cities further by area; precompute; load shed non-essential features.
 - "Payments?" Ride completion event triggers the payment service (see payment case), asynchronously and idempotently.
 - "Why not a SQL geospatial query?" PostGIS can't sustain 250K updates/s of rewriting indexed points; in-memory cell maps can.
+
+> [!INTERVIEW] Likely follow-ups
+> - "Rider and driver near a city border?" Query neighbouring shards for border cells, or shard by cell ranges with overlap.
+> - "Pool / shared rides?" Matching becomes route insertion: test inserting the new pickup/dropoff into existing routes within detour limits.
+> - "ETA accuracy?" Road graph + live traffic + ML correction trained on actual trip times.
+
+> [!REMEMBER]
+> - 250K location updates/s go to an in-memory cell -> drivers index sharded by city; history goes to Kafka.
+> - Match = pickup cell + k-rings, rank by road ETA, atomic lock AVAILABLE -> OFFERED, timed offer, fall back.
+> - Ride creation is idempotent; trips are durable; locations are ephemeral and self-healing.
 
 ### Check yourself
 - Why keep current driver locations in memory rather than a disk DB? :: 250K updates/s of ephemeral data; memory handles it cheaply and only the latest value matters.
@@ -1113,29 +1811,33 @@ During pickup and trip, the rider subscribes to the driver's location. The locat
 - Driver offer timeout :: Offer to best driver for 10-15 s, then fall back to the next candidate.
 - Batch matching :: Collect requests for a short window and solve an assignment problem to minimise total wait.
 - Surge pricing input :: Supply and demand per geo cell per time window from a stream job.
+- H3 vs geohash :: H3 hexagons have 6 equidistant neighbours; geohash rectangles have 8 neighbours at varying distances and distort with latitude.
 
 # Case study: typeahead / autocomplete
-<!-- mins: 13 | tags: case-study, typeahead, trie, caching -->
+<!-- mins: 15 | tags: case-study, typeahead, trie, caching -->
+
+> [!TLDR]
+> Typeahead serves the top-k completions for a prefix in well under 20 ms of server time by doing nothing expensive at request time: an offline pipeline aggregates query logs with time decay, builds a trie that stores the top-k completions at every node, and ships versioned snapshots that suggest servers load and swap atomically. Client debouncing, browser caching and CDN caching of hot prefixes absorb most of the 200K/s peak; a small streaming layer merges in fast-rising trends.
 
 ## Requirements
 
-Functional:
-
-- As the user types a prefix, return the top 5-10 completions ranked by popularity.
-- Suggestions reflect recent trends within hours (or minutes for breaking news, as a stretch).
-- Optional: personalisation, multiple languages, filtering offensive terms.
-
-Non-functional:
-
-- Very low latency: under 100 ms end to end, so server time well under 20 ms.
-- High availability; stale suggestions are acceptable.
-- Scale: a large search product with about 100M DAU.
+- **Functional:** as the user types a prefix, return the top 5-10 completions ranked by popularity; reflect recent trends within hours (minutes for breaking news, as a stretch).
+- **Optional:** personalisation, multiple languages, filtering offensive terms.
+- **Latency:** under 100 ms end to end, so server time well under 20 ms.
+- **Availability:** high; stale suggestions are acceptable.
+- **Scale:** a large search product with about 100M DAU.
 
 ## Estimates
 
 - 100M DAU x 10 searches/day x about 6 keystroke requests per search (with debouncing) = 6B requests/day, about 70K/s average, about 200K/s peak.
 - Distinct queries worth suggesting: keep the top 100M queries. Average 20 bytes each + count = about 3-4 GB raw; a trie with top-k lists per node is larger (tens of GB), so shard or use compact structures.
 - Query log ingestion: 1B searches/day logged for aggregation (about 12K/s writes into Kafka).
+
+```diagram
+{"type":"matrix","title":"Typeahead load","rows":["Suggest requests","Peak","Query corpus","Trie + top-k","Log ingest"],"cols":["Value","How"],
+ "values":[["70K/s avg","100M × 10 × 6 ÷ 86,400"],["≈ 200K/s","about 3 × average"],["3-4 GB raw","100M queries × ~30 B"],["tens of GB","k refs at every node"],["≈ 12K/s","1B searches ÷ 86,400"]],
+ "hl":[[1,0]],"caption":"Reads are 17x the logged searches and must be answered from memory or caches; the build runs offline."}
+```
 
 ## API
 
@@ -1155,17 +1857,52 @@ Response is cacheable (Cache-Control: max-age=300 or so) by prefix.
 
 ## High-level design
 
-```text
- SERVING PATH
- Browser (debounce 100-150 ms, local cache) -> CDN/edge cache (by prefix)
-     -> LB -> Suggest service (in-memory trie shard) -> response
-
- DATA PIPELINE
- Search service --query logs--> Kafka --> Aggregator (Spark hourly / Flink streaming)
-     counts per query with time decay, filtering (spam, offensive, PII)
-     --> Trie builder: build top-k-per-node trie, serialize snapshot
-     --> Object storage (versioned snapshots) --> Suggest servers load new snapshot, swap atomically
+```diagram
+{"type":"flow","title":"Offline build, online serving","gap":[170,104],"nodes":[
+ {"id":"ss","label":"Search service","kind":"actor","col":0,"row":0},
+ {"id":"k","label":"Kafka","sub":"query logs","kind":"queue","col":0,"row":1},
+ {"id":"a","label":"Aggregator","sub":"decayed counts","col":0,"row":2.2},
+ {"id":"tb","label":"Trie builder","sub":"top-k per node","col":0,"row":3.4},
+ {"id":"tr","label":"Trending","sub":"Flink windows","col":1,"row":2.2},
+ {"id":"sn","label":"Snapshots","sub":"versioned tries","kind":"store","col":1,"row":3.4},
+ {"id":"b","label":"Browser","sub":"debounce, cache","kind":"actor","col":2,"row":0},
+ {"id":"cdn","label":"CDN edge","sub":"by prefix, 5 min","kind":"cache","col":2,"row":1},
+ {"id":"s","label":"Suggest service","sub":"in-memory trie","col":2,"row":2.2,"hl":true}],
+ "edges":[{"from":"ss","to":"k","label":"log","style":"dashed"},{"from":"k","to":"a","label":"hourly"},{"from":"a","to":"tb","label":"counts"},
+ {"from":"tb","to":"sn"},{"from":"sn","to":"s","label":"load + swap"},{"from":"k","to":"tr","label":"stream"},{"from":"tr","to":"s","style":"dashed"},
+ {"from":"b","to":"cdn","label":"GET /suggest"},{"from":"cdn","to":"s","label":"miss"}],
+ "groups":[{"label":"Offline pipeline","nodes":["ss","k","a","tb"]},{"label":"Serving path","nodes":["b","cdn","s"]}],
+ "caption":"The request path touches only caches and an in-memory trie; data flows in from the left as immutable snapshots plus a small trending feed."}
 ```
+
+The aggregator (Spark hourly or Flink streaming) computes counts per query with time decay and filters spam, offensive terms and PII before the trie builder serialises a snapshot to object storage.
+
+```diagram
+{"type":"sequence","title":"Typing 'how t'","actors":["Browser","CDN","Suggest"],"gap":170,"reveal":true,"messages":[
+ {"from":"Browser","to":"Browser","label":"'h' + 150 ms idle","why":"Debounce: send only after the user pauses briefly."},
+ {"from":"Browser","to":"CDN","label":"GET ?q=h","why":"Short prefixes are the most popular, so they are almost always cached at the edge."},
+ {"from":"CDN","to":"Browser","label":"hit: top 8 for 'h'","style":"dashed","why":"Served in a few ms without reaching our servers."},
+ {"from":"Browser","to":"Browser","label":"'o','w',' ','t' typed fast","why":"Keystrokes within the debounce window collapse into one request; in-flight requests for stale prefixes are cancelled."},
+ {"from":"Browser","to":"CDN","label":"GET ?q=how%20t","why":"A longer, rarer prefix."},
+ {"from":"CDN","to":"Suggest","label":"miss","why":"Forwarded to any suggest server (each holds the full trie, or the shard for this prefix range)."},
+ {"from":"Suggest","to":"Suggest","label":"walk 5 nodes, read top-k","hl":true,"why":"O(prefix length): no subtree traversal because every node stores its precomputed top-k."},
+ {"from":"Suggest","to":"CDN","label":"top 8, max-age=300","style":"dashed","why":"Cacheable for 5 minutes: the next user typing 'how t' is served by the edge."},
+ {"from":"CDN","to":"Browser","label":"suggestions","why":"The browser also caches per prefix, so backspacing costs nothing."}]}
+```
+
+## Key decisions
+
+> [!KEY] Precomputed top-k at every trie node
+> **Choice:** store the best k completions (by decayed count) at each node. **Why:** lookup is O(prefix length) instead of traversing millions of nodes under "a". **Cost:** memory (k references per node) and updates ripple along a whole path, so the trie is built offline.
+
+> [!KEY] Immutable snapshots with atomic swap
+> **Choice:** build offline (hourly), load the new version beside the old, flip a pointer. **Why:** no locks on the read path; easy rollback to the previous version. **Cost:** freshness is bounded by the build interval, hence the trending layer.
+
+> [!KEY] Cache at every layer
+> **Choice:** browser cache + debounce, CDN cache by prefix with a short TTL, in-memory servers. **Why:** prefix popularity is extremely skewed, so caches absorb most traffic. **Cost:** personalised suggestions cannot be CDN-cached.
+
+> [!KEY] Replicate the whole trie when it fits
+> **Choice:** every server holds the full trie; shard by traffic-balanced prefix ranges only when it does not. **Why:** any server can answer any prefix, no routing layer. **Cost:** every server needs tens of GB of RAM.
 
 ## Deep dives
 
@@ -1176,6 +1913,19 @@ Walking to the prefix node is O(len(prefix)). Without precomputation, finding th
 Cost: memory (each node stores k references) and update complexity (changing one query's count can change top-k lists along its whole path). That is why we build offline and serve read-only.
 
 Alternative simpler representation: a key-value map prefix -> top-k list for all prefixes up to length 20, stored in Redis or a sorted in-memory table. Easy to shard and cache; more memory due to duplication, but simple.
+
+```diagram
+{"type":"tree","title":"Trie nodes carry their own top-k","root":{"label":"(root)","children":[
+  {"label":"h","sub":"how to, hotels","children":[
+   {"label":"ho","sub":"how to, hotels","children":[
+    {"label":"how","sub":"how to, how old","id":"how","children":[{"label":"how t","sub":"how to tie a tie","id":"howt"},{"label":"how o","sub":"how old is"}]},
+    {"label":"hot","sub":"hotels, hot dog"}]},
+   {"label":"he","sub":"health, helium"}]},
+  {"label":"w","sub":"weather, wiki"}]},
+ "steps":[{"hl":["(root)"],"note":"Start at the root."},
+  {"hl":["(root)","h","ho","how"],"note":"Walk one node per character: 'h', 'o', 'w'."},
+  {"hl":["(root)","h","ho","how","howt"],"ok":["howt"],"note":"At 'how t' the answer is already stored on the node: return its list. No subtree search."}]}
+```
 
 ### 2. Building and updating
 
@@ -1197,6 +1947,24 @@ Alternative simpler representation: a key-value map prefix -> top-k list for all
 
 Blend global suggestions with user history (recent searches stored per user, small) at serve time: fetch user's recent queries matching the prefix and merge with global top-k. Personalised responses are not cached at the CDN.
 
+## Pitfalls
+
+> [!PITFALL] Querying the database per keystroke
+> `SELECT ... WHERE query LIKE 'how t%' ORDER BY count DESC LIMIT 8` at 200K/s will not meet a 20 ms budget. Nothing on the request path may touch a disk-based store.
+
+> [!PITFALL] Updating counts in the serving trie
+> Incrementing counts live means locking or copying top-k lists along every path on every search. Build offline; serve read-only.
+
+> [!PITFALL] Raw counts without decay
+> All-time counts make last year's news outrank today's. Use exponentially decayed counts, with a decay half-life you can state.
+
+> [!DEEP] How production typeahead systems work
+> - **Lucene/Elasticsearch completion suggester** stores completions in an in-memory **FST** (finite state transducer): like a trie that also shares common suffixes, with weights on arcs so the best completions are found without scanning. It is far more compact than a naive trie with top-k lists.
+> - **Facebook typeahead** ("The Life of a Typeahead Query", engineering blog, 2010) prefetched a user's first-degree connections and frequent results into the browser on page load, so many keystrokes were answered locally; the server-side search (later the Unicorn index) handled the rest, with aggressive caching and request cancellation.
+> - **LinkedIn Cleo** (open-sourced 2012) combined in-memory inverted indexes with per-document Bloom filters of prefixes to reject non-matches cheaply.
+> - **Top-k with decay:** keep a score \( s \leftarrow s \cdot e^{-\lambda \Delta t} + 1 \) per query on each occurrence; the half-life is \( \ln 2 / \lambda \). Here \( s \) is the current score, \( \Delta t \) the time since the last update and \( \lambda \) the decay rate. A half-life of a few days balances stability and trendiness.
+> - **Trending detection** uses Count-Min sketches (Cormode and Muthukrishnan, 2005) for approximate counts in sliding windows, comparing the current rate with a baseline to find spikes.
+
 ## Bottlenecks & follow-ups
 
 - "Offensive or dangerous suggestions?" Blocklists and classifiers in the pipeline before building; an emergency removal list applied at serve time.
@@ -1204,6 +1972,16 @@ Blend global suggestions with user history (recent searches stored per user, sma
 - "Typos?" Fuzzy matching via edit-distance search on the trie (expensive) or precomputed common misspellings mapping.
 - "Multi-language?" Separate tries per language/locale.
 - "How fresh is the data?" Hourly batch plus streaming trends; define it explicitly.
+
+> [!INTERVIEW] Likely follow-ups
+> - "Suggestions for 'new yo' should include 'new york times' even if 'new yo' is rare." That is exactly what top-k per node gives you; explain it with the tree.
+> - "Mid-word matches ('york' → 'new york')?" Index every suffix/token start too, at a memory cost, or use an n-gram index.
+> - "Measure quality?" Suggestion click-through and keystrokes saved per search.
+
+> [!REMEMBER]
+> - Top-k stored at every trie node makes lookup O(prefix length).
+> - Build offline with time-decayed counts and filters; serve immutable snapshots swapped atomically; merge a streaming trending layer.
+> - Debounce + browser cache + CDN by prefix absorb most traffic; nothing on the request path touches disk.
 
 ### Check yourself
 - Why store top-k completions at every trie node? :: So lookup is O(prefix length) without traversing the subtree under short prefixes.

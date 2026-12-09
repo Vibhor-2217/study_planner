@@ -1,6 +1,9 @@
 # OS 1: Map of this track
 <!-- mins: 6 | tags: os, overview -->
 
+> [!TLDR]
+> An operating system shares a few cores, one RAM pool and a handful of devices among hundreds of programs, keeps them from breaking each other, and hides device details behind clean abstractions (process, address space, file, socket). Everything in this track is one of three jobs: **virtualization**, **concurrency**, **persistence**.
+
 ## The problem an OS solves
 
 Your laptop has a few CPU cores, one pool of RAM, one disk, one network card. Yet you run a browser, an IDE, a music player and fifty background services at once, and none of them can crash or spy on the others.
@@ -9,9 +12,22 @@ Something has to share the hardware fairly, protect programs from each other, an
 
 ## Intuition: the OS as a hotel manager
 
-Think of the hardware as a hotel and programs as guests. The manager (kernel) hands out rooms (memory), schedules the single elevator (CPU), keeps guests out of each other's rooms (protection), and runs the front desk where guests make requests (system calls).
+> [!ANALOGY] The hotel manager
+> Think of the hardware as a hotel and programs as guests. The manager (kernel) hands out rooms (memory), schedules the single elevator (CPU), keeps guests out of each other's rooms (protection), and runs the front desk where guests make requests (system calls).
 
-Guests never touch the wiring. They ask the front desk. That one rule explains most of OS design.
+> [!KEY]
+> Guests never touch the wiring. They ask the front desk. That one rule explains most of OS design.
+
+```diagram
+{"type":"stack","title":"Where the OS sits","layers":[
+ {"label":"Your apps: browser, IDE, server","sub":"user mode","tag":"ring 3"},
+ {"label":"Libraries: libc, runtime (JVM, Node)","sub":"user mode","tag":"ring 3"},
+ {"label":"System call interface","sub":"the front desk","hl":true},
+ {"label":"Kernel: scheduler, VM, FS, net, drivers","sub":"kernel mode","tag":"ring 0"},
+ {"label":"Hardware: CPU cores, RAM, disk, NIC","sub":"devices"}],
+ "side":[{"label":"Untrusted","from":0,"to":1},{"label":"Trusted","from":3,"to":4}],
+ "caption":"Programs reach the hardware only through the system call layer; that single choke point is what makes protection possible."}
+```
 
 ## What an OS actually does
 
@@ -23,6 +39,17 @@ The OS has three jobs:
 
 On top of that it provides **protection** (user vs kernel mode, permissions) and **abstraction** (files, sockets, processes instead of raw sectors and registers).
 
+```diagram
+{"type":"mindmap","center":"Operating system","branches":[
+ {"label":"Virtualize CPU","items":["Processes","Threads","Context switch","Scheduling"]},
+ {"label":"Concurrency","items":["Races","Locks, semaphores","Memory model","Deadlock"],"hl":true},
+ {"label":"Virtualize memory","items":["Paging, TLB","Page faults, CoW","Replacement","mmap, stack/heap"]},
+ {"label":"Persistence","items":["Inodes, links","Disks, SSDs","Page cache, fsync"]},
+ {"label":"Communication","items":["IPC, pipes","Signals","select/epoll","io_uring"]},
+ {"label":"Around the OS","items":["Boot","VMs","Containers","Linux tools"]}],
+ "caption":"Every lesson in this track hangs off one of these six branches."}
+```
+
 ## How the lessons connect
 
 ```text
@@ -30,14 +57,16 @@ On top of that it provides **protection** (user vs kernel mode, permissions) and
           |
  Processes (3) -> Threads (4) -> Context switch (5) -> Scheduling (6)
           |
- Concurrency: races (7) -> locks (8) -> classic problems (9) -> deadlock (10)
+ Concurrency: races (7) -> locks (8) -> atomics & memory model (8b)
+              -> classic problems (9) -> deadlock (10)
           |
  Memory: basics (11) -> paging/TLB (12) -> segmentation (13)
-         -> virtual memory (14) -> page replacement (15) -> stack/heap (16)
+         -> virtual memory (14) -> mmap & page cache (14b)
+         -> page replacement (15) -> stack/heap (16)
           |
  Persistence: file systems (17) -> disks & I/O (18)
           |
- Communication: IPC (19) -> I/O models, epoll, event loops (20)
+ Communication: IPC (19) -> signals (19b) -> I/O models, epoll (20)
           |
  Systems around the OS: boot (21), VMs & containers (22), Linux tools (23)
           |
@@ -64,19 +93,35 @@ For SDE-1/SDE-2 at product companies, OS questions cluster heavily. Roughly in o
 
 Interviewers rarely want textbook definitions alone. They want the **why** and a **consequence**: "threads share the heap, so a bug in one thread can corrupt another's data".
 
+> [!KEY] Definition + why + consequence
+> The answer pattern that wins OS rounds: state the mechanism, say why it exists, then give one concrete consequence or trade-off.
+
 ## How to study this track
 
 Read one lesson per sitting. Before checking answers, say them out loud as if to an interviewer. The worked examples (Gantt charts, Banker's algorithm, page replacement, address translation) are the ones asked as numeric problems in online assessments, so practise them with pen and paper once.
 
+> [!TRY]
+> Pick the four numeric problems (scheduling Gantt chart, Banker's safety check, LRU page-fault count, virtual-to-physical translation) and do each once on paper before reading lessons 6, 10, 12 and 15.
+
 ## Common misconceptions
 
-- "The OS is a program that runs alongside mine." Mostly the kernel runs only when something enters it: a system call, an interrupt or an exception. It is not a separate always-running loop.
-- "The OS is the GUI." The GUI is a user-space program. The kernel is the privileged core.
-- "Memory addresses in my program are real RAM addresses." They are virtual; lesson 12 explains the translation.
+> [!PITFALL] Three wrong mental models
+> - "The OS is a program that runs alongside mine." Mostly the kernel runs only when something enters it: a system call, an interrupt or an exception. It is not a separate always-running loop (kernel threads such as `kworker` exist, but they are scheduled like any task).
+> - "The OS is the GUI." The GUI is a user-space program. The kernel is the privileged core.
+> - "Memory addresses in my program are real RAM addresses." They are virtual; lesson 12 explains the translation.
+
+> [!DEEP] Mechanism vs policy
+> A classic OS design principle (from the Hydra kernel, 1975) is to separate **mechanism** (how to do something: context switch, page table walk) from **policy** (what to do: which task runs next, which page to evict). Linux exposes this split everywhere: scheduling classes (`SCHED_OTHER`, `SCHED_FIFO`, `SCHED_DEADLINE`) and pluggable I/O schedulers swap policy without touching mechanism, and `sched_ext` (merged in Linux 6.12) even lets you load a scheduling policy as an eBPF program. When you see an OS question, ask: is this about the mechanism or the policy? It structures almost every answer.
 
 ### Interview angle
 
-A strong opening answer to "What is an operating system?": "Software that manages hardware resources and provides abstractions such as processes, virtual memory and files to programs, while isolating them from each other. The kernel is the privileged part that runs in kernel mode." Then offer an example: a `read()` call traps into the kernel, which talks to the disk driver.
+> [!INTERVIEW] "What is an operating system?"
+> "Software that manages hardware resources and provides abstractions such as processes, virtual memory and files to programs, while isolating them from each other. The kernel is the privileged part that runs in kernel mode." Then offer an example: a `read()` call traps into the kernel, which talks to the disk driver.
+
+> [!REMEMBER]
+> - Three jobs: virtualization, concurrency, persistence; protection and abstraction on top.
+> - The kernel runs only when entered: syscall, interrupt, or exception.
+> - Good answers = mechanism + why + consequence.
 
 ### Check yourself
 - Name the three big jobs of an OS. :: Virtualization (CPU and memory), concurrency, and persistence; plus protection and abstraction on top.
@@ -90,9 +135,13 @@ A strong opening answer to "What is an operating system?": "Software that manage
 - Three pillars of OS design :: Virtualization, concurrency, persistence.
 - Abstraction examples an OS provides :: Process (for CPU), address space (for RAM), file (for disk), socket (for network).
 - Why programs cannot touch hardware directly :: Protection: only kernel mode can run privileged instructions and access devices, so one buggy program cannot break others.
+- Mechanism vs policy :: Mechanism = how (context switch, page walk); policy = what/which (who runs next, which page to evict). OSes keep them separate so policy can change.
 
 # OS 2: Kernel mode, user mode, system calls and interrupts
 <!-- mins: 9 | tags: os, kernel, syscalls, interrupts -->
+
+> [!TLDR]
+> The CPU runs in two privilege modes: restricted **user mode** and all-powerful **kernel mode**. Programs cross into the kernel only through three doors: **system calls** (deliberate), **interrupts** (devices, the timer) and **exceptions** (faults). The timer interrupt is what lets the OS take the CPU back from any program.
 
 ## The problem
 
@@ -102,9 +151,22 @@ We need hardware-enforced rules: ordinary code is restricted, and only trusted k
 
 ## Intuition: the bank counter
 
-A bank customer cannot walk into the vault. They fill a form and hand it to the teller behind glass. The teller checks the form and does the operation.
+> [!ANALOGY] The bank counter
+> A bank customer cannot walk into the vault. They fill a form and hand it to the teller behind glass. The teller checks the form and does the operation.
+> User programs are customers, the kernel is the teller, and the system call is the form passed through the slot.
 
-User programs are customers, the kernel is the teller, and the system call is the form passed through the slot.
+```diagram
+{"type":"flow","title":"Three doors into the kernel","gap":[175,96],"nodes":[
+ {"id":"app","label":"User program","sub":"ring 3","kind":"actor","col":1,"row":0},
+ {"id":"sc","label":"System call","sub":"deliberate: syscall","col":0,"row":1,"hl":true},
+ {"id":"ex","label":"Exception","sub":"fault: page fault, /0","col":1,"row":1},
+ {"id":"irq","label":"Interrupt","sub":"device, timer","col":2,"row":1},
+ {"id":"k","label":"Kernel","sub":"ring 0 handler","col":1,"row":2},
+ {"id":"hw","label":"Device","kind":"external","col":2,"row":0}],
+ "edges":[{"from":"app","to":"sc"},{"from":"app","to":"ex","style":"dashed"},{"from":"hw","to":"irq"},
+ {"from":"sc","to":"k","hl":true},{"from":"ex","to":"k"},{"from":"irq","to":"k"}],
+ "caption":"Two doors are synchronous (caused by the current instruction); the interrupt door is asynchronous (caused by hardware)."}
+```
 
 ## Mechanism: two CPU modes
 
@@ -129,6 +191,16 @@ What happens on Linux x86-64 when you call `read(fd, buf, n)`:
 6. The return value goes into `rax` (negative values mean errors; libc turns them into `-1` plus `errno`).
 7. `sysret` switches back to user mode and continues after the call.
 
+```diagram
+{"type":"sequence","title":"read(fd, buf, n) on Linux x86-64","actors":["App","libc","Kernel"],"gap":170,"reveal":true,"messages":[
+ {"from":"App","to":"libc","label":"read(fd, buf, n)","why":"An ordinary function call into the C library wrapper; still user mode."},
+ {"from":"libc","to":"libc","label":"rax=0 (SYS_read), rdi/rsi/rdx=args","why":"The wrapper loads the syscall number and arguments into registers, per the ABI."},
+ {"from":"libc","to":"Kernel","label":"syscall instruction","hl":true,"why":"CPU flips to ring 0, saves user RIP/RFLAGS, jumps to the entry point set at boot (MSR_LSTAR)."},
+ {"from":"Kernel","to":"Kernel","label":"sys_call_table[0] → ksys_read()","why":"Kernel saves registers, dispatches by number, validates that buf really belongs to this process, reads from page cache or driver."},
+ {"from":"Kernel","to":"libc","label":"sysret, rax = bytes or -errno","why":"Back to ring 3. A negative rax means error."},
+ {"from":"libc","to":"App","label":"return n (or -1, errno set)","why":"libc converts -errno into -1 plus the thread-local errno variable."}]}
+```
+
 ```text
 user mode    app -> libc read() -> [syscall instr]
 ---------------------------------------------|------------
@@ -137,11 +209,23 @@ kernel mode         entry -> sys_read() -> driver/cache
 user mode    app continues <- [sysret] <- result in rax
 ```
 
-This is a **mode switch**, not a context switch: the same process keeps running, just with higher privilege.
+> [!KEY]
+> This is a **mode switch**, not a context switch: the same process keeps running, just with higher privilege.
 
 ## Cost and the vDSO
 
 A syscall costs roughly 100 ns to a few microseconds, versus about 1 ns for a normal function call. Mitigations against CPU side-channel attacks (like Meltdown) made it more expensive.
+
+```diagram
+{"type":"bars","title":"Rough cost of crossing boundaries (log scale)","unit":"ns","log":true,"width":260,"items":[
+ {"label":"Function call","value":1},
+ {"label":"vDSO clock_gettime","value":20},
+ {"label":"Bare syscall (getpid)","value":100,"hl":true},
+ {"label":"Syscall + KPTI mitigations","value":400},
+ {"label":"Context switch (direct)","value":2000},
+ {"label":"Context switch + cache refill","value":20000}],
+ "caption":"Orders of magnitude, not exact numbers: each boundary you cross costs roughly 10x the previous one."}
+```
 
 That is why buffered I/O (`fwrite`, `BufferedReader`) batches many small writes into one syscall. Linux also maps a small kernel-provided library, the **vDSO**, into every process so calls like `clock_gettime` can run without entering the kernel at all.
 
@@ -157,6 +241,9 @@ The kernel is entered in three ways:
 
 Faults are often **restartable**: after a page fault the kernel loads the page and re-executes the same instruction. **Aborts** (e.g. hardware machine check) are not recoverable.
 
+> [!KEY]
+> Interrupt = asynchronous, from a device. Trap = synchronous and intentional. Fault = synchronous and accidental (but often fixable and retried).
+
 ## How an interrupt is handled
 
 1. The device raises a signal on an interrupt line (via the interrupt controller, APIC).
@@ -166,11 +253,30 @@ Faults are often **restartable**: after a page fault the kernel loads the page a
 
 Linux splits handling into a **top half** (the fast, interrupts-disabled part: acknowledge, copy data) and a **bottom half** (softirqs, tasklets, workqueues: heavier processing later). This keeps interrupt latency low.
 
+```diagram
+{"type":"flow","title":"A network packet arrives","gap":[175,90],"nodes":[
+ {"id":"nic","label":"NIC","sub":"packet DMA'd to RAM","kind":"external","col":0,"row":0},
+ {"id":"apic","label":"APIC","sub":"vector 0x2X","col":1,"row":0},
+ {"id":"cpu","label":"CPU","sub":"finish instr, save RIP","col":2,"row":0},
+ {"id":"idt","label":"IDT lookup","sub":"vector → handler","col":2,"row":1},
+ {"id":"top","label":"Top half","sub":"ack device, irqs off","col":1,"row":1,"hl":true},
+ {"id":"bot","label":"Bottom half","sub":"softirq: TCP/IP stack","col":0,"row":1}],
+ "edges":[{"from":"nic","to":"apic","label":"IRQ"},{"from":"apic","to":"cpu"},{"from":"cpu","to":"idt"},{"from":"idt","to":"top"},{"from":"top","to":"bot","label":"defer","style":"dashed"}],
+ "steps":[
+  {"note":"The NIC has already copied the packet into RAM by DMA; now it raises an interrupt line."},
+  {"note":"The APIC turns the line into a vector number and interrupts one CPU core."},
+  {"note":"The core finishes its current instruction, saves RIP/flags, switches to ring 0 and indexes the IDT."},
+  {"note":"Top half: acknowledge the device and schedule more work, as fast as possible, with interrupts masked."},
+  {"note":"Bottom half (softirq / NAPI poll): run the protocol stack later, with interrupts re-enabled."}],
+ "caption":"Splitting the work keeps the time with interrupts disabled tiny."}
+```
+
 ## The timer interrupt: why preemption works
 
 A hardware timer fires periodically (or on demand). Each tick enters the kernel, which can decide that the current process has used its time slice and switch to another.
 
-Without the timer, a program stuck in `while(true){}` would never give the CPU back. The timer is how the OS keeps control.
+> [!KEY]
+> Without the timer, a program stuck in `while(true){}` would never give the CPU back. The timer is how the OS keeps control.
 
 ## Kernel architectures
 
@@ -178,15 +284,40 @@ Without the timer, a program stuck in `while(true){}` would never give the CPU b
 - **Microkernel** (MINIX, QNX, seL4): only minimal things (IPC, scheduling, basic memory) in the kernel; drivers and file systems run as user processes. More robust, more message-passing overhead.
 - **Hybrid** (Windows NT, macOS XNU): mixes both.
 
+```diagram
+{"type":"compare","title":"Kernel architectures","cols":[
+ {"title":"Monolithic","points":["Drivers, FS, net in ring 0","Calls are plain function calls","A driver bug can panic the box","Linux (with loadable modules)"],"verdict":"Speed","hl":true},
+ {"title":"Microkernel","points":["Only IPC, scheduling, memory in ring 0","Drivers are user processes","Crashed driver is restarted","QNX, seL4, MINIX 3"],"verdict":"Robustness"},
+ {"title":"Hybrid","points":["Microkernel-ish structure","Many services kept in kernel for speed","Windows NT, macOS XNU"],"verdict":"Pragmatism"}]}
+```
+
 ## Pitfalls
 
-- "A syscall is a context switch." No. It is a mode switch; a context switch happens only if the kernel decides to run another task (for example because `read` must block).
-- "Root runs in kernel mode." No. Root is a user-space permission level. Root processes still run in user mode and still use syscalls.
-- Exceptions in C++/Java (`throw`) are language-level and unrelated to CPU exceptions, unless they originate from one (e.g. a JVM turning a segfault into a NullPointerException).
+> [!PITFALL] "A syscall is a context switch."
+> No. It is a mode switch; a context switch happens only if the kernel decides to run another task (for example because `read` must block).
+
+> [!PITFALL] "Root runs in kernel mode."
+> No. Root is a user-space permission level. Root processes still run in user mode and still use syscalls.
+
+> [!PITFALL] Language exceptions are not CPU exceptions
+> Exceptions in C++/Java (`throw`) are language-level and unrelated to CPU exceptions, unless they originate from one (e.g. a JVM turning a segfault into a NullPointerException).
+
+> [!DEEP] What really happens on the syscall path
+> - **Entry**: `syscall` loads RIP from the `MSR_LSTAR` register and the kernel code segment from `MSR_STAR`; the CPU does not switch stacks, so the kernel's entry stub immediately runs `swapgs` to find per-CPU data and switches to the task's kernel stack.
+> - **KPTI** (kernel page-table isolation, 2018, the Meltdown fix) keeps the kernel unmapped while in user mode, so every entry/exit also swaps CR3 (the page-table base). PCID tags avoid a full TLB flush, but this is why syscall costs jumped.
+> - **Filtering**: `seccomp-bpf` runs a small BPF program on every syscall number and arguments; Docker's default profile blocks ~44 syscalls. `strace` uses `ptrace` to stop the tracee at each entry/exit (slow); `perf trace` and eBPF tracepoints are much cheaper.
+> - **Avoiding syscalls entirely**: the vDSO (time), batching (`writev`, `sendmmsg`, `recvmmsg`), and **io_uring** (shared submission/completion rings; with `SQPOLL` a kernel thread polls the ring so steady-state I/O needs zero syscalls).
+> - **Interrupt storms**: at high packet rates, per-packet interrupts would starve the CPU (receive livelock). Linux NAPI switches the NIC to polling under load, and NICs coalesce interrupts; this is the same trade-off as event loops vs callbacks.
 
 ### Interview angle
 
-Common prompts: "What happens when you call `printf`?" (libc buffers, eventually `write` syscall, trap, kernel copies to terminal/file driver). "Why can't user programs disable interrupts?" (they could then monopolize the CPU). "Difference between interrupt and trap?" (asynchronous from hardware vs synchronous from the current instruction). Mention the timer interrupt as the foundation of preemptive scheduling.
+> [!INTERVIEW] Common prompts
+> "What happens when you call `printf`?" (libc buffers, eventually `write` syscall, trap, kernel copies to terminal/file driver). "Why can't user programs disable interrupts?" (they could then monopolize the CPU). "Difference between interrupt and trap?" (asynchronous from hardware vs synchronous from the current instruction). Mention the timer interrupt as the foundation of preemptive scheduling.
+
+> [!REMEMBER]
+> - User vs kernel mode is enforced by hardware; syscalls, interrupts and exceptions are the only ways in.
+> - A syscall is a mode switch (~100 ns+), not a context switch; batch them.
+> - The timer interrupt is what makes preemptive scheduling possible.
 
 ### Check yourself
 - What does the mode bit control? :: Whether the CPU may execute privileged instructions and access all memory (kernel mode) or not (user mode).
@@ -203,41 +334,43 @@ Common prompts: "What happens when you call `printf`?" (libc buffers, eventually
 - Top half vs bottom half :: Top half: minimal urgent interrupt work with interrupts off. Bottom half: deferred heavy work (softirq, tasklet, workqueue).
 - Monolithic vs microkernel :: Monolithic: drivers/FS in kernel space, fast but less isolated (Linux). Microkernel: minimal kernel, services in user space, robust but IPC overhead.
 - Why buffered I/O is faster :: It batches many small writes into fewer syscalls, avoiding repeated mode-switch cost.
+- KPTI and why syscalls got slower in 2018 :: Kernel page-table isolation (Meltdown fix) unmaps the kernel in user mode, so every syscall entry/exit switches page tables (CR3).
 
 # OS 3: Processes, fork, exec, wait, zombies and orphans
 <!-- mins: 11 | tags: os, process, fork -->
+
+> [!TLDR]
+> A **process** is a running program plus everything the kernel needs to run it: a private address space, saved registers, open files, a PCB. Unix creates processes with **fork** (clone me), **exec** (become another program) and **wait** (collect the child's exit status). Forget to wait and you get **zombies**; die before your child and it becomes an **orphan** adopted by PID 1.
 
 ## The problem
 
 A program is just a file of instructions on disk. To run it, the OS needs to give it memory, a CPU to run on, open files, and a way to pause and resume it. The **process** is the bundle that holds all that.
 
-Definition: a process is a program in execution, together with its private address space and the OS state needed to run it.
+> [!KEY] Definition
+> A process is a program in execution, together with its private address space and the OS state needed to run it.
 
 ## Intuition
 
-A program is a recipe. A process is a cook actively following that recipe in a kitchen, with their own counter space (memory), their bookmark in the recipe (program counter), and their tools (open files). Ten cooks can follow the same recipe independently.
+> [!ANALOGY] Recipe vs cook
+> A program is a recipe. A process is a cook actively following that recipe in a kitchen, with their own counter space (memory), their bookmark in the recipe (program counter), and their tools (open files). Ten cooks can follow the same recipe independently.
 
 ## Address space layout
 
-Each process sees its own virtual address space. On Linux it looks like this (low addresses at the bottom):
+Each process sees its own virtual address space. On Linux it looks like this (high addresses at the top):
 
-```text
-high  +------------------------+
-      | kernel space           |  not accessible from user mode
-      +------------------------+
-      | stack  (grows down)    |  local vars, return addresses
-      |          |             |
-      |          v             |
-      |   (free space)         |
-      | memory-mapped region   |  shared libs, mmap files
-      |          ^             |
-      |          |             |
-      | heap   (grows up)      |  malloc / new
-      +------------------------+
-      | BSS                    |  uninitialized globals (zeroed)
-      | data                   |  initialized globals/statics
-      | text (code)            |  read-only, executable
-low   +------------------------+
+```diagram
+{"type":"stack","title":"Process virtual address space (x86-64 Linux)","layers":[
+ {"label":"Kernel space","sub":"not accessible from user mode","tag":"high","h":34},
+ {"label":"Stack  ↓ grows down","sub":"locals, return addresses","hl":true},
+ {"label":"(free gap)","sub":"","h":26},
+ {"label":"Memory-mapped region","sub":"shared libs, mmap files"},
+ {"label":"(free gap)","sub":"","h":26},
+ {"label":"Heap  ↑ grows up","sub":"malloc / new"},
+ {"label":"BSS","sub":"uninitialized globals (zeroed)","h":32},
+ {"label":"Data","sub":"initialized globals/statics","h":32},
+ {"label":"Text (code)","sub":"read-only, executable","tag":"low","h":32}],
+ "side":[{"label":"Dynamic","from":1,"to":5},{"label":"From the ELF file","from":6,"to":8}],
+ "caption":"Stack and heap grow toward each other into a huge unmapped gap; touching an unmapped address is a segfault."}
 ```
 
 - **Text**: machine code, read-only so it can be shared among processes running the same program.
@@ -245,6 +378,9 @@ low   +------------------------+
 - **BSS**: globals without one (`int y;`), zero-filled at load without occupying file space.
 - **Heap**: dynamic memory, grows upward.
 - **Stack**: function frames, grows downward. Each thread gets its own stack.
+
+> [!TRY]
+> Run `cat /proc/self/maps` on Linux. You will see the text, heap, shared libraries (`libc.so`), `[stack]`, `[vdso]` and their permissions (`r-xp`, `rw-p`) for the `cat` process itself.
 
 ## The PCB
 
@@ -259,9 +395,29 @@ The kernel tracks each process with a **Process Control Block** (Linux: `task_st
 - Signal handlers and pending signals
 - Accounting: CPU time, start time
 
-The PCB is what gets saved and restored on a context switch.
+> [!KEY]
+> The PCB is what gets saved and restored on a context switch.
 
 ## Process states
+
+```diagram
+{"type":"flow","title":"Process state machine","gap":[180,100],"nodes":[
+ {"id":"new","label":"New","col":0,"row":0},
+ {"id":"ready","label":"Ready","sub":"run queue","kind":"queue","col":1,"row":0},
+ {"id":"run","label":"Running","sub":"on a CPU","col":2,"row":0},
+ {"id":"wait","label":"Waiting","sub":"blocked on event","col":1,"row":1},
+ {"id":"term","label":"Terminated","sub":"zombie until reaped","col":2,"row":1}],
+ "edges":[{"from":"new","to":"ready","label":"admitted"},{"from":"ready","to":"run","label":"dispatch"},
+ {"from":"run","to":"ready","label":"preempted","bend":45,"style":"dashed"},{"from":"run","to":"wait","label":"I/O, lock"},
+ {"from":"wait","to":"ready","label":"event done"},{"from":"run","to":"term","label":"exit"}],
+ "steps":[
+  {"note":"fork() creates the task; once set up it is admitted to the ready queue."},
+  {"edges":[{"from":"new","to":"ready","label":"admitted"},{"from":"ready","to":"run","label":"dispatch","hl":true},{"from":"run","to":"ready","label":"preempted","bend":45,"style":"dashed"},{"from":"run","to":"wait","label":"I/O, lock"},{"from":"wait","to":"ready","label":"event done"},{"from":"run","to":"term","label":"exit"}],"note":"The scheduler picks it: Ready → Running. Only one task per core is Running."},
+  {"edges":[{"from":"new","to":"ready","label":"admitted"},{"from":"ready","to":"run","label":"dispatch"},{"from":"run","to":"ready","label":"preempted","bend":45,"style":"dashed","hl":true},{"from":"run","to":"wait","label":"I/O, lock"},{"from":"wait","to":"ready","label":"event done"},{"from":"run","to":"term","label":"exit"}],"note":"Timer interrupt: its slice is used up, back to Ready (involuntary switch)."},
+  {"edges":[{"from":"new","to":"ready","label":"admitted"},{"from":"ready","to":"run","label":"dispatch"},{"from":"run","to":"ready","label":"preempted","bend":45,"style":"dashed"},{"from":"run","to":"wait","label":"I/O, lock","hl":true},{"from":"wait","to":"ready","label":"event done"},{"from":"run","to":"term","label":"exit"}],"note":"It calls read() on a socket with no data: Running → Waiting (voluntary switch)."},
+  {"edges":[{"from":"new","to":"ready","label":"admitted"},{"from":"ready","to":"run","label":"dispatch"},{"from":"run","to":"ready","label":"preempted","bend":45,"style":"dashed"},{"from":"run","to":"wait","label":"I/O, lock"},{"from":"wait","to":"ready","label":"event done","hl":true},{"from":"run","to":"term","label":"exit"}],"note":"Data arrives, the interrupt handler wakes it: Waiting → Ready, never straight to Running."},
+  {"edges":[{"from":"new","to":"ready","label":"admitted"},{"from":"ready","to":"run","label":"dispatch"},{"from":"run","to":"ready","label":"preempted","bend":45,"style":"dashed"},{"from":"run","to":"wait","label":"I/O, lock"},{"from":"wait","to":"ready","label":"event done"},{"from":"run","to":"term","label":"exit","hl":true}],"note":"exit(): resources freed, but the PCB lingers as a zombie until the parent calls wait()."}]}
+```
 
 ```text
             admitted           dispatch
@@ -276,6 +432,9 @@ The PCB is what gets saved and restored on a context switch.
 - **Running**: on a CPU now. At most one per core.
 - **Waiting/Blocked**: waiting for an event (disk, network, lock); not eligible to run.
 - Linux `ps` shows `R` (running or runnable), `S` (interruptible sleep), `D` (uninterruptible sleep, usually disk I/O), `T` (stopped), `Z` (zombie).
+
+> [!PITFALL]
+> A blocked process never jumps straight to Running when its event completes. It goes to **Ready** and waits for the scheduler like everyone else.
 
 ## fork, exec, wait
 
@@ -306,7 +465,20 @@ int main() {
 
 This is exactly what a shell does when you type a command. Splitting fork and exec lets the child set up redirections (`dup2`) before exec, which is how `ls > out.txt` works.
 
-Copying all memory on fork would be slow, so modern kernels use **copy-on-write** (lesson 14): parent and child share pages until one writes.
+```diagram
+{"type":"sequence","title":"How a shell runs  ls > out.txt","actors":["Shell","Kernel","Child"],"gap":170,"reveal":true,"messages":[
+ {"from":"Shell","to":"Kernel","label":"fork()","why":"The shell clones itself. Memory is shared copy-on-write, so this is cheap."},
+ {"from":"Kernel","to":"Child","label":"returns 0","why":"The child sees 0 and knows it is the child."},
+ {"from":"Kernel","to":"Shell","label":"returns child PID","why":"The parent gets the child's PID so it can wait for it."},
+ {"from":"Child","to":"Kernel","label":"open(out.txt); dup2(fd, 1)","hl":true,"why":"Between fork and exec the child rewires fd 1 (stdout) to the file. ls never knows."},
+ {"from":"Child","to":"Kernel","label":"execve(\"/bin/ls\")","why":"The child's image is replaced by ls. Same PID, same (redirected) fds."},
+ {"from":"Shell","to":"Kernel","label":"waitpid(pid)","why":"The shell blocks until the child changes state."},
+ {"from":"Child","to":"Kernel","label":"exit(0)","why":"ls finishes; it becomes a zombie and the parent gets SIGCHLD."},
+ {"from":"Kernel","to":"Shell","label":"status = 0, child reaped","why":"waitpid returns the exit status and the zombie entry is freed."}]}
+```
+
+> [!KEY]
+> Copying all memory on fork would be slow, so modern kernels use **copy-on-write** (lesson 14): parent and child share pages until one writes.
 
 ## Worked example: counting processes
 
@@ -314,7 +486,23 @@ Copying all memory on fork would be slow, so modern kernels use **copy-on-write*
 int main() { fork(); fork(); fork(); printf("hi\n"); }
 ```
 
-Each `fork` doubles the number of processes: 1 -> 2 -> 4 -> 8. "hi" prints **8** times. In general, n sequential forks give 2^n processes (2^n - 1 children).
+Each `fork` doubles the number of processes: 1 -> 2 -> 4 -> 8. "hi" prints **8** times. In general, \( n \) sequential forks give \( 2^n \) processes (\( 2^n - 1 \) children).
+
+```diagram
+{"type":"tree","title":"Three sequential forks","root":{"id":"p0","label":"P","children":[
+ {"id":"p1","label":"P","edge":"f1","children":[
+  {"id":"p2","label":"P","edge":"f2","children":[{"id":"p3","label":"P","edge":"f3"},{"id":"c4","label":"C4"}]},
+  {"id":"c2","label":"C2","children":[{"id":"c2b","label":"C2","edge":"f3"},{"id":"c5","label":"C5"}]}]},
+ {"id":"c1","label":"C1","children":[
+  {"id":"c1b","label":"C1","edge":"f2","children":[{"id":"c1c","label":"C1","edge":"f3"},{"id":"c6","label":"C6"}]},
+  {"id":"c3","label":"C3","children":[{"id":"c3b","label":"C3"},{"id":"c7","label":"C7"}]}]}]},
+ "steps":[
+  {"hl":["p0"],"note":"Start: 1 process."},
+  {"hl":["p1","c1"],"note":"After fork 1: every process (just P) splits in two. 2 processes."},
+  {"hl":["p2","c2","c1b","c3"],"note":"After fork 2: both run the second fork. 4 processes."},
+  {"hl":["p3","c4","c2b","c5","c1c","c6","c3b","c7"],"note":"After fork 3: 8 leaves = 8 processes, so 8 lines of hi."}],
+ "caption":"Each level is one fork; the left child of a node is the same process continuing, the right child is the new one."}
+```
 
 Trickier: `fork() && fork() || fork();`
 
@@ -322,6 +510,16 @@ Trickier: `fork() && fork() || fork();`
 - C1 (child of first fork): gets 0, so `&&` is false; it evaluates the third fork (creates C4).
 - C2: second fork returned 0, so `&&` is false; evaluates third fork (creates C3).
 - Total: parent, C1, C2, C3, C4 = **5 processes**.
+
+```diagram
+{"type":"tree","title":"fork() && fork() || fork()","root":{"id":"P","label":"P: fork 1","children":[
+ {"id":"Pa","label":"P: fork 2","edge":"> 0","children":[
+  {"id":"Pb","label":"P","edge":"> 0","sub":"|| skipped"},
+  {"id":"C2","label":"C2: fork 3","edge":"0","children":[{"id":"C2b","label":"C2","edge":"> 0"},{"id":"C3","label":"C3","edge":"0"}]}]},
+ {"id":"C1","label":"C1: fork 3","edge":"0","sub":"&& false","children":[{"id":"C1b","label":"C1","edge":"> 0"},{"id":"C4","label":"C4","edge":"0"}]}]},
+ "ok":["Pb","C2b","C3","C1b","C4"],
+ "caption":"Short-circuiting decides who forks again: 5 leaves, so 5 processes."}
+```
 
 ## Zombie and orphan processes
 
@@ -332,15 +530,40 @@ Trickier: `fork() && fork() || fork();`
 
 **Orphan**: the parent exits while the child still runs. The child is **reparented** to PID 1 (init/systemd) or a designated subreaper, which calls `wait` when it finishes. Orphans are normal; daemons are created deliberately this way (double fork).
 
+```diagram
+{"type":"compare","title":"Zombie vs orphan","cols":[
+ {"title":"Zombie","points":["Child is dead, parent alive","Parent has not called wait()","Holds only a PID + exit status","Cannot be killed; fix or kill the parent"],"verdict":"Dead child, careless parent","hl":true},
+ {"title":"Orphan","points":["Child alive, parent dead","Reparented to PID 1 or subreaper","New parent reaps it on exit","Normal; how daemons are made"],"verdict":"Live child, adopted"}]}
+```
+
 ## Pitfalls
 
-- Variables changed in the child after `fork` do **not** affect the parent; they have separate address spaces.
-- Output buffering: `printf("x"); fork();` without a newline/flush can print "x" twice, because the unflushed stdio buffer is copied into the child.
-- `exec` keeps open file descriptors (unless marked close-on-exec), PID, and parent; it replaces code, data, heap and stack.
+> [!PITFALL] Separate address spaces
+> Variables changed in the child after `fork` do **not** affect the parent; they have separate address spaces.
+
+> [!PITFALL] Duplicated output
+> Output buffering: `printf("x"); fork();` without a newline/flush can print "x" twice, because the unflushed stdio buffer is copied into the child.
+
+> [!PITFALL] What exec keeps
+> `exec` keeps open file descriptors (unless marked close-on-exec), PID, and parent; it replaces code, data, heap and stack. Leaked fds without `O_CLOEXEC` are a classic security bug.
+
+> [!DEEP] fork in the real world
+> - **clone()**: on Linux, `fork`, `vfork` and `pthread_create` are all `clone()` with different flags (`CLONE_VM`, `CLONE_FILES`, `CLONE_THREAD`...). A "thread" is just a task that shares more.
+> - **fork is not free with huge RSS**: CoW avoids copying pages, but page tables must still be copied and every page marked read-only. Forking a 50 GB Redis for `BGSAVE` can take tens of ms and then trigger a storm of CoW faults while writes continue (worse with transparent huge pages: one write copies 2 MB).
+> - **fork + threads**: only the calling thread exists in the child. If another thread held the malloc lock at fork time, the child deadlocks on its next `malloc`. Rule: after fork in a multithreaded program, call only async-signal-safe functions until `exec`.
+> - **posix_spawn / vfork**: for "fork then exec immediately", `posix_spawn` (implemented with `CLONE_VM|CLONE_VFORK` in glibc) avoids copying page tables. Python's `subprocess` and the JVM use it.
+> - **PID 1 in containers**: the first process in a container is the reaper for orphans. A plain app as PID 1 that never calls `wait` accumulates zombies and ignores SIGTERM by default; this is why `tini` / `docker run --init` exist. `prctl(PR_SET_CHILD_SUBREAPER)` makes any process a reaper.
+> - **pidfd** (Linux 5.3+): a file descriptor that refers to a process, so you can wait or signal it without PID-reuse races.
 
 ### Interview angle
 
-Expect: "What does fork return?", "How does a shell run a command?", "What is a zombie and how do you get rid of it?", and fork-counting puzzles. A complete answer on zombies mentions that the PID is the scarce resource and that the fix is in the parent (wait or SIGCHLD handler, or `signal(SIGCHLD, SIG_IGN)` on Linux to auto-reap).
+> [!INTERVIEW] What they ask
+> Expect: "What does fork return?", "How does a shell run a command?", "What is a zombie and how do you get rid of it?", and fork-counting puzzles. A complete answer on zombies mentions that the PID is the scarce resource and that the fix is in the parent (wait or SIGCHLD handler, or `signal(SIGCHLD, SIG_IGN)` on Linux to auto-reap).
+
+> [!REMEMBER]
+> - fork returns 0 to the child, the child's PID to the parent; exec replaces the image, keeps PID and fds.
+> - n sequential forks give \( 2^n \) processes; trace short-circuit puzzles with a tree.
+> - Zombie = dead child not reaped (fix the parent); orphan = live child adopted by PID 1.
 
 ### Check yourself
 - Name the regions of a process address space from low to high. :: Text (code), data, BSS, heap (grows up), memory-mapped region/shared libs, stack (grows down), then kernel space.
@@ -358,9 +581,14 @@ Expect: "What does fork return?", "How does a shell run a command?", "What is a 
 - Zombie process :: Exited child not yet reaped by wait; holds a PID and exit status; fix the parent, not the zombie.
 - Orphan process :: Child whose parent died; adopted by PID 1 or a subreaper.
 - Linux D state :: Uninterruptible sleep, usually waiting on disk I/O; cannot be killed until the I/O completes.
+- fork() in a multithreaded program :: Only the calling thread is copied; locks held by other threads stay locked forever in the child, so call only async-signal-safe functions until exec.
+- Why containers need an init like tini :: PID 1 must reap orphaned zombies and forward signals; most apps do neither.
 
 # OS 4: Threads
 <!-- mins: 9 | tags: os, threads -->
+
+> [!TLDR]
+> A **thread** is an independent flow of execution inside a process: its own registers, program counter and stack, but the **same** heap, globals, code and open files as its siblings. That sharing makes threads cheap to create and switch, and makes data races possible. How user threads map onto kernel threads (1:1 vs M:N) explains pthreads vs goroutines.
 
 ## The problem
 
@@ -370,9 +598,23 @@ We want multiple flows of execution that share the same memory cheaply. That is 
 
 ## Intuition
 
-A process is a house. Threads are people living in it. They share the kitchen, furniture and fridge (code, heap, globals, open files), but each has their own notebook of what they are doing right now (registers, program counter, stack).
+> [!ANALOGY] People in a house
+> A process is a house. Threads are people living in it. They share the kitchen, furniture and fridge (code, heap, globals, open files), but each has their own notebook of what they are doing right now (registers, program counter, stack).
+> Sharing the fridge is convenient and fast, but two people grabbing the last carton at the same time is a race condition.
 
-Sharing the fridge is convenient and fast, but two people grabbing the last carton at the same time is a race condition.
+```diagram
+{"type":"stack","title":"One process, three threads","layers":[
+ {"label":"T1 stack + registers + PC","sub":"private"},
+ {"label":"T2 stack + registers + PC","sub":"private"},
+ {"label":"T3 stack + registers + PC","sub":"private"},
+ {"label":"Shared libs, mmap regions","sub":"shared"},
+ {"label":"Heap","sub":"shared: any thread, any object","hl":true},
+ {"label":"Globals: data + BSS","sub":"shared"},
+ {"label":"Code (text)","sub":"shared"},
+ {"label":"fd table, cwd, signal handlers","sub":"shared (kernel side)"}],
+ "side":[{"label":"Per thread","from":0,"to":2},{"label":"Per process","from":3,"to":7}],
+ "caption":"Everything below the line is shared, so every shared mutable object needs synchronization."}
+```
 
 ## What threads share and what they do not
 
@@ -401,6 +643,12 @@ The private parts are stored in a **Thread Control Block (TCB)**. On Linux, each
 
 This is why Chrome uses a process per site (isolation and security) while a game engine uses threads (fast shared data).
 
+```diagram
+{"type":"compare","title":"Process vs thread","cols":[
+ {"title":"Process","points":["Own address space","Crash is isolated","Talk via IPC","Expensive create + switch"],"verdict":"Isolation (Chrome tabs, Postgres backends)"},
+ {"title":"Thread","points":["Shares heap with siblings","A bug can corrupt others","Talk via shared variables","Cheap create + switch"],"verdict":"Sharing (game engines, JVM servers)","hl":true}]}
+```
+
 ## User-level vs kernel-level threads
 
 **Kernel threads**: the kernel knows about each thread and schedules them independently on cores.
@@ -413,12 +661,30 @@ Mapping models:
 - **One-to-one**: each user thread is a kernel thread. True parallelism, blocking only blocks that thread; creation costs a syscall. Linux NPTL (pthreads), Windows, `std::thread`, classic Java threads.
 - **Many-to-many (M:N)**: many user threads multiplexed onto a smaller pool of kernel threads. Go's goroutines, Java 21 virtual threads, Erlang processes. The runtime parks a goroutine on blocking I/O and runs others.
 
+```diagram
+{"type":"flow","title":"M:N threading (Go, Java virtual threads)","gap":[120,96],"nodes":[
+ {"id":"g1","label":"G1","col":0,"row":0},{"id":"g2","label":"G2","col":1,"row":0},{"id":"g3","label":"G3","sub":"blocked on I/O","col":2,"row":0,"kind":"external"},{"id":"g4","label":"G4","col":3,"row":0},
+ {"id":"rt","label":"Runtime scheduler","sub":"run queues, work stealing","col":1.5,"row":1,"wide":true,"hl":true},
+ {"id":"k1","label":"Kernel thread 1","col":0.5,"row":2},{"id":"k2","label":"Kernel thread 2","col":2.5,"row":2}],
+ "edges":[{"from":"g1","to":"rt"},{"from":"g2","to":"rt"},{"from":"g3","to":"rt","style":"dashed","label":"parked"},{"from":"g4","to":"rt"},{"from":"rt","to":"k1"},{"from":"rt","to":"k2"}],
+ "caption":"Many cheap user threads share a few kernel threads; a goroutine blocked on I/O is parked, not its kernel thread."}
+```
+
 ## Concurrency vs parallelism
 
 - **Concurrency**: multiple tasks make progress over overlapping time periods; may be interleaved on one core.
 - **Parallelism**: multiple tasks literally execute at the same instant on different cores.
 
-A single-core machine can be concurrent but not parallel.
+> [!KEY]
+> A single-core machine can be concurrent but not parallel.
+
+```diagram
+{"type":"timeline","title":"Concurrency vs parallelism","lanes":["1 core","core 0","core 1"],"unit":"ms","max":8,"tick":1,"spans":[
+ {"lane":"1 core","start":0,"end":2,"label":"A"},{"lane":"1 core","start":2,"end":4,"label":"B"},{"lane":"1 core","start":4,"end":6,"label":"A"},{"lane":"1 core","start":6,"end":8,"label":"B"},
+ {"lane":"core 0","start":0,"end":4,"label":"A","hl":true},{"lane":"core 1","start":0,"end":4,"label":"B","hl":true},
+ {"lane":"core 0","start":4,"end":8,"kind":"idle"},{"lane":"core 1","start":4,"end":8,"kind":"idle"}],
+ "caption":"Top: A and B interleave on one core (concurrent). Bottom: they truly overlap on two cores (parallel) and finish in half the time."}
+```
 
 ## Worked example: a data race between threads
 
@@ -441,6 +707,16 @@ int main() {
 
 `counter++` is load, add, store. Two threads can both load 41 and both store 42, losing an update. Each thread's loop variable `i` is on its own stack, so it is safe. Lesson 7 fixes this.
 
+```diagram
+{"type":"sequence","title":"A lost update: counter++ in two threads","actors":["T1","counter","T2"],"gap":170,"reveal":true,"messages":[
+ {"from":"counter","to":"T1","label":"load 41","why":"T1 reads the shared value into its own register."},
+ {"from":"counter","to":"T2","label":"load 41","why":"Before T1 stores, T2 reads the same old value."},
+ {"from":"T1","to":"T1","label":"reg = 42","why":"Each thread increments its private register copy."},
+ {"from":"T2","to":"T2","label":"reg = 42","why":"Same arithmetic, same stale input."},
+ {"from":"T1","to":"counter","label":"store 42","why":"T1 writes 42."},
+ {"from":"T2","to":"counter","label":"store 42","hl":true,"why":"T2 overwrites with 42. Two increments, one effect: an update is lost."}]}
+```
+
 ## Why use threads
 
 - **Responsiveness**: UI thread stays responsive while a worker thread does I/O.
@@ -448,18 +724,53 @@ int main() {
 - **Overlapping I/O**: while one thread waits for the disk, another computes.
 - **Cheap sharing**: no serialization or IPC needed.
 
-Amdahl's law limits the gain: if a fraction p of the work is parallelizable, speedup on N cores is at most 1 / ((1 - p) + p/N). With p = 0.9, even infinite cores give at most 10x.
+Amdahl's law limits the gain. If a fraction \( p \) of the work is parallelizable, the speedup on \( N \) cores is at most
+
+$$
+S(N) = \frac{1}{(1 - p) + \dfrac{p}{N}}
+$$
+
+Here \( 1 - p \) is the serial fraction that no number of cores can shrink, and \( p/N \) is the parallel part divided among \( N \) cores. With \( p = 0.9 \), even infinite cores give at most \( 1/0.1 = 10\times \).
+
+```diagram
+{"type":"plot","title":"Amdahl's law: speedup vs cores","x":[1,64],"y":[0,40],"xlabel":"cores N","ylabel":"speedup","series":[
+ {"label":"p = 0.99","fn":"1/((1-0.99)+0.99/x)"},
+ {"label":"p = 0.9","fn":"1/((1-0.9)+0.9/x)"},
+ {"label":"p = 0.5","fn":"1/((1-0.5)+0.5/x)"}],
+ "marks":[{"y":10,"label":"ceiling for p = 0.9"}],
+ "caption":"The serial fraction sets a hard ceiling: 10% serial code caps you at 10x no matter how many cores."}
+```
 
 ## Pitfalls
 
-- "Threads have separate heaps." No. They share one heap; allocators may use per-thread caches (arenas) internally, but any thread can access any heap object.
-- Returning a pointer to a local variable to another thread is a bug: it lives on the creator's stack and dies with the frame.
-- More threads than cores for CPU-bound work adds context-switch overhead without speedup. Thread pools sized near core count are the norm; I/O-bound pools can be larger.
-- In CPython, the GIL prevents parallel execution of Python bytecode in threads, so use processes for CPU-bound work (free-threaded builds are changing this).
+> [!PITFALL] "Threads have separate heaps."
+> No. They share one heap; allocators may use per-thread caches (arenas) internally, but any thread can access any heap object.
+
+> [!PITFALL] Dangling stack pointers
+> Returning a pointer to a local variable to another thread is a bug: it lives on the creator's stack and dies with the frame.
+
+> [!PITFALL] More threads is not more speed
+> More threads than cores for CPU-bound work adds context-switch overhead without speedup. Thread pools sized near core count are the norm; I/O-bound pools can be larger.
+
+> [!PITFALL] The Python GIL
+> In CPython, the GIL prevents parallel execution of Python bytecode in threads, so use processes for CPU-bound work. Free-threaded builds (PEP 703, experimental from Python 3.13) remove it.
+
+> [!DEEP] How runtimes actually implement threads
+> - **Thread-local storage** on x86-64 Linux is addressed through the `FS` segment register: each thread's `FS` base points at its own TLS block, so `thread_local int x` compiles to a single `mov %fs:offset`.
+> - **Stacks**: pthread stacks default to 8 MB of *virtual* memory (from `ulimit -s`), with a guard page below to turn overflow into a segfault. Only touched pages consume RAM, which is why 10k threads is feasible but wasteful.
+> - **Go's GMP scheduler**: G = goroutine (starts with a 2 KB growable stack), M = OS thread, P = logical processor holding a local run queue (`GOMAXPROCS` of them). Idle Ps **steal** half of another P's queue. Network I/O goes through the netpoller (epoll), so a goroutine "blocking" on a socket just parks; a blocking syscall hands its P to another M. Since Go 1.14, goroutines are preempted asynchronously with signals.
+> - **Java virtual threads** (JDK 21) mount on carrier threads from a ForkJoinPool. Before JDK 24, blocking inside `synchronized` **pinned** the carrier (JEP 491 fixed that), a common production surprise.
+> - **Why not M:N everywhere?** Linux NPTL (2002) chose 1:1 because the kernel scheduler, signals and debuggers all understand kernel threads; M:N needs a runtime that intercepts every blocking call.
 
 ### Interview angle
 
-"Process vs thread" is one of the most asked OS questions. Answer with the shared/private table, then a consequence: cheaper creation and switching, but no isolation and a need for synchronization. Follow-ups: "Why does a segfault in one thread kill the whole process?" (signals and the address space are process-wide), "What is a green thread?", "How do goroutines differ from OS threads?" (M:N scheduling, small growable stacks starting at a few KB vs about 8 MB default for pthreads).
+> [!INTERVIEW] "Process vs thread"
+> One of the most asked OS questions. Answer with the shared/private table, then a consequence: cheaper creation and switching, but no isolation and a need for synchronization. Follow-ups: "Why does a segfault in one thread kill the whole process?" (signals and the address space are process-wide), "What is a green thread?", "How do goroutines differ from OS threads?" (M:N scheduling, small growable stacks starting at a few KB vs about 8 MB default for pthreads).
+
+> [!REMEMBER]
+> - Threads share heap, globals, code, fds; each has its own registers, PC and stack.
+> - 1:1 (pthreads) gives parallelism at kernel cost; M:N (goroutines) multiplexes cheap user threads.
+> - Amdahl: speedup ≤ 1 / serial fraction.
 
 ### Check yourself
 - What do threads of one process share, and what is private? :: Shared: code, globals, heap, open files, signal handlers, address space. Private: registers, PC, stack, thread ID, signal mask, TLS.
@@ -475,9 +786,13 @@ Amdahl's law limits the gain: if a fraction p of the work is parallelizable, spe
 - M:N threading :: Many user threads multiplexed onto fewer kernel threads; e.g. Go goroutines, Java virtual threads.
 - Amdahl's law :: Max speedup = 1 / ((1 - p) + p/N); serial fraction limits parallel gains.
 - Why one thread's crash kills the process :: Threads share the address space and fatal signals like SIGSEGV are delivered to the whole process.
+- Go's G, M, P :: G = goroutine, M = OS thread, P = logical processor with a local run queue; idle Ps steal work from busy ones.
 
 # OS 5: Context switching and its cost
 <!-- mins: 7 | tags: os, context-switch, performance -->
+
+> [!TLDR]
+> A **context switch** saves the running thread's CPU state (registers, PC, stack pointer) and restores another's, switching page tables if the new thread is in a different process. The direct cost is a microsecond or so; the real cost is **indirect**: cold caches, TLB misses and lost branch prediction. Fewer switches (thread pools, event loops) is a classic performance win.
 
 ## The problem
 
@@ -485,7 +800,8 @@ One core can run only one thread at a time. To give the illusion that many run a
 
 ## Intuition
 
-Imagine a chess grandmaster playing 20 boards. At each board they must remember where they were (the position), and switching boards takes a moment to re-orient. Switch too often and most time goes to walking and re-orienting rather than playing.
+> [!ANALOGY] The simultaneous chess exhibition
+> Imagine a chess grandmaster playing 20 boards. At each board they must remember where they were (the position), and switching boards takes a moment to re-orient. Switch too often and most time goes to walking and re-orienting rather than playing.
 
 ## What triggers a context switch
 
@@ -500,6 +816,23 @@ Imagine a chess grandmaster playing 20 boards. At each board they must remember 
 4. If the next thread belongs to a **different process**, switch the address space: load the new page-table base register (CR3 on x86).
 5. Restore the next thread's registers and stack pointer.
 6. Return to user mode; the new thread resumes exactly where it stopped.
+
+```diagram
+{"type":"flow","title":"Context switch from A to B","gap":[180,92],"nodes":[
+ {"id":"a","label":"Thread A running","sub":"user mode","col":0,"row":0},
+ {"id":"k","label":"Kernel entry","sub":"timer IRQ / syscall","col":1,"row":0},
+ {"id":"save","label":"Save A's regs","sub":"→ PCB_A","kind":"store","col":2,"row":0},
+ {"id":"pick","label":"Scheduler picks B","col":2,"row":1},
+ {"id":"cr3","label":"Load B's CR3","sub":"only if other process","col":1,"row":1,"kind":"external"},
+ {"id":"b","label":"Thread B running","sub":"restored regs, user mode","col":0,"row":1}],
+ "edges":[{"from":"a","to":"k"},{"from":"k","to":"save"},{"from":"save","to":"pick"},{"from":"pick","to":"cr3"},{"from":"cr3","to":"b"}],
+ "steps":[
+  {"nodes":[{"id":"a","label":"Thread A running","sub":"user mode","col":0,"row":0,"hl":true},{"id":"k","label":"Kernel entry","sub":"timer IRQ / syscall","col":1,"row":0},{"id":"save","label":"Save A's regs","sub":"→ PCB_A","kind":"store","col":2,"row":0},{"id":"pick","label":"Scheduler picks B","col":2,"row":1},{"id":"cr3","label":"Load B's CR3","sub":"only if other process","col":1,"row":1,"kind":"external"},{"id":"b","label":"Thread B running","sub":"restored regs, user mode","col":0,"row":1}],"note":"A is running in user mode."},
+  {"nodes":[{"id":"a","label":"Thread A running","sub":"user mode","col":0,"row":0},{"id":"k","label":"Kernel entry","sub":"timer IRQ / syscall","col":1,"row":0,"hl":true},{"id":"save","label":"Save A's regs","sub":"→ PCB_A","kind":"store","col":2,"row":0},{"id":"pick","label":"Scheduler picks B","col":2,"row":1},{"id":"cr3","label":"Load B's CR3","sub":"only if other process","col":1,"row":1,"kind":"external"},{"id":"b","label":"Thread B running","sub":"restored regs, user mode","col":0,"row":1}],"note":"A timer interrupt (or a blocking syscall) enters the kernel: a mode switch so far."},
+  {"nodes":[{"id":"a","label":"Thread A running","sub":"user mode","col":0,"row":0},{"id":"k","label":"Kernel entry","sub":"timer IRQ / syscall","col":1,"row":0},{"id":"save","label":"Save A's regs","sub":"→ PCB_A","kind":"store","col":2,"row":0,"hl":true},{"id":"pick","label":"Scheduler picks B","col":2,"row":1,"hl":true},{"id":"cr3","label":"Load B's CR3","sub":"only if other process","col":1,"row":1,"kind":"external"},{"id":"b","label":"Thread B running","sub":"restored regs, user mode","col":0,"row":1}],"note":"A's registers, PC, SP and flags go into its PCB; the scheduler chooses B."},
+  {"nodes":[{"id":"a","label":"Thread A running","sub":"user mode","col":0,"row":0},{"id":"k","label":"Kernel entry","sub":"timer IRQ / syscall","col":1,"row":0},{"id":"save","label":"Save A's regs","sub":"→ PCB_A","kind":"store","col":2,"row":0},{"id":"pick","label":"Scheduler picks B","col":2,"row":1},{"id":"cr3","label":"Load B's CR3","sub":"only if other process","col":1,"row":1,"kind":"external","hl":true},{"id":"b","label":"Thread B running","sub":"restored regs, user mode","col":0,"row":1}],"note":"Different process? Switch the page-table base. Same process (thread switch)? Skip this: that is why thread switches are cheaper."},
+  {"nodes":[{"id":"a","label":"Thread A running","sub":"user mode","col":0,"row":0},{"id":"k","label":"Kernel entry","sub":"timer IRQ / syscall","col":1,"row":0},{"id":"save","label":"Save A's regs","sub":"→ PCB_A","kind":"store","col":2,"row":0},{"id":"pick","label":"Scheduler picks B","col":2,"row":1},{"id":"cr3","label":"Load B's CR3","sub":"only if other process","col":1,"row":1,"kind":"external"},{"id":"b","label":"Thread B running","sub":"restored regs, user mode","col":0,"row":1,"hl":true}],"note":"Restore B's registers and stack pointer and return to user mode: B resumes exactly where it stopped, with cold caches."}]}
+```
 
 ```text
 Thread A running
@@ -526,6 +859,9 @@ Thread B running
 
 Thread switches within the same process skip the page-table switch, so they are cheaper, and the threads may share warm cache lines.
 
+> [!KEY]
+> The direct cost is microseconds; the indirect cost (refilling caches and TLB) can be ten times larger and shows up as the new thread running slowly for a while after the switch.
+
 ## Mode switch vs context switch
 
 | | Mode switch | Context switch |
@@ -543,7 +879,21 @@ Suppose a context switch costs 10 microseconds in total.
 - Time slice 100 microseconds: per slice 110 microseconds of which 10 is overhead, so about 9% wasted.
 - Time slice 10 ms: overhead 10 / 10010, about 0.1%.
 
-Short slices give better responsiveness; long slices give better throughput. Typical Linux slices are a few milliseconds. This trade-off reappears in Round Robin scheduling (lesson 6).
+In general, with slice \( q \) and switch cost \( s \), the fraction of CPU lost to switching is
+
+$$
+\text{overhead} = \frac{s}{q + s}
+$$
+
+```diagram
+{"type":"timeline","title":"Same 10 µs switch cost, two slice lengths","lanes":["q = 30 µs","q = 100 µs"],"width":420,"unit":"µs","max":160,"tick":20,"spans":[
+ {"lane":"q = 30 µs","start":0,"end":30,"label":"A"},{"lane":"q = 30 µs","start":30,"end":40,"kind":"bubble","hl":true},{"lane":"q = 30 µs","start":40,"end":70,"label":"B"},{"lane":"q = 30 µs","start":70,"end":80,"kind":"bubble","hl":true},{"lane":"q = 30 µs","start":80,"end":110,"label":"A"},{"lane":"q = 30 µs","start":110,"end":120,"kind":"bubble","hl":true},{"lane":"q = 30 µs","start":120,"end":150,"label":"B"},{"lane":"q = 30 µs","start":150,"end":160,"kind":"bubble","hl":true},
+ {"lane":"q = 100 µs","start":0,"end":100,"label":"A"},{"lane":"q = 100 µs","start":100,"end":110,"kind":"bubble"},{"lane":"q = 100 µs","start":110,"end":160,"label":"B"}],
+ "caption":"Bubbles are pure overhead: 25% of the CPU with 30 µs slices, about 9% with 100 µs slices."}
+```
+
+> [!KEY]
+> Short slices give better responsiveness; long slices give better throughput. Typical Linux slices are a few milliseconds. This trade-off reappears in Round Robin scheduling (lesson 6).
 
 ## How to observe it
 
@@ -561,13 +911,27 @@ Short slices give better responsiveness; long slices give better throughput. Typ
 
 ## Pitfalls
 
-- Saying a syscall always causes a context switch (it does not).
-- Ignoring indirect costs: a cheap direct switch can still cause a big slowdown through cache misses.
-- Thinking more threads is always faster; beyond the core count for CPU-bound work it just adds switches.
+> [!PITFALL] Common mistakes
+> - Saying a syscall always causes a context switch (it does not).
+> - Ignoring indirect costs: a cheap direct switch can still cause a big slowdown through cache misses.
+> - Thinking more threads is always faster; beyond the core count for CPU-bound work it just adds switches.
+
+> [!DEEP] Inside Linux's switch path
+> - `schedule()` → `context_switch()` → `switch_mm_irqs_off()` (address space, skipped for kernel threads and same-`mm` threads, which "borrow" the previous mm lazily) → `switch_to()`, a tiny assembly routine that swaps the kernel stack pointer; the user registers were already saved on the kernel stack at entry.
+> - **FPU/AVX state** can be kilobytes (AVX-512 ≈ 2.5 KB). Linux used to save it lazily on first use, but the LazyFP leak (CVE-2018-3665) made it switch eagerly with `XSAVEOPT`/`XRSTOR`.
+> - **PCID**: x86 tags TLB entries with a 12-bit process-context ID, so loading CR3 need not flush everything. Linux uses a handful of PCIDs per CPU as a small cache of recent address spaces.
+> - **Measure, don't guess**: `perf stat -e context-switches,cpu-migrations`, `perf sched latency`, and the classic `lat_ctx` from lmbench. A pipe ping-pong between two processes pinned to one core measures the round trip.
+> - **Avoiding switches entirely**: latency-critical systems (HFT, DPDK, SPDK) pin one busy-polling thread per isolated core (`isolcpus`, `nohz_full`) so the thread is never switched out and never takes a timer tick.
 
 ### Interview angle
 
-"What happens during a context switch and why is it expensive?" Answer: save registers/PC/SP to the PCB, possibly switch page tables, restore the other; then stress indirect costs (cache and TLB). Follow-up: "Why are threads cheaper to switch than processes?" (no address-space switch, shared caches). Senior-leaning follow-up: "How does Node or nginx avoid them?" (event loop).
+> [!INTERVIEW] "What happens during a context switch and why is it expensive?"
+> Answer: save registers/PC/SP to the PCB, possibly switch page tables, restore the other; then stress indirect costs (cache and TLB). Follow-up: "Why are threads cheaper to switch than processes?" (no address-space switch, shared caches). Senior-leaning follow-up: "How does Node or nginx avoid them?" (event loop).
+
+> [!REMEMBER]
+> - Save A's registers to its PCB, pick B, switch CR3 only across processes, restore B.
+> - Indirect costs (cache, TLB, branch predictor) often dominate the direct microsecond.
+> - Overhead fraction = s / (q + s): slices trade responsiveness for throughput.
 
 ### Check yourself
 - What state is saved on a context switch? :: General registers, program counter, stack pointer, flags, FP/SIMD state, and for a process switch the page-table base (address space).
@@ -582,9 +946,13 @@ Short slices give better responsiveness; long slices give better throughput. Typ
 - Indirect cost of a context switch :: Cold caches, TLB misses, lost branch prediction after the switch; often larger than direct cost.
 - Why thread switch is cheaper than process switch :: No page-table (CR3) switch or TLB flush, and threads share warm cache data.
 - Tool to see context switch rate :: `vmstat 1` (cs column) or `/proc/<pid>/status` ctxt_switches fields.
+- Fraction of CPU lost to switching with slice q and switch cost s :: s / (q + s); e.g. 10 µs cost with 100 µs slices wastes about 9%.
 
 # OS 6: CPU scheduling
 <!-- mins: 14 | tags: os, scheduling -->
+
+> [!TLDR]
+> The scheduler decides which ready thread gets a core and for how long. **FCFS** is simple but convoys, **SJF/SRTF** minimize average waiting but need burst predictions and can starve, **Round Robin** gives good response time, and **MLFQ** learns who is interactive. Linux uses fair scheduling by **virtual runtime** (CFS, now EEVDF). Gantt-chart problems with TAT/WT formulas are standard OA questions.
 
 ## The problem
 
@@ -592,7 +960,8 @@ At any moment many threads are ready to run but there are only a few cores. The 
 
 ## Intuition
 
-A single doctor with a waiting room. Serve in arrival order and a patient needing a 2-hour surgery makes ten 2-minute patients wait (that is FCFS). Always see the quickest patient first and average waiting drops, but the long case may never be seen (SJF and starvation). Give everyone 5 minutes in turn and nobody waits too long for first attention (Round Robin).
+> [!ANALOGY] One doctor, one waiting room
+> Serve in arrival order and a patient needing a 2-hour surgery makes ten 2-minute patients wait (that is FCFS). Always see the quickest patient first and average waiting drops, but the long case may never be seen (SJF and starvation). Give everyone 5 minutes in turn and nobody waits too long for first attention (Round Robin).
 
 ## Key terms
 
@@ -609,11 +978,20 @@ A single doctor with a waiting room. Serve in arrival order and a patient needin
 - **Waiting time (WT)** = turnaround time - burst time (time spent in the ready queue).
 - **Response time** = time of first run - arrival time. Matters for interactive systems.
 
+> [!KEY] The two formulas every Gantt problem uses
+> \( \text{TAT} = \text{completion} - \text{arrival} \) and \( \text{WT} = \text{TAT} - \text{burst} \). Turnaround includes the burst; waiting does not.
+
 ## The algorithms
 
 **FCFS (First Come First Served)**: non-preemptive queue. Simple, no starvation. Suffers the **convoy effect**: short jobs stuck behind a long one.
 
-**SJF (Shortest Job First)**: run the job with the smallest next burst; non-preemptive. Provably minimizes average waiting time for a given set of jobs. Problem: we do not know burst lengths in advance; estimate with exponential averaging: `tau(n+1) = alpha * t(n) + (1 - alpha) * tau(n)`. Can starve long jobs.
+**SJF (Shortest Job First)**: run the job with the smallest next burst; non-preemptive. Provably minimizes average waiting time for a given set of jobs. Can starve long jobs. Problem: we do not know burst lengths in advance; estimate them with exponential averaging:
+
+$$
+\tau_{n+1} = \alpha\, t_n + (1 - \alpha)\, \tau_n
+$$
+
+Here \( t_n \) is the length of the burst that just happened, \( \tau_n \) was our previous prediction, and \( \alpha \in [0,1] \) (often 0.5) controls how much we trust recent history over the long-run estimate.
 
 **SRTF (Shortest Remaining Time First)**: preemptive SJF. When a new job arrives with a shorter remaining time than the running one, preempt. Optimal average waiting time among preemptive policies; more context switches; can starve long jobs.
 
@@ -632,6 +1010,17 @@ A single doctor with a waiting room. Serve in arrival order and a patient needin
 5. Periodically **boost** all jobs to the top queue, which prevents starvation and lets jobs that changed behaviour move back up.
 
 Tracking total allotment used (not just per run) stops a job from gaming the scheduler by yielding just before its slice ends.
+
+```diagram
+{"type":"timeline","title":"MLFQ: a CPU hog sinks, an interactive job stays on top","lanes":["Q0 (high)","Q1","Q2 (low)"],"width":420,"unit":"ms","max":16,"tick":2,"spans":[
+ {"lane":"Q0 (high)","start":0,"end":2,"label":"A"},{"lane":"Q1","start":2,"end":6,"label":"A"},{"lane":"Q0 (high)","start":6,"end":7,"label":"B","hl":true},{"lane":"Q2 (low)","start":7,"end":10,"label":"A"},{"lane":"Q0 (high)","start":10,"end":11,"label":"B","hl":true},{"lane":"Q2 (low)","start":11,"end":14,"label":"A"},{"lane":"Q0 (high)","start":14,"end":16,"label":"A"}],
+ "steps":[
+  {"spans":[{"lane":"Q0 (high)","start":0,"end":2,"label":"A"}],"note":"A arrives and starts in the top queue. It uses its whole 2 ms allotment, so it looks CPU-bound: demote."},
+  {"spans":[{"lane":"Q0 (high)","start":0,"end":2,"label":"A"},{"lane":"Q1","start":2,"end":6,"label":"A"}],"note":"In Q1 it again burns its full allotment (4 ms): demote to Q2."},
+  {"spans":[{"lane":"Q0 (high)","start":0,"end":2,"label":"A"},{"lane":"Q1","start":2,"end":6,"label":"A"},{"lane":"Q0 (high)","start":6,"end":7,"label":"B","hl":true},{"lane":"Q2 (low)","start":7,"end":10,"label":"A"}],"note":"B (an editor) arrives at the top, runs 1 ms and blocks on I/O. It keeps its high priority. A runs in Q2."},
+  {"spans":[{"lane":"Q0 (high)","start":0,"end":2,"label":"A"},{"lane":"Q1","start":2,"end":6,"label":"A"},{"lane":"Q0 (high)","start":6,"end":7,"label":"B","hl":true},{"lane":"Q2 (low)","start":7,"end":10,"label":"A"},{"lane":"Q0 (high)","start":10,"end":11,"label":"B","hl":true},{"lane":"Q2 (low)","start":11,"end":14,"label":"A"}],"note":"When B wakes it preempts A immediately: interactive jobs get instant response without declaring themselves."},
+  {"markers":[{"at":14,"label":"boost"}],"note":"At t = 14 the periodic boost moves everyone to Q0, so A cannot starve and can climb back if it turns interactive."}]}
+```
 
 ## Worked example
 
@@ -680,6 +1069,30 @@ Completion: P1 20, P2 8, P3 26, P4 25. TAT: 20, 7, 24, 22, average 18.25. WT: 12
 
 Lesson: SRTF wins on average waiting, RR wins on responsiveness, FCFS is simplest but suffers convoys.
 
+```diagram
+{"type":"timeline","title":"Same four jobs, four schedulers","lanes":["FCFS","SJF","SRTF","RR q=4"],"width":440,"unit":"ms","max":26,"tick":2,"spans":[
+ {"lane":"FCFS","start":0,"end":8,"label":"P1"},{"lane":"FCFS","start":8,"end":12,"label":"P2"},{"lane":"FCFS","start":12,"end":21,"label":"P3"},{"lane":"FCFS","start":21,"end":26,"label":"P4"},
+ {"lane":"SJF","start":0,"end":8,"label":"P1"},{"lane":"SJF","start":8,"end":12,"label":"P2"},{"lane":"SJF","start":12,"end":17,"label":"P4"},{"lane":"SJF","start":17,"end":26,"label":"P3"},
+ {"lane":"SRTF","start":0,"end":1,"label":"1"},{"lane":"SRTF","start":1,"end":5,"label":"P2","hl":true},{"lane":"SRTF","start":5,"end":10,"label":"P4","hl":true},{"lane":"SRTF","start":10,"end":17,"label":"P1"},{"lane":"SRTF","start":17,"end":26,"label":"P3"},
+ {"lane":"RR q=4","start":0,"end":4,"label":"P1"},{"lane":"RR q=4","start":4,"end":8,"label":"P2"},{"lane":"RR q=4","start":8,"end":12,"label":"P3"},{"lane":"RR q=4","start":12,"end":16,"label":"P4"},{"lane":"RR q=4","start":16,"end":20,"label":"P1"},{"lane":"RR q=4","start":20,"end":24,"label":"P3"},{"lane":"RR q=4","start":24,"end":25,"label":"4"},{"lane":"RR q=4","start":25,"end":26,"label":"3"}],
+ "caption":"Average WT: FCFS 8.75, SJF 7.75, SRTF 6.5, RR 11.75. Short jobs finishing early is what lowers the average."}
+```
+
+```diagram
+{"type":"timeline","title":"Round Robin q = 4, step by step","lanes":["CPU"],"width":440,"unit":"ms","max":26,"tick":2,"spans":[],
+ "steps":[
+  {"spans":[{"lane":"CPU","start":0,"end":4,"label":"P1","hl":true}],"note":"t=0: only P1 has arrived. It runs a full quantum; P2, P3, P4 arrive meanwhile. Queue: P2 P3 P4 P1."},
+  {"spans":[{"lane":"CPU","start":0,"end":4,"label":"P1"},{"lane":"CPU","start":4,"end":8,"label":"P2","hl":true}],"note":"P2 needs exactly 4 and finishes at 8 (WT 3). Queue: P3 P4 P1."},
+  {"spans":[{"lane":"CPU","start":0,"end":4,"label":"P1"},{"lane":"CPU","start":4,"end":8,"label":"P2"},{"lane":"CPU","start":8,"end":12,"label":"P3","hl":true}],"note":"P3 runs 4 of 9 (5 left) and goes to the back. Queue: P4 P1 P3."},
+  {"spans":[{"lane":"CPU","start":0,"end":4,"label":"P1"},{"lane":"CPU","start":4,"end":8,"label":"P2"},{"lane":"CPU","start":8,"end":12,"label":"P3"},{"lane":"CPU","start":12,"end":16,"label":"P4","hl":true}],"note":"P4 runs 4 of 5 (1 left). Queue: P1 P3 P4."},
+  {"spans":[{"lane":"CPU","start":0,"end":4,"label":"P1"},{"lane":"CPU","start":4,"end":8,"label":"P2"},{"lane":"CPU","start":8,"end":12,"label":"P3"},{"lane":"CPU","start":12,"end":16,"label":"P4"},{"lane":"CPU","start":16,"end":20,"label":"P1","hl":true}],"note":"P1 runs its last 4 and finishes at 20 (TAT 20, WT 12). Queue: P3 P4."},
+  {"spans":[{"lane":"CPU","start":0,"end":4,"label":"P1"},{"lane":"CPU","start":4,"end":8,"label":"P2"},{"lane":"CPU","start":8,"end":12,"label":"P3"},{"lane":"CPU","start":12,"end":16,"label":"P4"},{"lane":"CPU","start":16,"end":20,"label":"P1"},{"lane":"CPU","start":20,"end":24,"label":"P3","hl":true}],"note":"P3 runs 4 more (1 left). Queue: P4 P3."},
+  {"spans":[{"lane":"CPU","start":0,"end":4,"label":"P1"},{"lane":"CPU","start":4,"end":8,"label":"P2"},{"lane":"CPU","start":8,"end":12,"label":"P3"},{"lane":"CPU","start":12,"end":16,"label":"P4"},{"lane":"CPU","start":16,"end":20,"label":"P1"},{"lane":"CPU","start":20,"end":24,"label":"P3"},{"lane":"CPU","start":24,"end":25,"label":"P4","hl":true},{"lane":"CPU","start":25,"end":26,"label":"P3","hl":true}],"note":"P4 ends at 25, P3 at 26. Average WT 11.75 (worst), but average response time only 4.5 (best)."}]}
+```
+
+> [!PITFALL] Convention for Round Robin ties
+> When a job is preempted at the same instant a new job arrives, most textbooks put the **new arrival first**, then the preempted job. Say which convention you use; a different one gives a different (also acceptable) chart.
+
 ## Comparison
 
 | Algorithm | Preemptive | Starvation | Strength | Weakness |
@@ -695,18 +1108,51 @@ Lesson: SRTF wins on average waiting, RR wins on responsiveness, FCFS is simples
 
 Linux's **CFS (Completely Fair Scheduler)**, default from 2.6.23 until 6.6, tries to give each runnable task a fair share of CPU. Each task has a **vruntime** (virtual runtime): actual runtime scaled by its weight, which comes from the nice value. Tasks sit in a **red-black tree** keyed by vruntime; the scheduler picks the leftmost (smallest vruntime) task, which is O(1) to find (cached) and O(log n) to insert.
 
-A task that slept (I/O-bound) has low vruntime, so it runs promptly when it wakes, giving interactivity without explicit MLFQ queues. Since kernel 6.6 the pick logic is **EEVDF** (earliest eligible virtual deadline first), which keeps the fairness idea while improving latency; interviews still usually say "CFS". Real-time tasks use separate `SCHED_FIFO` / `SCHED_RR` policies that always beat normal tasks.
+```diagram
+{"type":"tree","title":"CFS run queue: red-black tree keyed by vruntime","root":{"id":"c","label":"C: 30","children":[
+ {"id":"a","label":"A: 12","children":[{"id":"d","label":"D: 5"},{"id":"e","label":"E: 20"}]},
+ {"id":"b","label":"B: 45","children":[{"id":"g","label":"G: 40"},{"id":"f","label":"F: 60"}]}]},
+ "steps":[
+  {"hl":["d"],"note":"Values are vruntimes in ms. D just woke from I/O, so it has received the least CPU: it is the leftmost node and runs next (cached pointer, O(1))."},
+  {"labels":{"d":"D: 14"},"hl":["d"],"note":"D runs 9 ms; its vruntime grows from 5 to 14. It is now out of order, so it is removed and reinserted in O(log n)."},
+  {"root":{"id":"c","label":"C: 30","children":[{"id":"d","label":"D: 14","children":[{"id":"a","label":"A: 12"},{"id":"e","label":"E: 20"}]},{"id":"b","label":"B: 45","children":[{"id":"g","label":"G: 40"},{"id":"f","label":"F: 60"}]}]},"hl":["a"],"note":"After reinsertion (and a rotation) A, at 12, is leftmost and runs next. F, the CPU hog, sits far right and waits longest."}],
+ "caption":"Always run the task that has received the least weighted CPU time."}
+```
+
+The fairness rule in one formula (weight 1024 corresponds to nice 0; each nice step changes weight by about 1.25x, i.e. about 10% CPU):
+
+$$
+\Delta\text{vruntime} = \Delta t_{\text{exec}} \times \frac{1024}{w_{\text{task}}}
+$$
+
+Here \( \Delta t_{\text{exec}} \) is the real time the task just ran and \( w_{\text{task}} \) its weight; a heavier (lower nice) task's vruntime grows more slowly, so it gets picked more often.
+
+A task that slept (I/O-bound) has low vruntime, so it runs promptly when it wakes, giving interactivity without explicit MLFQ queues (CFS clamps a waking task's vruntime to near the queue minimum, so a long sleeper cannot hog the CPU afterwards). Since kernel 6.6 the pick logic is **EEVDF** (earliest eligible virtual deadline first), which keeps the fairness idea while improving latency; interviews still usually say "CFS". Real-time tasks use separate `SCHED_FIFO` / `SCHED_RR` policies that always beat normal tasks.
+
+> [!DEEP] EEVDF, real-time classes and container CPU limits
+> - **EEVDF** (Stoica et al., 1995; merged in Linux 6.6, 2023) tracks each task's **lag**: how much CPU it is owed versus an ideal fair processor. A task is *eligible* only if lag ≥ 0 (it is not ahead). Each eligible task gets a **virtual deadline** = eligible time + requested slice / weight, and the scheduler runs the earliest deadline. Latency-sensitive tasks can request a shorter slice (`sched_setattr`, Linux 6.12+), getting earlier deadlines without getting more total CPU. This replaced CFS's pile of wakeup heuristics.
+> - **Scheduling classes** are checked in strict order: `stop` > `SCHED_DEADLINE` (EDF with runtime/period budgets) > `SCHED_FIFO`/`SCHED_RR` (priorities 1–99) > `SCHED_OTHER`/`SCHED_BATCH` (fair) > `SCHED_IDLE`. RT throttling (`sched_rt_runtime_us`, default 950 ms per 1 s) stops a runaway FIFO task from locking up the box. **sched_ext** (6.12) lets you load a whole policy as eBPF.
+> - **Per-core run queues**: each CPU has its own run queue; load balancing migrates tasks across a hierarchy of scheduling domains (SMT siblings, cores, NUMA nodes), trading balance against cache and NUMA locality.
+> - **Container gotcha**: Kubernetes CPU *limits* map to CFS bandwidth control (`cpu.max` quota per 100 ms period). A multithreaded service can burn its whole quota in the first 20 ms of a period and then be **throttled** for 80 ms, causing p99 latency spikes even at low average CPU. Watch `nr_throttled` in `cpu.stat`; many teams drop CPU limits and keep requests.
+> - **Priority inversion** (Mars Pathfinder, 1997): low-priority task holds a lock, high-priority task waits, medium-priority task preempts the holder indefinitely. Fix: **priority inheritance** (`PTHREAD_PRIO_INHERIT`; Linux rt-mutexes).
 
 ## Pitfalls
 
-- Mixing up TAT and WT. TAT includes the burst; WT does not.
-- Forgetting arrival times: SJF can only pick among jobs that have arrived.
-- In RR, being inconsistent about whether a new arrival or the just-preempted job enters the queue first. State your convention.
-- Saying SJF is optimal without the qualifier: optimal for average waiting time, requires knowing burst lengths.
+> [!PITFALL] Gantt-chart traps
+> - Mixing up TAT and WT. TAT includes the burst; WT does not.
+> - Forgetting arrival times: SJF can only pick among jobs that have arrived.
+> - In RR, being inconsistent about whether a new arrival or the just-preempted job enters the queue first. State your convention.
+> - Saying SJF is optimal without the qualifier: optimal for average waiting time, requires knowing burst lengths.
 
 ### Interview angle
 
-Online assessments ask Gantt-chart questions: compute average waiting or turnaround time. In interviews: "Which scheduler would you use for an interactive system?" (RR or MLFQ, for response time), "What is starvation and how do you fix it?" (aging, priority boost), "How does Linux schedule?" (CFS, vruntime, red-black tree).
+> [!INTERVIEW] What they ask
+> Online assessments ask Gantt-chart questions: compute average waiting or turnaround time. In interviews: "Which scheduler would you use for an interactive system?" (RR or MLFQ, for response time), "What is starvation and how do you fix it?" (aging, priority boost), "How does Linux schedule?" (CFS, vruntime, red-black tree; EEVDF since 6.6).
+
+> [!REMEMBER]
+> - TAT = completion − arrival; WT = TAT − burst; response = first run − arrival.
+> - SRTF minimizes average waiting; RR minimizes response time; aging/boost prevents starvation.
+> - Linux runs the task with the least weighted runtime (vruntime), now with EEVDF deadlines.
 
 ### Check yourself
 - Give the formulas for turnaround and waiting time. :: TAT = completion - arrival; WT = TAT - burst.
@@ -724,9 +1170,14 @@ Online assessments ask Gantt-chart questions: compute average waiting or turnaro
 - MLFQ core rules :: New jobs start at top; using full allotment demotes; giving up CPU early keeps priority; periodic boost to top.
 - CFS data structure :: Red-black tree of runnable tasks keyed by vruntime; leftmost task runs next.
 - SCHED_FIFO / SCHED_RR :: Linux real-time policies that always run before normal (CFS/EEVDF) tasks.
+- EEVDF in one line :: Among tasks not ahead of their fair share (lag ≥ 0), run the one with the earliest virtual deadline; default Linux scheduler since 6.6.
+- Why CPU limits cause latency spikes in Kubernetes :: CFS bandwidth control throttles the container for the rest of each 100 ms period once its quota is spent, even if the average CPU is low.
 
 # OS 7: Race conditions and the critical section problem
 <!-- mins: 11 | tags: os, concurrency, synchronization -->
+
+> [!TLDR]
+> A **race condition** is a bug whose outcome depends on how threads interleave on shared data; even `count++` is three steps that can be split. Code that touches shared state is a **critical section** and needs mutual exclusion, progress and bounded waiting. Real locks are built on **atomic instructions** (test-and-set, compare-and-swap), which also power lock-free code and bring their own traps (ABA, memory reordering).
 
 ## The problem
 
@@ -734,7 +1185,8 @@ When two threads read and write shared data and the result depends on the exact 
 
 ## Intuition
 
-Two people share a bank account with 100. Both check the balance at the same time, both see 100, both withdraw 80, both are approved. The bank lost 60. Each step was correct alone; the interleaving was the bug.
+> [!ANALOGY] The shared bank account
+> Two people share a bank account with 100. Both check the balance at the same time, both see 100, both withdraw 80, both are approved. The bank lost 60. Each step was correct alone; the interleaving was the bug.
 
 ## Why `count++` is not safe
 
@@ -755,7 +1207,17 @@ Thread A: add -> 6, store 6
 Thread B: add -> 6, store 6     ; one increment lost, count = 6 not 7
 ```
 
-The timer interrupt can preempt a thread between any two instructions, and on multicore both threads truly run at once.
+```diagram
+{"type":"timeline","title":"Good vs bad interleaving of count++ (count starts at 5)","lanes":["A (good)","B (good)","A (bad)","B (bad)"],"width":420,"max":6,"tick":1,"unit":"time","spans":[
+ {"lane":"A (good)","start":0,"end":1,"label":"ld 5"},{"lane":"A (good)","start":1,"end":2,"label":"+1"},{"lane":"A (good)","start":2,"end":3,"label":"st 6"},
+ {"lane":"B (good)","start":3,"end":4,"label":"ld 6"},{"lane":"B (good)","start":4,"end":5,"label":"+1"},{"lane":"B (good)","start":5,"end":6,"label":"st 7","kind":"comm"},
+ {"lane":"A (bad)","start":0,"end":1,"label":"ld 5"},{"lane":"A (bad)","start":2,"end":3,"label":"+1"},{"lane":"A (bad)","start":3,"end":4,"label":"st 6"},
+ {"lane":"B (bad)","start":1,"end":2,"label":"ld 5","hl":true},{"lane":"B (bad)","start":4,"end":5,"label":"+1"},{"lane":"B (bad)","start":5,"end":6,"label":"st 6","hl":true}],
+ "caption":"Same six instructions. If B loads before A stores, both write 6 and one increment disappears."}
+```
+
+> [!KEY]
+> The timer interrupt can preempt a thread between any two instructions, and on multicore both threads truly run at once. Any read-modify-write of shared data is a race unless made atomic.
 
 ## The critical section problem
 
@@ -770,6 +1232,10 @@ do {
 } while (true);
 ```
 
+```diagram
+{"type":"cycle","title":"Life of a thread around a critical section","center":"while (true)","items":["Entry section: acquire",{"label":"Critical section: touch shared data","hl":true},"Exit section: release","Remainder: private work"]}
+```
+
 A correct solution must satisfy three requirements:
 
 1. **Mutual exclusion**: at most one thread is in the critical section.
@@ -777,6 +1243,9 @@ A correct solution must satisfy three requirements:
 3. **Bounded waiting**: there is a limit on how many times others can enter before a waiting thread gets in (no starvation).
 
 Plus the implicit assumption: no assumptions about relative speeds or number of CPUs.
+
+> [!KEY] Mnemonic: "ME, Progress, Bounded"
+> Mutual exclusion is safety (nothing bad happens). Progress and bounded waiting are liveness (something good eventually happens, for everyone).
 
 ## Software solution: Peterson's algorithm (2 threads)
 
@@ -795,7 +1264,18 @@ void leave(int i) { flag[i] = false; }
 
 Intuition: each thread politely says "after you". If both say it, the last one to write `turn` loses and waits. It satisfies all three requirements.
 
-Big caveat: on modern CPUs and compilers, reads and writes can be **reordered**, so Peterson's as written is broken without memory barriers (or `std::atomic` with sequential consistency). It is taught for the idea, not used in production.
+```diagram
+{"type":"sequence","title":"Peterson's: both threads want in at once","actors":["T0","shared","T1"],"gap":170,"reveal":true,"messages":[
+ {"from":"T0","to":"shared","label":"flag[0] = true","why":"T0 announces it wants to enter."},
+ {"from":"T1","to":"shared","label":"flag[1] = true","why":"T1 also wants in, at the same time."},
+ {"from":"T0","to":"shared","label":"turn = 1","why":"T0 politely yields: 'you go first'."},
+ {"from":"T1","to":"shared","label":"turn = 0","hl":true,"why":"T1 also yields, and its write lands last. turn = 0 now favours T0."},
+ {"from":"T0","to":"T0","label":"flag[1] && turn==1? no → enter","why":"turn is 0, so T0's wait condition is false: T0 enters the critical section."},
+ {"from":"T1","to":"T1","label":"flag[0] && turn==0? yes → spin","why":"T1 waits until T0 leaves and sets flag[0] = false."}]}
+```
+
+> [!PITFALL] Peterson's is broken on real hardware as written
+> On modern CPUs and compilers, reads and writes can be **reordered**: the CPU may let T0 read `flag[1]` before its own store to `flag[0]` is visible (store buffering), so both enter. It needs memory barriers (or `std::atomic` with sequential consistency). It is taught for the idea, not used in production.
 
 ## Hardware support: atomic instructions
 
@@ -836,9 +1316,29 @@ void increment() {
 
 CAS is the building block of **lock-free** data structures (lock-free stacks, queues, counters). For a simple counter, `count.fetch_add(1)` (an atomic add instruction like `lock xadd`) is simpler.
 
+```diagram
+{"type":"flow","title":"The CAS retry loop","gap":[180,92],"nodes":[
+ {"id":"ld","label":"old = load(x)","kind":"tensor","col":0,"row":0},
+ {"id":"cmp","label":"new = f(old)","kind":"tensor","col":1,"row":0},
+ {"id":"cas","label":"CAS(x, old, new)","sub":"one atomic instruction","col":2,"row":0,"hl":true},
+ {"id":"ok","label":"Done","sub":"nobody interfered","col":2,"row":1},
+ {"id":"retry","label":"old = current x","sub":"someone else won","col":1,"row":1,"kind":"external"}],
+ "edges":[{"from":"ld","to":"cmp"},{"from":"cmp","to":"cas"},{"from":"cas","to":"ok","label":"x == old"},{"from":"cas","to":"retry","label":"x != old","style":"dashed"},{"from":"retry","to":"cmp","label":"retry"}],
+ "caption":"No thread ever blocks: a failed CAS just means another thread made progress, so you recompute and try again."}
+```
+
 ## The ABA problem
 
 CAS checks only that the value is the same, not that it was never changed. Thread 1 reads A, gets preempted; thread 2 changes A to B and back to A; thread 1's CAS succeeds although the structure changed (e.g. a freed and reused node in a lock-free stack). Fixes: version counters (tagged pointers), hazard pointers, or garbage collection.
+
+```diagram
+{"type":"sequence","title":"ABA in a lock-free stack (top → A → B → C)","actors":["T1","top","T2"],"gap":170,"reveal":true,"messages":[
+ {"from":"top","to":"T1","label":"read top = A, next = B","why":"T1 starts pop(): it plans CAS(top, A, B). Then it is preempted."},
+ {"from":"T2","to":"top","label":"pop A, pop B, free B","why":"T2 pops A and B. Node B is freed."},
+ {"from":"T2","to":"top","label":"push A again","why":"T2 pushes A back (the allocator reused the same address). top = A → C."},
+ {"from":"T1","to":"top","label":"CAS(top, A, B) succeeds!","hl":true,"why":"top still equals A, so the CAS succeeds and sets top = B, a freed node. The stack is corrupted."},
+ {"note":"Fix: pair the pointer with a version counter (CAS on 128 bits), or use hazard pointers / epoch reclamation.","over":["T1","T2"],"why":"A version tag changes on every update, so A(v1) ≠ A(v3)."}]}
+```
 
 ## Disabling interrupts
 
@@ -846,14 +1346,31 @@ On a single-core machine, the kernel can protect a short critical section by dis
 
 ## Pitfalls
 
-- `volatile` in C/C++ does not make operations atomic or provide ordering between threads. Use `std::atomic` or locks. (Java's `volatile` gives visibility and ordering but still not atomic `++`.)
-- Check-then-act is a race: `if (!map.contains(k)) map.put(k, v)` needs the check and put to be atomic together.
-- Races are not only on counters: lazy initialization (double-checked locking), file creation, and "check balance then withdraw" are classic.
-- A data race in C++ (unsynchronized concurrent access with at least one write) is undefined behaviour, not just a wrong number.
+> [!PITFALL] `volatile` is not a synchronization tool
+> `volatile` in C/C++ does not make operations atomic or provide ordering between threads. Use `std::atomic` or locks. (Java's `volatile` gives visibility and ordering but still not atomic `++`.)
+
+> [!PITFALL] Check-then-act
+> `if (!map.contains(k)) map.put(k, v)` needs the check and put to be atomic together (`putIfAbsent`, `computeIfAbsent`, or a lock around both).
+
+> [!PITFALL] Races hide everywhere
+> Races are not only on counters: lazy initialization (double-checked locking), file creation (`O_CREAT|O_EXCL` exists for this), and "check balance then withdraw" are classic. A data race in C++ (unsynchronized concurrent access with at least one write) is undefined behaviour, not just a wrong number.
+
+> [!DEEP] What atomics cost and what "lock-free" really promises
+> - **Cache coherence**: an atomic RMW needs exclusive ownership of the cache line (MESI "Modified/Exclusive" state). When many cores hammer one atomic counter, the line ping-pongs between cores at ~50–100 ns per transfer, so a "lock-free" counter can scale *worse* than per-thread counters summed at the end (what Java's `LongAdder` does).
+> - **x86 vs ARM**: x86 has `lock cmpxchg`; ARM traditionally uses **LL/SC** (load-linked/store-conditional, `ldxr`/`stxr`), which can fail spuriously; that is why C++ has `compare_exchange_weak` (may fail spuriously, fine in loops) and `_strong`. ARMv8.1 added LSE atomics (`cas`, `ldadd`).
+> - **Progress guarantees**: *wait-free* (every thread finishes in bounded steps), *lock-free* (some thread always makes progress; individuals may starve in the CAS loop), *obstruction-free* (a thread makes progress if run alone). Locks give none of these: a preempted lock holder stalls everyone.
+> - **Finding races**: ThreadSanitizer (`-fsanitize=thread`) instruments every access and reports data races with both stacks; Go has `go test -race`. Use them in CI; races rarely reproduce on demand.
+> - Memory ordering (acquire/release, why Peterson's breaks) is the subject of lesson 8b.
 
 ### Interview angle
 
-Expect: "What is a race condition? Give an example." (counter or bank balance), "What are the requirements of a critical section solution?" (mutual exclusion, progress, bounded waiting), "What is CAS and where is it used?" (lock-free structures, `AtomicInteger`, `ConcurrentHashMap`), and sometimes "Explain the ABA problem".
+> [!INTERVIEW] What they ask
+> Expect: "What is a race condition? Give an example." (counter or bank balance), "What are the requirements of a critical section solution?" (mutual exclusion, progress, bounded waiting), "What is CAS and where is it used?" (lock-free structures, `AtomicInteger`, `ConcurrentHashMap`), and sometimes "Explain the ABA problem".
+
+> [!REMEMBER]
+> - Read-modify-write on shared data is a race unless atomic or locked.
+> - Critical-section solutions need mutual exclusion, progress, bounded waiting.
+> - CAS = "set if unchanged"; loop on failure; beware ABA and contention on one cache line.
 
 ### Check yourself
 - Why is `count++` unsafe across threads? :: It is load, add, store; another thread can interleave between them so updates are lost.
@@ -870,9 +1387,14 @@ Expect: "What is a race condition? Give an example." (counter or bank balance), 
 - CAS loop pattern :: Read value, compute new value, CAS(expected=old, new); retry if another thread changed it.
 - Peterson's algorithm :: Two-thread lock using flag[] and turn; each yields to the other; correct only with sequential consistency.
 - volatile vs atomic in C++ :: volatile only prevents certain compiler optimizations; it provides no atomicity or inter-thread ordering. Use std::atomic.
+- Lock-free vs wait-free :: Lock-free: some thread always makes progress (others may retry forever). Wait-free: every thread finishes in a bounded number of steps.
+- Why a heavily shared atomic counter scales badly :: Every atomic RMW needs exclusive ownership of the cache line, so it bounces between cores; shard per thread and sum (LongAdder).
 
 # OS 8: Mutex, semaphore, spinlock, monitors and condition variables
 <!-- mins: 12 | tags: os, synchronization, mutex, semaphore -->
+
+> [!TLDR]
+> A **mutex** is a lock with an owner ("one at a time"). A **semaphore** is a counter with no owner ("at most N" or "signal that something happened"). A **condition variable** lets a thread sleep until shared state changes, always with a mutex and always in a `while` loop. **Spinlocks** busy-wait and only make sense for tiny critical sections on multicore. On Linux all of these sit on **futexes**: no syscall unless there is contention.
 
 ## The problem
 
@@ -880,16 +1402,18 @@ Atomic instructions are too low-level for everyday code. We want simple, safe to
 
 ## Intuition
 
-- **Mutex**: the single key to a bathroom. Whoever holds the key goes in; only they can give it back.
-- **Counting semaphore**: a parking lot with N spaces and a display counter. Cars enter while the count is positive; anyone leaving increments it.
-- **Spinlock**: standing at the bathroom door repeatedly trying the handle instead of sitting down to wait.
-- **Condition variable**: a waiting room where you sleep until someone announces "the thing you wanted might be ready now, go check".
+> [!ANALOGY] Bathrooms, parking lots and waiting rooms
+> - **Mutex**: the single key to a bathroom. Whoever holds the key goes in; only they can give it back.
+> - **Counting semaphore**: a parking lot with N spaces and a display counter. Cars enter while the count is positive; anyone leaving increments it.
+> - **Spinlock**: standing at the bathroom door repeatedly trying the handle instead of sitting down to wait.
+> - **Condition variable**: a waiting room where you sleep until someone announces "the thing you wanted might be ready now, go check".
 
 ## Mutex
 
 A mutex (mutual exclusion lock) has two operations: `lock()` and `unlock()`. If it is held, `lock()` blocks the caller (puts it to sleep) until it is released.
 
-Key property: **ownership**. Only the thread that locked it may unlock it. This enables features like recursive mutexes, error checking, and **priority inheritance**.
+> [!KEY] Ownership
+> Only the thread that locked a mutex may unlock it. This enables features like recursive mutexes, error checking, and **priority inheritance**.
 
 ```cpp
 #include <mutex>
@@ -905,6 +1429,17 @@ void withdraw(long amt) {
 
 On Linux, mutexes are built on **futexes**: the uncontended lock is a single atomic CAS in user space with no syscall; only contention enters the kernel to sleep.
 
+```diagram
+{"type":"flow","title":"Futex-based mutex: fast path vs slow path","gap":[180,92],"nodes":[
+ {"id":"l","label":"lock()","kind":"actor","col":0,"row":0},
+ {"id":"cas","label":"CAS state 0 → 1","sub":"user space, ~20 ns","col":1,"row":0,"hl":true},
+ {"id":"in","label":"Got it","sub":"no syscall","col":2,"row":0},
+ {"id":"mark","label":"Set state = 2","sub":"\"contended\"","col":1,"row":1},
+ {"id":"fw","label":"futex(WAIT)","sub":"kernel: sleep on address","col":2,"row":1,"kind":"external"}],
+ "edges":[{"from":"l","to":"cas"},{"from":"cas","to":"in","label":"was 0"},{"from":"cas","to":"mark","label":"was 1/2"},{"from":"mark","to":"fw"},{"from":"fw","to":"cas","label":"woken: retry","style":"dashed","bend":-30}],
+ "caption":"Unlock is symmetric: atomically set 0; only if the old state was 2 (waiters) call futex(WAKE)."}
+```
+
 ## Semaphore
 
 A semaphore (Dijkstra) is an integer `S` with two atomic operations:
@@ -919,7 +1454,26 @@ signal(S) / V / up:    S = S + 1; if any thread is blocked, wake one
 - **Counting semaphore**: initial value N; limits concurrency to N (e.g. a pool of 10 DB connections).
 - **Binary semaphore**: values 0 or 1; can be used for mutual exclusion, but more importantly for **signalling** between threads.
 
+```diagram
+{"type":"array","title":"Counting semaphore guarding 3 DB connections","rows":[{"label":"slots","cells":["free","free","free"]},{"label":"waiting","cells":["-"],"indices":false}],"note":"S = 3",
+ "steps":[
+  {"note":"S = 3: three connections free, nobody waiting."},
+  {"rows":[{"label":"slots","cells":["T1","T2","T3"],"hl":[0,1,2]},{"label":"waiting","cells":["-"],"indices":false}],"note":"T1, T2, T3 each call wait(S): S goes 3 → 0. All three get a connection."},
+  {"rows":[{"label":"slots","cells":["T1","T2","T3"]},{"label":"waiting","cells":["T4"],"bad":[0],"indices":false}],"note":"T4 calls wait(S): S = -1 < 0, so T4 blocks. A negative S counts the waiters."},
+  {"rows":[{"label":"slots","cells":["T1","T2","T3"]},{"label":"waiting","cells":["T4","T5"],"bad":[0,1],"indices":false}],"note":"T5 calls wait(S): S = -2, two threads blocked."},
+  {"rows":[{"label":"slots","cells":["T1","T4","T3"],"ok":[1]},{"label":"waiting","cells":["T5"],"bad":[0],"indices":false}],"note":"T2 finishes and calls signal(S): S = -1, and one waiter (T4) is woken and takes the slot. Any thread may signal; there is no owner."}]}
+```
+
 Signalling example: thread B must run step 2 only after thread A finishes step 1. Use semaphore `done = 0`. A does `step1(); signal(done);`. B does `wait(done); step2();`. A mutex cannot express this, because B would unlock something it never locked.
+
+```diagram
+{"type":"sequence","title":"Semaphore as a signal (done = 0)","actors":["Thread A","done","Thread B"],"gap":170,"reveal":true,"messages":[
+ {"from":"Thread B","to":"done","label":"wait(done)","why":"B gets there first. done is 0, so B sleeps."},
+ {"from":"Thread A","to":"Thread A","label":"step1()","why":"A does its work, unaware of B."},
+ {"from":"Thread A","to":"done","label":"signal(done)","hl":true,"why":"done goes 0 → 1 and the sleeping B is woken. A never 'locked' anything."},
+ {"from":"done","to":"Thread B","label":"wake, done = 0","why":"B consumes the signal and runs step2(), guaranteed after step1()."},
+ {"note":"If A signals first, done stays at 1 and B's later wait returns immediately: semaphores remember.","over":["Thread A","Thread B"],"why":"Unlike condition variables, a semaphore signal with no waiter is not lost."}]}
+```
 
 ## Mutex vs binary semaphore
 
@@ -931,7 +1485,8 @@ Signalling example: thread B must run step 2 only after thread A finishes step 1
 | Recursive locking | Supported by recursive mutex | No |
 | Typical bug if misused | Unlock from wrong thread is an error | Accidental extra signal silently lets two in |
 
-Short answer: "a mutex is a locking mechanism with ownership; a semaphore is a signalling mechanism with a count".
+> [!KEY] The one-liner
+> "A mutex is a locking mechanism with ownership; a semaphore is a signalling mechanism with a count."
 
 ## Spinlock
 
@@ -941,11 +1496,24 @@ A spinlock busy-waits in a loop (TAS/CAS) instead of sleeping.
 - Bad when: single core (the holder cannot run while you spin, so you waste the whole slice), or long critical sections (burns CPU).
 - Hybrid: many mutexes spin briefly and then sleep (adaptive mutex).
 
+```diagram
+{"type":"compare","title":"Spin or sleep?","cols":[
+ {"title":"Spinlock","points":["Waiter burns CPU in a loop","No context switch, ~ns handoff","Allowed where sleeping is not (IRQ handlers)","Disaster on one core or long sections"],"verdict":"Hold time < ~2 context switches"},
+ {"title":"Sleeping mutex","points":["Waiter blocks, CPU does other work","Wake-up costs µs (switch + cache)","Fine for long or unpredictable sections","Futex: free when uncontended"],"verdict":"Default choice in user space","hl":true}]}
+```
+
 ## Priority inversion
 
 A low-priority thread L holds a lock that high-priority H needs. Medium-priority M, which does not need the lock, preempts L. Now H effectively waits for M. This happened on the Mars Pathfinder rover (1997), causing repeated system resets.
 
 Fix: **priority inheritance**: while L holds a lock H wants, L temporarily runs at H's priority, so M cannot preempt it. Alternative: priority ceiling protocol.
+
+```diagram
+{"type":"timeline","title":"Priority inversion and the fix","lanes":["H (high)","M (medium)","L (low)"],"width":420,"unit":"ms","max":12,"tick":1,"spans":[],
+ "steps":[
+  {"spans":[{"lane":"L (low)","start":0,"end":2,"label":"L + lock"},{"lane":"H (high)","start":2,"end":3,"label":"H"},{"lane":"H (high)","start":3,"end":10,"label":"blocked on lock","kind":"idle","hl":true},{"lane":"L (low)","start":3,"end":4,"label":"L"},{"lane":"M (medium)","start":4,"end":9,"label":"M runs","kind":"bubble"},{"lane":"L (low)","start":9,"end":10,"label":"unlock"},{"lane":"H (high)","start":10,"end":12,"label":"H"}],"note":"Without inheritance: M (which never touches the lock) preempts L, so H waits for M. H is blocked for 7 ms."},
+  {"spans":[{"lane":"L (low)","start":0,"end":2,"label":"L + lock"},{"lane":"H (high)","start":2,"end":3,"label":"H"},{"lane":"H (high)","start":3,"end":5,"label":"blocked","kind":"idle"},{"lane":"L (low)","start":3,"end":5,"label":"L at H prio","hl":true},{"lane":"H (high)","start":5,"end":7,"label":"H"},{"lane":"M (medium)","start":7,"end":12,"label":"M runs"}],"note":"With priority inheritance: L runs at H's priority while H waits, finishes its section, and H is blocked only 2 ms. M waits its turn."}]}
+```
 
 ## Monitors
 
@@ -983,7 +1551,17 @@ Always wait in a **loop** that rechecks the condition, because of:
 - **Spurious wake-ups**: a thread may wake without a signal.
 - **Mesa semantics**: the signalled thread is only made runnable; another thread may grab the mutex first and change the state. (Hoare semantics hand over the lock immediately, but almost no real system uses them.)
 
-Condition variables have no memory: a `signal` with no waiter is lost. Semaphores remember the count. That is why the condition is stored in a shared variable (`ready`) under the mutex.
+```diagram
+{"type":"sequence","title":"cv.wait releases the mutex while sleeping","actors":["Waiter","m + cv","Setter"],"gap":170,"reveal":true,"messages":[
+ {"from":"Waiter","to":"m + cv","label":"lock(m); ready? no","why":"The waiter checks the condition under the mutex: not ready yet."},
+ {"from":"Waiter","to":"m + cv","label":"cv.wait: unlock m + sleep","hl":true,"why":"Atomically releases m and sleeps, so the setter can get in and no wake-up is missed in between."},
+ {"from":"Setter","to":"m + cv","label":"lock(m); ready = true; unlock","why":"The setter changes the shared state under the same mutex."},
+ {"from":"Setter","to":"m + cv","label":"notify_one()","why":"Wakes the waiter. It is only made runnable (Mesa semantics)."},
+ {"from":"m + cv","to":"Waiter","label":"re-lock m, recheck ready","why":"Before wait returns, the waiter re-acquires m and the while loop rechecks the condition, which also handles spurious wake-ups."}]}
+```
+
+> [!KEY]
+> Condition variables have no memory: a `signal` with no waiter is lost. Semaphores remember the count. That is why the condition is stored in a shared variable (`ready`) under the mutex.
 
 ## Reader-writer locks
 
@@ -1001,14 +1579,31 @@ When reads vastly outnumber writes, a **read-write lock** lets many readers hold
 
 ## Pitfalls
 
-- Using `if` instead of `while` around `cv.wait`.
-- Forgetting to unlock on an exception path; use RAII (`lock_guard`, `unique_lock`) or `try/finally`.
-- Holding a lock while doing I/O or calling unknown callbacks: increases contention and risks deadlock.
-- Spinlocks on a single-core system or in user space with long sections.
+> [!PITFALL] `if` instead of `while`
+> Using `if` instead of `while` around `cv.wait` breaks under spurious wake-ups and Mesa semantics.
+
+> [!PITFALL] Lock hygiene
+> - Forgetting to unlock on an exception path; use RAII (`lock_guard`, `unique_lock`) or `try/finally`.
+> - Holding a lock while doing I/O or calling unknown callbacks: increases contention and risks deadlock.
+> - Spinlocks on a single-core system or in user space with long sections.
+
+> [!DEEP] Futexes, fair spinlocks and real-world lock design
+> - **futex(WAIT, addr, val)** sleeps only if `*addr == val` at the moment the kernel checks, atomically with queueing the thread. That check closes the lost-wake-up window between "I saw the lock held" and "I went to sleep". Ulrich Drepper's paper *Futexes Are Tricky* (2004) derives the standard 3-state mutex (0 free, 1 locked, 2 locked with waiters) shown above, so unlock skips the `FUTEX_WAKE` syscall when nobody waits.
+> - **Fairness**: a naive TAS spinlock lets the core closest to the cache line win repeatedly. **Ticket locks** (take a number, wait for "now serving") are FIFO; **MCS locks** make each waiter spin on its own cache line, avoiding the line bouncing. Linux's `qspinlock` (2015) is an MCS variant packed into 32 bits.
+> - **Adaptive mutexes**: glibc `PTHREAD_MUTEX_ADAPTIVE_NP` and the kernel's `mutex` spin while the owner is *running on another CPU* (it will release soon) and sleep otherwise.
+> - **Thundering herd**: `notify_all` wakes every waiter just to have all but one go back to sleep. Prefer `notify_one` when any single waiter can make progress; use `notify_all` when waiters wait for different conditions.
+> - **Java**: `synchronized` uses a thin lock (CAS on the object header) that inflates to a heavyweight OS monitor under contention; biased locking was deprecated in JDK 15 and removed in JDK 18. `ReentrantLock` adds tryLock, timeouts and fairness.
+> - **Semaphores in C++20**: `std::counting_semaphore<N>` and `std::binary_semaphore`; also `std::latch` and `std::barrier` for one-shot and cyclic rendezvous.
 
 ### Interview angle
 
-"Difference between mutex and semaphore?" is a top-5 OS question. Hit: ownership, counting, signalling use case, priority inheritance. Follow-ups: "When would you use a spinlock?", "Why must `wait` be in a loop?", "What is priority inversion?" Bonus points for mentioning futexes (uncontended locks are cheap).
+> [!INTERVIEW] "Difference between mutex and semaphore?"
+> A top-5 OS question. Hit: ownership, counting, signalling use case, priority inheritance. Follow-ups: "When would you use a spinlock?", "Why must `wait` be in a loop?", "What is priority inversion?" Bonus points for mentioning futexes (uncontended locks are cheap).
+
+> [!REMEMBER]
+> - Mutex = ownership + exclusion; semaphore = count + signalling; CV = sleep until state changes (with a mutex, in a while loop).
+> - Spin only for tiny sections on multicore; otherwise sleep.
+> - Priority inversion is fixed by priority inheritance; futexes make uncontended locks syscall-free.
 
 ### Check yourself
 - Main differences between a mutex and a semaphore? :: Mutex has ownership and is for mutual exclusion; a semaphore is a counter with no owner, used for signalling or limiting N concurrent users.
@@ -1026,9 +1621,194 @@ When reads vastly outnumber writes, a **read-write lock** lets many readers hold
 - Monitor :: Object whose methods run under automatic mutual exclusion, with condition variables; e.g. Java synchronized with wait/notify.
 - Mesa semantics :: A signal only makes the waiter runnable; it must recheck the condition after reacquiring the lock.
 - Priority inheritance :: Lock holder temporarily inherits the priority of the highest-priority waiter to prevent priority inversion.
+- Futex 3-state mutex :: 0 = free, 1 = locked, 2 = locked with waiters; unlock calls FUTEX_WAKE only if the old state was 2.
+- Ticket lock vs TAS spinlock :: Ticket lock serves waiters FIFO (fair); plain test-and-set lets whoever wins the cache line race go first (unfair).
+
+# OS 8b: Atomics, memory ordering and the memory model
+<!-- mins: 14 | tags: os, concurrency, memory-model, atomics -->
+
+> [!TLDR]
+> Compilers and CPUs **reorder** memory operations for speed; a single thread can't tell, but other threads can. A **memory model** says which reorderings are visible. Locks hide all of this; once you use atomics or lock-free code you must pick an ordering: `seq_cst` (simple, slowest), **acquire/release** (the workhorse for publishing data) or `relaxed` (counters only). Programs with no data races behave as if sequentially consistent.
+
+## The problem
+
+This looks correct and is not:
+
+```cpp
+int data = 0;
+bool ready = false;          // plain bool: a data race
+
+void producer() { data = 42; ready = true; }
+void consumer() { while (!ready) {} assert(data == 42); }   // can fail, or spin forever
+```
+
+The compiler may hoist `ready` out of the loop (spin forever) or reorder the two stores. An ARM CPU may make `ready = true` visible to another core before `data = 42`. Every step is legal for a single thread, because a single thread cannot observe the difference.
+
+## The intuition
+
+> [!ANALOGY] Notebooks and a notice board
+> Each core writes into its own notebook first (the **store buffer**) and copies entries to the shared notice board (cache/memory) a little later, not necessarily in order. Reading is done from the notice board, except that you can always see your own notebook. Two people can each write "I'm going in" in their notebooks, both look at the board, see nothing, and both go in.
+
+```diagram
+{"type":"flow","title":"Why another core can see your writes late or out of order","gap":[180,96],"nodes":[
+ {"id":"c0","label":"Core 0","sub":"x = 1, then reads y → 0","col":0,"row":0},
+ {"id":"sb0","label":"Store buffer 0","sub":"x = 1 (pending)","kind":"queue","col":0,"row":1,"hl":true},
+ {"id":"l","label":"Coherent caches","sub":"x = 0, y = 0 (still)","kind":"store","col":1,"row":2},
+ {"id":"sb1","label":"Store buffer 1","sub":"y = 1 (pending)","kind":"queue","col":2,"row":1,"hl":true},
+ {"id":"c1","label":"Core 1","sub":"y = 1, then reads x → 0","col":2,"row":0}],
+ "edges":[{"from":"c0","to":"sb0","label":"store"},{"from":"sb0","to":"l","label":"drains later","style":"dashed"},
+ {"from":"c1","to":"sb1","label":"store"},{"from":"sb1","to":"l","label":"drains later","style":"dashed"}],
+ "caption":"Caches are coherent, but each core's load can overtake its own buffered store, so both cores read 0."}
+```
+
+## How it works
+
+Three layers can reorder your memory operations:
+
+1. **Compiler**: moves, merges or deletes loads and stores that look independent (hoisting `ready` out of a loop).
+2. **CPU core**: out-of-order execution and the store buffer; on ARM and POWER, loads and stores to different addresses can become visible in almost any order.
+3. **Memory system**: caches are *coherent* (all cores agree on the order of writes to **one** location) but coherence says nothing about the order between **different** locations.
+
+> [!KEY] Sequential consistency (Lamport, 1979)
+> The intuitive model: the result is as if all threads' operations were interleaved into one global order that respects each thread's program order. No mainstream CPU gives you this for free; languages give it to you **only** for race-free programs.
+
+Hardware differs in how far it departs from SC:
+
+```diagram
+{"type":"matrix","title":"Litmus tests: is the surprising outcome possible?","rows":["SB: r1 = r2 = 0","MP: flag, stale data"],"cols":["SC","x86","ARM"],
+ "values":[["no","YES","YES"],["no","no","YES"]],"hl":[[0,1],[1,2]],
+ "caption":"Store buffering (SB) breaks even on x86; message passing (MP) breaks only on weaker hardware like ARM, so 'works on my laptop' proves nothing."}
+```
+
+- **SB (store buffering)**: `x = y = 0`; T0: `x = 1; r1 = y`; T1: `y = 1; r2 = x`. Under SC at least one read sees 1. On x86 both can read 0, because each load overtakes its own buffered store. This is exactly why Peterson's algorithm (lesson 7) breaks.
+- **MP (message passing)**: T0: `data = 42; flag = 1`; T1: `r1 = flag; r2 = data`. Seeing `flag == 1` but `data == 0` is impossible on x86 (TSO keeps store→store and load→load order) and possible on ARM.
+
+## The C++ (and Java) answer: atomics with orderings
+
+Make the flag `std::atomic` and say what ordering you need:
+
+| Ordering | Guarantee | Typical use | Cost on x86 / ARM |
+|---|---|---|---|
+| `relaxed` | Atomic, no ordering with other variables | Statistics counters, reference counts (increment) | Plain op / plain op |
+| `release` (store) | Earlier reads/writes cannot move after it | Publishing data: "it's ready" | Plain store / `stlr` |
+| `acquire` (load) | Later reads/writes cannot move before it | Consuming published data | Plain load / `ldar` |
+| `acq_rel` | Both, for read-modify-write | Lock implementations, CAS | `lock` prefix / `ldaxr`/`stlxr` |
+| `seq_cst` (default) | Acquire/release plus one global order of all seq_cst ops | When in doubt; Dekker/Peterson-style code | Store needs `xchg`/`mfence` / `stlr` + `ldar` |
+
+> [!KEY] Release/acquire = "publish then subscribe"
+> If thread B's **acquire** load reads the value written by thread A's **release** store, then everything A did before the release *happens-before* everything B does after the acquire. That one rule is how mutexes, queues and futures publish data safely.
+
+```diagram
+{"type":"sequence","title":"Release/acquire publishes data","actors":["Producer","memory","Consumer"],"gap":170,"reveal":true,"messages":[
+ {"from":"Producer","to":"memory","label":"data = 42 (plain)","why":"An ordinary write. On its own, nobody is guaranteed to see it."},
+ {"from":"Producer","to":"memory","label":"ready.store(true, release)","hl":true,"why":"Release: all earlier writes (data = 42) must be visible before this store is."},
+ {"from":"memory","to":"Consumer","label":"ready.load(acquire) == true","hl":true,"why":"Acquire: having read the released value, nothing later in this thread may be hoisted above this load."},
+ {"from":"memory","to":"Consumer","label":"read data → 42, guaranteed","why":"The release store synchronizes-with the acquire load, so data = 42 happens-before this read."}]}
+```
+
+## In code
+
+```cpp
+#include <atomic>
+#include <cassert>
+#include <thread>
+
+int data = 0;                          // plain variable, published via `ready`
+std::atomic<bool> ready{false};
+
+void producer() {
+    data = 42;                                         // 1. write payload
+    ready.store(true, std::memory_order_release);      // 2. publish: 1 cannot move below this
+}
+
+void consumer() {
+    while (!ready.load(std::memory_order_acquire)) {}  // 3. subscribe: later reads cannot move above
+    assert(data == 42);                                // 4. guaranteed by release/acquire pairing
+}
+
+std::atomic<long> hits{0};
+void count_hit() { hits.fetch_add(1, std::memory_order_relaxed); }  // only the total matters
+
+int main() { std::thread a(producer), b(consumer); a.join(); b.join(); }
+```
+
+Double-checked locking, done right (C++11 also gives you `std::call_once` and thread-safe function-local statics, which are simpler):
+
+```cpp
+std::atomic<Widget*> inst{nullptr};
+std::mutex m;
+
+Widget* get() {
+    Widget* p = inst.load(std::memory_order_acquire);   // fast path, no lock
+    if (!p) {
+        std::lock_guard<std::mutex> g(m);
+        p = inst.load(std::memory_order_relaxed);       // re-check under the lock
+        if (!p) { p = new Widget(); inst.store(p, std::memory_order_release); }
+    }
+    return p;   // acquire/release ensures the Widget's fields are fully constructed
+}
+```
+
+> [!KEY] Java in one paragraph
+> A Java `volatile` write/read behaves like a seq_cst store/load: it publishes everything before it (happens-before), and it is never cached in a register. `synchronized` exit/entry and `Thread.start`/`join` are also happens-before edges. `final` fields are safely visible after the constructor, provided `this` did not escape. `AtomicInteger.lazySet` / `setRelease` are release stores.
+
+## False sharing: correct but slow
+
+Coherence works per **cache line** (64 bytes on x86). Two threads updating *different* variables that sit on the same line force the line to bounce between cores on every write.
+
+```diagram
+{"type":"array","title":"One 64-byte cache line, two unrelated counters","rows":[{"label":"line","cells":["a (T0)","b (T1)","...","...","...","...","...","..."],"hl":[0],"bad":[1]}],
+ "steps":[
+  {"note":"T0 increments a and T1 increments b. Logically independent, but they share one cache line."},
+  {"rows":[{"label":"line","cells":["a (T0)","b (T1)","...","...","...","...","...","..."],"bad":[0],"hl":[1]}],"note":"Every write must take exclusive ownership of the whole line, invalidating the other core's copy: the line ping-pongs, 10x slower or worse."},
+  {"rows":[{"label":"line 1","cells":["a (T0)","pad","pad","pad","pad","pad","pad","pad"],"ok":[0]},{"label":"line 2","cells":["b (T1)","pad","pad","pad","pad","pad","pad","pad"],"ok":[0]}],"note":"Fix: alignas(64) or std::hardware_destructive_interference_size so each hot variable gets its own line."}]}
+```
+
+## Pitfalls
+
+> [!PITFALL] "Atomic means ordered"
+> `memory_order_relaxed` operations are atomic but impose no ordering on other memory. A relaxed flag cannot publish data.
+
+> [!PITFALL] Testing on x86 only
+> x86 is strongly ordered (TSO), so code with a missing acquire/release often works on your laptop and fails on ARM servers (AWS Graviton, Apple silicon). The compiler can still break it on x86 too.
+
+> [!PITFALL] Mixing atomic and plain access
+> Reading a shared variable non-atomically while another thread writes it is a data race, i.e. undefined behaviour in C++, even if "it's just an int".
+
+> [!DEEP] The theory that makes this tractable
+> - **DRF-SC** (Adve and Hill, 1990): if a program has no data races under SC executions, every execution is SC. C++11 (Boehm and Adve, PLDI 2008) and Java (JSR-133, 2004) are built on this contract: race-free code gets intuitive semantics; racy code gets undefined behaviour (C++) or weak but type-safe semantics (Java).
+> - **x86-TSO** (Sewell, Owens et al., CACM 2010) formalized x86 as "SC plus a FIFO store buffer per core". The only visible reordering is a store followed by a load to a different address; `mfence` or any `lock`-prefixed instruction drains the buffer. That is why a seq_cst store compiles to `xchg` on x86.
+> - **Fences** (`std::atomic_thread_fence`) order surrounding relaxed operations without a specific variable. The Linux kernel uses its own model (LKMM): `smp_mb()`, `smp_store_release()`, `smp_load_acquire()`, and `READ_ONCE`/`WRITE_ONCE` to stop the compiler tearing or fusing accesses.
+> - **RCU** (read-copy-update) exploits ordering: readers take no lock at all (just a dependent pointer load); writers publish a new copy with a release store and free the old one after a *grace period* in which every CPU has passed a quiescent state. It is why Linux routing tables and many kernel lists scale to hundreds of cores.
+> - `memory_order_consume` (dependency ordering) was effectively unimplementable and compilers treat it as acquire; it is deprecated in C++26.
+
+> [!REMEMBER]
+> - Compilers and CPUs reorder; only atomics, fences and locks constrain what other threads see.
+> - Publish with a release store, read with an acquire load; use relaxed only for counters.
+> - Race-free programs behave sequentially consistent (DRF-SC); racy C++ is undefined behaviour.
+
+### Check yourself
+- Why can a plain `bool ready` flag fail to publish `data` to another thread? :: The compiler and CPU may reorder the stores (or hoist the load), and on weak hardware the flag can become visible before the data; it is also a data race.
+- What does release/acquire guarantee? :: If an acquire load reads the value of a release store, everything before the release happens-before everything after the acquire.
+- Which reordering does x86 allow, and what does that break? :: A later load may pass an earlier store (store buffer); it breaks Dekker/Peterson-style "flag then check" mutual exclusion without a full fence.
+- When is memory_order_relaxed correct? :: When only the atomic variable's own value matters, such as a statistics counter, and no other data is published through it.
+- What is false sharing and how do you fix it? :: Independent variables on the same cache line cause it to bounce between cores on writes; pad or align hot variables to separate lines.
+
+### Flashcards
+- Memory model :: The rules for which values a read may return in a multithreaded program, i.e. which reorderings other threads can observe.
+- Sequential consistency :: All operations appear in one global interleaving that respects each thread's program order.
+- x86-TSO :: x86's model: SC plus a per-core FIFO store buffer, so only store→load reordering is visible.
+- Release store / acquire load :: Release keeps earlier accesses before it; acquire keeps later accesses after it; together they publish data safely.
+- DRF-SC :: Data-race-free programs have only sequentially consistent executions; the contract behind the C++ and Java memory models.
+- False sharing :: Different variables on one cache line make cores fight over the line; fix with padding/alignment to 64 bytes.
+- Java volatile :: Visibility plus ordering (happens-before) like a seq_cst atomic; still not atomic for `++`.
+- Store buffering litmus test :: x=1; r1=y || y=1; r2=x; r1 = r2 = 0 is allowed on x86 and ARM, forbidden under SC.
 
 # OS 9: Classic synchronization problems
 <!-- mins: 13 | tags: os, synchronization, producer-consumer -->
+
+> [!TLDR]
+> Three problems cover most real coordination: **producer-consumer** (bounded queues, thread pools: two waits, full and empty), **readers-writers** (many readers or one writer, with a starvation trade-off), and **dining philosophers** (deadlock when grabbing several locks, fixed by global lock ordering). Be ready to code a blocking queue with a mutex and two condition variables.
 
 ## Why these problems matter
 
@@ -1044,7 +1824,19 @@ Constraints:
 - Consumer must wait if the buffer is empty.
 - Buffer updates must be mutually exclusive.
 
-Analogy: a restaurant pass with room for 5 plates. Cooks wait if it is full; waiters wait if it is empty.
+> [!ANALOGY] The restaurant pass
+> A restaurant pass has room for 5 plates. Cooks wait if it is full; waiters wait if it is empty.
+
+```diagram
+{"type":"array","title":"Bounded buffer of 5 (circular)","rows":[{"label":"buf","cells":["·","·","·","·","·"]}],"pointers":[{"at":0,"label":"in, out"}],
+ "steps":[
+  {"note":"Empty: full = 0, empty = 5. A consumer calling wait(full) would sleep now."},
+  {"rows":[{"label":"buf","cells":["A","B","C","·","·"],"hl":[0,1,2]}],"pointers":[{"at":0,"label":"out"},{"at":3,"label":"in"}],"note":"Producer inserts A, B, C: each does wait(empty), insert, signal(full). full = 3, empty = 2."},
+  {"rows":[{"label":"buf","cells":["·","B","C","·","·"],"dim":[0]}],"pointers":[{"at":1,"label":"out"},{"at":3,"label":"in"}],"note":"Consumer takes A: wait(full), remove, signal(empty). full = 2, empty = 3."},
+  {"rows":[{"label":"buf","cells":["F","B","C","D","E"],"hl":[3,4,0]}],"pointers":[{"at":1,"label":"in, out"}],"note":"Producer adds D, E, then F wraps around to slot 0. full = 5, empty = 0: the buffer is full."},
+  {"rows":[{"label":"buf","cells":["F","B","C","D","E"],"bad":[1]}],"pointers":[{"at":1,"label":"in, out"}],"note":"Producer wants to add G: wait(empty) blocks because empty = 0. It sleeps, holding nothing."},
+  {"rows":[{"label":"buf","cells":["F","G","C","D","E"],"ok":[1]}],"pointers":[{"at":2,"label":"in, out"}],"note":"Consumer takes B and signals empty, waking the producer, which writes G into slot 1."}]}
+```
 
 ### Semaphore solution
 
@@ -1063,6 +1855,14 @@ producer:                         consumer:
 ```
 
 Critical ordering detail: `wait(empty)` must come **before** `wait(mutex)`. If a producer took the mutex first and then blocked on `empty` (buffer full), no consumer could ever get the mutex to free a slot: **deadlock**.
+
+```diagram
+{"type":"sequence","title":"The wrong order deadlocks (buffer full)","actors":["Producer","mutex","Consumer"],"gap":170,"reveal":true,"messages":[
+ {"from":"Producer","to":"mutex","label":"wait(mutex) ✓","why":"The buggy producer takes the mutex first."},
+ {"from":"Producer","to":"Producer","label":"wait(empty) → sleeps","hl":true,"why":"The buffer is full, so it sleeps... still holding the mutex."},
+ {"from":"Consumer","to":"mutex","label":"wait(full) ✓, wait(mutex) ✗","why":"The consumer could free a slot, but first needs the mutex, which the sleeping producer holds."},
+ {"note":"Each waits for the other forever: deadlock. Acquire the counting semaphore first, the mutex last.","over":["Producer","Consumer"],"why":"Rule: never block on a condition while holding the lock that the other side needs (CV wait avoids this by releasing the mutex)."}]}
+```
 
 ### C++17 solution with mutex and condition variables
 
@@ -1102,7 +1902,8 @@ public:
 
 Why two condition variables: producers and consumers wait for different conditions; one CV with `notify_one` could wake the wrong kind of thread and stall. With a single CV you would need `notify_all`.
 
-This is exactly Java's `ArrayBlockingQueue` and the core of every thread pool's task queue.
+> [!KEY]
+> This is exactly Java's `ArrayBlockingQueue` and the core of every thread pool's task queue. A bounded queue is also **backpressure**: when consumers fall behind, producers slow down instead of exhausting memory.
 
 ## 2. Readers-writers
 
@@ -1134,7 +1935,17 @@ Variants:
 - **Writers preference**: once a writer is waiting, new readers are blocked. Now readers can starve.
 - **Fair (FIFO)**: add a "turnstile" semaphore that everyone passes through in arrival order, so a waiting writer blocks later readers but not earlier ones.
 
+```diagram
+{"type":"timeline","title":"Readers preference vs fair (W arrives at t = 1)","lanes":["R1","R2","R3","W"],"width":420,"unit":"ms","max":12,"tick":1,"spans":[],
+ "steps":[
+  {"spans":[{"lane":"R1","start":0,"end":4,"label":"read"},{"lane":"R2","start":2,"end":7,"label":"read"},{"lane":"R3","start":5,"end":10,"label":"read"},{"lane":"W","start":1,"end":10,"label":"waiting","kind":"idle","hl":true},{"lane":"W","start":10,"end":12,"label":"write"}],"note":"Readers preference: new readers keep overlapping, read_count never hits 0, and W waits 9 ms. With a steady stream it would wait forever."},
+  {"spans":[{"lane":"R1","start":0,"end":4,"label":"read"},{"lane":"R2","start":2,"end":4,"label":"queued","kind":"idle"},{"lane":"W","start":1,"end":4,"label":"waiting","kind":"idle"},{"lane":"W","start":4,"end":6,"label":"write","hl":true},{"lane":"R2","start":6,"end":10,"label":"read"},{"lane":"R3","start":5,"end":6,"label":"q","kind":"idle"},{"lane":"R3","start":6,"end":10,"label":"read"}],"note":"Fair (turnstile): R2 and R3 arrived after W, so they queue behind it. W writes once R1 finishes, then R2 and R3 read together."}]}
+```
+
 In practice: `std::shared_mutex`, Java `ReentrantReadWriteLock` (with optional fairness), `pthread_rwlock`. Also consider alternatives like RCU (read-copy-update) in the Linux kernel or copy-on-write snapshots, where readers take no lock at all.
+
+> [!PITFALL] Read-write locks are not automatically faster
+> Every reader still does an atomic update on the shared reader count, so with short read sections and many cores the lock's cache line becomes the bottleneck. Measure against a plain mutex; for read-mostly data, consider RCU, seqlocks or immutable snapshots.
 
 ## 3. Dining philosophers
 
@@ -1149,6 +1960,17 @@ Naive solution: each picks up left, then right. If all pick up their left at the
   c3      c1
    P3  c2  P2
 Each Pi needs c(i-1 mod 5) and c(i). All grab left -> circle of waits.
+```
+
+```diagram
+{"type":"graph","title":"Dining philosophers as a resource graph","nodes":[
+ {"id":"P0","x":2.5,"y":0},{"id":"c0","x":3.97,"y":0.48},{"id":"P1","x":4.88,"y":1.73},{"id":"c1","x":4.88,"y":3.27},{"id":"P2","x":3.97,"y":4.52},
+ {"id":"c2","x":2.5,"y":5},{"id":"P3","x":1.03,"y":4.52},{"id":"c3","x":0.12,"y":3.27},{"id":"P4","x":0.12,"y":1.73},{"id":"c4","x":1.03,"y":0.48}],
+ "edges":[],
+ "steps":[
+  {"edges":[{"from":"c4","to":"P0","directed":true},{"from":"c0","to":"P1","directed":true},{"from":"c1","to":"P2","directed":true},{"from":"c2","to":"P3","directed":true},{"from":"c3","to":"P4","directed":true}],"note":"Everyone grabs the left chopstick at once. Arrow c → P means 'held by'."},
+  {"edges":[{"from":"c4","to":"P0","directed":true,"hl":true},{"from":"c0","to":"P1","directed":true,"hl":true},{"from":"c1","to":"P2","directed":true,"hl":true},{"from":"c2","to":"P3","directed":true,"hl":true},{"from":"c3","to":"P4","directed":true,"hl":true},{"from":"P0","to":"c0","directed":true,"style":"dashed","hl":true},{"from":"P1","to":"c1","directed":true,"style":"dashed","hl":true},{"from":"P2","to":"c2","directed":true,"style":"dashed","hl":true},{"from":"P3","to":"c3","directed":true,"style":"dashed","hl":true},{"from":"P4","to":"c4","directed":true,"style":"dashed","hl":true}],"hl":["P0","P1","P2","P3","P4"],"note":"Each now requests (dashed P → c) the right chopstick, held by a neighbour. The arrows form one cycle: deadlock."},
+  {"edges":[{"from":"c0","to":"P1","directed":true},{"from":"c1","to":"P2","directed":true},{"from":"c2","to":"P3","directed":true},{"from":"c3","to":"P4","directed":true},{"from":"c4","to":"P4","directed":true,"hl":true},{"from":"P0","to":"c0","directed":true,"style":"dashed"},{"from":"P1","to":"c1","directed":true,"style":"dashed"},{"from":"P2","to":"c2","directed":true,"style":"dashed"},{"from":"P3","to":"c3","directed":true,"style":"dashed"}],"done":["P4"],"note":"Fix with ordering: always take the lower-numbered chopstick first. P0 needs c0 and c4, so it reaches for c0 first and waits holding nothing. c4 stays free, P4 gets both and eats. No cycle."}]}
 ```
 
 Solutions:
@@ -1166,16 +1988,33 @@ Each fix breaks one Coffman condition (lesson 10).
 - **Barrier**: N threads wait until all have reached a point (`std::barrier` in C++20, `CyclicBarrier` in Java).
 - **Print in order / alternating threads**: two threads print odd and even numbers alternately. Solve with two semaphores or a mutex + CV + turn variable. A frequent coding-round question.
 
+> [!TRY]
+> Write the odd/even printer with two `std::binary_semaphore`s (C++20): `odd` starts at 1, `even` at 0. The odd thread does `odd.acquire(); print; even.release();` and vice versa. Then rewrite it with one mutex, one CV and an `int turn`.
+
 ## Pitfalls
 
-- Wrong semaphore order in producer-consumer (mutex before empty/full) causes deadlock.
-- Using `notify_one` on a shared CV for two kinds of waiters can wake the wrong type.
-- Holding the lock while producing or consuming the item (expensive work) kills concurrency; hold it only for the buffer operation.
-- Forgetting the starvation side of readers-writers.
+> [!PITFALL] Classic-problem traps
+> - Wrong semaphore order in producer-consumer (mutex before empty/full) causes deadlock.
+> - Using `notify_one` on a shared CV for two kinds of waiters can wake the wrong type.
+> - Holding the lock while producing or consuming the item (expensive work) kills concurrency; hold it only for the buffer operation.
+> - Forgetting the starvation side of readers-writers.
+
+> [!DEEP] How production systems solve these
+> - **Lock-free queues**: the Michael-Scott queue (PODC 1996) uses CAS on head and tail pointers and underlies Java's `ConcurrentLinkedQueue`. Single-producer/single-consumer ring buffers need no CAS at all, only acquire/release on the two indices; LMAX's **Disruptor** (2011) pre-allocates a ring and pads indices against false sharing to move ~millions of messages per second per thread.
+> - **Work stealing**: thread pools such as Java's ForkJoinPool, Go's scheduler, Tokio and Rayon give each worker its own deque (Chase-Lev, 2005): the owner pushes/pops at one end without contention, idle workers steal from the other end.
+> - **Seqlocks** (readers-writers without reader writes): the writer increments a sequence number before and after writing (odd = in progress); readers read the sequence, copy the data, re-read the sequence and retry if it changed or was odd. Linux uses this for the timekeeping data read by `clock_gettime` in the vDSO.
+> - **Channels** (Go, Rust `mpsc`, Kotlin) are bounded producer-consumer queues with the CSP model (Hoare, 1978): "share memory by communicating". An unbuffered Go channel is a rendezvous: sender and receiver meet.
+> - **Dining philosophers in databases**: row locks acquired in different orders by two transactions deadlock; databases detect the cycle in a wait-for graph and abort one transaction (lesson 10).
 
 ### Interview angle
 
-"Implement a blocking queue" or "producer-consumer" is a real coding question at many companies: write the CV version cleanly, explain why `while`/predicate waits, why two CVs. For readers-writers, explain the starvation trade-off. For dining philosophers, the answer they want is lock ordering, then link it to deadlock prevention.
+> [!INTERVIEW] What they want
+> "Implement a blocking queue" or "producer-consumer" is a real coding question at many companies: write the CV version cleanly, explain why `while`/predicate waits, why two CVs. For readers-writers, explain the starvation trade-off. For dining philosophers, the answer they want is lock ordering, then link it to deadlock prevention.
+
+> [!REMEMBER]
+> - Producer-consumer: mutex = 1, empty = N, full = 0; take the counting semaphore before the mutex.
+> - Readers-writers: readers preference starves writers, writers preference starves readers; a turnstile makes it fair.
+> - Dining philosophers: deadlock from circular wait; fix with a global lock order.
 
 ### Check yourself
 - In the semaphore producer-consumer, what are the three semaphores and initial values? :: mutex = 1, empty = N (free slots), full = 0 (filled slots).
@@ -1191,9 +2030,13 @@ Each fix breaks one Coffman condition (lesson 10).
 - Dining philosophers deadlock cause :: Every philosopher holds the left chopstick and waits for the right: circular wait.
 - Resource ordering fix :: Acquire locks in a global fixed order (lowest number first) so a cycle of waits is impossible.
 - Blocking queue in Java :: ArrayBlockingQueue / LinkedBlockingQueue implement bounded producer-consumer.
+- Seqlock :: Writer bumps a sequence counter before and after writing; readers retry if the counter changed or was odd; readers never write shared state.
 
 # OS 10: Deadlock
 <!-- mins: 14 | tags: os, deadlock, bankers-algorithm -->
+
+> [!TLDR]
+> Deadlock = a set of threads each waiting for something another one holds; nothing crashes, everything hangs. It needs all four **Coffman conditions** (mutual exclusion, hold and wait, no preemption, circular wait); break one and it cannot happen. In real code that means **global lock ordering**; in exams it means the **Banker's algorithm** (safe sequences) and cycle detection in a wait-for graph.
 
 ## The problem
 
@@ -1201,7 +2044,8 @@ A set of threads is **deadlocked** when each is waiting for a resource held by a
 
 ## Intuition
 
-A four-way intersection where four cars each enter and each waits for the car on its right to move. Every car holds a piece of road and wants the next piece. Nobody moves forever.
+> [!ANALOGY] Gridlock at a four-way intersection
+> Four cars each enter and each waits for the car on its right to move. Every car holds a piece of road and wants the next piece. Nobody moves forever.
 
 ## The four Coffman conditions
 
@@ -1212,7 +2056,8 @@ Deadlock can occur **only if all four** hold simultaneously:
 3. **No preemption**: resources cannot be forcibly taken away; only released voluntarily.
 4. **Circular wait**: a cycle T1 -> T2 -> ... -> Tn -> T1 where each waits for a resource held by the next.
 
-Break any one and deadlock is impossible.
+> [!KEY]
+> All four are necessary. Break any one and deadlock is impossible.
 
 Classic code example:
 
@@ -1220,6 +2065,15 @@ Classic code example:
 // Thread 1                       // Thread 2
 lock(A);                          lock(B);
 lock(B);   // waits for T2        lock(A);   // waits for T1
+```
+
+```diagram
+{"type":"graph","title":"Two threads, two locks","nodes":[{"id":"T1","x":0,"y":0},{"id":"A","x":3,"y":0},{"id":"B","x":0,"y":2.2},{"id":"T2","x":3,"y":2.2}],"edges":[],
+ "steps":[
+  {"edges":[{"from":"A","to":"T1","directed":true,"w":"holds"}],"note":"T1 locks A. (Arrow resource → thread = assigned.)"},
+  {"edges":[{"from":"A","to":"T1","directed":true,"w":"holds"},{"from":"B","to":"T2","directed":true,"w":"holds"}],"note":"Before T1 continues, T2 locks B. Both now hold one lock: hold and wait is coming."},
+  {"edges":[{"from":"A","to":"T1","directed":true,"w":"holds"},{"from":"B","to":"T2","directed":true,"w":"holds"},{"from":"T1","to":"B","directed":true,"style":"dashed","w":"wants"}],"note":"T1 asks for B (arrow thread → resource = request) and blocks."},
+  {"edges":[{"from":"A","to":"T1","directed":true,"w":"holds","hl":true},{"from":"B","to":"T2","directed":true,"w":"holds","hl":true},{"from":"T1","to":"B","directed":true,"style":"dashed","w":"wants","hl":true},{"from":"T2","to":"A","directed":true,"style":"dashed","w":"wants","hl":true}],"hl":["T1","T2"],"note":"T2 asks for A: the cycle T1 → B → T2 → A → T1 closes. Single-instance locks, so this is a deadlock."}]}
 ```
 
 ## Resource allocation graph (RAG)
@@ -1245,6 +2099,14 @@ Nodes: threads (circles) and resource types (boxes with dots for instances). Edg
 3. **Detection and recovery**: let it happen, detect cycles, then recover.
 4. **Ignore it** ("ostrich algorithm"): what general-purpose OSes do for user-level locks; deadlocks are treated as application bugs.
 
+```diagram
+{"type":"mindmap","center":"Handling deadlock","branches":[
+ {"label":"Prevention","items":["Break a Coffman condition","Global lock order","All-at-once requests","try_lock + back-off"],"hl":true},
+ {"label":"Avoidance","items":["Declare max need","Banker's algorithm","Grant only if safe"]},
+ {"label":"Detection + recovery","items":["Wait-for graph cycle","Abort a victim","Roll back (DB txn)"]},
+ {"label":"Ignore (ostrich)","items":["General-purpose OSes","Bugs fixed by devs","Watchdogs, timeouts"]}]}
+```
+
 ## Prevention: attack one condition
 
 | Condition | How to break it | Cost |
@@ -1256,9 +2118,15 @@ Nodes: threads (circles) and resource types (boxes with dots for instances). Edg
 
 In application code, **lock ordering** is the go-to answer. C++ also offers `std::scoped_lock(a, b)` (or `std::lock`) which acquires multiple mutexes with a deadlock-avoidance algorithm.
 
+> [!EXAMPLE] Lock ordering for bank transfers
+> `transfer(from, to)` locks `from` then `to`, so `transfer(a, b)` and `transfer(b, a)` running together deadlock. Fix: always lock the account with the smaller ID first, whatever the direction of the transfer.
+
 ## Avoidance: safe states and the Banker's algorithm
 
 Each process declares its **maximum** need upfront. A state is **safe** if there exists some order (a **safe sequence**) in which every process can get its remaining need and finish. Unsafe does not mean deadlocked, but it means deadlock is possible. The OS grants a request only if the resulting state is still safe.
+
+> [!ANALOGY] The cautious banker
+> A banker with limited cash lends to customers with known credit limits. A loan is approved only if, afterwards, there is still some order in which every customer could be paid up to their limit, finish, and repay.
 
 Data structures (n processes, m resource types):
 
@@ -1294,15 +2162,40 @@ P2 need 6 0 0 <= 7 5 5  -> finish, Work = 7 5 5 + 3 0 2 = 10 5 7
 
 Safe sequence: **P1, P3, P4, P0, P2**. The state is safe.
 
+```diagram
+{"type":"matrix","title":"Banker's safety check (A B C)","rows":["P0","P1","P2","P3","P4"],"cols":["Allocation","Need","Finish #"],
+ "values":[["0 1 0","7 4 3",null],["2 0 0","1 2 2",null],["3 0 2","6 0 0",null],["2 1 1","0 1 1",null],["0 0 2","4 3 1",null]],
+ "steps":[
+  {"note":"Work = Available = 3 3 2. Scan for an unfinished process whose Need fits in Work. P0 (7 4 3) does not fit."},
+  {"values":[["0 1 0","7 4 3",null],["2 0 0","1 2 2",1],["3 0 2","6 0 0",null],["2 1 1","0 1 1",null],["0 0 2","4 3 1",null]],"hl":[[1,1]],"note":"P1: 1 2 2 ≤ 3 3 2. It can finish and return its allocation: Work = 3 3 2 + 2 0 0 = 5 3 2."},
+  {"values":[["0 1 0","7 4 3",null],["2 0 0","1 2 2",1],["3 0 2","6 0 0",null],["2 1 1","0 1 1",2],["0 0 2","4 3 1",null]],"hl":[[3,1]],"note":"P3: 0 1 1 ≤ 5 3 2. Work = 5 3 2 + 2 1 1 = 7 4 3."},
+  {"values":[["0 1 0","7 4 3",null],["2 0 0","1 2 2",1],["3 0 2","6 0 0",null],["2 1 1","0 1 1",2],["0 0 2","4 3 1",3]],"hl":[[4,1]],"note":"P4: 4 3 1 ≤ 7 4 3. Work = 7 4 3 + 0 0 2 = 7 4 5."},
+  {"values":[["0 1 0","7 4 3",4],["2 0 0","1 2 2",1],["3 0 2","6 0 0",null],["2 1 1","0 1 1",2],["0 0 2","4 3 1",3]],"hl":[[0,1]],"note":"P0: 7 4 3 ≤ 7 4 5. Work = 7 4 5 + 0 1 0 = 7 5 5."},
+  {"values":[["0 1 0","7 4 3",4],["2 0 0","1 2 2",1],["3 0 2","6 0 0",5],["2 1 1","0 1 1",2],["0 0 2","4 3 1",3]],"hl":[[2,1]],"note":"P2: 6 0 0 ≤ 7 5 5. Work = 10 5 7 = the totals. Everyone finished: safe sequence P1, P3, P4, P0, P2."}]}
+```
+
 **Request: P1 asks for (1 0 2).** Check Request <= Need (1 0 2 <= 1 2 2, yes) and Request <= Available (<= 3 3 2, yes). Pretend to grant: Available = 2 3 0, P1 Allocation = 3 0 2, P1 Need = 0 2 0. Run safety: P1 (0 2 0 <= 2 3 0) -> Work 5 3 2, then P3, P4, P0, P2 as before. Safe, so **grant**.
 
 **Then P0 asks for (0 2 0).** Resources are available (2 3 0), so pretend: Available = 2 1 0. Now no process's need fits: P0 needs 7 2 3, P1 0 2 0 (B: 2 > 1), P2 6 0 0, P3 0 1 1 (C: 1 > 0), P4 4 3 1. Unsafe, so P0 must **wait**, even though the resources physically exist.
+
+> [!PITFALL] Unsafe is not deadlocked
+> An unsafe state only means the OS can no longer *guarantee* completion if everyone asks for their maximum. Processes may still finish if they request less. Avoidance refuses to enter unsafe states at all.
 
 Complexity: O(m * n^2) per request. Rarely used in general OSes because maximum needs are unknown and processes come and go, but it is a favourite exam and interview problem.
 
 ## Detection and recovery
 
 Detection: for single-instance resources, look for a cycle in the **wait-for graph** (threads only; T1 -> T2 means T1 waits for T2) with DFS, O(V + E). For multi-instance resources, run a Banker-like algorithm on current requests. Databases do this constantly for row locks.
+
+```diagram
+{"type":"graph","title":"Wait-for graph of four DB transactions","nodes":[{"id":"T1","x":0,"y":0},{"id":"T2","x":3,"y":0},{"id":"T3","x":1.5,"y":2},{"id":"T4","x":4,"y":2}],
+ "edges":[{"from":"T1","to":"T2","directed":true},{"from":"T2","to":"T3","directed":true},{"from":"T3","to":"T1","directed":true},{"from":"T4","to":"T2","directed":true}],
+ "steps":[
+  {"hl":["T1"],"note":"DFS from T1. Edge Ti → Tj means Ti waits for a lock Tj holds."},
+  {"hl":["T1","T2","T3"],"hlEdges":[["T1","T2"],["T2","T3"]],"note":"T1 → T2 → T3: all on the current DFS path (grey)."},
+  {"hl":["T1","T2","T3"],"hlEdges":[["T1","T2"],["T2","T3"],["T3","T1"]],"note":"T3 → T1 reaches a node still on the path: a back edge, so a cycle. T4 waits too but is not part of it."},
+  {"dim":["T3"],"done":["T1","T2","T4"],"note":"Recovery: abort the cheapest victim (T3, say the youngest). Its locks are released, the cycle breaks, T3's client retries."}]}
+```
 
 Recovery options:
 
@@ -1322,13 +2215,27 @@ Recovery options:
 
 ## Pitfalls
 
-- Saying a cycle in a RAG always means deadlock (true only with single-instance resources).
-- Confusing unsafe with deadlocked.
-- Forgetting that hidden locks count: calling a callback or logger that takes its own lock while you hold yours can complete a cycle.
+> [!PITFALL] Deadlock traps
+> - Saying a cycle in a RAG always means deadlock (true only with single-instance resources).
+> - Confusing unsafe with deadlocked.
+> - Forgetting that hidden locks count: calling a callback or logger that takes its own lock while you hold yours can complete a cycle.
+
+> [!DEEP] How real systems find and survive deadlocks
+> - **lockdep** (Linux kernel): records every observed "lock B taken while holding A" pair per lock *class* and reports a possible deadlock the first time an inverse order appears, even if the timing never actually deadlocked. It turns ordering bugs into deterministic warnings.
+> - **Runtimes**: `jstack` / thread dumps print "Found one Java-level deadlock" by searching monitor ownership cycles; Go's runtime aborts with "all goroutines are asleep - deadlock!" only when *every* goroutine is blocked; ThreadSanitizer reports lock-order inversions.
+> - **Databases**: InnoDB runs wait-for-graph detection on every lock wait (`innodb_deadlock_detect`) and rolls back the transaction with the fewest changed rows; PostgreSQL waits `deadlock_timeout` (1 s) before running the expensive check. Very hot systems sometimes disable detection and rely on lock-wait timeouts.
+> - **Timestamp schemes** prevent deadlock without a graph: *wait-die* (an older txn may wait for a younger; a younger requester dies) and *wound-wait* (an older requester wounds, i.e. aborts, the younger holder). Both make waits flow in one age direction, so no cycle can form. Google Spanner uses wound-wait.
+> - **Distributed deadlocks** span machines with no global graph; practical systems use timeouts plus retries with jitter, or lock leases that expire.
 
 ### Interview angle
 
-Almost guaranteed: "What are the four conditions for deadlock?" then "How would you prevent deadlock in your code?" (consistent lock ordering, `try_lock` with timeout, minimize lock scope, avoid nested locks, `std::scoped_lock`). Also "deadlock vs livelock vs starvation", and in OAs a Banker's safe-sequence question. For databases: "How does MySQL handle deadlocks?" (detects cycle in wait-for graph, rolls back one transaction).
+> [!INTERVIEW] Almost guaranteed
+> "What are the four conditions for deadlock?" then "How would you prevent deadlock in your code?" (consistent lock ordering, `try_lock` with timeout, minimize lock scope, avoid nested locks, `std::scoped_lock`). Also "deadlock vs livelock vs starvation", and in OAs a Banker's safe-sequence question. For databases: "How does MySQL handle deadlocks?" (detects cycle in wait-for graph, rolls back one transaction).
+
+> [!REMEMBER]
+> - Four Coffman conditions; break circular wait with a global lock order.
+> - Banker's: Need = Max − Allocation; safe if some order lets everyone finish.
+> - Detection = cycle in the wait-for graph; recovery = abort or roll back a victim.
 
 ### Check yourself
 - List the four Coffman conditions. :: Mutual exclusion, hold and wait, no preemption, circular wait; all four needed.
@@ -1346,6 +2253,7 @@ Almost guaranteed: "What are the four conditions for deadlock?" then "How would 
 - Deadlock recovery :: Abort a victim process/transaction or preempt its resources and roll it back.
 - Livelock :: Threads keep responding to each other without progress; fix with randomized back-off.
 - Ostrich algorithm :: Ignore deadlocks and treat them as bugs; what most OSes do for application locks.
+- Wait-die vs wound-wait :: Timestamp deadlock prevention. Wait-die: older waits, younger requester aborts. Wound-wait: older requester aborts the younger holder, younger waits.
 
 # OS 11: Memory basics, address translation and fragmentation
 <!-- mins: 11 | tags: os, memory, fragmentation -->

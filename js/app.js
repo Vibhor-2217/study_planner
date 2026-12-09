@@ -26,8 +26,8 @@
   /* ---------- state ---------- */
   const KEY = 'nightshift.v1';
   const SYNC = 'nightshift.sync';
-  const COLLS = ['lessons', 'problems', 'tasks', 'cards', 'notes'];
-  const blank = () => ({ v: 1, lessons: {}, problems: {}, tasks: {}, cards: {}, notes: {}, interview: null, prefs: { t: 0, newPerDay: 30 } });
+  const COLLS = ['lessons', 'problems', 'tasks', 'cards', 'notes', 'highlights'];
+  const blank = () => ({ v: 1, lessons: {}, problems: {}, tasks: {}, cards: {}, notes: {}, highlights: {}, interview: null, prefs: { t: 0, newPerDay: 30 } });
   let S;
   try { S = Object.assign(blank(), JSON.parse(localStorage.getItem(KEY) || '{}')); } catch { S = blank(); }
   let syncCfg;
@@ -201,6 +201,11 @@
 
   /* ---------- cards / SRS ---------- */
   function cardFromId(cid) {
+    if (cid.startsWith('h:')) {
+      const h = live('highlights', cid.slice(2)); const l = h && BY_ID[h.lid];
+      if (!h || !l || !h.q) return null;
+      return { cid, lesson: l, front: h.q, back: `“${h.text}”${h.note ? `\n\n${h.note}` : ''}`, custom: true };
+    }
     const [lid, i] = cid.split('#');
     const l = BY_ID[lid]; if (!l || !l.cards[+i]) return null;
     return { cid, lesson: l, front: l.cards[+i][0], back: l.cards[+i][1] };
@@ -476,6 +481,78 @@
         for (let i = 0; i < 4; i++) parts.push(rect(18, 70 + i * 12, 30 + r() * 40, 5, 0.35));
         break;
       }
+      case 'code': {
+        const ind = [0, 1, 2, 2, 1, 2, 3, 1, 0];
+        ind.forEach((d, i) => { const w = 30 + r() * 80; parts.push(rect(24 + d * 16, 62 + i * 11, w, 5, i === 4 ? 0.95 : 0.35)); });
+        break;
+      }
+      case 'loop': {
+        // agent ⇄ environment
+        parts.push(rect(26, 74, 62, 40, 0.85), rect(112, 118, 62, 40, 0.35, 2));
+        parts.push(`<path d="M88 90 C 140 70, 160 90, 150 116" fill="none" stroke="${fg}" stroke-width="2.5" stroke-opacity=".8"/><path d="M112 140 C 60 160, 40 140, 52 116" fill="none" stroke="${fg}" stroke-width="2.5" stroke-opacity=".5"/>`);
+        parts.push(circ(150 + r() * 6, 116, 4, 1), circ(52, 116 + r() * 4, 4, 1));
+        break;
+      }
+      case 'bell': {
+        for (let k = 0; k < 3; k++) {
+          const mu = 50 + r() * 100; const sg = 14 + r() * 22; let d = '';
+          for (let x = 0; x <= 200; x += 4) { const y = 160 - 90 * Math.exp(-((x - mu) ** 2) / (2 * sg * sg)); d += `${x ? 'L' : 'M'}${x} ${y.toFixed(1)} `; }
+          parts.push(`<path d="${d}" fill="none" stroke="${fg}" stroke-width="${k ? 1.6 : 3}" stroke-opacity="${k ? 0.4 : 0.95}"/>`);
+        }
+        break;
+      }
+      case 'bound': {
+        let up = ''; let lo = ''; let mid = '';
+        for (let x = 10; x <= 190; x += 6) { const base = 150 - 70 * Math.exp(-(x - 10) / 60); const gap = 34 * Math.exp(-(x - 10) / 90) + 4; mid += `${x > 10 ? 'L' : 'M'}${x} ${(220 - base).toFixed(1)} `; up += `${x > 10 ? 'L' : 'M'}${x} ${(220 - base - gap).toFixed(1)} `; lo += `${x > 10 ? 'L' : 'M'}${x} ${(220 - base + gap).toFixed(1)} `; }
+        parts.push(`<path d="${up}" fill="none" stroke="${fg}" stroke-width="1.5" stroke-opacity=".4" stroke-dasharray="4 4"/><path d="${lo}" fill="none" stroke="${fg}" stroke-width="1.5" stroke-opacity=".4" stroke-dasharray="4 4"/><path d="${mid}" fill="none" stroke="${fg}" stroke-width="3" stroke-opacity=".95"/>`);
+        break;
+      }
+      case 'eye': {
+        for (let i = 0; i < 7; i++) for (let j = 0; j < 7; j++) parts.push(rect(30 + j * 20, 60 + i * 14, 18, 12, 0.08 + r() * 0.35));
+        const bx = 50 + r() * 50; const by = 70 + r() * 30;
+        parts.push(rect(bx, by, 70, 50, 0.95, 2.5));
+        break;
+      }
+      case 'noise': {
+        for (let i = 0; i < 60; i++) {
+          const t = i / 60; const a = t * Math.PI * 2;
+          const tx = 100 + 50 * Math.cos(a); const ty = 110 + 50 * Math.sin(a);
+          const k = r(); const x = tx + (r() - 0.5) * 120 * k; const y = ty + (r() - 0.5) * 100 * k;
+          parts.push(circ(x, y, 2.4, 0.25 + 0.7 * (1 - k)));
+        }
+        break;
+      }
+      case 'loss': {
+        let d = ''; let y = 70;
+        for (let x = 14; x <= 190; x += 4) { y = 70 + 80 * (1 - Math.exp(-(x - 14) / 50)) + (r() - 0.5) * 8; d += `${x > 14 ? 'L' : 'M'}${x} ${y.toFixed(1)} `; }
+        const sx = 60 + r() * 80;
+        parts.push(`<path d="${d}" fill="none" stroke="${fg}" stroke-width="2.4" stroke-opacity=".95"/>`, line(sx, 60, sx, 160, 1.2, 0.35));
+        break;
+      }
+      case 'gpu': {
+        const hot = Math.floor(r() * 16);
+        for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) parts.push(rect(40 + j * 32, 60 + i * 25, 26, 20, i * 4 + j === hot ? 0.95 : 0.3));
+        parts.push(rect(30, 162 - 2, 140, 6, 0.6));
+        break;
+      }
+      case 'funnel': {
+        [[20, 180], [44, 132], [68, 84], [88, 44]].forEach(([x, w], i) => parts.push(rect(x, 60 + i * 26, w, 18, 0.25 + i * 0.22)));
+        for (let i = 0; i < 12; i++) parts.push(circ(30 + r() * 150, 52 - r() * 10, 2.2, 0.6));
+        break;
+      }
+      case 'lens': {
+        const cx = 90 + r() * 30; const cy = 100;
+        for (let i = 0; i < 18; i++) parts.push(line(20 + i * 9, 70 + r() * 10, 20 + i * 9, 150 - r() * 10, 2, 0.15 + r() * 0.2));
+        parts.push(circ(cx, cy, 30, 0.95, 3), line(cx + 21, cy + 21, cx + 46, cy + 46, 5, 0.95));
+        for (let i = 0; i < 3; i++) parts.push(line(cx - 14 + i * 14, cy - 16, cx - 14 + i * 14, cy + 16, 2.5, 0.9));
+        break;
+      }
+      case 'target': {
+        const cx = 120; const cy = 110;
+        for (let i = 4; i >= 1; i--) parts.push(circ(cx, cy, i * 13, i % 2 ? 0.25 : 0.12));
+        parts.push(circ(cx, cy, 6, 1), line(30 + r() * 20, 60, cx - 3, cy - 3, 2.5, 0.95));
+        break;
+      }
       default: break;
     }
     return `<svg class="poster" viewBox="0 0 ${W} ${H}" preserveAspectRatio="${par}" aria-hidden="true"><rect width="${W}" height="${H}" fill="${t.bg}"/>${parts.join('')}</svg>`;
@@ -500,16 +577,60 @@
     ext: '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
     phone: '<rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18.5h2"/>',
     moon: '<path d="M19 14.5A8 8 0 0 1 9.5 5a8 8 0 1 0 9.5 9.5z"/>',
+    calendar: '<rect x="3.5" y="5" width="17" height="15" rx="1.5"/><path d="M3.5 9.5h17M8 3v4M16 3v4"/><rect x="7" y="12.5" width="3" height="3" rx=".5" fill="currentColor"/>',
+    highlights: '<path d="M14.5 4.5l5 5L10 19H5v-5z"/><path d="M12 7l5 5M4 21h16"/>',
+    playbook: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1" fill="currentColor"/>',
   };
   const icon = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[n]}</svg>`;
 
-  /* ---------- markdown ---------- */
-  const md = (s) => window.marked.parse(s, { gfm: true, breaks: false });
-  const mdi = (s) => window.marked.parseInline(s, { gfm: true });
+  /* ---------- markdown (+ KaTeX math, diagrams, callouts) ---------- */
+  // Math is lifted out before markdown runs so underscores/asterisks inside TeX survive.
+  function protectMath(src, store) {
+    return src.split(/(```[\s\S]*?```)/g).map((part, i) => (i % 2 ? part : part.replace(/(`+)[\s\S]*?\1|\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)/g, (m, tick, d1, d2, inl) => {
+      if (tick) return m;
+      store.push({ tex: d1 ?? d2 ?? inl, display: inl == null });
+      return `MATHTOKEN${store.length - 1}X`;
+    }))).join('');
+  }
+  function restoreMath(html, store) {
+    return html.replace(/MATHTOKEN(\d+)X/g, (m, i) => {
+      const it = store[+i];
+      try { return window.katex.renderToString(it.tex, { displayMode: it.display, throwOnError: false, output: 'html' }); } catch { return esc(it.tex); }
+    });
+  }
+  const md = (s) => { const st = []; return restoreMath(window.marked.parse(protectMath(s, st), { gfm: true, breaks: false }), st); };
+  const mdi = (s) => { const st = []; return restoreMath(window.marked.parseInline(protectMath(s, st), { gfm: true }), st); };
+  const CALLOUT = { TLDR: 'In 30 seconds', KEY: 'Key idea', ANALOGY: 'Analogy', EXAMPLE: 'Worked example', PITFALL: 'Common mistake', REMEMBER: 'Remember', DEEP: 'Go deeper', MATH: 'The math', INTERVIEW: 'Interview angle', TRY: 'Try it', CODE: 'Read the code', WHY: 'Why it matters' };
   function enhance(root) {
+    root.querySelectorAll('pre code.language-diagram').forEach((el) => {
+      const pre = el.closest('pre');
+      try { pre.outerHTML = window.NSDiagram.render(JSON.parse(el.textContent)); } catch (e) { pre.outerHTML = `<p class="dg-error">Diagram could not be drawn: ${esc(e.message)}</p>`; }
+    });
     root.querySelectorAll('pre code').forEach((el) => { try { window.hljs.highlightElement(el); } catch { /* unknown language */ } });
+    root.querySelectorAll('blockquote').forEach((bq) => {
+      const p = bq.firstElementChild;
+      const m = p && p.tagName === 'P' && p.innerHTML.match(/^\s*\[!([A-Z]+)\][ \t]*([^\n<]*)(?:\n|<br>)?/);
+      if (!m || !CALLOUT[m[1]]) return;
+      const type = m[1]; const title = m[2].trim();
+      p.innerHTML = p.innerHTML.slice(m[0].length);
+      if (!p.innerHTML.trim()) p.remove();
+      const isDeep = type === 'DEEP';
+      const el = document.createElement(isDeep ? 'details' : 'aside');
+      el.className = `callout c-${type.toLowerCase()}`;
+      if (isDeep && S.prefs.deep) el.open = true;
+      const head = `<span class="c-kind">${CALLOUT[type]}</span>${title ? `<span class="c-title">${title}</span>` : ''}`;
+      el.innerHTML = `${isDeep ? `<summary class="c-head">${head}</summary>` : `<div class="c-head">${head}</div>`}<div class="c-body">${bq.innerHTML}</div>`;
+      bq.replaceWith(el);
+    });
     root.querySelectorAll('table').forEach((tb) => { if (!tb.parentElement.classList.contains('table-wrap')) { const w = document.createElement('div'); w.className = 'table-wrap'; tb.replaceWith(w); w.appendChild(tb); } });
     root.querySelectorAll('a[href^="http"]').forEach((a) => { a.target = '_blank'; a.rel = 'noopener'; });
+  }
+  function stepDiagram(fig, i) {
+    const n = +fig.dataset.n; i = Math.max(0, Math.min(n - 1, i)); fig.dataset.i = i;
+    fig.querySelectorAll('.dg-frame').forEach((g) => { g.style.display = +g.dataset.f === i ? '' : 'none'; });
+    fig.querySelectorAll('.dg-note').forEach((p) => { p.hidden = +p.dataset.f !== i; });
+    const r = fig.querySelector('[data-act="dg-range"]'); if (r) r.value = i;
+    const c = fig.querySelector('.dg-count b'); if (c) c.textContent = i + 1;
   }
 
   /* ---------- shared fragments ---------- */
@@ -686,21 +807,21 @@
   };
   V.day = (d) => V.today(d);
 
+  let LEARN_GROUP = '';
   V.learn = () => {
-    const T = today();
-    let html = `<section class="page-head"><h1>Learn</h1><p class="bill-sub">Every track, every lesson. Hover or focus a title to preview it; finished lessons stay on the wall.</p></section>`;
+    const groups = [...new Set(D.TRACKS.map((t) => t.group))];
+    let html = `<section class="page-head"><h1>Learn</h1><p class="bill-sub">Every track, every lesson. Hover or focus a title to preview it; finished lessons stay on the wall.</p>
+      <div class="chips" role="toolbar" aria-label="Filter tracks">${['', ...groups].map((g) => `<button class="chipbtn ${LEARN_GROUP === g ? 'on' : ''}" data-act="lfilter" data-g="${esc(g)}">${esc(g || 'All')}</button>`).join('')}</div></section>`;
     const cont = Object.keys(D.QUEUES).map((q) => queueLessons(q).find((l) => !isLearned(l.id))).filter(Boolean);
     html += `<div class="wall">`;
-    html += row('continue', 'Continue', 'Next lesson in each queue', cont.map((l) => lessonTile(l.id)).join(''));
-    let group = '';
+    if (!LEARN_GROUP) html += row('continue', 'Continue', 'Next lesson in each queue', cont.map((l) => lessonTile(l.id)).join(''));
     for (const t of D.TRACKS) {
+      if (LEARN_GROUP && t.group !== LEARN_GROUP) continue;
       const ls = LESSONS[t.id] || [];
       const done = ls.filter((l) => isLearned(l.id)).length;
-      if (t.group !== group) { group = t.group; }
       html += row(t.id, `<a href="#/learn/${t.id}">${esc(t.title)}</a>`, `<span class="num">${done}/${ls.length}</span> · ${esc(t.group)}`, ls.length ? ls.map((l) => lessonTile(l.id)).join('') : '<p class="empty">This track is still being written. Check back after the next update.</p>');
     }
     html += `</div>`;
-    void T;
     return html;
   };
 
@@ -721,11 +842,12 @@
     const st = live('lessons', l.id); const t = TRACK[tid];
     const note = live('notes', l.id);
     const prev = ls[+idx - 1]; const next = ls[+idx + 1];
-    return `<article class="reader" style="--track:${t.fg}">
+    return `<article class="reader" style="--track:${t.fg}" data-lid="${esc(l.id)}">
       <header class="reader-head">
         <a class="back" href="#/learn/${tid}">${icon('left')}${esc(t.title)}</a>
         <h1>${esc(l.short)}</h1>
         <p class="bill-sub">Lesson <span class="num">${l.idx + 1}</span> of <span class="num">${ls.length}</span> · <span class="num">${l.mins}</span> min · ${l.cards.length} flashcards${st ? ` · <span class="ok-t">Learned ${fmtDate(st.d)}</span>` : ''}</p>
+        <div class="reader-tools"><button class="chipbtn ${S.prefs.deep ? 'on' : ''}" data-act="deep" aria-pressed="${S.prefs.deep ? 'true' : 'false'}">Deep mode ${S.prefs.deep ? 'on' : 'off'}</button><span class="hint">Select text to highlight it.</span></div>
       </header>
       <div class="prose">${md(l.body)}</div>
       ${l.check.length ? `<section class="recall"><h2>Check yourself</h2><p class="hint">Answer each one out loud or on paper first. Retrieval is where the learning happens; re-reading is not.</p>
@@ -856,9 +978,10 @@
     let streak = 0; for (let d = T; active.has(d) || isAway(d); d = addDays(d, -1)) { if (!isAway(d)) streak++; if (d < D.PLAN.start) break; }
     const strip = [];
     for (let d = D.PLAN.start; d <= D.PLAN.end; d = addDays(d, 1)) strip.push(`<span class="sq ${isAway(d) ? 'away' : active.has(d) ? 'on' : ''} ${d === T ? 'now' : ''} ${d === D.PLAN.ready ? 'ready' : ''}" title="${fmtDate(d)}"></span>`);
+    const ym = T.slice(0, 7);
     return `<section class="page-head"><h1>Progress</h1>
-      <p class="bill-sub"><span class="num">${streak}</span>-day streak (away days don't break it) · <span class="num">${Object.values(S.lessons).filter((r) => !r.x).length}</span> lessons learned · <span class="num">${cs.mature}</span> mature cards</p></section>
-      <section class="strip-wrap"><h2>Every day of the plan</h2><div class="strip">${strip.join('')}</div><p class="hint">Filled: you studied. Hatched: away. Gold ring: today. Outlined: interview-ready target.</p></section>
+      <p class="bill-sub"><span class="num">${streak}</span>-day streak (away days don't break it) · <span class="num">${Object.values(S.lessons).filter((r) => !r.x).length}</span> lessons learned · <span class="num">${cs.mature}</span> mature cards · <span class="num">${Object.values(S.highlights).filter((h) => !h.x).length}</span> highlights</p></section>
+      <section class="strip-wrap"><div class="cal-nav"><h2>${monthName(ym)}</h2><a class="btn sm" href="#/calendar">Open calendar</a></div>${calendarGrid(ym, true)}</section>
       <section class="bars"><h2>Tracks</h2>${D.TRACKS.map((t) => { const ls = LESSONS[t.id] || []; const n = ls.filter((l) => isLearned(l.id)).length; const pct = ls.length ? Math.round((n / ls.length) * 100) : 0; return `<a class="bar" href="#/learn/${t.id}" style="--c:${t.fg}"><span>${esc(t.title)}</span><span class="track"><span style="width:${pct}%"></span></span><span class="num">${n}/${ls.length}</span></a>`; }).join('')}</section>`;
   };
 
@@ -873,13 +996,74 @@
         <div class="fields"><label>GitHub token<input id="sync-token" type="password" autocomplete="off" value="${esc(syncCfg.token || '')}" placeholder="ghp_…"></label></div>
         <p class="num" data-sync-status data-state="${syncState.status}">${esc(syncLabel())}</p>
         <div class="bill-actions"><button class="btn primary" data-act="sync-save">${icon('sync')}Save & sync now</button>${syncCfg.token ? '<button class="btn" data-act="sync-off">Disconnect</button>' : ''}</div></section>
+      <section class="form-card"><h2>Deep mode</h2><p class="hint">Expert sections ("Go deeper") are folded away by default so first reads stay light. Deep mode opens them everywhere, for when you want the full derivations and research context.</p>
+        <div class="bill-actions"><button class="btn ${S.prefs.deep ? 'on' : ''}" data-act="deep">${S.prefs.deep ? `${icon('check')}Deep mode is on` : 'Turn on Deep mode'}</button></div></section>
       <section class="form-card"><h2>Flashcards</h2><div class="fields"><label>New cards per day<input id="new-per-day" type="number" min="5" max="200" value="${S.prefs.newPerDay || 30}"></label></div><div class="bill-actions"><button class="btn" data-act="prefs-save">Save</button></div></section>
       <section class="form-card"><h2>Backup</h2><p class="hint">Export a JSON backup any time. Import merges it with what is here (newest change wins).</p>
         <div class="bill-actions"><button class="btn" data-act="export">Export JSON</button><label class="btn">Import JSON<input type="file" id="import-file" accept="application/json" hidden></label><button class="btn danger" data-act="reset">Erase all progress on this device</button></div></section>
       <section class="form-card"><h2>Install on your phone</h2><p class="hint">Open this site on the phone. Android Chrome: menu → Install app. iPhone Safari: Share → Add to Home Screen. It then opens full screen and works offline.</p></section>`;
   };
 
-  V.more = () => `<section class="page-head"><h1>More</h1></section><nav class="more-list">${[['problems', 'Problems & error log'], ['resources', 'Resources'], ['stats', 'Progress'], ['settings', 'Settings & sync']].map(([r, n]) => `<a href="#/${r}">${icon(r)}<span>${n}</span>${icon('right')}</a>`).join('')}</nav>`;
+  /* ---------- calendar ---------- */
+  function calendarGrid(ym, compact) {
+    project();
+    const T = today();
+    const [y, m] = ym.split('-').map(Number);
+    const first = new Date(y, m - 1, 1); const lead = (first.getDay() + 6) % 7; const dim = new Date(y, m, 0).getDate();
+    const ivDate = S.interview && !S.interview.x ? S.interview.date : null;
+    let cells = '';
+    for (let i = 0; i < lead; i++) cells += '<div class="cal-cell pad" aria-hidden="true"></div>';
+    for (let dd = 1; dd <= dim; dd++) {
+      const d = `${y}-${pad(m)}-${pad(dd)}`; const day = PROJ[d];
+      const away = isAway(d);
+      const total = day && day.blocks ? day.blocks.length : 0;
+      const done = day && day.blocks ? day.blocks.filter(blockDone).length : 0;
+      const dsa = day && day.blocks ? day.blocks.find((b) => b.topic) : null;
+      const label = away ? 'Away' : dsa ? dsa.topic : day && day.phase === 3 ? 'Deep AI + DSA upkeep' : '';
+      const ms = D.MILESTONES[d];
+      const cls = ['cal-cell', away && 'away', d === T && 'today', d < T && 'past', total && done === total && 'full', d === D.PLAN.ready && 'ready', !day && !away && 'off'].filter(Boolean).join(' ');
+      cells += `<a class="${cls}" href="#/day/${d}" aria-label="${fmtDate(d, true)}${label ? `: ${esc(label)}` : ''}">
+        <span class="cal-d num">${dd}</span>
+        ${compact ? '' : `<span class="cal-l">${esc(label)}</span>`}
+        <span class="cal-tags">${d === ivDate ? '<span class="cal-tag iv">Interview</span>' : ''}${d === D.PLAN.ready ? '<span class="cal-tag">Ready</span>' : ''}${ms && !compact ? `<span class="cal-tag">${esc(ms.label.split(':')[0])}</span>` : ''}</span>
+        ${total ? `<span class="cal-bar"><span style="width:${Math.round((done / total) * 100)}%"></span></span>` : ''}
+      </a>`;
+    }
+    return `<div class="cal ${compact ? 'compact' : ''}"><div class="cal-head">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((w) => `<span>${w}</span>`).join('')}</div><div class="cal-grid">${cells}</div></div>`;
+  }
+  const monthName = (ym) => { const [y, m] = ym.split('-').map(Number); return `${['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'][m - 1]} ${y}`; };
+  const shiftMonth = (ym, k) => { const [y, m] = ym.split('-').map(Number); const d = new Date(y, m - 1 + k, 1); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; };
+  V.calendar = (ym) => {
+    ym = /^\d{4}-\d{2}$/.test(ym || '') ? ym : today().slice(0, 7);
+    return `<section class="page-head"><h1>Calendar</h1>
+      <p class="bill-sub">Every day of the plan. The bar under a date fills as you finish its blocks. Tap a day to open it.</p>
+      <div class="cal-nav"><a class="icon-btn" href="#/calendar/${shiftMonth(ym, -1)}" aria-label="Previous month">${icon('left')}</a><h2>${monthName(ym)}</h2><a class="icon-btn" href="#/calendar/${shiftMonth(ym, 1)}" aria-label="Next month">${icon('right')}</a><a class="btn sm" href="#/calendar">Today</a></div></section>
+      <section class="cal-wrap">${calendarGrid(ym)}
+      <p class="hint cal-legend"><span class="lg today"></span>Today <span class="lg full"></span>All blocks done <span class="lg away"></span>Away <span class="lg ready"></span>Interview-ready target</p></section>`;
+  };
+
+  /* ---------- highlights ---------- */
+  V.highlights = () => {
+    const hs = Object.entries(S.highlights).filter(([, h]) => !h.x && BY_ID[h.lid]);
+    let html = `<section class="page-head"><h1>Highlights</h1><p class="bill-sub"><span class="num">${hs.length}</span> highlight${hs.length === 1 ? '' : 's'}. Select text in any lesson and press Highlight. Turn the ones you must never forget into flashcards.</p></section>`;
+    if (!hs.length) return `${html}<section class="done-state"><h2>Nothing highlighted yet.</h2><p>Open a lesson, select a sentence that matters, and press <b>Highlight</b> in the bar that appears.</p><div class="bill-actions"><a class="btn primary lg" href="#/learn">${icon('play')}Go to Learn</a></div></section>`;
+    const order = Object.fromEntries(D.TRACKS.map((t, i) => [t.id, i]));
+    hs.sort(([, a], [, b]) => (order[BY_ID[a.lid].tid] - order[BY_ID[b.lid].tid]) || (BY_ID[a.lid].idx - BY_ID[b.lid].idx) || (a.t - b.t));
+    let curT = ''; let curL = '';
+    html += '<section class="hl-list">';
+    for (const [id, h] of hs) {
+      const l = BY_ID[h.lid]; const t = TRACK[l.tid];
+      if (l.tid !== curT) { if (curT) html += '</div>'; curT = l.tid; curL = ''; html += `<div class="hl-track" style="--track:${t.fg}"><h2>${esc(t.title)}</h2>`; }
+      if (h.lid !== curL) { curL = h.lid; html += `<a class="hl-lesson" href="#/lesson/${l.tid}/${l.idx}">${esc(l.short)} ${icon('right', 'sm')}</a>`; }
+      html += `<article class="hl-item"><blockquote><mark class="hlt">${esc(h.text)}</mark></blockquote>${h.note ? `<p class="hl-note">${esc(h.note)}</p>` : ''}${h.q ? `<p class="hl-q"><span class="chip">Flashcard</span> ${esc(h.q)}</p>` : ''}
+        <div class="hl-actions"><button class="link" data-act="hl-note" data-h="${id}">${h.note ? 'Edit note' : 'Add note'}</button><button class="link" data-act="hl-card" data-h="${id}">${h.q ? 'Edit flashcard' : 'Make flashcard'}</button><button class="link" data-act="hl-del" data-h="${id}">Remove</button></div></article>`;
+    }
+    html += '</div></section>';
+    return html;
+  };
+  V.playbook = () => V.track('playbook').replace(/<a class="back"[^>]*>[\s\S]*?<\/a>/, '');
+
+  V.more = () => `<section class="page-head"><h1>More</h1></section><nav class="more-list">${[['playbook', 'Playbook: how to land the job'], ['calendar', 'Calendar'], ['highlights', 'Highlights'], ['problems', 'Problems & error log'], ['resources', 'Resources'], ['stats', 'Progress'], ['settings', 'Settings & sync']].map(([r, n]) => `<a href="#/${r}">${icon(r)}<span>${n}</span>${icon('right')}</a>`).join('')}</nav>`;
 
   /* ---------- router ---------- */
   const view = $('#view');
@@ -887,20 +1071,22 @@
   function render(keepScroll) {
     const h = location.hash.replace(/^#\/?/, '') || 'today';
     const [name, ...args] = h.split('/');
-    const fn = { today: () => V.today(), day: () => V.day(args[0]), learn: () => (args[0] ? V.track(args[0]) : V.learn()), lesson: () => V.lesson(args[0], args[1]), review: () => V.review(args[0]), plan: V.plan, problems: V.problems, resources: V.resources, stats: V.stats, settings: V.settings, more: V.more }[name] || (() => V.today());
+    const fn = { today: () => V.today(), day: () => V.day(args[0]), learn: () => (args[0] ? V.track(args[0]) : V.learn()), lesson: () => V.lesson(args[0], args[1]), review: () => V.review(args[0]), plan: V.plan, problems: V.problems, resources: V.resources, stats: V.stats, settings: V.settings, more: V.more, calendar: () => V.calendar(args[0]), highlights: V.highlights, playbook: V.playbook }[name] || (() => V.today());
     const scrolls = {};
     if (keepScroll) view.querySelectorAll('.row').forEach((r) => { scrolls[r.dataset.row] = r.querySelector('.row-track').scrollLeft; });
     const y = window.scrollY;
     view.innerHTML = fn();
     enhance(view);
+    if (name === 'lesson') applyAllHighlights();
     markOverflow();
     if (keepScroll) {
       view.querySelectorAll('.row').forEach((r) => { if (scrolls[r.dataset.row]) r.querySelector('.row-track').scrollLeft = scrolls[r.dataset.row]; });
       window.scrollTo(0, y);
     } else if (current !== h) window.scrollTo(0, 0);
     current = h;
-    const top = name === 'day' ? 'plan' : name === 'lesson' ? 'learn' : name;
-    document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('on', a.dataset.nav === top || (a.dataset.nav === 'more' && ['problems', 'resources', 'stats', 'settings', 'more'].includes(top))));
+    const top = name === 'day' ? 'plan' : name === 'lesson' ? 'learn' : (name === 'learn' && args[0] === 'playbook') ? 'playbook' : name;
+    document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('on', a.dataset.nav === top || (a.dataset.nav === 'more' && ['problems', 'resources', 'stats', 'settings', 'more', 'calendar', 'highlights', 'playbook'].includes(top))));
+    hideHlBar();
     renderStatus();
     document.title = `NIGHTSHIFT · ${top[0].toUpperCase() + top.slice(1)}`;
   }
@@ -924,11 +1110,118 @@
     void T;
   }
 
+  /* ---------- highlight engine ---------- */
+  // Highlights are stored as text + a little preceding context, matched with whitespace removed,
+  // so they survive re-renders and minor content edits.
+  function proseTextIndex(root) {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (n.parentElement.closest('svg, .katex, .dg-steps, .dg-notes, button') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT) });
+    const nodes = []; let squeezed = ''; const map = [];
+    while (walker.nextNode()) {
+      const n = walker.currentNode; const ni = nodes.length; nodes.push(n);
+      for (let i = 0; i < n.data.length; i++) if (!/\s/.test(n.data[i])) { squeezed += n.data[i]; map.push([ni, i]); }
+    }
+    return { nodes, squeezed, map };
+  }
+  const squeeze = (s) => String(s).replace(/\s+/g, '');
+  function wrapRange(nodes, map, a, b, id) {
+    // a..b are indexes into the squeezed string (inclusive a, exclusive b)
+    const [n0, o0] = map[a]; const [n1, o1] = map[b - 1];
+    for (let ni = n1; ni >= n0; ni--) {
+      const node = nodes[ni];
+      if (node.parentElement.closest('mark.hlt')) continue;
+      const s = ni === n0 ? o0 : 0; const e = ni === n1 ? o1 + 1 : node.data.length;
+      if (e <= s || !node.data.slice(s, e).trim()) continue;
+      const mid = node.splitText(s); mid.splitText(e - s);
+      const mk = document.createElement('mark'); mk.className = 'hlt'; mk.dataset.h = id; mk.dataset.act = 'hl-open';
+      mid.replaceWith(mk); mk.appendChild(mid);
+    }
+  }
+  function applyAllHighlights() {
+    const art = view.querySelector('.reader'); if (!art) return;
+    const root = art.querySelector('.prose'); const lid = art.dataset.lid;
+    for (const [id, h] of Object.entries(S.highlights)) {
+      if (h.x || h.lid !== lid) continue;
+      const { nodes, squeezed, map } = proseTextIndex(root);
+      const t = squeeze(h.text); if (!t) continue;
+      let i = h.pre ? squeezed.indexOf(h.pre + t) : -1;
+      i = i >= 0 ? i + h.pre.length : squeezed.indexOf(t);
+      if (i >= 0) wrapRange(nodes, map, i, i + t.length, id);
+    }
+  }
+  let hlBar = null; let hlPending = null;
+  function ensureHlBar() {
+    if (hlBar) return hlBar;
+    hlBar = document.createElement('div'); hlBar.className = 'hl-bar'; hlBar.hidden = true; hlBar.setAttribute('role', 'toolbar');
+    document.body.appendChild(hlBar);
+    return hlBar;
+  }
+  function hideHlBar() { if (hlBar) hlBar.hidden = true; hlPending = null; }
+  function showHlBar(html, rect) {
+    const bar = ensureHlBar(); bar.innerHTML = html; bar.hidden = false;
+    if (rect && window.innerWidth > 900) {
+      bar.classList.add('float');
+      const x = Math.min(window.innerWidth - bar.offsetWidth - 12, Math.max(12, rect.left + rect.width / 2 - bar.offsetWidth / 2));
+      bar.style.left = `${x}px`; bar.style.top = `${Math.max(8, rect.top - bar.offsetHeight - 10)}px`;
+    } else { bar.classList.remove('float'); bar.style.left = ''; bar.style.top = ''; }
+  }
+  let selTimer;
+  document.addEventListener('selectionchange', () => {
+    clearTimeout(selTimer);
+    selTimer = setTimeout(() => {
+      const sel = window.getSelection();
+      const art = view.querySelector('.reader');
+      if (!art || !sel || sel.isCollapsed || !sel.rangeCount) { if (hlPending && hlPending.kind === 'new') hideHlBar(); return; }
+      const range = sel.getRangeAt(0); const prose = art.querySelector('.prose');
+      if (!prose.contains(range.commonAncestorContainer)) return;
+      const text = sel.toString().replace(/\s+/g, ' ').trim();
+      if (text.length < 3) return;
+      const before = document.createRange(); before.setStart(prose, 0); before.setEnd(range.startContainer, range.startOffset);
+      hlPending = { kind: 'new', lid: art.dataset.lid, text: text.slice(0, 2000), pre: squeeze(before.toString()).slice(-40) };
+      showHlBar(`<button class="btn sm primary" data-act="hl-add">Highlight</button><button class="btn sm" data-act="hl-add-note">Highlight + note</button>`, range.getBoundingClientRect());
+    }, 250);
+  });
+  function newHighlight(withNote) {
+    if (!hlPending || hlPending.kind !== 'new') return;
+    const note = withNote ? prompt('Note for this highlight (why it matters, in your words):', '') : '';
+    if (withNote && note === null) return;
+    const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    put('highlights', id, { lid: hlPending.lid, text: hlPending.text, pre: hlPending.pre, note: (note || '').trim() });
+    window.getSelection().removeAllRanges(); hideHlBar(); rerender(true);
+  }
+  function makeCardFromHighlight(id) {
+    const h = live('highlights', id); if (!h) return;
+    const q = prompt('Flashcard question (the highlight becomes the answer):', h.q || `Explain: ${h.text.slice(0, 70)}${h.text.length > 70 ? '…' : ''}`);
+    if (q === null) return;
+    if (!q.trim()) { put('highlights', id, Object.assign({}, h, { q: '' })); put('cards', `h:${id}`, null); rerender(); return; }
+    put('highlights', id, Object.assign({}, h, { q: q.trim() }));
+    if (!live('cards', `h:${id}`)) put('cards', `h:${id}`, { n: 1, e: 2.5, i: 0, r: 0, l: 0, due: today() });
+    rerender();
+  }
+
   /* ---------- events ---------- */
   document.addEventListener('click', (e) => {
+    if (hlPending && hlPending.kind === 'mark' && !e.target.closest('.hl-bar, mark.hlt')) hideHlBar();
+    // In the Android app, hand external links to the system browser.
+    const ext = window.Capacitor && e.target.closest('a[href^="http"]');
+    if (ext && !ext.href.startsWith(location.origin)) { e.preventDefault(); window.location.href = ext.href; return; }
     const el = e.target.closest('[data-act]'); if (!el) return;
     const a = el.dataset.act;
     if (a === 'scroll') { const tr = el.closest('.row').querySelector('.row-track'); tr.scrollBy({ left: tr.clientWidth * 0.8 * +el.dataset.dir, behavior: 'smooth' }); return; }
+    if (a === 'dg-step') { const fig = el.closest('figure.dg'); stepDiagram(fig, +fig.dataset.i + +el.dataset.d); return; }
+    if (a === 'hl-add') { newHighlight(false); return; }
+    if (a === 'hl-add-note') { newHighlight(true); return; }
+    if (a === 'hl-open') {
+      if (!window.getSelection().isCollapsed) return;
+      const id = el.dataset.h; const h = live('highlights', id); if (!h) return;
+      hlPending = { kind: 'mark', id };
+      showHlBar(`<button class="btn sm" data-act="hl-note" data-h="${id}">${h.note ? 'Edit note' : 'Add note'}</button><button class="btn sm" data-act="hl-card" data-h="${id}">${h.q ? 'Edit card' : 'Make flashcard'}</button><button class="btn sm danger" data-act="hl-del" data-h="${id}">Remove</button>`, el.getBoundingClientRect());
+      return;
+    }
+    if (a === 'hl-note') { const h = live('highlights', el.dataset.h); if (!h) return; const n = prompt('Note for this highlight:', h.note || ''); if (n !== null) { put('highlights', el.dataset.h, Object.assign({}, h, { note: n.trim() })); hideHlBar(); rerender(); } return; }
+    if (a === 'hl-card') { hideHlBar(); makeCardFromHighlight(el.dataset.h); return; }
+    if (a === 'hl-del') { put('highlights', el.dataset.h, null); put('cards', `h:${el.dataset.h}`, null); hideHlBar(); rerender(); return; }
+    if (a === 'deep') { S.prefs = Object.assign({}, S.prefs, { deep: !S.prefs.deep, t: Date.now() }); saveLocal(); queueSync(); rerender(); return; }
+    if (a === 'lfilter') { LEARN_GROUP = el.dataset.g; rerender(false); return; }
     if (a === 'goto') { const tgt = document.getElementById('blk-' + el.dataset.target); if (tgt) tgt.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
     if (a === 'open-tile') { document.querySelectorAll('.prob-tile.open').forEach((x) => { if (x !== el) x.classList.remove('open'); }); el.classList.toggle('open'); return; }
     if (a === 'task') { e.preventDefault(); const k = el.dataset.key; put('tasks', k, taskDone(k) ? null : { v: 1 }); rerender(); return; }
@@ -960,6 +1253,7 @@
   });
   let noteTimer;
   document.addEventListener('input', (e) => {
+    if (e.target.dataset.act === 'dg-range') { stepDiagram(e.target.closest('figure.dg'), +e.target.value); return; }
     if (e.target.dataset.act === 'note') {
       const k = e.target.dataset.key; const x = e.target.value;
       clearTimeout(noteTimer); noteTimer = setTimeout(() => put('notes', k, x.trim() ? { x } : null), 500);
@@ -987,6 +1281,6 @@
     render(false);
     $('#app').classList.remove('loading');
     syncNow();
-    if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+    if ('serviceWorker' in navigator && location.protocol !== 'file:' && !window.Capacitor) navigator.serviceWorker.register('sw.js').catch(() => {});
   })();
 })();

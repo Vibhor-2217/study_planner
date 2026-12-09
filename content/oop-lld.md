@@ -1,6 +1,9 @@
 # Map of the OOP and LLD track
 <!-- mins: 5 | tags: oop, lld, overview -->
 
+> [!TLDR]
+> LLD (low-level design) asks how you structure the **code inside one service**: classes, ownership, interfaces and how the design survives new requirements. OOP is the vocabulary, SOLID the rules, design patterns the reusable shapes, and case studies the practice. Machine-coding rounds grade structure as much as correctness.
+
 ## Why this track exists
 
 Product companies test design in two ways. High-level design (HLD) asks how services, databases and caches fit together. Low-level design (LLD) asks how you would structure the *code* inside one service: which classes exist, what they own, how they talk, and how the design survives new requirements.
@@ -11,31 +14,20 @@ Object-oriented programming (OOP) is the vocabulary of LLD. If you cannot explai
 
 ## The mental model
 
-Think of a design as a small company. Classes are employees with clear job descriptions. Interfaces are job contracts: "anyone who can do X may fill this role". Design patterns are proven org charts for recurring situations. SOLID is the HR handbook that keeps the company from becoming a mess as it grows.
+> [!ANALOGY]
+> Think of a design as a small company. Classes are employees with clear job descriptions. Interfaces are job contracts: "anyone who can do X may fill this role". Design patterns are proven org charts for recurring situations. SOLID is the HR handbook that keeps the company from becoming a mess as it grows.
 
 ## How the track is ordered
 
-```text
-1. OOP foundations
-   classes/objects -> encapsulation/abstraction -> inheritance
-   -> polymorphism (vtables) -> abstract classes/interfaces
-   -> composition vs inheritance
-
-2. Design principles
-   S, O, L, I, D (one lesson each) -> DRY, KISS, YAGNI,
-   coupling and cohesion
-
-3. Design patterns
-   creational -> structural -> behavioral (two lessons)
-
-4. Communicating a design
-   UML class diagrams -> LLD interview framework
-
-5. Case studies (full class design + C++)
-   Parking Lot, LRU Cache, Rate Limiter, Elevator,
-   BookMyShow, Splitwise, Snake and Ladder / Tic-Tac-Toe
-
-6. Rapid-fire revision
+```diagram
+{"type":"mindmap","title":"The OOP and LLD track","center":"OOP + LLD","width":540,"branches":[
+ {"label":"1. OOP foundations","items":["Classes, objects","Encapsulation, abstraction","Inheritance, polymorphism","Interfaces, composition"]},
+ {"label":"2. Principles","items":["S, O, L, I, D","DRY, KISS, YAGNI","Coupling, cohesion"],"hl":true},
+ {"label":"3. Patterns","items":["Creational","Structural","Behavioral I and II"]},
+ {"label":"4. Communicating","items":["UML class diagrams","LLD interview framework"]},
+ {"label":"5. Case studies","items":["Parking Lot, LRU Cache","Rate Limiter, Elevator","BookMyShow, Splitwise","Snake and Ladder, Tic-Tac-Toe"]},
+ {"label":"6. Revision","items":["Rapid-fire"]}],
+ "caption":"Principles sit in the middle on purpose: patterns are principles applied, and case studies are patterns applied."}
 ```
 
 ## How to use it
@@ -54,6 +46,20 @@ All code is C++17. Case study code is deliberately compact: enough to show the s
 - **Correctness under concurrency**: for booking-style problems, can two users get the same seat?
 - **Code quality**: naming, small methods, no god classes, runnable demo.
 
+> [!INTERVIEW]
+> The strongest signal in an LLD round is **extensibility you can demonstrate**: "to add an electric-vehicle spot, I add one class and register it; no existing class changes." Practise saying that sentence for every case study.
+
+> [!DEEP] What separates a senior LLD answer
+> - **Explicit ownership**: who creates, owns and destroys each object (in C++: `unique_ptr` members vs raw observer pointers), and which objects are shared across threads.
+> - **Concurrency named up front**: which operations race (two users booking one seat, two cars taking one spot) and the chosen mechanism (lock per entity, optimistic version check, DB unique constraint).
+> - **Trade-offs stated**: "Strategy here costs one extra interface but lets pricing change without touching `ParkingLot`"; "I am not adding a Factory yet (YAGNI) because there is one implementation."
+> - **Testability**: dependencies injected through interfaces so a fake clock, fake payment gateway or fixed random seed can drive deterministic tests.
+
+> [!REMEMBER]
+> - HLD = services and storage; LLD = classes, interfaces and relationships inside one service.
+> - Learn in order: OOP → SOLID → patterns → case studies.
+> - Graded on clarification, modelling, extensibility, concurrency and code quality.
+
 ### Check yourself
 - What is the difference between HLD and LLD? :: HLD designs the system of services, storage and communication; LLD designs the classes, interfaces and relationships inside one component.
 - What is a machine-coding round? :: A 60-120 minute round where you design and write working, extensible code for a small system, graded on structure as well as correctness.
@@ -67,19 +73,34 @@ All code is C++17. Case study code is deliberately compact: enough to show the s
 # Classes, objects, constructors and destructors
 <!-- mins: 8 | tags: oop, cpp, basics -->
 
+> [!TLDR]
+> A class bundles data with the operations allowed on it; an object is one instance with its own data. Member functions exist once in code and receive the object as a hidden `this` pointer. Constructors establish a valid state (members initialised in **declaration** order), destructors release resources in **reverse** order: the foundation of RAII.
+
 ## The problem
 
 Without classes, data and the functions that operate on it drift apart. A `balance` variable can be changed from anywhere, and nothing guarantees it is valid. Classes bundle data with the operations allowed on it, so the rules live next to the data.
 
 ## Intuition
 
-A class is a blueprint; an object is a house built from it. The blueprint says "three rooms, one door". Each house has its own furniture (member variable values) but the same layout (member functions).
+> [!ANALOGY]
+> A class is a blueprint; an object is a house built from it. The blueprint says "three rooms, one door". Each house has its own furniture (member variable values) but the same layout (member functions).
 
 ## Precise mechanism
 
 A `class` declares data members and member functions. In C++, `class` and `struct` are identical except the default access: `class` members are `private` by default, `struct` members are `public`.
 
-Member functions are not stored per object. There is one copy of the code; each call secretly receives a pointer to the object, called `this`. So `acc.deposit(50)` is conceptually `Account::deposit(&acc, 50)`.
+> [!KEY]
+> Member functions are not stored per object. There is one copy of the code; each call secretly receives a pointer to the object, called `this`. So `acc.deposit(50)` is conceptually `Account::deposit(&acc, 50)`.
+
+```diagram
+{"type":"flow","title":"Two Account objects, one copy of the code","gap":[172,92],"nodes":[
+ {"id":"a","label":"Account a","sub":"owner_ \"asha\" | balance_ 150","kind":"tensor","col":0,"row":0},
+ {"id":"b","label":"Account b","sub":"owner_ \"ravi\" | balance_ 20","kind":"tensor","col":0,"row":1},
+ {"id":"d","label":"Account::deposit","sub":"(Account* this, long long amt)","col":1,"row":0.5,"hl":true},
+ {"id":"t","label":".text segment","sub":"code, shared by all objects","kind":"store","col":2,"row":0.5}],
+ "edges":[{"from":"a","to":"d","label":"this = &a"},{"from":"b","to":"d","label":"this = &b"},{"from":"d","to":"t","label":"lives in","style":"dashed"}],
+ "caption":"Objects hold only data (plus a vptr if the class has virtual functions). Calling a.deposit(50) passes &a as the hidden first argument."}
+```
 
 `sizeof` an object is roughly the sum of its data members plus padding for alignment, plus a hidden vtable pointer if the class has virtual functions.
 
@@ -136,14 +157,39 @@ struct C { A a; B b; C(){ puts("C+"); } ~C(){ puts("C-"); } };
 // Creating and destroying a C prints: A+ B+ C+ C- B- A-
 ```
 
+```diagram
+{"type":"array","title":"Lifetime of one C object","rows":[{"label":"output","cells":["A+"],"indices":false}],
+ "steps":[
+  {"rows":[{"label":"output","cells":["A+"],"hl":[0],"indices":false}],"note":"Member a is constructed first (declared first)."},
+  {"rows":[{"label":"output","cells":["A+","B+"],"hl":[1],"indices":false}],"note":"Then member b, in declaration order."},
+  {"rows":[{"label":"output","cells":["A+","B+","C+"],"hl":[2],"indices":false}],"note":"Only now does C's constructor body run: all members are ready to use."},
+  {"rows":[{"label":"output","cells":["A+","B+","C+","C-"],"hl":[3],"indices":false}],"note":"Scope ends: C's destructor body runs first, while members are still alive."},
+  {"rows":[{"label":"output","cells":["A+","B+","C+","C-","B-","A-"],"ok":[4,5],"indices":false}],"note":"Then members are destroyed in reverse declaration order: b, then a. A mirror image."}]}
+```
+
 Members are built first (in declaration order), then the body runs. Destruction runs the body first, then members in reverse.
 
 ## Pitfalls
 
-- **Initializer-list order trap**: if `balance_` were declared before `owner_` and you initialized `balance_` from `owner_.size()`, you would read an unconstructed string. Compilers warn with `-Wreorder`.
+> [!PITFALL]
+> **Initializer-list order trap**: if `balance_` were declared before `owner_` and you initialized `balance_` from `owner_.size()`, you would read an unconstructed string. Compilers warn with `-Wreorder`.
+
 - **Implicit conversions**: a single-argument constructor allows `Account x = "bob";`-style conversions. Mark such constructors `explicit` unless conversion is intended.
 - **Forgetting that writing any constructor removes the implicit default constructor.** Add `T() = default;` if needed.
 - **Throwing from a destructor** terminates the program if it happens during stack unwinding. Destructors are implicitly `noexcept`.
+
+> [!DEEP] Object layout, padding and initialisation forms
+> - **Padding**: each member is aligned to its own alignment, and `sizeof` is rounded up to the largest alignment. `struct { char c; double d; int i; }` is 24 bytes (1 + 7 pad + 8 + 4 + 4 pad); reordering to `{ double d; int i; char c; }` gives 16. Order members from largest to smallest alignment when objects are numerous.
+> - **Empty class**: `sizeof` is 1 so two objects have distinct addresses; as a base class it can take 0 bytes (empty base optimisation).
+> - **Default vs value initialisation**: `Account* p = new Account;` and `int x;` leave built-in members indeterminate if there is no constructor setting them; `T{}` value-initialises (zeroes) them. Give members default initialisers (`long long balance_ = 0;`) so every constructor starts from a valid state.
+> - **Delegating constructors** (C++11): `Account() : Account("guest", 0) {}` reuses validation logic instead of duplicating it.
+> - **Most vexing parse**: `Account a();` declares a *function* returning `Account`. Use `Account a;` or `Account a{};`.
+> - **Constructors cannot be virtual** in C++, but the "virtual constructor" idiom is a `virtual std::unique_ptr<Base> clone() const` method (the Prototype pattern).
+
+> [!REMEMBER]
+> - One copy of member-function code; the object arrives as `this`.
+> - Members initialise in declaration order; destruction is the exact reverse.
+> - Use initialiser lists, mark single-argument constructors `explicit`, never throw from destructors.
 
 ### Interview angle
 
@@ -166,15 +212,25 @@ Common questions: "What is `this`?", "In what order are members initialized?", "
 # Encapsulation and abstraction
 <!-- mins: 7 | tags: oop, encapsulation, abstraction -->
 
+> [!TLDR]
+> **Encapsulation** = keep data private and expose behaviour, so the class alone guards its **invariants** and can change its representation freely. **Abstraction** = present a simple model of *what* something does and hide *how*, usually via an interface. Getters and setters for every field are neither.
+
 ## The problem
 
 If every part of a program can reach into an object and change its fields, then every part of the program is responsible for keeping that object valid. Bugs spread, and changing a field's representation breaks code everywhere.
 
 ## Intuition
 
-**Encapsulation** is a vending machine's locked case: you cannot grab a can directly, you must go through the coin slot and buttons, which enforce the rules. **Abstraction** is the vending machine's front panel: you see "press B4 for cola" and nothing about motors and sensors.
+> [!ANALOGY]
+> **Encapsulation** is a vending machine's locked case: you cannot grab a can directly, you must go through the coin slot and buttons, which enforce the rules. **Abstraction** is the vending machine's front panel: you see "press B4 for cola" and nothing about motors and sensors.
 
 Encapsulation is about *protecting* state. Abstraction is about *hiding complexity* behind a simple model. They work together but are different ideas.
+
+```diagram
+{"type":"compare","title":"Two different ideas that work together","cols":[
+ {"title":"Encapsulation","points":["A mechanism: private, protected, public","Protects state and invariants","Lets internals change without touching callers","Example: paise_ is private; withdraw() checks rules"],"verdict":"Guard the data"},
+ {"title":"Abstraction","points":["A design goal: model what, hide how","Hides complexity behind a small interface","Lets implementations be swapped","Example: PaymentGateway::charge() hides HTTP, retries, tokens"],"verdict":"Hide the complexity","hl":true}]}
+```
 
 ## Precise mechanism
 
@@ -186,7 +242,18 @@ Encapsulation in C++ uses access specifiers:
 | `protected` | the class, its friends, and derived classes |
 | `public` | anywhere |
 
-The goal is an **invariant**: a condition that is always true for a valid object, such as "balance is never negative" or "size equals number of stored elements". Private data plus public methods that check rules let the class guarantee its invariant.
+> [!KEY]
+> The goal is an **invariant**: a condition that is always true for a valid object, such as "balance is never negative" or "size equals number of stored elements". Private data plus public methods that check rules let the class guarantee its invariant.
+
+```diagram
+{"type":"flow","title":"Every path to the data goes through a guard","gap":[185,92],"nodes":[
+ {"id":"c","label":"Checkout code","kind":"actor","col":0,"row":0},
+ {"id":"r","label":"Refund job","kind":"actor","col":0,"row":1},
+ {"id":"api","label":"public interface","sub":"withdraw() deposit() balance()","col":1,"row":0.5,"hl":true},
+ {"id":"d","label":"private paise_","sub":"invariant: paise_ >= 0","kind":"store","col":2,"row":0.5}],
+ "edges":[{"from":"c","to":"api","label":"calls"},{"from":"r","to":"api","label":"calls"},{"from":"api","to":"d","label":"checks, then changes"},{"from":"r","to":"d","label":"no direct access","style":"dashed","bend":-60}],
+ "caption":"Because only the interface touches paise_, the invariant is enforced in one place and the representation can change freely."}
+```
 
 Abstraction is achieved by designing the public interface around *what* the object does, not *how*. Abstract classes and interfaces (pure virtual functions) take this further by hiding even which concrete class is in use.
 
@@ -216,7 +283,8 @@ Notice the good version switched from `double` to integer paise. Because the fie
 
 ## Getters and setters are not automatically encapsulation
 
-A class with a private field plus `getX()` and `setX()` for every field is a struct in disguise. Real encapsulation exposes *behaviour* ("withdraw") rather than raw state ("setBalance"). This idea is called "Tell, don't ask": tell the object to do the work instead of pulling its data out and deciding for it.
+> [!PITFALL]
+> A class with a private field plus `getX()` and `setX()` for every field is a struct in disguise. Real encapsulation exposes *behaviour* ("withdraw") rather than raw state ("setBalance"). This idea is called "Tell, don't ask": tell the object to do the work instead of pulling its data out and deciding for it.
 
 ## Abstraction example
 
@@ -235,6 +303,17 @@ The checkout code calls `charge` and knows nothing about HTTP calls, retries or 
 - Returning a non-const reference or pointer to private data (`std::vector<int>& items()`) breaks encapsulation; callers can modify state without checks. Return a const reference or a copy.
 - Making everything `protected` "for future subclasses" leaks internals to every subclass and couples them to your representation.
 - Confusing the two terms in interviews. Encapsulation: bundle data and methods, restrict access. Abstraction: expose essential features, hide implementation.
+
+> [!DEEP] Stronger encapsulation: pimpl, Law of Demeter and struct-vs-class
+> - **`private` is compile-time only**: it hides names, not bytes. Private members still appear in the header, so changing them forces every includer to recompile and changes `sizeof` (an ABI break for shared libraries).
+> - **Pimpl idiom** ("pointer to implementation"): the header holds only `class Widget { struct Impl; std::unique_ptr<Impl> p_; ... };` and the `.cpp` defines `Impl`. Internals can change without recompiling clients and without breaking ABI; the cost is one heap allocation and an indirection per call. Declare the destructor in the header and define it in the `.cpp` (where `Impl` is complete), or `unique_ptr` fails to compile.
+> - **Law of Demeter** ("talk only to your friends"): `order.customer().wallet().debit(x)` couples the caller to three classes' internals; `order.chargeCustomer(x)` keeps the chain inside. Violations are a smell of missing behaviour on the first object.
+> - **C++ Core Guidelines C.2**: use `class` when there is an invariant to protect, `struct` when members can vary independently (a plain aggregate like `Point{x, y}`). Getters/setters on a struct without invariants add ceremony, not safety.
+
+> [!REMEMBER]
+> - Encapsulation protects invariants; abstraction hides complexity.
+> - Expose behaviour (`withdraw`), not representation (`setBalance`): tell, don't ask.
+> - Never hand out non-const references to private state.
 
 ### Interview angle
 
@@ -256,13 +335,27 @@ The checkout code calls `charge` and knows nothing about HTTP calls, retries or 
 # Inheritance: types, the diamond problem and virtual inheritance
 <!-- mins: 9 | tags: oop, inheritance, cpp -->
 
+> [!TLDR]
+> Public inheritance models **is-a**: a derived object contains a base sub-object and can be used wherever the base is expected. Multiple inheritance from two classes with a common base creates the **diamond**: two copies of the base. `virtual` inheritance shares one copy, constructed by the most-derived class. Prefer shallow hierarchies; inherit for substitutability, not for code reuse.
+
 ## The problem
 
 Many types share structure and behaviour. A `Car` and a `Bike` both have a registration number and a size. Inheritance lets a derived class reuse and extend a base class, and, more importantly, lets code treat a `Car` *as* a `Vehicle`.
 
 ## Intuition
 
-Inheritance models **is-a**. A car is a vehicle. If the sentence "every X is a Y, and can be used anywhere a Y is expected" is false, inheritance is the wrong tool.
+> [!KEY]
+> Inheritance models **is-a**. A car is a vehicle. If the sentence "every X is a Y, and can be used anywhere a Y is expected" is false, inheritance is the wrong tool.
+
+```diagram
+{"type":"flow","title":"A small is-a hierarchy","gap":[180,100],"nodes":[
+ {"id":"v","label":"Vehicle","sub":"plate()  size()  ~Vehicle() virtual","col":1,"row":0,"hl":true},
+ {"id":"c","label":"Car","sub":"Car(plate)","col":0,"row":1},
+ {"id":"b","label":"Bike","sub":"Bike(plate)","col":1,"row":1},
+ {"id":"t","label":"Truck","sub":"Truck(plate, axles)","col":2,"row":1}],
+ "edges":[{"from":"c","to":"v","label":"inherits"},{"from":"b","to":"v","label":"inherits"},{"from":"t","to":"v","label":"inherits"}],
+ "caption":"Arrows point from derived to base, as in UML. Code written against Vehicle& works for every box below it."}
+```
 
 ## Precise mechanism
 
@@ -292,7 +385,8 @@ A `Car` object physically contains a `Vehicle` sub-object. Construction runs the
 | `protected` | protected | protected |
 | `private` | private | private |
 
-Private members of the base are never accessible in the derived class, whatever the mode. Only `public` inheritance means is-a; `private` inheritance means "implemented in terms of" and is usually better replaced by composition.
+> [!KEY]
+> Private members of the base are never accessible in the derived class, whatever the mode. Only `public` inheritance means is-a; `private` inheritance means "implemented in terms of" and is usually better replaced by composition.
 
 ## Types of inheritance
 
@@ -304,12 +398,23 @@ Private members of the base are never accessible in the derived class, whatever 
 
 ## The diamond problem
 
-```text
-        Device
-        /    \
-   Printer  Scanner
-        \    /
-      Copier
+```diagram
+{"type":"flow","title":"struct Copier : Printer, Scanner","gap":[180,92],"nodes":[
+ {"id":"d1","label":"Device","sub":"id (copy 1)","col":0,"row":0,"hl":true},
+ {"id":"d2","label":"Device","sub":"id (copy 2)","col":2,"row":0,"hl":true},
+ {"id":"p","label":"Printer","col":0,"row":1},
+ {"id":"s","label":"Scanner","col":2,"row":1},
+ {"id":"c","label":"Copier","sub":"c.id is ambiguous","col":1,"row":2}],
+ "edges":[{"from":"p","to":"d1","label":"inherits"},{"from":"s","to":"d2","label":"inherits"},{"from":"c","to":"p","label":"inherits"},{"from":"c","to":"s","label":"inherits"}],
+ "steps":[
+  {"note":"Ordinary inheritance: each path brings its own Device sub-object, so a Copier holds two ids that can disagree."},
+  {"nodes":[
+   {"id":"d1","label":"Device","sub":"one shared id","col":1,"row":0,"hl":true},
+   {"id":"p","label":"Printer","sub":": virtual Device","col":0,"row":1},
+   {"id":"s","label":"Scanner","sub":": virtual Device","col":2,"row":1},
+   {"id":"c","label":"Copier","sub":"constructs Device itself","col":1,"row":2}],
+   "edges":[{"from":"p","to":"d1","label":"virtual"},{"from":"s","to":"d1","label":"virtual"},{"from":"c","to":"p","label":"inherits"},{"from":"c","to":"s","label":"inherits"},{"from":"c","to":"d1","label":"initialises","style":"dashed","hl":true}],
+   "note":"Virtual inheritance: both paths share a single Device, and the most-derived class (Copier) is responsible for constructing it."}]}
 ```
 
 Without special handling, `Copier` contains *two* `Device` sub-objects, one through each path. Accessing `copier.id` is ambiguous, and the two copies can disagree.
@@ -341,7 +446,8 @@ struct Copier  : Printer, Scanner {
 // Copier c; c.id == 42
 ```
 
-Key rule: the **most-derived class constructs the virtual base**. The `Device(1)` and `Device(2)` calls inside `Printer` and `Scanner` are ignored when building a `Copier`. If `Copier` does not call `Device(...)` and `Device` has no default constructor, compilation fails.
+> [!KEY]
+> Key rule: the **most-derived class constructs the virtual base**. The `Device(1)` and `Device(2)` calls inside `Printer` and `Scanner` are ignored when building a `Copier`. If `Copier` does not call `Device(...)` and `Device` has no default constructor, compilation fails.
 
 Cost: virtual bases are located through an extra offset (usually stored in or near the vtable), so access is slightly slower and object layout is more complex.
 
@@ -351,10 +457,24 @@ If both `Printer` and `Scanner` define `void start()`, calling `copier.start()` 
 
 ## Pitfalls
 
-- **Missing virtual destructor**: `Vehicle* v = new Car(...); delete v;` is undefined behaviour unless `~Vehicle` is virtual.
+> [!PITFALL]
+> **Missing virtual destructor**: `Vehicle* v = new Car(...); delete v;` is undefined behaviour unless `~Vehicle` is virtual.
+
 - **Object slicing**: `Vehicle v = car;` copies only the `Vehicle` part; the derived part and its overrides are lost. Pass polymorphic objects by reference or pointer.
 - **Inheritance for code reuse only**: if `Stack : public std::vector<int>`, users can call `insert` in the middle and break stack semantics. Use composition.
 - **Deep hierarchies** (more than 2-3 levels) become fragile; a change in a base ripples everywhere.
+
+> [!DEEP] Slicing, pointer adjustment and what multiple inheritance costs
+> - **Slicing in detail**: `Vehicle v = car;` calls `Vehicle`'s copy constructor with a `const Vehicle&` bound to the base sub-object. The new object's vptr is `Vehicle`'s, so virtual calls on `v` run base versions. Worse is *partial assignment*: `Vehicle& r = car2; r = car1;` assigns only the base part, leaving `car2` half-updated. Defences: make polymorphic bases non-copyable (`= delete` copy operations) or give them a protected copy constructor, and offer `clone()` instead.
+> - **`this` adjustment**: with `struct Copier : Printer, Scanner`, a `Copier*` converted to `Scanner*` points to the Scanner sub-object, a few bytes *into* the Copier. So `static_cast` can change the address, `(void*)` comparisons across bases can fail, and virtual calls through `Scanner*` go via **thunks** that subtract the offset before entering `Copier`'s override.
+> - **Virtual bases** are found through a *virtual base offset* stored in the vtable, because their position differs between the most-derived types. Each access costs an extra load; construction order is: virtual bases first (depth-first, left-to-right), then direct bases, then members, then the body.
+> - **Private inheritance's one legitimate niche**: inheriting from an empty policy class (allocator, comparator) to get the empty base optimisation. C++20 `[[no_unique_address]]` on a member now gives the same saving with composition.
+> - **Java/C# comparison**: single class inheritance plus multiple interfaces (with default methods since Java 8, which reintroduce a mild diamond resolved by "class wins, then most specific interface, else must override").
+
+> [!REMEMBER]
+> - Public inheritance = is-a and substitutable; otherwise compose.
+> - Diamond → two base copies; `virtual` inheritance shares one, built by the most-derived class.
+> - Polymorphic bases need a virtual destructor; pass them by pointer/reference to avoid slicing.
 
 ### Interview angle
 
@@ -378,13 +498,17 @@ Expect: "What is the diamond problem and how does C++ solve it?", "Why does Java
 # Polymorphism: overloading, overriding and how vtables work
 <!-- mins: 10 | tags: oop, polymorphism, vtable, cpp -->
 
+> [!TLDR]
+> Polymorphism lets one call do the right thing for many types. **Overloading** is chosen at compile time from argument types; **overriding** a `virtual` function is chosen at runtime from the object's real type. Under the hood each polymorphic class has a **vtable** (array of function pointers) and each object a hidden **vptr** to it; a virtual call is load vptr → load slot → indirect call.
+
 ## The problem
 
 A payment service must handle cards, UPI and wallets. Without polymorphism you write `if (type == CARD) ... else if (type == UPI) ...` everywhere. Every new type means editing every such branch. Polymorphism lets one call, `method->pay()`, do the right thing for each type.
 
 ## Intuition
 
-"Polymorphism" means "many forms". You press the same "play" button on a phone, a TV and a car stereo, and each device plays in its own way. The caller knows the button, not the device internals.
+> [!ANALOGY]
+> "Polymorphism" means "many forms". You press the same "play" button on a phone, a TV and a car stereo, and each device plays in its own way. The caller knows the button, not the device internals.
 
 ## Two kinds
 
@@ -432,7 +556,8 @@ double total(const std::vector<std::unique_ptr<Shape>>& v) {
 }
 ```
 
-Always write `override`. If you misspell the name or the `const`, the compiler errors instead of silently creating a new, unrelated function.
+> [!PITFALL]
+> Always write `override`. If you misspell the name or the `const`, the compiler errors instead of silently creating a new, unrelated function.
 
 ## How vtables and vptr work
 
@@ -442,18 +567,26 @@ The standard does not mandate vtables, but every mainstream compiler uses them.
 2. Each object of such a class gets a hidden pointer, the **vptr**, usually at offset 0, pointing to its class's vtable.
 3. A virtual call `p->area()` compiles to: load `p->vptr`, load the slot for `area`, call through that pointer.
 
-```text
-Circle object             Circle vtable
-+-----------+            +-------------------+
-| vptr  ----+----------> | &Circle::area     |  slot 0
-| r_        |            | &Circle::~Circle  |  slot 1 (dtor)
-+-----------+            +-------------------+
-
-Rect object               Rect vtable
-+-----------+            +-------------------+
-| vptr  ----+----------> | &Rect::area       |
-| w_, h_    |            | &Rect::~Rect      |
-+-----------+            +-------------------+
+```diagram
+{"type":"flow","title":"for (auto& p : v) s += p->area();","gap":[180,88],"nodes":[
+ {"id":"p","label":"unique_ptr<Shape> p","sub":"points to some Shape","kind":"tensor","col":0,"row":0.5},
+ {"id":"co","label":"Circle object","sub":"vptr | r_","col":1,"row":0},
+ {"id":"ro","label":"Rect object","sub":"vptr | w_ | h_","col":1,"row":1},
+ {"id":"cv","label":"Circle vtable","sub":"[0] Circle::area  [1] ~Circle","kind":"store","col":2,"row":0},
+ {"id":"rv","label":"Rect vtable","sub":"[0] Rect::area  [1] ~Rect","kind":"store","col":2,"row":1}],
+ "edges":[{"from":"p","to":"co","label":"1st element"},{"from":"p","to":"ro","label":"2nd element","style":"dashed"},{"from":"co","to":"cv","label":"vptr"},{"from":"ro","to":"rv","label":"vptr"}],
+ "steps":[
+  {"note":"Each object carries a hidden vptr (8 bytes, usually at offset 0). Each class has one shared vtable in read-only memory."},
+  {"edges":[{"from":"p","to":"co","label":"1. load object","hl":true},{"from":"p","to":"ro","label":"2nd element","style":"dashed"},{"from":"co","to":"cv","label":"vptr"},{"from":"ro","to":"rv","label":"vptr"}],"note":"Step 1: follow p to the object and read its vptr."},
+  {"edges":[{"from":"p","to":"co","label":"1. load object"},{"from":"p","to":"ro","label":"2nd element","style":"dashed"},{"from":"co","to":"cv","label":"2. vptr → vtable","hl":true},{"from":"ro","to":"rv","label":"vptr"}],
+   "nodes":[
+    {"id":"p","label":"unique_ptr<Shape> p","sub":"points to some Shape","kind":"tensor","col":0,"row":0.5},
+    {"id":"co","label":"Circle object","sub":"vptr | r_","col":1,"row":0},
+    {"id":"ro","label":"Rect object","sub":"vptr | w_ | h_","col":1,"row":1},
+    {"id":"cv","label":"Circle vtable","sub":"[0] Circle::area  [1] ~Circle","kind":"store","col":2,"row":0,"hl":true},
+    {"id":"rv","label":"Rect vtable","sub":"[0] Rect::area  [1] ~Rect","kind":"store","col":2,"row":1}],
+   "note":"Step 2: load slot 0 (area) from that vtable. The slot index was fixed at compile time from Shape's declaration."},
+  {"edges":[{"from":"p","to":"co","label":"2nd element","style":"dashed"},{"from":"p","to":"ro","label":"now this one","hl":true},{"from":"co","to":"cv","label":"vptr"},{"from":"ro","to":"rv","label":"same slot 0","hl":true}],"note":"Step 3: call through the pointer. Next iteration, the same three instructions reach Rect::area, because Rect's vptr leads to Rect's vtable."}]}
 ```
 
 Costs: one pointer per object (8 bytes on 64-bit), one vtable per class, and an indirect call that the compiler usually cannot inline.
@@ -474,6 +607,23 @@ struct Derived : Base {
 
 While `Base`'s constructor runs, the vptr points to `Base`'s vtable, because the `Derived` part does not exist yet. The same applies during destructors. Never rely on virtual dispatch from constructors or destructors.
 
+```diagram
+{"type":"stack","title":"Derived d; the vptr is rewritten as construction proceeds","layers":[
+ {"label":"vptr → Base vtable","sub":"during Base()","tag":"step 1","hl":true},
+ {"label":"Base members","sub":"constructed"},
+ {"label":"Derived members","sub":"not yet constructed","tag":""}],
+ "steps":[
+  {"note":"Inside Base(): the vptr points to Base's vtable, so hello() prints \"Base\". Derived's members are still raw memory."},
+  {"layers":[
+   {"label":"vptr → Derived vtable","sub":"during Derived()","tag":"step 2","hl":true},
+   {"label":"Base members","sub":"constructed"},
+   {"label":"Derived members","sub":"constructed"}],"note":"After Base() returns, Derived's constructor sets the vptr to Derived's vtable. Only now does hello() reach the override."},
+  {"layers":[
+   {"label":"vptr → Base vtable","sub":"during ~Base()","tag":"step 3","hl":true},
+   {"label":"Base members","sub":"alive"},
+   {"label":"Derived members","sub":"already destroyed"}],"note":"Destruction mirrors it: once ~Derived() finishes, the vptr is reset to Base's vtable before ~Base() runs."}]}
+```
+
 ## Static vs dynamic binding
 
 Dispatch happens only when calling through a **pointer or reference**. Calling on an object by value (`Circle c; c.area();`) is resolved statically. A qualified call `p->Shape::area()` also bypasses dispatch.
@@ -485,6 +635,18 @@ Dispatch happens only when calling through a **pointer or reference**. Calling o
 - **Slicing** destroys polymorphism: store `unique_ptr<Shape>`, not `Shape` by value.
 - **Forgetting `virtual ~Base()`** leaks or corrupts when deleting through a base pointer.
 - Use `final` on a class or function to stop further overriding; it also lets the compiler devirtualize calls.
+
+> [!DEEP] What experts know about virtual dispatch
+> - **Real cost**: the indirect call itself is cheap when the branch predictor guesses the target (a loop over same-typed objects); the bigger cost is the **lost inlining** and the extra cache line for the vtable. In a hot loop over mixed types, sorting objects by type or storing them in per-type vectors can be several times faster.
+> - **Devirtualisation**: compilers turn virtual calls into direct ones when the dynamic type is known: object created locally, `final` class or method, or whole-program analysis with LTO. GCC also speculates ("if vptr == Circle's vtable, inline Circle::area").
+> - **Vtable contents** (Itanium ABI, used by GCC/Clang): before slot 0 sit the *offset-to-top* and a pointer to the class's `type_info` (that is how `typeid` and `dynamic_cast` work); a virtual destructor occupies two slots (complete-object and deleting destructors). `dynamic_cast` walks the type hierarchy and can cost tens to hundreds of nanoseconds; frequent use hints at a missing virtual function.
+> - **Covariant return types**: an override may return a pointer/reference to a more-derived type: `Circle* clone() const override` overriding `Shape* clone() const`.
+> - **Alternatives to vtables**: CRTP (compile-time dispatch, no common runtime base), `std::variant<Circle, Rect>` + `std::visit` (closed set of types, values stored inline, no heap), and type erasure (`std::function`-style) for value-semantic polymorphism.
+
+> [!REMEMBER]
+> - Overloading: compile time, by parameters. Overriding: runtime, by the object's dynamic type.
+> - Virtual call = load vptr, load slot, indirect call; one vptr per object, one vtable per class.
+> - No virtual dispatch to derived overrides inside constructors or destructors; always write `override`.
 
 ### Interview angle
 
@@ -509,13 +671,17 @@ Dispatch happens only when calling through a **pointer or reference**. Calling o
 # Abstract classes and interfaces
 <!-- mins: 7 | tags: oop, interfaces, cpp -->
 
+> [!TLDR]
+> A class with at least one **pure virtual** function (`= 0`) is **abstract**: it cannot be instantiated, only derived from. C++ has no `interface` keyword; an interface is an abstract class with only pure virtual functions, a virtual destructor and no data. Use interfaces for capabilities and contracts, abstract classes when a family shares real state and code.
+
 ## The problem
 
 Sometimes a base class has no sensible default behaviour. What is the `area()` of a generic `Shape`? You want to force every subclass to provide it, and forbid creating a plain `Shape`.
 
 ## Intuition
 
-An abstract class is a partially written form: some fields are filled in, some say "subclass must complete". An interface is a blank contract listing only the clauses; it says nothing about how they are fulfilled.
+> [!ANALOGY]
+> An abstract class is a partially written form: some fields are filled in, some say "subclass must complete". An interface is a blank contract listing only the clauses; it says nothing about how they are fulfilled.
 
 ## Precise mechanism
 
@@ -593,12 +759,37 @@ public:
 
 `OrderService` works with `EmailNotifier`, `SmsNotifier`, or a `FakeNotifier` in tests, with no change. This is the seed of the Dependency Inversion Principle.
 
+```diagram
+{"type":"flow","title":"Programming to the Notifier interface","gap":[180,100],"nodes":[
+ {"id":"os","label":"OrderService","sub":"place(user)","col":0,"row":0},
+ {"id":"n","label":"«interface» Notifier","sub":"send(to, msg) = 0","col":1,"row":0,"hl":true},
+ {"id":"e","label":"EmailNotifier","sub":"send() via SMTP","col":0,"row":1},
+ {"id":"s","label":"SmsNotifier","sub":"send() via SMS API","col":1,"row":1},
+ {"id":"f","label":"FakeNotifier","sub":"records calls (tests)","col":2,"row":1}],
+ "edges":[{"from":"os","to":"n","label":"uses"},{"from":"e","to":"n","label":"implements","style":"dashed"},{"from":"s","to":"n","label":"implements","style":"dashed"},{"from":"f","to":"n","label":"implements","style":"dashed"}],
+ "caption":"Dashed arrows = interface implementation. OrderService depends only on the contract, so any implementation, including a test fake, can be plugged in."}
+```
+
 ## Pitfalls
 
-- Forgetting the virtual destructor in an interface; deleting through it is undefined behaviour.
+> [!PITFALL]
+> Forgetting the virtual destructor in an interface; deleting through it is undefined behaviour.
+
 - Calling a pure virtual function from the base constructor: undefined behaviour, typically a "pure virtual function called" crash.
 - Adding a new pure virtual function to a widely used interface breaks every implementer. Keep interfaces small (Interface Segregation).
 - Adding data to an "interface" quietly turns it into an abstract class and invites diamond problems.
+
+> [!DEEP] NVI, the "pure virtual call" crash, and compile-time interfaces
+> - **Non-Virtual Interface (NVI) idiom** (Herb Sutter): make the public functions non-virtual and have them call private/protected virtual hooks: `void send(...) { validate(); doSend(...); log(); }`. The base keeps control of pre/post-conditions while subclasses customise only the step. This is the Template Method pattern applied to interfaces.
+> - **How the crash happens**: the compiler fills pure virtual slots of the abstract class's vtable with a runtime stub (`__cxa_pure_virtual` in GCC/Clang, `_purecall` in MSVC) that aborts. During `Base`'s constructor the vptr points at that vtable, so an indirect call to a pure function reaches the stub.
+> - **Protected non-virtual destructor**: if objects are never deleted through the interface (say, they are owned by concrete type), declare `protected: ~Notifier() = default;` instead. Deleting via `Notifier*` then fails to compile, and you avoid the virtual destructor. (C++ Core Guidelines C.35: a base destructor should be either public and virtual, or protected and non-virtual.)
+> - **Concepts as interfaces**: C++20 `template <class T> concept Notifier = requires(T n, std::string s) { n.send(s, s); };` states a compile-time contract with no vtable and no inheritance, at the cost of not mixing types at runtime.
+> - **Stable ABIs**: pure-virtual interfaces are how COM and many plugin systems expose C++ across DLL boundaries, because vtable layout is stable while class data layout is not.
+
+> [!REMEMBER]
+> - One `= 0` makes a class abstract; derived classes stay abstract until every pure function is overridden.
+> - Interface = only pure virtuals + virtual destructor + no data.
+> - Depend on interfaces so implementations (and test fakes) can be swapped.
 
 ### Interview angle
 
@@ -621,13 +812,17 @@ public:
 # Composition vs inheritance: association, aggregation, composition
 <!-- mins: 9 | tags: oop, composition, relationships -->
 
+> [!TLDR]
+> Inheritance says "I **am** one of these"; composition says "I **have** one and delegate to it". Relationships range from dependency (temporary use) through association and aggregation (independent lifetimes) to composition (parts die with the whole). Composition usually wins: swappable at runtime, no class explosion, no fragile base class.
+
 ## The problem
 
 New engineers reach for inheritance to reuse code. Then requirements change: a `FlyingCar` needs both `Car` and `Plane` behaviour, a `RubberDuck` inherits `fly()` it cannot do, and the hierarchy turns into a tangle. "Favor composition over inheritance" is one of the most quoted design rules for this reason.
 
 ## Intuition
 
-Inheritance says "I *am* one of these". Composition says "I *have* one of these and delegate to it". A car does not inherit from Engine; it has an engine. Swapping a petrol engine for an electric one should not require a new car class.
+> [!ANALOGY]
+> Inheritance says "I *am* one of these". Composition says "I *have* one of these and delegate to it". A car does not inherit from Engine; it has an engine. Swapping a petrol engine for an electric one should not require a new car class.
 
 ## Relationship vocabulary
 
@@ -666,6 +861,18 @@ public:
 
 ## Why composition usually wins
 
+```diagram
+{"type":"flow","title":"Composition with a swappable part","gap":[180,100],"nodes":[
+ {"id":"car","label":"Car","sub":"start() → engine_->start()","col":0,"row":0,"hl":true},
+ {"id":"e","label":"«interface» Engine","sub":"start() = 0","col":1,"row":0},
+ {"id":"p","label":"PetrolEngine","sub":"start()","col":0,"row":1},
+ {"id":"el","label":"ElectricEngine","sub":"start()","col":1,"row":1},
+ {"id":"h","label":"HybridEngine","sub":"start()","col":2,"row":1},
+ {"id":"d","label":"Driver","sub":"drive(Car&)","col":2,"row":0}],
+ "edges":[{"from":"car","to":"e","label":"has-a (unique_ptr)"},{"from":"p","to":"e","label":"implements","style":"dashed"},{"from":"el","to":"e","label":"implements","style":"dashed"},{"from":"h","to":"e","label":"implements","style":"dashed"},{"from":"d","to":"car","label":"uses","style":"dashed","bend":-30}],
+ "caption":"Car owns one Engine through an interface. New engine = new class; Car never changes, and the engine can be swapped at runtime."}
+```
+
 1. **Runtime flexibility**: you can swap the part (`setEngine`) at runtime. A base class is fixed at compile time.
 2. **No combinatorial explosion**: with inheritance, 3 engine types times 3 body types needs 9 classes. With composition, 3 + 3 classes combined freely.
 3. **Encapsulation preserved**: a derived class depends on its base's protected internals (the "fragile base class" problem). A composed object only sees the public interface.
@@ -693,15 +900,34 @@ public:
 
 This is exactly the Strategy pattern. Behaviours become pluggable objects instead of hard-wired overrides.
 
+```diagram
+{"type":"compare","title":"The duck problem, two designs","cols":[
+ {"title":"Inheritance","points":["Duck::fly() inherited by every subclass","RubberDuck overrides fly() to do nothing","DecoyDuck, RobotDuck... each patches behaviour","Flying x quacking x swimming = class explosion"],"verdict":"Behaviour fixed at compile time"},
+ {"title":"Composition (Strategy)","points":["Duck2 has a FlyBehavior","FlyWithWings, NoFly are tiny classes","Combine any fly with any quack behaviour","Swap behaviour at runtime (injured duck → NoFly)"],"verdict":"Behaviour is a pluggable part","hl":true}]}
+```
+
 ## When inheritance is right
 
-Use inheritance when there is a genuine is-a relation, the subclass honours every promise of the base (Liskov), and you need polymorphism through a common interface. Implementing an interface is the healthiest form of inheritance: it shares a contract, not internals.
+> [!KEY]
+> Use inheritance when there is a genuine is-a relation, the subclass honours every promise of the base (Liskov), and you need polymorphism through a common interface. Implementing an interface is the healthiest form of inheritance: it shares a contract, not internals.
 
 ## Pitfalls
 
 - Calling everything "composition". In interviews, be precise: aggregation means the part has an independent lifetime.
 - Raw owning pointers for composition. Use values or `unique_ptr` for ownership, raw pointers or references only for non-owning links.
 - Over-correcting: wrapping everything in delegation layers when a simple subclass is clearer.
+
+> [!DEEP] The fragile base class, forwarding cost and mixins
+> - **Fragile base class, concretely** (Bloch, *Effective Java*, 3rd ed., item 18): `InstrumentedSet extends HashSet` overrides `add` and `addAll` to count insertions, but `HashSet::addAll` internally calls `add`, so every element is counted twice. The subclass depended on an undocumented *self-use* detail of the base. A wrapper (composition) that forwards to a contained set has no such coupling.
+> - **Forwarding boilerplate** is composition's main cost; languages answer with delegation syntax (Kotlin `by`), and C++ with private inheritance plus `using Base::method;` when you deliberately want to re-export a subset.
+> - **Mixins via CRTP** give reusable behaviour without runtime polymorphism: `class Order : public Comparable<Order>` where `Comparable` implements `<=`, `>`, `>=` from the derived `<`. C++20's defaulted `operator<=>` replaced the most common use.
+> - **Lifetime in C++ types**: composition = value member or `unique_ptr`; aggregation = raw pointer/reference or `weak_ptr` to something owned elsewhere; shared ownership (`shared_ptr`) is rare in good LLD and should be justified.
+> - **Composite reuse principle** (Gang of Four, 1994): "Favor object composition over class inheritance" is stated in the introduction of *Design Patterns*; most structural and behavioural patterns are concrete applications of it.
+
+> [!REMEMBER]
+> - Lifetime test: parts die with the whole → composition; survive → aggregation.
+> - Composition = runtime swappable, no class explosion, no fragile base class.
+> - Inherit for substitutability (is-a + Liskov), especially from interfaces.
 
 ### Interview angle
 
@@ -724,17 +950,22 @@ Use inheritance when there is a genuine is-a relation, the subclass honours ever
 # SOLID: Single Responsibility Principle
 <!-- mins: 7 | tags: solid, srp, design -->
 
+> [!TLDR]
+> **Single Responsibility**: a class should have only **one reason to change**, meaning it answers to one actor (finance, design, ops...). Split classes along lines of change, not along line counts: an `Invoice` should not also compute tax, render PDFs, write SQL and send email.
+
 ## The problem
 
 A class that does many things changes for many reasons. When the tax rule changes, you edit `Invoice`. When the PDF layout changes, you edit `Invoice`. When the database moves, you edit `Invoice`. Every edit risks breaking the unrelated parts, and three teams fight over one file.
 
 ## Intuition
 
-A chef cooks, a cashier bills, a cleaner cleans. If one person did all three, a change in billing software would interrupt the cooking. Separate roles isolate change.
+> [!ANALOGY]
+> A chef cooks, a cashier bills, a cleaner cleans. If one person did all three, a change in billing software would interrupt the cooking. Separate roles isolate change.
 
 ## Precise statement
 
-**A class should have only one reason to change.** Robert Martin later refined it: a module should be responsible to one *actor* (one group of stakeholders). "Reason to change" is the test, not "does one thing"; a class may have several methods that all serve the same responsibility.
+> [!KEY]
+> **A class should have only one reason to change.** Robert Martin later refined it: a module should be responsible to one *actor* (one group of stakeholders). "Reason to change" is the test, not "does one thing"; a class may have several methods that all serve the same responsibility.
 
 ## Bad example
 
@@ -782,6 +1013,28 @@ class InvoiceMailer      { public: void send(const Invoice&, const std::string&)
 
 Now a change to PDF layout touches only `InvoicePdfRenderer`. Each class is small, testable in isolation, and owned by one actor.
 
+```diagram
+{"type":"compare","title":"Invoice: before and after SRP","cols":[
+ {"title":"Before: one god class","points":["Invoice::total() — finance edits it","Invoice::toPdf() — design edits it","Invoice::saveToDb() — DBA edits it","Invoice::emailTo() — ops edits it","Testing total() drags in SQL and SMTP"],"verdict":"4 reasons to change"},
+ {"title":"After: one class per actor","points":["Invoice — items only","TaxCalculator — finance","InvoicePdfRenderer — design","InvoiceRepository — DBA","InvoiceMailer — ops"],"verdict":"1 reason to change each","hl":true}]}
+```
+
+```diagram
+{"type":"flow","title":"Who can force each class to change","gap":[180,80],"nodes":[
+ {"id":"fin","label":"Finance","kind":"actor","col":0,"row":0},
+ {"id":"des","label":"Design","kind":"actor","col":0,"row":1},
+ {"id":"dba","label":"DBA","kind":"actor","col":0,"row":2},
+ {"id":"ops","label":"Ops","kind":"actor","col":0,"row":3},
+ {"id":"tax","label":"TaxCalculator","sub":"total(inv)","col":1,"row":0},
+ {"id":"pdf","label":"InvoicePdfRenderer","sub":"render(inv)","col":1,"row":1},
+ {"id":"repo","label":"InvoiceRepository","sub":"save(inv)","col":1,"row":2},
+ {"id":"mail","label":"InvoiceMailer","sub":"send(inv, addr)","col":1,"row":3},
+ {"id":"inv","label":"Invoice","sub":"add()  items()","col":2,"row":1.5,"hl":true}],
+ "edges":[{"from":"fin","to":"tax"},{"from":"des","to":"pdf"},{"from":"dba","to":"repo"},{"from":"ops","to":"mail"},
+ {"from":"tax","to":"inv","label":"uses"},{"from":"pdf","to":"inv","label":"uses"},{"from":"repo","to":"inv","label":"uses"},{"from":"mail","to":"inv","label":"uses"}],
+ "caption":"Each actor's changes land in exactly one class; Invoice itself only changes when the notion of an invoice changes."}
+```
+
 ## How to spot violations
 
 - The class name needs "And" or "Manager" to describe it: `UserAndEmailManager`.
@@ -791,8 +1044,21 @@ Now a change to PDF layout touches only `InvoicePdfRenderer`. Each class is smal
 
 ## Pitfalls
 
-- **Over-splitting**: one class per method creates a scattered design where understanding a feature requires opening ten files. SRP is about reasons to change, not line counts.
+> [!PITFALL]
+> **Over-splitting**: one class per method creates a scattered design where understanding a feature requires opening ten files. SRP is about reasons to change, not line counts.
+
 - Confusing SRP with "a function should do one thing". That is a related but separate guideline for functions.
+
+> [!DEEP] SRP as cohesion, measured
+> - SRP is the class-level form of **high cohesion**. A practical metric is **LCOM** (lack of cohesion of methods): build a graph where methods are linked if they touch a common field; more than one connected component suggests the class holds several responsibilities. In the god `Invoice`, `toPdf` and `saveToDb` share only `items_` and nothing else in common with SMTP config.
+> - **Actors, not tasks**: Martin's example (*Clean Architecture*, 2017) is an `Employee` with `calculatePay()` (CFO), `reportHours()` (COO) and `save()` (CTO). If pay and hours share a helper `regularHours()`, a change requested by the CFO silently changes the COO's report. Splitting by actor prevents that cross-talk.
+> - **Facade to keep callers simple**: after splitting, an `InvoiceService` facade can offer `finalize(inv)` that calls the calculator, renderer, repository and mailer, so callers do not need to know about five classes.
+> - **The same principle at larger scale** is the Common Closure Principle for packages and the motivation for service boundaries in microservices: group things that change together.
+
+> [!REMEMBER]
+> - One reason to change = one actor whose requests can change the class.
+> - Smells: "And/Manager" names, mixed SQL + HTTP + business maths, disjoint method clusters.
+> - Split along change, then add a facade if callers need one entry point.
 
 ### Interview angle
 
@@ -812,17 +1078,22 @@ In machine-coding rounds, SRP shows up as separating entities (`Ticket`, `Spot`)
 # SOLID: Open/Closed Principle
 <!-- mins: 7 | tags: solid, ocp, design -->
 
+> [!TLDR]
+> **Open/Closed**: add new behaviour by adding new code, not by editing working code. Put an interface at the point of variation (pricing, payment type, vehicle type), let new variants implement it, and keep the one remaining "which variant?" decision in a single factory or config map.
+
 ## The problem
 
 A discount function with a growing `if/else` chain on customer type must be edited for every new customer type. Each edit risks breaking existing, tested branches, and the function must be re-tested every time.
 
 ## Intuition
 
-A power strip is closed for modification (you do not rewire it) but open for extension (plug in a new device). New behaviour arrives as a new plug, not as surgery on the strip.
+> [!ANALOGY]
+> A power strip is closed for modification (you do not rewire it) but open for extension (plug in a new device). New behaviour arrives as a new plug, not as surgery on the strip.
 
 ## Precise statement
 
-**Software entities should be open for extension but closed for modification.** You add new behaviour by adding new code (new classes), not by changing existing, working code. The standard tool is an abstraction (interface) at the point of variation, plus polymorphism.
+> [!KEY]
+> **Software entities should be open for extension but closed for modification.** You add new behaviour by adding new code (new classes), not by changing existing, working code. The standard tool is an abstraction (interface) at the point of variation, plus polymorphism.
 
 ## Bad example
 
@@ -862,14 +1133,45 @@ class StudentDiscount : public DiscountPolicy { public: double discount(double a
 
 `Checkout` is closed: it never changes. The system is open: new policies plug in.
 
+```diagram
+{"type":"flow","title":"Adding StudentDiscount touches nothing else","gap":[180,100],"nodes":[
+ {"id":"co","label":"Checkout","sub":"pay(amount)","col":0,"row":0},
+ {"id":"dp","label":"«interface» DiscountPolicy","sub":"discount(amount) = 0","col":1,"row":0},
+ {"id":"nd","label":"NoDiscount","col":0,"row":1},
+ {"id":"pd","label":"PremiumDiscount","sub":"10%","col":1,"row":1},
+ {"id":"ed","label":"EmployeeDiscount","sub":"30%","col":2,"row":1},
+ {"id":"sd","label":"StudentDiscount","sub":"15% (new)","col":2,"row":0,"hl":true}],
+ "edges":[{"from":"co","to":"dp","label":"uses"},{"from":"nd","to":"dp","label":"implements","style":"dashed"},{"from":"pd","to":"dp","label":"implements","style":"dashed"},{"from":"ed","to":"dp","label":"implements","style":"dashed"},{"from":"sd","to":"dp","label":"implements","style":"dashed","hl":true}],
+ "caption":"Checkout and the existing policies are closed; the system is extended by one new class."}
+```
+
+```diagram
+{"type":"compare","title":"if/else on type vs polymorphism","cols":[
+ {"title":"Before","points":["enum Customer + if/else chain","New type → edit enum and every switch","Re-test all existing branches","Chains get copied to other functions"],"verdict":"Modification"},
+ {"title":"After","points":["DiscountPolicy interface","New type → one new class","Existing classes untouched and still tested","Selection lives in one factory"],"verdict":"Extension","hl":true}]}
+```
+
 ## Where the switch goes
 
 Something still has to choose which policy to create, often a factory or a config map. That single place may change, which is acceptable; the goal is to keep the variation in one spot instead of scattered across the codebase.
 
 ## Pitfalls
 
-- **Predicting every axis of change** leads to abstractions nobody needs (see YAGNI). Introduce the interface when the second or third variant appears, or when the requirement explicitly says "more types will be added".
+> [!PITFALL]
+> **Predicting every axis of change** leads to abstractions nobody needs (see YAGNI). Introduce the interface when the second or third variant appears, or when the requirement explicitly says "more types will be added".
+
 - OCP does not forbid bug fixes. It is about adding features without destabilizing existing code.
+
+> [!DEEP] Origins, protected variation, and the expression problem
+> - **Two historical meanings**: Bertrand Meyer (1988) meant "closed" as *published, don't edit; extend by inheriting the implementation*. Robert Martin's 1990s reformulation is the one interviews mean: depend on abstractions so new implementations plug in. Craig Larman's **Protected Variations** ("identify points of predicted variation and create a stable interface around them") is the most precise phrasing.
+> - **Registration instead of a switch**: a factory backed by `std::unordered_map<std::string, std::function<std::unique_ptr<DiscountPolicy>()>>` lets each new policy register itself (`registry["student"] = []{ return std::make_unique<StudentDiscount>(); };`), so even the factory need not be edited.
+> - **The expression problem**: OOP makes adding new *types* easy (one new class) but adding new *operations* hard (edit every class). A `std::variant` + `std::visit` design is the opposite: adding an operation is one new visitor; adding a type edits every visitor. Pick the axis that is expected to change. The Visitor pattern is OOP's tool for the "new operations" axis.
+> - **Closure is strategic**: no design is closed against every change. Choose which changes to protect against using actual requirements and change history.
+
+> [!REMEMBER]
+> - Extend with new classes; don't edit working ones.
+> - Interface at the variation point + polymorphism; selection in one factory/map.
+> - Introduce the abstraction when the second variant (or an explicit requirement) appears.
 
 ### Interview angle
 
@@ -889,17 +1191,24 @@ LLD prompts often include "design so that new vehicle types / payment methods / 
 # SOLID: Liskov Substitution Principle
 <!-- mins: 8 | tags: solid, lsp, design -->
 
+> [!TLDR]
+> **Liskov Substitution**: a subtype must be usable anywhere its base is expected **without surprising the caller**. It is about behaviour, not signatures: overrides may not demand more (stronger preconditions), promise less (weaker postconditions) or break invariants. Rectangle/Square and Bird/Penguin are the classic violations.
+
 ## The problem
 
 Inheritance lets you pass a `Derived` wherever a `Base` is expected. That only works if the derived class actually behaves like a base. If it surprises callers, every caller must special-case it, and polymorphism collapses.
 
 ## Intuition
 
-If a recipe says "add any kind of milk", soy milk works. A carton labelled "milk" that contains glue technically has the right type but breaks the recipe. Subtypes must keep the promises of their base type, not just its method names.
+> [!ANALOGY]
+> If a recipe says "add any kind of milk", soy milk works. A carton labelled "milk" that contains glue technically has the right type but breaks the recipe. Subtypes must keep the promises of their base type, not just its method names.
 
 ## Precise statement
 
-**If S is a subtype of T, objects of type T may be replaced with objects of type S without breaking the correctness of the program.** In contract terms, a subclass:
+> [!KEY]
+> **If S is a subtype of T, objects of type T may be replaced with objects of type S without breaking the correctness of the program.**
+
+In contract terms, a subclass:
 
 - must not **strengthen preconditions** (cannot demand more from callers),
 - must not **weaken postconditions** (cannot promise less),
@@ -934,6 +1243,15 @@ void resize(Rectangle& r) {
 
 Mathematically a square is a rectangle, but a *mutable* `Square` breaks the postcondition "setting width does not change height". The is-a test in English is not enough; the behavioural contract decides.
 
+```diagram
+{"type":"sequence","title":"resize(r) called with a Square","actors":["resize()","Rectangle& r","Square state"],"gap":170,"reveal":true,"messages":[
+ {"from":"resize()","to":"Rectangle& r","label":"setWidth(5)","why":"The caller relies on Rectangle's contract: width changes, height does not."},
+ {"from":"Rectangle& r","to":"Square state","label":"w = h = 5","why":"Square's override keeps its own invariant (sides equal) by changing height too."},
+ {"from":"resize()","to":"Rectangle& r","label":"setHeight(4)","why":"The caller now sets height, expecting width to stay 5."},
+ {"from":"Rectangle& r","to":"Square state","label":"w = h = 4","why":"Square again changes both sides."},
+ {"from":"resize()","to":"Rectangle& r","label":"area() == 20 ?","hl":true,"why":"area() is 16, so the assertion fails. Square compiled fine but broke the base's postcondition: an LSP violation."}]}
+```
+
 ## Good example
 
 ```cpp
@@ -962,6 +1280,17 @@ Neither promises independent width and height setters, so nothing is violated. I
 
 `Bird::fly()` with `Penguin : Bird` whose `fly()` throws. Every caller of `fly()` must now catch or check for penguins. Fix: split the hierarchy into `Bird` and `FlyingBird`, or make flying a composed capability.
 
+```diagram
+{"type":"flow","title":"Fixing Bird/Penguin by splitting the contract","gap":[180,100],"nodes":[
+ {"id":"b","label":"Bird","sub":"eat()  layEggs()","col":1,"row":0},
+ {"id":"fb","label":"FlyingBird","sub":"fly()","col":0,"row":1,"hl":true},
+ {"id":"p","label":"Penguin","sub":"swim()","col":2,"row":1},
+ {"id":"s","label":"Sparrow","col":0,"row":2},
+ {"id":"m","label":"migrate(FlyingBird&)","sub":"only accepts fliers","kind":"note","col":1,"row":2}],
+ "edges":[{"from":"fb","to":"b","label":"inherits"},{"from":"p","to":"b","label":"inherits"},{"from":"s","to":"fb","label":"inherits"},{"from":"m","to":"fb","label":"uses","style":"dashed"}],
+ "caption":"Penguin never promises fly(), so no override has to throw, and code that needs flight asks for FlyingBird in its type."}
+```
+
 ## Detecting LSP violations
 
 - Overrides that throw `NotSupported` or do nothing.
@@ -971,8 +1300,22 @@ Neither promises independent width and height setters, so nothing is violated. I
 
 ## Pitfalls
 
-- Thinking LSP is about signatures. The compiler already checks signatures; LSP is about *behaviour*.
+> [!PITFALL]
+> Thinking LSP is about signatures. The compiler already checks signatures; LSP is about *behaviour*.
+
 - Using inheritance for code reuse between things that only look similar.
+
+> [!DEEP] Behavioural subtyping, variance and the history rule
+> - **Source**: Barbara Liskov's 1987 keynote "Data Abstraction and Hierarchy", formalised by Liskov and Jeannette Wing (1994, "A Behavioral Notion of Subtyping"). Their definition adds the **history constraint**: a subtype must not allow state changes the base type forbids. A mutable `Point` subclass of an immutable `Point` violates it, even if every method keeps pre/postconditions.
+> - **Variance rules that follow from LSP**: return types may be *covariant* (an override may return a more specific type: C++ allows this for pointers/references), parameter types may be *contravariant* (accept more general input; C++ does not support this for overriding, it creates an overload instead), and exceptions may only be narrower (Java enforces this for checked exceptions).
+> - **Design by Contract** (Meyer, Eiffel) makes it mechanical: an override's precondition is OR-ed with the base's (can only weaken) and its postcondition AND-ed (can only strengthen).
+> - **Real-world violations**: Java's `Collections.unmodifiableList` returns a `List` whose `add` throws `UnsupportedOperationException`, a documented, deliberate LSP violation. C++'s `std::vector<bool>` is the template analogue: it is not a container of `bool` in the usual sense.
+> - **In LLD**: model capabilities as separate small interfaces (`Refuelable`, `Chargeable`) so `ElectricCar` never has to stub out `refuel()`; that is LSP and ISP working together.
+
+> [!REMEMBER]
+> - Substitutable means behaviourally, not just by signature.
+> - Overrides: no stronger preconditions, no weaker postconditions, invariants preserved.
+> - Smells: throwing "not supported", empty overrides, `dynamic_cast` special cases.
 
 ### Interview angle
 
@@ -994,17 +1337,22 @@ Rectangle/Square and Bird/Penguin are the expected examples. Strong answers ment
 # SOLID: Interface Segregation Principle
 <!-- mins: 6 | tags: solid, isp, design -->
 
+> [!TLDR]
+> **Interface Segregation**: clients should not depend on methods they do not use. Split fat interfaces into small role interfaces (`Printer`, `Scanner`, `Fax`), let a class implement several, and make functions accept the narrowest one they need. Throwing "not supported" overrides are the tell-tale smell.
+
 ## The problem
 
 A fat interface forces every implementer to write methods it does not need. A basic printer must implement `fax()` and `scan()` by throwing exceptions, which also breaks Liskov. Clients that only print still recompile when the fax method changes.
 
 ## Intuition
 
-A restaurant menu split into breakfast, lunch and drinks lets you read only the part you need. A single 40-page menu makes everyone wade through everything. Interfaces should be shaped by what each client uses.
+> [!ANALOGY]
+> A restaurant menu split into breakfast, lunch and drinks lets you read only the part you need. A single 40-page menu makes everyone wade through everything. Interfaces should be shaped by what each client uses.
 
 ## Precise statement
 
-**Clients should not be forced to depend on methods they do not use.** Prefer several small, role-specific interfaces over one large general-purpose interface.
+> [!KEY]
+> **Clients should not be forced to depend on methods they do not use.** Prefer several small, role-specific interfaces over one large general-purpose interface.
 
 ## Bad example
 
@@ -1049,14 +1397,45 @@ void printReport(Printer& p) { p.print("report"); }   // depends only on what it
 
 `printReport` accepts both machines and is unaffected by any change to `Fax`.
 
+```diagram
+{"type":"compare","title":"One fat Machine vs role interfaces","cols":[
+ {"title":"Before: Machine","points":["print(), scan(), fax() in one interface","BasicPrinter throws in scan() and fax()","printReport() recompiles when fax() changes","Also breaks LSP: callers can't trust scan()"],"verdict":"Clients see what they don't use"},
+ {"title":"After: Printer, Scanner, Fax","points":["Each interface is one role","BasicPrinter implements only Printer","OfficeMachine implements all three","printReport(Printer&) sees only print()"],"verdict":"Clients see only their slice","hl":true}]}
+```
+
+```diagram
+{"type":"flow","title":"Role interfaces and their clients","gap":[180,100],"nodes":[
+ {"id":"p","label":"«interface» Printer","sub":"print()","col":0,"row":0,"hl":true},
+ {"id":"s","label":"«interface» Scanner","sub":"scan()","col":1,"row":0},
+ {"id":"f","label":"«interface» Fax","sub":"fax()","col":2,"row":0},
+ {"id":"bp","label":"BasicPrinter","col":0,"row":1},
+ {"id":"om","label":"OfficeMachine","col":1,"row":1},
+ {"id":"r","label":"printReport()","kind":"note","col":2,"row":1}],
+ "edges":[{"from":"bp","to":"p","label":"implements","style":"dashed"},{"from":"om","to":"p","style":"dashed"},{"from":"om","to":"s","label":"implements","style":"dashed"},{"from":"om","to":"f","style":"dashed"},{"from":"r","to":"p","label":"uses","bend":30}],
+ "caption":"printReport depends on Printer alone, so it works with both machines and never notices changes to Scanner or Fax."}
+```
+
 ## ISP vs SRP
 
 SRP is about why a *class* changes. ISP is about what a *client* sees. A class can have one responsibility yet still expose a fat interface to clients that use only a slice; ISP says split the interface view.
 
 ## Pitfalls
 
-- Going to one-method interfaces for everything. Group methods that are always used together.
+> [!PITFALL]
+> Going to one-method interfaces for everything. Group methods that are always used together.
+
 - Splitting interfaces but then passing the concrete `OfficeMachine` everywhere, which reintroduces the dependency. Parameters should take the narrowest interface needed.
+
+> [!DEEP] Where ISP came from, and what it costs in C++
+> - **Origin**: Robert Martin consulting for Xerox in the 1990s: a single `Job` class used by every printer task meant a tiny change to stapling recompiled and redeployed everything, taking around an hour per build. Splitting it into role interfaces cut the dependency graph. In C++, ISP is partly about **build times**: a header that every client includes is a recompilation hub.
+> - **Object size**: a class implementing three polymorphic interfaces under the Itanium ABI carries a vptr per base sub-object that cannot share the primary one, so `OfficeMachine` holds three vptrs (24 bytes) and casts to `Scanner&` adjust `this`. Rarely matters, but it is the honest answer to "is ISP free?".
+> - **Role interfaces vs header interfaces** (Martin Fowler): a *header interface* mirrors every public method of a class; a *role interface* is defined by what one client needs. ISP asks for role interfaces, ideally declared next to the client that uses them (which also satisfies DIP).
+> - **Static alternative**: with templates or C++20 concepts, `printReport` can require only `p.print(doc)` to be valid; there is no interface to segregate because the constraint is exactly the client's usage.
+
+> [!REMEMBER]
+> - Clients depend only on what they call.
+> - Smell: implementers with empty or throwing methods.
+> - Parameters take the narrowest interface; classes may implement many.
 
 ### Interview angle
 
@@ -1076,28 +1455,41 @@ In LLD, ISP appears as capability interfaces: `Payable`, `Refundable`, `Cancella
 # SOLID: Dependency Inversion Principle
 <!-- mins: 8 | tags: solid, dip, dependency-injection -->
 
+> [!TLDR]
+> **Dependency Inversion**: business logic should depend on an **interface it owns** (`OrderRepository`), and the low-level detail (`MySqlOrderRepository`) implements it. Dependencies are passed in from outside (**dependency injection**, preferably via the constructor). The result: swap MySQL for Postgres or an in-memory fake without touching `OrderService`.
+
 ## The problem
 
 A `NotificationService` that creates `SmtpEmailSender` inside itself is welded to SMTP. Switching to SMS, or testing without sending real emails, requires editing the service. High-level business logic is held hostage by a low-level detail.
 
 ## Intuition
 
-A lamp does not solder itself to the power plant; it uses a standard socket. The socket (abstraction) is defined for the lamp's needs, and any power source that fits the socket works. Both sides depend on the socket, not on each other.
+> [!ANALOGY]
+> A lamp does not solder itself to the power plant; it uses a standard socket. The socket (abstraction) is defined for the lamp's needs, and any power source that fits the socket works. Both sides depend on the socket, not on each other.
 
 ## Precise statement
 
-1. **High-level modules should not depend on low-level modules. Both should depend on abstractions.**
-2. **Abstractions should not depend on details. Details should depend on abstractions.**
+> [!KEY]
+> 1. **High-level modules should not depend on low-level modules. Both should depend on abstractions.**
+> 2. **Abstractions should not depend on details. Details should depend on abstractions.**
 
 "Inversion" refers to the direction of the source-code dependency. Normally high-level code calls and imports low-level code. With DIP, the low-level class imports and implements an interface owned by the high-level side.
 
-```text
-Before:  OrderService ---> MySqlDatabase
-
-After:   OrderService ---> <<interface>> OrderRepository
-                                   ^
-                                   |  implements
-                          MySqlOrderRepository
+```diagram
+{"type":"flow","title":"The dependency arrow flips","gap":[185,100],"nodes":[
+ {"id":"os","label":"OrderService","sub":"business logic","col":0,"row":0},
+ {"id":"db","label":"MySqlDatabase","sub":"insert(row)","kind":"store","col":1,"row":0}],
+ "edges":[{"from":"os","to":"db","label":"creates and calls","hl":true}],
+ "steps":[
+  {"note":"Before: the high-level service depends on a concrete low-level class. Changing the database or testing without one means editing OrderService."},
+  {"nodes":[
+   {"id":"os","label":"OrderService","sub":"place(order)","col":0,"row":0},
+   {"id":"repo","label":"«interface» OrderRepository","sub":"save(order) = 0","col":1,"row":0,"hl":true},
+   {"id":"my","label":"MySqlOrderRepository","sub":"save() via SQL","kind":"store","col":0.5,"row":1},
+   {"id":"mem","label":"InMemoryOrderRepository","sub":"save() into a vector","col":1.5,"row":1},
+   {"id":"main","label":"main() / composition root","sub":"builds and injects","kind":"note","col":2,"row":0}],
+   "edges":[{"from":"os","to":"repo","label":"depends on"},{"from":"my","to":"repo","label":"implements","style":"dashed","hl":true},{"from":"mem","to":"repo","label":"implements","style":"dashed","hl":true},{"from":"main","to":"os","label":"injects repo","bend":-40}],
+   "note":"After: both sides depend on the interface owned by the business layer. The detail's arrow now points up: that is the inversion."}]}
 ```
 
 ## Bad example
@@ -1178,6 +1570,24 @@ Trade-off: no runtime swapping and longer compile times, but faster calls.
 - Creating an interface for every class, even stable ones like `std::string` utilities. Abstract where change or testing actually demands it.
 - Injecting a service locator (global registry) instead of the real dependencies; it hides what a class needs.
 - Interfaces shaped like the low-level detail (`executeSql`) instead of the high-level need (`save`) defeat the purpose.
+
+```diagram
+{"type":"compare","title":"OrderService before and after DIP","cols":[
+ {"title":"Before","points":["MySqlDatabase db_ member, created inside","Business code imports SQL code","Tests need a real database","Postgres = edit OrderService"],"verdict":"Policy depends on detail"},
+ {"title":"After","points":["OrderRepository interface owned by business layer","Repository injected via constructor","Tests inject InMemoryOrderRepository","Postgres = one new class + wiring change"],"verdict":"Detail depends on policy","hl":true}]}
+```
+
+> [!DEEP] Composition roots, ports and adapters, and ownership of injected dependencies
+> - **Composition root**: wire the whole object graph in one place near `main()` (or a test fixture). Everything else just receives its dependencies. This keeps `new`/`make_unique` of concrete classes out of business code and makes the wiring readable in one screen.
+> - **Who owns the interface matters**: DIP says the abstraction belongs to the *high-level* package. If `OrderRepository` lives in the database library, the business layer still depends on that library and nothing was inverted. Hexagonal architecture (Alistair Cockburn, "ports and adapters") generalises this: the domain defines ports (interfaces); adapters for HTTP, SQL, Kafka implement them.
+> - **Ownership of injected objects in C++**: take `OrderRepository&` (or a raw pointer) when the caller guarantees the repository outlives the service; take `std::unique_ptr<OrderRepository>` when the service should own it; use `shared_ptr` only when lifetime is genuinely shared. The example above uses `shared_ptr` for simplicity, but `unique_ptr` is usually the better default.
+> - **Seams**: besides virtual interfaces (object seams) and templates (compile-time seams), C++ offers *link seams*: link a fake implementation of the same functions in tests. Useful for legacy code that cannot be restructured.
+> - **DI containers** (Spring, Guice, .NET) automate wiring via reflection; C++ projects usually wire by hand, or use Boost.DI / Google's Fruit for compile-time containers.
+
+> [!REMEMBER]
+> - Business logic depends on interfaces it owns; details implement them.
+> - DIP is the principle, DI the technique, IoC the broader idea; prefer constructor injection.
+> - Shape interfaces by the high-level need (`save`), never by the detail (`executeSql`).
 
 ### Interview angle
 

@@ -17,6 +17,17 @@
     { id: 'deep-learning', title: 'Deep Learning', group: 'AI', bg: '#301a12', fg: '#ff8f5a', motif: 'neurons' },
     { id: 'genai-llms', title: 'GenAI & LLMs', group: 'AI', bg: '#2a0f2e', fg: '#ff6fb1', motif: 'attention' },
     { id: 'ai-frontier', title: 'AI Frontier', group: 'AI', bg: '#0d1b33', fg: '#7fb2ff', motif: 'rays' },
+    { id: 'ml-coding', title: 'ML Coding Drills', group: 'AI · Expert', bg: '#132530', fg: '#8fdcff', motif: 'code' },
+    { id: 'rl', title: 'Reinforcement Learning', group: 'AI · Expert', bg: '#0f2a22', fg: '#5fe0a8', motif: 'loop' },
+    { id: 'prob-ml', title: 'Probabilistic ML', group: 'AI · Expert', bg: '#1a2440', fg: '#9ab8ff', motif: 'bell' },
+    { id: 'ml-theory', title: 'Learning Theory & Optimization', group: 'AI · Expert', bg: '#26203a', fg: '#c3a6ff', motif: 'bound' },
+    { id: 'vision-repr', title: 'Vision & Representation Learning', group: 'AI · Expert', bg: '#102a33', fg: '#66d9ef', motif: 'eye' },
+    { id: 'gen-models', title: 'Generative Models', group: 'AI · Expert', bg: '#2c1430', fg: '#f59bd6', motif: 'noise' },
+    { id: 'llm-training', title: 'Training LLMs from Scratch', group: 'AI · Expert', bg: '#2d1a10', fg: '#ffad6b', motif: 'loss' },
+    { id: 'llm-systems', title: 'GPUs & LLM Systems', group: 'AI · Expert', bg: '#14261a', fg: '#8ee06f', motif: 'gpu' },
+    { id: 'applied-ml', title: 'Applied ML & ML System Design', group: 'AI · Expert', bg: '#2a2410', fg: '#e6d36a', motif: 'funnel' },
+    { id: 'ai-safety-interp', title: 'Interpretability, Alignment & Evals', group: 'AI · Expert', bg: '#1a1a33', fg: '#a6a6ff', motif: 'lens' },
+    { id: 'playbook', title: 'Playbook', group: 'Career', bg: '#33190f', fg: '#ff9a6b', motif: 'target' },
     { id: 'behavioral', title: 'Behavioral & HR', group: 'Interview', bg: '#33220f', fg: '#e8c07d', motif: 'quotes' },
   ];
 
@@ -26,8 +37,9 @@
     cs: { title: 'CS fundamentals', tracks: ['os', 'dbms', 'networks', 'oop-lld', 'cpp'] },
     sdf: { title: 'System design', tracks: ['sd-fundamentals'] },
     sdc: { title: 'System design case study', tracks: ['sd-case-studies'] },
-    ml: { title: 'ML / GenAI', tracks: ['python-for-ml', 'math-for-ml', 'ml-foundations', 'deep-learning', 'genai-llms', 'ai-frontier'] },
+    ml: { title: 'ML / GenAI', tracks: ['python-for-ml', 'math-for-ml', 'ml-foundations', 'deep-learning', 'genai-llms', 'ml-coding', 'ai-frontier', 'rl', 'llm-training', 'llm-systems', 'prob-ml', 'ml-theory', 'gen-models', 'vision-repr', 'applied-ml', 'ai-safety-interp'] },
     beh: { title: 'Behavioral', tracks: ['behavioral'] },
+    play: { title: 'Playbook', tracks: ['playbook'] },
   };
 
   // [title, difficulty]
@@ -254,6 +266,7 @@
 
   const PHONE = [
     { id: 'cards', label: 'Flashcards (morning, 10–15 min)' },
+    { id: 'phone-play', label: 'Playbook: how people land top jobs', q: 'play', n: 1 },
     { id: 'phone-cs', label: 'CS lessons on the phone (commute / lunch)', q: 'cs', n: 3 },
   ];
 

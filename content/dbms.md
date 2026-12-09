@@ -1,26 +1,34 @@
 # DBMS and SQL: map of this track
 <!-- mins: 4 | tags: dbms, overview -->
 
+> [!TLDR]
+> Database knowledge comes in four layers: **modelling** (what the data is), **SQL** (how you ask for it), the **engine** (indexes, transactions, storage) and **distribution** (replication, sharding). Interviews probe mechanism and trade-offs at every layer, so this track builds them bottom-up, each on the previous one.
+
 Almost every backend interview touches databases. Sometimes it is a direct question ("what is an index?"), sometimes a SQL query on a whiteboard, and sometimes it hides inside system design ("how would you store this, and how does it scale?").
 
 This track builds the subject from the ground up so each idea rests on the previous one. You do not need any prior database knowledge.
 
 ## The four layers
 
-Think of a database like a restaurant. The menu is the **data model** (what you can ask for). The order language is **SQL**. The kitchen is the **engine** (indexes, storage, transactions). The chain of branches is the **distributed** layer (replication, sharding).
+> [!ANALOGY] The restaurant
+> The menu is the **data model** (what you can ask for). The order language is **SQL**. The kitchen is the **engine** (indexes, storage, transactions). The chain of branches is the **distributed** layer (replication, sharding).
 
-```text
-+-------------------------------------------------------------+
-| 4. Distributed: CAP, replication, sharding, NoSQL families   |
-+-------------------------------------------------------------+
-| 3. Engine: indexes, query plans, transactions, locks, MVCC, |
-|    WAL and recovery, storage engines (B-tree vs LSM)        |
-+-------------------------------------------------------------+
-| 2. SQL: SELECT, joins, GROUP BY, subqueries, window funcs   |
-+-------------------------------------------------------------+
-| 1. Modelling: relational model, keys, ER diagrams,          |
-|    normalization                                            |
-+-------------------------------------------------------------+
+```diagram
+{"type":"stack","title":"The four layers of database knowledge","layers":[
+ {"label":"Distributed: CAP, replication, sharding","sub":"NoSQL families","tag":"4"},
+ {"label":"Engine: indexes, plans, transactions","sub":"locks, MVCC, WAL, B-tree vs LSM","tag":"3","hl":true},
+ {"label":"SQL: SELECT, joins, GROUP BY","sub":"subqueries, window functions","tag":"2"},
+ {"label":"Modelling: relational model, keys","sub":"ER diagrams, normalization","tag":"1"}],
+ "caption":"Each layer rests on the one below; most 'why is this slow / wrong?' answers live in layer 3."}
+```
+
+```diagram
+{"type":"mindmap","center":"DBMS","width":520,"branches":[
+ {"label":"Modelling","items":["Relational model","Keys","ER diagrams","Normalization"]},
+ {"label":"SQL","items":["Joins","GROUP BY","Subqueries","Window functions","Classic queries"]},
+ {"label":"Engine","items":["Indexes","Query plans","ACID & isolation","Locks / MVCC","WAL & storage"],"hl":true},
+ {"label":"Distributed","items":["CAP / PACELC","Replication","Sharding","NoSQL families"]},
+ {"label":"Practice","items":["Pools","N+1","Pagination","Migrations","ORM"]}]}
 ```
 
 ## Lesson order
@@ -35,6 +43,9 @@ Think of a database like a restaurant. The menu is the **data model** (what you 
 
 ## What interviewers actually test at SDE-1/SDE-2
 
+> [!INTERVIEW] The four things being graded
+> Fluency, mechanism, trade-offs and concurrency correctness. Vocabulary alone scores nothing; always follow a definition with "and that is because the engine does X".
+
 - **SQL fluency**: can you write a correct join plus GROUP BY plus window function under time pressure, and handle NULLs?
 - **Mechanism, not vocabulary**: not "what is an index" but "why does this composite index not help this query?"
 - **Trade-offs**: normalized vs denormalized, SQL vs NoSQL, sync vs async replication, optimistic vs pessimistic locking.
@@ -44,7 +55,21 @@ Think of a database like a restaurant. The menu is the **data model** (what you 
 
 Read one lesson per sitting. Before reading the recall section, try to explain the core mechanism aloud in two sentences. Then answer "Check yourself" from memory. The flashcards feed spaced repetition, so you will see them again.
 
-For SQL lessons, mentally run each query on the tiny tables shown. Being able to predict output row by row is the skill that transfers to interviews.
+> [!KEY]
+> For SQL lessons, mentally run each query on the tiny tables shown. Being able to predict output row by row is the skill that transfers to interviews.
+
+> [!DEEP] The canon experts have actually read
+> - **Codd (1970)**, "A Relational Model of Data for Large Shared Data Banks": the origin of tables, keys and data independence.
+> - **System R (IBM, 1970s)** and **Selinger et al. (1979)**: cost-based optimization with dynamic programming over join orders; still the skeleton of every optimizer.
+> - **Mohan et al., ARIES (1992)**: the recovery algorithm (WAL, redo-then-undo, CLRs) behind DB2, SQL Server and, in spirit, InnoDB.
+> - **Hellerstein, Stonebraker, Hamilton, "Architecture of a Database System" (2007)**: the best single map of engine internals.
+> - **Dynamo (Amazon, 2007)**, **Bigtable (Google, 2006)** and **Spanner (Google, 2012)**: the three papers behind leaderless KV stores, LSM wide-column stores and globally consistent SQL.
+> - **Kleppmann, *Designing Data-Intensive Applications* (2017)**: the modern synthesis; most senior-level interview questions trace back to it.
+
+> [!REMEMBER]
+> - Four layers: modelling, SQL, engine, distributed. Each builds on the one below.
+> - Interviews test mechanism and trade-offs, not definitions.
+> - Practise predicting query output row by row on tiny tables.
 
 ### Check yourself
 - Name the four layers this track is organized into :: Data modelling, SQL, engine internals (indexes, transactions, storage), and distributed concerns (replication, sharding, NoSQL)
@@ -60,6 +85,9 @@ For SQL lessons, mentally run each query on the tiny tables shown. Being able to
 # Why databases, DBMS architecture and the relational model
 <!-- mins: 8 | tags: dbms, relational-model -->
 
+> [!TLDR]
+> Plain files break under concurrent writers, crashes, lookups, integrity rules and access control. A **DBMS** solves all five behind a declarative language, using a layered engine (parser, optimizer, executor, transactions, WAL, buffer pool, storage). The **relational model** (Codd, 1970) stores data as tables of rows, and lets you change storage without changing queries.
+
 ## The problem with plain files
 
 Suppose you store users in `users.csv`. It works until reality arrives:
@@ -72,30 +100,32 @@ Suppose you store users in `users.csv`. It works until reality arrives:
 
 A **database management system (DBMS)** is software that solves exactly these problems: concurrent access, crash safety, fast lookup, integrity rules, and security, behind a declarative query language.
 
+```diagram
+{"type":"compare","title":"Plain file vs DBMS","cols":[
+ {"title":"users.csv","points":["Concurrent appends interleave","Crash leaves half-written data","Every lookup is a full scan","No referential integrity","All-or-nothing access"],"verdict":"Fine for one writer, tiny data"},
+ {"title":"DBMS","points":["Locks / MVCC isolate writers","WAL makes commits atomic and durable","Indexes give O(log n) lookups","Constraints reject bad data","GRANT per table / column"],"verdict":"Built for shared, long-lived data","hl":true}]}
+```
+
 ## Analogy
 
-A file is a notebook on a shared desk. A DBMS is a librarian: you ask for "all books by Knuth published after 1990" and the librarian decides how to find them, makes sure two people do not scribble on the same page at once, and keeps a journal so nothing is lost if the lights go out.
+> [!ANALOGY] The librarian
+> A file is a notebook on a shared desk. A DBMS is a librarian: you ask for "all books by Knuth published after 1990" and the librarian decides how to find them, makes sure two people do not scribble on the same page at once, and keeps a journal so nothing is lost if the lights go out.
 
 ## DBMS architecture overview
 
-```text
- Client (app, psql)
-      |  SQL text
-      v
-+----------------------------+
-| Query processor            |
-|  parser -> rewriter ->     |
-|  optimizer -> executor     |
-+----------------------------+
-| Transaction manager        |  locks / MVCC, isolation
-| Recovery manager           |  write-ahead log (WAL)
-+----------------------------+
-| Buffer pool (page cache)   |  hot pages kept in RAM
-+----------------------------+
-| Storage manager            |  data files, index files
-+----------------------------+
-      |
-     Disk / SSD
+```diagram
+{"type":"stack","title":"Inside a DBMS","layers":[
+ {"label":"Client (app, psql)","sub":"sends SQL text","tag":"in"},
+ {"label":"Parser → rewriter","sub":"syntax, names, views"},
+ {"label":"Optimizer","sub":"chooses a plan","hl":true},
+ {"label":"Executor","sub":"pulls rows through operators"},
+ {"label":"Transaction manager","sub":"locks / MVCC, isolation"},
+ {"label":"Recovery manager","sub":"write-ahead log (WAL)"},
+ {"label":"Buffer pool","sub":"hot pages kept in RAM"},
+ {"label":"Storage manager","sub":"data files, index files"},
+ {"label":"Disk / SSD","tag":"out"}],
+ "side":[{"label":"Query processor","from":1,"to":3},{"label":"ACID","from":4,"to":5}],
+ "caption":"SQL text flows down; pages flow up. The optimizer decides HOW, you only said WHAT."}
 ```
 
 - **Parser** checks syntax and resolves table/column names.
@@ -104,7 +134,8 @@ A file is a notebook on a shared desk. A DBMS is a librarian: you ask for "all b
 - **Buffer pool** caches fixed-size pages (typically 8 KB in Postgres, 16 KB in InnoDB) so most reads avoid disk.
 - **Transaction and recovery managers** give you ACID (covered later).
 
-The key idea is **data independence**. You change indexes or storage layout and your SQL does not change. That separation is called physical data independence; changing the logical schema without breaking applications (for example via views) is logical data independence.
+> [!KEY] Data independence
+> You change indexes or storage layout and your SQL does not change. That separation is called **physical** data independence; changing the logical schema without breaking applications (for example via views) is **logical** data independence.
 
 ## The relational model
 
@@ -132,12 +163,10 @@ CREATE TABLE employee (
 );
 ```
 
-```text
-emp_id | name  | dept_id | salary
--------+-------+---------+-------
-1      | Asha  | 10      | 90000
-2      | Ravi  | 20      | 75000
-3      | Meera | 10      | 82000
+```diagram
+{"type":"matrix","title":"Relation employee: degree 4, cardinality 3","cols":["emp_id","name","dept_id","salary"],"rows":["t1","t2","t3"],
+ "values":[[1,"Asha",10,90000],[2,"Ravi",20,75000],[3,"Meera",10,82000]],"hl":[[1,0],[1,1],[1,2],[1,3]],
+ "caption":"Each row is a tuple, each column an attribute; the highlighted tuple is one fact: Ravi works in dept 20."}
 ```
 
 Degree is 4, cardinality is 3.
@@ -157,12 +186,25 @@ Degree is 4, cardinality is 3.
 
 ## Common pitfalls
 
-- Assuming rows come back in insertion order. Without `ORDER BY`, the order is whatever the plan produces and can change between runs.
-- Confusing "cardinality of a table" (row count) with "cardinality of a relationship" (1:1, 1:N, M:N) or "cardinality of a column" (number of distinct values). Same word, three meanings.
+> [!PITFALL] Insertion order is not a guarantee
+> Assuming rows come back in insertion order. Without `ORDER BY`, the order is whatever the plan produces and can change between runs (a parallel scan, a new index or Postgres's synchronized sequential scans all reorder output).
 
-### Interview angle
+> [!PITFALL] "Cardinality" has three meanings
+> Cardinality of a table (row count), of a relationship (1:1, 1:N, M:N), or of a column (number of distinct values). Same word, three meanings; say which one you mean.
 
-"Why not just use files?" Answer with the five problems: concurrency, crash recovery, efficient querying, integrity, security. Then mention that a DBMS gives these through transactions, WAL, indexes, constraints, and permissions. Follow-up might be "what is data independence?" Give the physical vs logical distinction.
+> [!INTERVIEW] "Why not just use files?"
+> Answer with the five problems: concurrency, crash recovery, efficient querying, integrity, security. Then mention that a DBMS gives these through transactions, WAL, indexes, constraints, and permissions. Follow-up might be "what is data independence?" Give the physical vs logical distinction.
+
+> [!DEEP] Why databases manage their own memory
+> - The buffer pool uses replacement policies tuned for database access: Postgres uses a **clock-sweep** with usage counts; InnoDB uses a **midpoint-insertion LRU** (new pages enter at the 3/8 "old" sublist so one big scan cannot flush the hot set). Plain LRU fails on sequential flooding.
+> - InnoDB usually opens files with `O_DIRECT` to skip the OS page cache (no double buffering); Postgres deliberately relies on the OS cache too, which is why `shared_buffers` is typically only ~25% of RAM.
+> - Using `mmap` instead of a buffer pool looks attractive but loses control over eviction order and flush timing (bad for WAL ordering), and page-fault stalls cannot be scheduled. See Crotty, Leis and Pavlo, "Are You Sure You Want to Use MMAP in Your DBMS?" (CIDR 2022).
+> - The executor classically uses the **Volcano/iterator model** (Graefe, 1994): each operator exposes `next()`. Analytic engines use vectorized batches (MonetDB/X100, DuckDB) or compile queries to machine code (HyPer, Umbra) to cut per-row overhead.
+
+> [!REMEMBER]
+> - Files fail on concurrency, crashes, lookup, integrity, security; a DBMS fixes all five.
+> - Query path: parser → optimizer → executor, over transactions, WAL, buffer pool, storage.
+> - SQL tables are unordered bags; only ORDER BY guarantees order.
 
 ### Check yourself
 - List five problems a DBMS solves that plain files do not :: Concurrent access, crash safety, efficient lookup, integrity constraints, access control
@@ -183,11 +225,15 @@ Degree is 4, cardinality is 3.
 # Keys and constraints
 <!-- mins: 9 | tags: dbms, keys, constraints -->
 
+> [!TLDR]
+> A **key** is a set of columns that pins down exactly one row; candidate keys are the minimal ones, and you pick one as the **primary key**. **Constraints** (NOT NULL, UNIQUE, CHECK, FOREIGN KEY) are rules the database enforces on every write, so bad data is rejected at the door instead of cleaned up later.
+
 ## Why keys exist
 
 A table is useless if you cannot point at exactly one row. "Update Ravi's salary" fails if there are two Ravis. A **key** is a set of columns whose values uniquely identify a row. Keys are also how tables reference each other.
 
-Analogy: in a country, a name is not unique, but a passport number is. Name plus date of birth plus city is probably unique too, but clumsy.
+> [!ANALOGY]
+> In a country, a name is not unique, but a passport number is. Name plus date of birth plus city is probably unique too, but clumsy.
 
 ## The key family, precisely
 
@@ -206,11 +252,15 @@ Assume `roll_no`, `email`, and `aadhaar` are each unique.
 - **Composite key**: a key made of more than one column, e.g. `(order_id, line_no)` in an order-items table.
 - **Foreign key (FK)**: a column (or set) in one table that refers to a candidate key (usually the PK) of another table.
 
-```text
-All column sets
-  ⊇ Super keys
-      ⊇ Candidate keys (minimal)
-          = Primary key (one chosen) + Alternate keys (the rest)
+```diagram
+{"type":"stack","title":"The key family (student table)","layers":[
+ {"label":"All column sets","sub":"2^5 subsets"},
+ {"label":"Super keys","sub":"{roll_no, name}, {email, phone}, ..."},
+ {"label":"Candidate keys (minimal)","sub":"{roll_no}, {email}, {aadhaar}","hl":true},
+ {"label":"Primary key (one chosen)","sub":"{roll_no}"},
+ {"label":"Alternate keys (the rest)","sub":"{email}, {aadhaar}"}],
+ "side":[{"label":"each ⊇ the next","from":0,"to":2},{"label":"split","from":3,"to":4}],
+ "caption":"Minimality is the whole difference between a super key and a candidate key."}
 ```
 
 ## Surrogate vs natural keys
@@ -218,9 +268,17 @@ All column sets
 - **Natural key**: comes from the real world (email, ISBN, PAN number).
 - **Surrogate key**: system-generated with no business meaning (auto-increment `id`, UUID).
 
-Prefer surrogate PKs in most OLTP schemas because natural keys **change** (people change emails), can be **long** (every index and FK copies the PK), and sometimes turn out **not unique** after all. Keep the natural key as a `UNIQUE` alternate key so you still enforce the business rule.
+> [!KEY] Default to a surrogate PK, keep the natural key UNIQUE
+> Prefer surrogate PKs in most OLTP schemas because natural keys **change** (people change emails), can be **long** (every index and FK copies the PK), and sometimes turn out **not unique** after all. Keep the natural key as a `UNIQUE` alternate key so you still enforce the business rule.
 
 Auto-increment vs UUID: auto-increment is compact and inserts in order (good for B-tree locality) but leaks row counts and needs a central generator. Random UUIDv4 is globally unique without coordination but inserts at random positions in the index, causing page splits. Time-ordered IDs (UUIDv7, Snowflake IDs) get both benefits.
+
+```diagram
+{"type":"compare","title":"Choosing an ID","cols":[
+ {"title":"Auto-increment","points":["8 bytes, ordered inserts","Leaks counts, guessable","Needs one generator"],"verdict":"Single-node OLTP"},
+ {"title":"UUIDv4","points":["16 bytes, no coordination","Random index positions","Page splits, cold cache"],"verdict":"Avoid as clustered PK"},
+ {"title":"UUIDv7 / Snowflake","points":["Time-ordered prefix","No central generator","Right-edge inserts"],"verdict":"Distributed default","hl":true}]}
+```
 
 ## Constraints
 
@@ -267,20 +325,48 @@ Worked example: customer 7 has 3 orders. `DELETE FROM customer WHERE id = 7;`
 - With `CASCADE`: customer and its 3 orders deleted.
 - With `SET NULL`: customer deleted; 3 orders now have `customer_id = NULL` (fails here because the column is `NOT NULL`).
 
+```diagram
+{"type":"matrix","title":"DELETE FROM customer WHERE id = 7","items":[
+ {"label":"customer","cols":["id","email"],"values":[[5,"a@x"],[7,"b@x"]],"hl":[[1,0]]},
+ {"label":"orders","cols":["id","cust"],"values":[[101,7],[102,5],[103,7],[104,7]],"hl":[[0,1],[2,1],[3,1]]}],
+ "steps":[
+  {"note":"Customer 7 is referenced by orders 101, 103 and 104."},
+  {"items":[{"label":"customer","cols":["id","email"],"values":[[5,"a@x"],[7,"b@x"]],"hl":[[1,0]]},{"label":"orders","cols":["id","cust"],"values":[[101,7],[102,5],[103,7],[104,7]],"hl":[[0,1],[2,1],[3,1]]}],"note":"RESTRICT / NO ACTION: the delete is rejected; both tables unchanged."},
+  {"items":[{"label":"customer","cols":["id","email"],"values":[[5,"a@x"]]},{"label":"orders","cols":["id","cust"],"values":[[102,5]]}],"note":"CASCADE: the customer and its three orders are all deleted in the same statement."},
+  {"items":[{"label":"customer","cols":["id","email"],"values":[[5,"a@x"]]},{"label":"orders","cols":["id","cust"],"values":[[101,null],[102,5],[103,null],[104,null]],"hl":[[0,1],[2,1],[3,1]]}],"note":"SET NULL: orders survive as orphans with NULL (rejected here, since customer_id is NOT NULL)."}]}
+```
+
 ## Entity integrity
 
-The PK cannot be NULL. Otherwise you could not identify the row. That is **entity integrity**; referential integrity is about FKs.
+> [!KEY]
+> The PK cannot be NULL. Otherwise you could not identify the row. That is **entity integrity**; referential integrity is about FKs.
 
 ## Pitfalls
 
-- "A table can have multiple primary keys." No. One PK, which can be **composite** (multiple columns).
-- `UNIQUE` columns in most databases allow multiple NULLs, because NULL is not equal to NULL. SQL Server is the notable exception (allows only one NULL in a unique constraint by default).
-- FKs are not automatically indexed in Postgres. Deleting a parent then scans the child table to check references. Index your FK columns.
+> [!PITFALL] "A table can have multiple primary keys."
+> No. One PK, which can be **composite** (multiple columns).
+
+> [!PITFALL] UNIQUE and NULL
+> `UNIQUE` columns in most databases allow multiple NULLs, because NULL is not equal to NULL. SQL Server is the notable exception (allows only one NULL in a unique constraint by default). Postgres 15+ lets you opt in to one-NULL behaviour with `UNIQUE NULLS NOT DISTINCT`.
+
+> [!PITFALL] Unindexed foreign keys
+> FKs are not automatically indexed in Postgres. Deleting a parent then scans the child table to check references. Index your FK columns. (InnoDB creates the index for you if none exists.)
+
 - Many large companies drop FK constraints at scale (sharded tables, bulk loads) and enforce integrity in the application. Know that this is a trade-off, not a best practice.
 
-### Interview angle
+> [!INTERVIEW] Primary key vs unique key
+> Classic question: "difference between primary key and unique key." Answer: PK is NOT NULL and one per table, and in InnoDB it is the clustered index; UNIQUE allows NULL(s) and you can have many. Follow-up: "surrogate or natural key?" Give the change/size/uniqueness argument and mention keeping the natural key as UNIQUE.
 
-Classic question: "difference between primary key and unique key." Answer: PK is NOT NULL and one per table, and in InnoDB it is the clustered index; UNIQUE allows NULL(s) and you can have many. Follow-up: "surrogate or natural key?" Give the change/size/uniqueness argument and mention keeping the natural key as UNIQUE.
+> [!DEEP] What constraint enforcement really costs
+> - **FK checks take locks.** Inserting a child in Postgres takes a `FOR KEY SHARE` row lock on the parent so nobody deletes it mid-transaction; InnoDB takes a shared record lock on the parent index entry. Under heavy child inserts on one hot parent, this is a real contention point (and a classic deadlock source when combined with parent updates).
+> - **Deferrable constraints.** `DEFERRABLE INITIALLY DEFERRED` moves the check to COMMIT, which allows cyclic references or swapping two unique values inside one transaction. Postgres supports this for UNIQUE, PK, FK and EXCLUDE; NOT NULL and CHECK are always immediate.
+> - **Uniqueness is enforced by an index.** A UNIQUE constraint is a unique B-tree; concurrent inserts of the same key wait on each other's in-progress tuple rather than both succeeding. This is why `INSERT ... ON CONFLICT` / `MERGE` is the race-free upsert, while "SELECT then INSERT" is not.
+> - **UUIDv7 (RFC 9562, 2024)** puts a 48-bit Unix-millisecond timestamp first, so new keys land at the right edge of the B-tree like a sequence. History footnote: MySQL silently parsed and ignored CHECK constraints until 8.0.16 (2019).
+
+> [!REMEMBER]
+> - Super key ⊇ candidate key (minimal) → one PK, the rest are alternate keys.
+> - PK = UNIQUE + NOT NULL, one per table; FKs need an index on the child column.
+> - Surrogate, time-ordered PKs; keep natural keys as UNIQUE.
 
 ### Check yourself
 - Difference between super key and candidate key? :: A candidate key is a minimal super key: no column can be removed without losing uniqueness
@@ -302,9 +388,15 @@ Classic question: "difference between primary key and unique key." Answer: PK is
 # ER modelling and converting to tables
 <!-- mins: 10 | tags: dbms, er-model, schema-design -->
 
+> [!TLDR]
+> The **ER model** names the things (entities), their properties (attributes) and how they relate (1:1, 1:N, M:N). A small set of mechanical rules turns it into tables: FK on the many side, a **junction table** for M:N, a separate table for multivalued attributes. "Design the schema for X" interview questions are exactly this exercise.
+
 ## Why model first
 
-Before writing `CREATE TABLE`, you need to know what things exist and how they relate. The **Entity-Relationship (ER) model** is a whiteboard notation for that. In interviews, "design the schema for X" is really an ER modelling exercise followed by conversion to tables.
+Before writing `CREATE TABLE`, you need to know what things exist and how they relate. The **Entity-Relationship (ER) model** is a whiteboard notation for that.
+
+> [!INTERVIEW]
+> In interviews, "design the schema for X" is really an ER modelling exercise followed by conversion to tables.
 
 ## Building blocks
 
@@ -341,6 +433,9 @@ A **weak entity** cannot be identified by its own attributes alone; it depends o
 
 ## Conversion rules (memorize these)
 
+> [!KEY] The two rules that matter most
+> A 1:N relationship becomes an FK on the **N side**. An M:N relationship becomes a **junction table** holding both FKs. Everything else is a variation.
+
 1. **Strong entity** → table; simple attributes → columns; key → PK.
 2. **Composite attribute** → flatten into columns (`street`, `city`, `pin`).
 3. **Multivalued attribute** → separate table `(owner_id, value)` with composite PK.
@@ -364,6 +459,22 @@ Order    M ---- N Product        via OrderItem (qty, unit_price)
 Category 1 ---- N Product
 Customer M ---- N Product        via Review (rating, text)
 Customer: multivalued attribute phone
+```
+
+```diagram
+{"type":"flow","title":"E-commerce ER, already in table shape","gap":[170,90],"nodes":[
+ {"id":"ph","label":"customer_phone","sub":"multivalued","col":0,"row":0},
+ {"id":"cu","label":"Customer","col":1,"row":0},
+ {"id":"ad","label":"Address","col":2,"row":0},
+ {"id":"rv","label":"Review","sub":"rating, body","col":0,"row":1},
+ {"id":"or","label":"Order","col":1,"row":1},
+ {"id":"pr","label":"Product","col":0,"row":2},
+ {"id":"oi","label":"OrderItem","sub":"qty, unit_price","col":1,"row":2,"hl":true},
+ {"id":"ca","label":"Category","col":0,"row":3}],
+ "edges":[{"from":"cu","to":"ph","label":"1:N"},{"from":"cu","to":"ad","label":"1:N"},{"from":"cu","to":"or","label":"1:N"},
+ {"from":"ad","to":"or","label":"ship-to"},{"from":"cu","to":"rv","label":"1:N"},{"from":"rv","to":"pr","label":"N:1"},
+ {"from":"or","to":"oi","label":"1:N","hl":true},{"from":"oi","to":"pr","label":"N:1","hl":true},{"from":"ca","to":"pr","label":"1:N"}],
+ "caption":"Arrows point from the 1 side to the N side. The two M:N relationships (Order-Product, Customer-Product) became junction tables OrderItem and Review."}
 ```
 
 Tables:
@@ -424,7 +535,8 @@ CREATE TABLE review (
 );
 ```
 
-Notice `order_item.unit_price`. It looks redundant with `product.price`, but it is not: it records a historical fact (price when bought). Product price can change later. This is a frequent interview follow-up.
+> [!KEY] Snapshot historical facts
+> Notice `order_item.unit_price`. It looks redundant with `product.price`, but it is not: it records a historical fact (price when bought). Product price can change later. This is a frequent interview follow-up.
 
 ## Specialization and generalization (brief)
 
@@ -433,15 +545,36 @@ An `is-a` hierarchy: `Payment` specializes into `CardPayment` and `UpiPayment`. 
 - **Table per subtype** joined to a parent table by shared PK (normalized, needs joins).
 - **Table per concrete class** (no parent table; querying "all payments" needs UNION).
 
+```diagram
+{"type":"compare","title":"Mapping Payment → CardPayment / UpiPayment","cols":[
+ {"title":"Single table","points":["payment(type, card_no, upi_id, ...)","No joins, fast","Many NULLs, weak CHECKs"],"verdict":"Few, similar subtypes","hl":true},
+ {"title":"Table per subtype","points":["payment + card_payment + upi_payment","Shared PK, normalized","Join to read a full row"],"verdict":"Many subtype columns"},
+ {"title":"Table per concrete class","points":["card_payment, upi_payment only","No parent table","All payments = UNION"],"verdict":"Rarely queried together"}]}
+```
+
 ## Pitfalls
 
-- Putting the FK on the "1" side of a 1:N relationship. That forces a list into one cell.
-- Storing M:N as comma-separated IDs in a column. It breaks 1NF, cannot be indexed or FK-checked properly.
+> [!PITFALL] FK on the wrong side
+> Putting the FK on the "1" side of a 1:N relationship. That forces a list into one cell.
+
+> [!PITFALL] Comma-separated IDs
+> Storing M:N as comma-separated IDs in a column. It breaks 1NF, cannot be indexed or FK-checked properly.
+
 - Forgetting the uniqueness rule in the junction table, allowing duplicate reviews.
 
-### Interview angle
+> [!INTERVIEW] Narrate the design in this order
+> "Design the schema for an e-commerce / library / ride-hailing app." Narrate: entities, relationships with cardinality, then tables with PK/FK, then indexes for the main queries. Interviewers check that M:N becomes a junction table, that you capture historical values (price at purchase), and that constraints encode business rules (one review per customer-product).
 
-"Design the schema for an e-commerce / library / ride-hailing app." Narrate: entities, relationships with cardinality, then tables with PK/FK, then indexes for the main queries. Interviewers check that M:N becomes a junction table, that you capture historical values (price at purchase), and that constraints encode business rules (one review per customer-product).
+> [!DEEP] Modelling patterns seniors argue about
+> - **EAV (entity-attribute-value)** tables `(entity_id, attr, value)` look flexible but lose types, constraints and efficient queries (every attribute is a self-join). Modern alternative: typed columns for the core plus a `JSONB` column (with GIN index) for the long tail.
+> - **Polymorphic associations** (`comment.target_type, target_id` pointing to posts OR photos) cannot have a real FK. Fixes: one nullable FK per target with a CHECK that exactly one is set, or an intermediate "commentable" supertype table.
+> - **History**: `unit_price` is a point snapshot. For full history use **SCD Type 2** rows `(valid_from, valid_to)` or SQL:2011 system-versioned temporal tables (SQL Server, MariaDB); Postgres needs triggers or an extension.
+> - **Junction PK choice**: `(order_id, product_id)` vs `(product_id, order_id)` matters, because the composite PK index only serves lookups on its leading column. Add the reverse index if you query both directions.
+
+> [!REMEMBER]
+> - 1:N → FK on the N side; M:N → junction table; multivalued → its own table.
+> - Weak entity key = owner PK + partial key, with ON DELETE CASCADE.
+> - Snapshot values that must not change with the source (price at purchase).
 
 ### Check yourself
 - How do you convert an M:N relationship to tables? :: Create a junction table with FKs to both sides; PK is the pair (or surrogate + UNIQUE pair); relationship attributes go there
@@ -461,9 +594,13 @@ An `is-a` hierarchy: `Payment` specializes into `CardPayment` and `UpiPayment`. 
 # SQL fundamentals and logical execution order
 <!-- mins: 9 | tags: sql, basics -->
 
+> [!TLDR]
+> SQL is declarative: you state the result, the optimizer picks the method. A SELECT is **written** SELECT-FROM-WHERE but **evaluated** FROM → WHERE → GROUP BY → HAVING → SELECT → ORDER BY → LIMIT. That one fact explains most "why is this an error?" moments: no aliases in WHERE, no aggregates in WHERE, aliases fine in ORDER BY.
+
 ## Why SQL looks the way it does
 
-SQL is **declarative**: you describe *what* result you want, and the optimizer decides *how* to get it. This is why the same query can be fast one day and slow the next (the plan changed), and why understanding the *logical* order of evaluation matters more than memorizing syntax.
+> [!KEY]
+> SQL is **declarative**: you describe *what* result you want, and the optimizer decides *how* to get it. This is why the same query can be fast one day and slow the next (the plan changed), and why understanding the *logical* order of evaluation matters more than memorizing syntax.
 
 ## The four sub-languages
 
@@ -484,6 +621,13 @@ A classic question.
 - `TRUNCATE TABLE t`: DDL, removes **all** rows by deallocating pages, minimal logging, much faster, no `WHERE`, resets identity, no row triggers. In MySQL it implicitly commits and cannot be rolled back; in Postgres and SQL Server it is transactional and can be rolled back.
 - `DROP TABLE t`: removes the table itself (structure, data, indexes, constraints).
 
+```diagram
+{"type":"compare","title":"DELETE vs TRUNCATE vs DROP","cols":[
+ {"title":"DELETE","points":["DML, WHERE allowed","Row by row, row triggers fire","Fully logged, rollback OK","Identity not reset"],"verdict":"Remove some rows"},
+ {"title":"TRUNCATE","points":["DDL, all rows, no WHERE","Deallocates pages: fast","Resets identity","MySQL: implicit commit"],"verdict":"Empty a table fast","hl":true},
+ {"title":"DROP","points":["DDL","Removes the table itself","Data, indexes, constraints gone"],"verdict":"Remove the object"}]}
+```
+
 ## SELECT anatomy
 
 ```sql
@@ -501,19 +645,23 @@ LIMIT    5;                                    -- 7
 
 The clauses are *written* in one order but *logically evaluated* in another:
 
-```text
-1. FROM / JOIN   build the working set of rows (cartesian product filtered by ON)
-2. WHERE         filter individual rows
-3. GROUP BY      collapse rows into groups
-4. HAVING        filter groups
-5. SELECT        compute output expressions, aliases; then DISTINCT
-6. ORDER BY      sort
-7. LIMIT/OFFSET  take a slice
+```diagram
+{"type":"stack","title":"Logical execution order of a SELECT","layers":[
+ {"label":"FROM / JOIN","sub":"build working set","tag":"1"},
+ {"label":"WHERE","sub":"filter rows","tag":"2"},
+ {"label":"GROUP BY","sub":"make groups","tag":"3"},
+ {"label":"HAVING","sub":"filter groups","tag":"4"},
+ {"label":"SELECT, then DISTINCT","sub":"aliases, windows","tag":"5","hl":true},
+ {"label":"ORDER BY","sub":"sort","tag":"6"},
+ {"label":"LIMIT / OFFSET","sub":"slice","tag":"7"}],
+ "side":[{"label":"aliases unknown","from":0,"to":3},{"label":"aliases known","from":5,"to":6}],
+ "caption":"Aliases are born at step 5, so only ORDER BY (and later) can see them."}
 ```
 
 (Window functions are computed during step 5, after HAVING; this matters in the window functions lesson.)
 
-The optimizer may physically reorder things (push filters down into joins, use an index to avoid sorting), but the **result must be as if** this order was followed.
+> [!KEY] "As if"
+> The optimizer may physically reorder things (push filters down into joins, use an index to avoid sorting), but the **result must be as if** this order was followed.
 
 ## Consequences you must know
 
@@ -563,6 +711,17 @@ Step by step:
 - HAVING count >= 2: only Eng survives.
 - SELECT: `Eng | 2 | 80`.
 
+```diagram
+{"type":"matrix","title":"Tracing the query clause by clause","cols":["name","dept","salary"],
+ "values":[["Asha","Eng",90],["Ravi","Eng",40],["Meera","Eng",70],["John","HR",60],["Lina","HR",30],["Omar","Ops",80]],
+ "steps":[
+  {"note":"FROM: all six employee rows enter the pipeline."},
+  {"values":[["Asha","Eng",90],["Ravi","Eng",40],["Meera","Eng",70],["John","HR",60],["Lina","HR",30],["Omar","Ops",80]],"hl":[[0,2],[2,2],[3,2],[5,2]],"note":"WHERE salary >= 50 keeps the highlighted rows; Ravi (40) and Lina (30) are dropped."},
+  {"cols":["dept","rows","salaries"],"values":[["Eng",2,"90, 70"],["HR",1,"60"],["Ops",1,"80"]],"note":"GROUP BY dept: three groups. Note HR has only John now that Lina is gone."},
+  {"cols":["dept","rows","salaries"],"values":[["Eng",2,"90, 70"],["HR",1,"60"],["Ops",1,"80"]],"hl":[[0,0],[0,1],[0,2]],"note":"HAVING COUNT(*) >= 2: only Eng survives."},
+  {"cols":["dept","n","avg"],"values":[["Eng",2,80]],"hl":[[0,0],[0,1],[0,2]],"note":"SELECT computes n and avg_sal; ORDER BY has one row to sort. Result: Eng | 2 | 80."}]}
+```
+
 If you moved `salary >= 50` into HAVING you would get an error (salary is not grouped). If you dropped the WHERE, HR would have 2 rows and appear too.
 
 ## Other everyday syntax
@@ -575,13 +734,26 @@ If you moved `salary >= 50` into HAVING you would get an error (salary is not gr
 
 ## Pitfalls
 
-- `LIMIT` without `ORDER BY` returns an arbitrary set of rows.
+> [!PITFALL] LIMIT without ORDER BY
+> `LIMIT` without `ORDER BY` returns an arbitrary set of rows, and pagination built on it can skip or repeat rows.
+
 - `WHERE col = NULL` never matches; use `IS NULL` (details in the aggregation lesson).
 - `COUNT(col)` skips NULLs; `COUNT(*)` counts rows.
 
-### Interview angle
+> [!INTERVIEW] "What is the order of execution of a SQL query?"
+> This is extremely common. Recite FROM, WHERE, GROUP BY, HAVING, SELECT, ORDER BY, LIMIT, then immediately give a consequence (alias not usable in WHERE). That shows understanding, not memorization. Expect "DELETE vs TRUNCATE vs DROP" and "WHERE vs HAVING" as follow-ups.
 
-"What is the order of execution of a SQL query?" is extremely common. Recite FROM, WHERE, GROUP BY, HAVING, SELECT, ORDER BY, LIMIT, then immediately give a consequence (alias not usable in WHERE). That shows understanding, not memorization. Expect "DELETE vs TRUNCATE vs DROP" and "WHERE vs HAVING" as follow-ups.
+> [!DEEP] Where engines bend the logical order
+> - **Dialect relaxations**: Postgres and MySQL accept output aliases and ordinal positions in `GROUP BY` (`GROUP BY 1`); MySQL also accepts aliases in `HAVING`. Standard SQL and SQL Server do not. Portable code repeats the expression or uses a CTE.
+> - **No short-circuit guarantee**: in `WHERE x <> 0 AND y / x > 1` the optimizer may evaluate either side first, so division by zero is possible. Guard with `CASE WHEN x <> 0 THEN y / x END > 1`, because CASE does fix evaluation order (mostly; constant folding can still bite).
+> - **ORDER BY with DISTINCT** may only reference selected columns, because DISTINCT has already collapsed rows whose hidden columns differ.
+> - **Functional dependence**: SQL:1999 and Postgres 9.1+ allow `SELECT d.name ... GROUP BY d.id` when `d.id` is the PK, since name is functionally determined by it.
+> - **LATERAL** (`FROM a, LATERAL (SELECT ... WHERE b.x = a.x LIMIT 3)`) lets a FROM item reference earlier FROM items, the cleanest way to express "top-N per row".
+
+> [!REMEMBER]
+> - FROM → WHERE → GROUP BY → HAVING → SELECT → ORDER BY → LIMIT.
+> - WHERE filters rows (no aggregates, no aliases); HAVING filters groups.
+> - TRUNCATE is DDL and deallocates; DELETE is logged row by row.
 
 ### Check yourself
 - State the logical execution order of a SELECT :: FROM/JOIN, WHERE, GROUP BY, HAVING, SELECT (then DISTINCT), ORDER BY, LIMIT
@@ -603,9 +775,13 @@ If you moved `salary >= 50` into HAVING you would get an error (salary is not gr
 # Joins
 <!-- mins: 10 | tags: sql, joins -->
 
+> [!TLDR]
+> A join is a filtered cartesian product: pair every row of A with every row of B, keep pairs that satisfy ON. **Inner** keeps matches only; **outer** joins also keep unmatched rows padded with NULLs. Semi/anti joins (EXISTS / NOT EXISTS) answer "has a match / has none". Most join bugs are NULL bugs: NOT IN with a NULL, or a WHERE that silently cancels a LEFT JOIN.
+
 ## Why joins exist
 
-Normalization splits data across tables (employees in one, departments in another). A **join** stitches them back together for a query. Conceptually every join starts as a **cartesian product** (every row of A paired with every row of B) and then keeps the pairs satisfying the `ON` condition.
+> [!KEY]
+> Normalization splits data across tables (employees in one, departments in another). A **join** stitches them back together for a query. Conceptually every join starts as a **cartesian product** (every row of A paired with every row of B) and then keeps the pairs satisfying the `ON` condition.
 
 ## The tables we will use
 
@@ -619,6 +795,19 @@ id | name  | dept_id | mgr   id | name
 ```
 
 Note: John has no department; Ops has no employees.
+
+```diagram
+{"type":"matrix","title":"emp ⋈ dept on emp.dept = dept.id","items":[
+ {"label":"emp","cols":["name","dept"],"values":[["Asha",10],["Ravi",10],["Meera",20],["John","NULL"]],"hl":[[0,1],[1,1],[2,1]]},
+ {"label":"dept","cols":["id","name"],"values":[[10,"Eng"],[20,"HR"],[30,"Ops"]],"hl":[[0,0],[1,0]]},
+ {"label":"result","cols":["emp","dept"],"values":[["Asha","Eng"],["Ravi","Eng"],["Meera","HR"]],"hl":[[0,0],[1,0],[2,0]]}],
+ "steps":[
+  {"note":"INNER JOIN: only matching pairs. John (NULL dept) and Ops (no employees) vanish."},
+  {"items":[{"label":"emp","cols":["name","dept"],"values":[["Asha",10],["Ravi",10],["Meera",20],["John","NULL"]],"hl":[[3,0],[3,1]]},{"label":"dept","cols":["id","name"],"values":[[10,"Eng"],[20,"HR"],[30,"Ops"]]},{"label":"result","cols":["emp","dept"],"values":[["Asha","Eng"],["Ravi","Eng"],["Meera","HR"],["John","NULL"]],"hl":[[3,0],[3,1]]}],"note":"LEFT JOIN: every emp row survives; John is padded with NULL."},
+  {"items":[{"label":"emp","cols":["name","dept"],"values":[["Asha",10],["Ravi",10],["Meera",20],["John","NULL"]]},{"label":"dept","cols":["id","name"],"values":[[10,"Eng"],[20,"HR"],[30,"Ops"]],"hl":[[2,0],[2,1]]},{"label":"result","cols":["emp","dept"],"values":[["Asha","Eng"],["Ravi","Eng"],["Meera","HR"],["NULL","Ops"]],"hl":[[3,0],[3,1]]}],"note":"RIGHT JOIN: every dept row survives; Ops gets a NULL employee."},
+  {"items":[{"label":"emp","cols":["name","dept"],"values":[["Asha",10],["Ravi",10],["Meera",20],["John","NULL"]],"hl":[[3,0]]},{"label":"dept","cols":["id","name"],"values":[[10,"Eng"],[20,"HR"],[30,"Ops"]],"hl":[[2,1]]},{"label":"result","cols":["emp","dept"],"values":[["Asha","Eng"],["Ravi","Eng"],["Meera","HR"],["John","NULL"],["NULL","Ops"]],"hl":[[3,0],[4,1]]}],"note":"FULL OUTER JOIN: 3 matches + John + Ops = 5 rows."},
+  {"items":[{"label":"emp","cols":["name","dept"],"values":[["Asha",10],["Ravi",10],["Meera",20],["John","NULL"]]},{"label":"dept","cols":["id","name"],"values":[[10,"Eng"],[20,"HR"],[30,"Ops"]],"hl":[[2,1]]},{"label":"result","cols":["dept"],"values":[["Ops"]],"hl":[[0,0]]}],"note":"ANTI JOIN (NOT EXISTS): departments with no employee. Only Ops."}]}
+```
 
 ## INNER JOIN
 
@@ -725,6 +914,14 @@ WHERE d.id NOT IN (SELECT dept_id FROM emp);
 
 Why: `30 NOT IN (10, 10, 20, NULL)` means `30<>10 AND 30<>10 AND 30<>20 AND 30<>NULL`. The last term is UNKNOWN, so the whole AND is UNKNOWN, never TRUE. This is the most famous SQL NULL trap.
 
+```diagram
+{"type":"array","title":"30 NOT IN (SELECT dept_id FROM emp)","rows":[{"label":"dept_id","cells":[10,10,20,"NULL"],"ok":[0,1,2],"bad":[3],"marks":{"0":"TRUE","1":"TRUE","2":"TRUE","3":"UNKNOWN"},"indices":false}],
+ "caption":"TRUE AND TRUE AND TRUE AND UNKNOWN = UNKNOWN, so WHERE rejects the row. One NULL poisons every candidate."}
+```
+
+> [!PITFALL] NOT IN + NULL = zero rows
+> Use `NOT EXISTS` for anti joins. It is NULL-safe, and optimizers turn it into a real anti join.
+
 ## The ON vs WHERE trap in outer joins
 
 ```sql
@@ -741,11 +938,20 @@ WHERE d.name = 'Eng';
 - A keeps **all 4 employees**; only Asha and Ravi get `Eng`, Meera and John get NULL.
 - B returns only Asha and Ravi. The WHERE removes rows where `d.name` is NULL, silently turning the LEFT JOIN into an INNER JOIN.
 
-Rule: conditions on the **right** table of a LEFT JOIN belong in ON if you want to keep unmatched left rows.
+```diagram
+{"type":"matrix","title":"Same filter, two places","items":[
+ {"label":"A: in ON","cols":["emp","dept"],"values":[["Asha","Eng"],["Ravi","Eng"],["Meera","NULL"],["John","NULL"]],"hl":[[2,0],[3,0]]},
+ {"label":"B: in WHERE","cols":["emp","dept"],"values":[["Asha","Eng"],["Ravi","Eng"]]}],
+ "caption":"In ON the filter only decides what matches; in WHERE it also deletes the NULL-padded rows the LEFT JOIN created."}
+```
+
+> [!KEY] The outer-join rule
+> Conditions on the **right** table of a LEFT JOIN belong in ON if you want to keep unmatched left rows.
 
 ## Join with duplicates multiplies rows
 
-If a key appears 2 times on the left and 3 times on the right, the join yields 6 rows for that key. This "fan-out" is why `SUM` after joining two child tables (orders and payments, both per customer) gives inflated totals. Fix: aggregate each child table first, then join the aggregates.
+> [!PITFALL] Fan-out
+> If a key appears 2 times on the left and 3 times on the right, the join yields 6 rows for that key. This "fan-out" is why `SUM` after joining two child tables (orders and payments, both per customer) gives inflated totals. Fix: aggregate each child table first, then join the aggregates.
 
 ## Other forms
 
@@ -760,9 +966,20 @@ If a key appears 2 times on the left and 3 times on the right, the join yields 6
 - Joining two one-to-many children fans out and inflates aggregates.
 - NULL never equals NULL in a join condition, so NULL keys never match.
 
-### Interview angle
+> [!INTERVIEW] The four join questions
+> Expect: "explain all join types with a small example", "find customers who never ordered" (anti join; give both NOT EXISTS and LEFT JOIN IS NULL), "why does my LEFT JOIN behave like an INNER JOIN?" (WHERE filter), and "why does NOT IN return nothing?" (NULL). Mention that NOT EXISTS is NULL-safe and usually optimized into an anti join.
 
-Expect: "explain all join types with a small example", "find customers who never ordered" (anti join; give both NOT EXISTS and LEFT JOIN IS NULL), "why does my LEFT JOIN behave like an INNER JOIN?" (WHERE filter), and "why does NOT IN return nothing?" (NULL). Mention that NOT EXISTS is NULL-safe and usually optimized into an anti join.
+> [!DEEP] What the optimizer does with your joins
+> - **Outer-join simplification**: when a WHERE predicate is null-rejecting on the inner side (like `d.name = 'Eng'`), Postgres and MySQL literally rewrite the LEFT JOIN into an INNER JOIN, which then frees them to reorder it. That rewrite is the formal version of the trap above.
+> - **Join reordering**: inner joins are associative and commutative, so the planner searches orders (Postgres exhaustively up to `join_collapse_limit` = 8 relations, then switches to the genetic optimizer GEQO at `geqo_threshold` = 12). Outer joins are only partially reorderable.
+> - **Join elimination**: a LEFT JOIN to a table on its unique key whose columns are never used is removed entirely (Postgres, SQL Server, Oracle). Views with many lookups stay cheap this way.
+> - **NOT IN** cannot become a plain anti join because of NULL semantics. Postgres runs it as a (hashed) SubPlan, which degrades badly when the subquery result does not fit in `work_mem`; Oracle has a special "null-aware anti join". Another reason to prefer NOT EXISTS.
+> - **IS NOT DISTINCT FROM** (or MySQL's `<=>`) is the NULL-safe equality to use when you genuinely want NULL keys to match.
+
+> [!REMEMBER]
+> - Join = cartesian product filtered by ON; outer joins pad unmatched rows with NULL.
+> - Use NOT EXISTS for anti joins; NOT IN breaks on a single NULL.
+> - Right-table filters of a LEFT JOIN go in ON; aggregate children before joining them.
 
 ### Check yourself
 - What does LEFT JOIN return for unmatched left rows? :: The left row with NULLs in all right-table columns
@@ -783,6 +1000,9 @@ Expect: "explain all join types with a small example", "find customers who never
 # Aggregation, subqueries and NULL semantics
 <!-- mins: 10 | tags: sql, group-by, subqueries, null -->
 
+> [!TLDR]
+> Aggregates collapse groups to one value and **ignore NULLs** (except `COUNT(*)`). Subqueries come as scalar, set, or **correlated** (re-evaluated per outer row, usually decorrelated into a join). NULL means "unknown", so comparisons with it are **UNKNOWN** and WHERE drops them: this three-valued logic is behind most wrong-answer SQL.
+
 ## Aggregation
 
 Aggregate functions collapse many rows into one value: `COUNT`, `SUM`, `AVG`, `MIN`, `MAX` (plus `STRING_AGG` / `GROUP_CONCAT`, `ARRAY_AGG`).
@@ -796,6 +1016,15 @@ Key behaviours:
 Worked example with bonuses `{100, NULL, 200}`:
 - `COUNT(*)` = 3, `COUNT(bonus)` = 2, `SUM` = 300, `AVG` = 150 (not 100).
 - If you want NULL as zero: `AVG(COALESCE(bonus, 0))` = 100.
+
+```diagram
+{"type":"array","title":"Aggregates over bonus = {100, NULL, 200}","rows":[{"label":"bonus","cells":[100,"NULL",200],"ok":[0,2],"dim":[1]}],
+ "steps":[
+  {"note":"COUNT(*) counts rows: 3."},
+  {"rows":[{"label":"bonus","cells":[100,"NULL",200],"ok":[0,2],"dim":[1]}],"note":"COUNT(bonus), SUM, AVG see only the two non-NULL cells: COUNT = 2, SUM = 300."},
+  {"rows":[{"label":"bonus","cells":[100,"NULL",200],"ok":[0,2],"dim":[1]}],"note":"AVG = 300 / 2 = 150, not 300 / 3 = 100."},
+  {"rows":[{"label":"COALESCE","cells":[100,0,200],"ok":[0,1,2]}],"note":"AVG(COALESCE(bonus, 0)) = 300 / 3 = 100, if missing really means zero."}]}
+```
 
 ## GROUP BY mechanics
 
@@ -848,6 +1077,15 @@ JOIN (SELECT dept, AVG(salary) AS avg_sal
 WHERE e.salary > a.avg_sal;
 ```
 
+```diagram
+{"type":"matrix","title":"Earns more than own department average","cols":["name","dept","salary","avg"],
+ "values":[["Asha","Eng",90,66.7],["Ravi","Eng",40,66.7],["Meera","Eng",70,66.7],["John","HR",60,45],["Lina","HR",30,45],["Omar","Ops",80,80]],
+ "steps":[
+  {"hl":[[0,3],[1,3],[2,3]],"note":"Correlated view: for each outer row, the subquery averages its department. Eng = (90+40+70)/3 = 66.7."},
+  {"hl":[[0,2],[2,2],[3,2]],"note":"Keep salary > dept avg: Asha, Meera, John. Omar equals his average (80), so he fails the strict >."},
+  {"hl":[[0,3],[3,3],[5,3]],"note":"Decorrelated plan: compute the three averages once (GROUP BY dept), then join. Same answer, O(n) instead of O(n^2)."}]}
+```
+
 ## EXISTS vs IN
 
 - `IN (subquery)` checks membership of a value in the subquery result.
@@ -872,11 +1110,22 @@ NULL means "unknown" or "missing", not zero or empty string. Comparisons with NU
 | `TRUE OR UNKNOWN` | TRUE |
 | `NOT UNKNOWN` | UNKNOWN |
 
-WHERE keeps a row only if the condition is **TRUE**. UNKNOWN rows are dropped. (CHECK constraints are the opposite: they reject only FALSE, so NULL passes a CHECK.)
+```diagram
+{"type":"matrix","title":"Three-valued logic (T, U = UNKNOWN, F)","items":[
+ {"label":"AND","rows":["T","U","F"],"cols":["T","U","F"],"values":[["T","U","F"],["U","U","F"],["F","F","F"]],"hl":[[1,2],[2,1]]},
+ {"label":"OR","rows":["T","U","F"],"cols":["T","U","F"],"values":[["T","T","T"],["T","U","U"],["T","U","F"]],"hl":[[0,1],[1,0]]}],
+ "caption":"U behaves like 'could be either': FALSE AND U is FALSE and TRUE OR U is TRUE, because the answer is decided regardless."}
+```
+
+> [!KEY] WHERE wants TRUE, CHECK fears FALSE
+> WHERE keeps a row only if the condition is **TRUE**. UNKNOWN rows are dropped. (CHECK constraints are the opposite: they reject only FALSE, so NULL passes a CHECK.)
 
 Traps:
 - `WHERE manager_id = NULL` matches nothing. Use `IS NULL`.
-- `WHERE status <> 'done'` silently excludes rows where status is NULL. Use `WHERE status <> 'done' OR status IS NULL`, or `IS DISTINCT FROM` in Postgres.
+
+> [!PITFALL] `<>` silently drops NULLs
+> `WHERE status <> 'done'` silently excludes rows where status is NULL. Use `WHERE status <> 'done' OR status IS NULL`, or `IS DISTINCT FROM` in Postgres.
+
 - `NOT IN` with a NULL in the list returns nothing (see joins lesson).
 - `'abc' || NULL` is NULL in standard SQL (in MySQL use CONCAT, which also returns NULL; CONCAT_WS skips NULLs).
 - Sorting: Postgres puts NULLs last in ASC by default; MySQL puts them first. Use `NULLS FIRST/LAST` where supported.
@@ -894,9 +1143,21 @@ HAVING AVG(salary) > (SELECT AVG(salary) FROM employee);
 
 With the earlier table (Eng 90, 40, 70; HR 60, 30; Ops 80): company average = 370/6 ≈ 61.7. Eng avg 66.7, HR 45, Ops 80. Output: Eng, Ops.
 
-### Interview angle
+> [!INTERVIEW]
+> Expect "COUNT(*) vs COUNT(col)", "EXISTS vs IN", "correlated vs non-correlated subquery", and a NULL puzzle such as "why does `NOT IN` return nothing?" or "what does AVG do with NULLs?". When writing a correlated subquery, mention you could rewrite it as a join with a pre-aggregated derived table, or with a window function (`AVG(salary) OVER (PARTITION BY dept)`).
 
-Expect "COUNT(*) vs COUNT(col)", "EXISTS vs IN", "correlated vs non-correlated subquery", and a NULL puzzle such as "why does `NOT IN` return nothing?" or "what does AVG do with NULLs?". When writing a correlated subquery, mention you could rewrite it as a join with a pre-aggregated derived table, or with a window function (`AVG(salary) OVER (PARTITION BY dept)`).
+> [!DEEP] Aggregation details that separate experts
+> - `COUNT(*)` and `COUNT(1)` are identical in every major engine; the folklore that one is faster is false. `COUNT(*)` on a big Postgres table is slow because MVCC means there is no cached row count; every visible tuple must be checked (an index-only scan helps only if the visibility map is fresh).
+> - **FILTER**: standard SQL (Postgres 9.4+) writes conditional aggregates as `COUNT(*) FILTER (WHERE gender = 'F')`, clearer than `SUM(CASE ...)`.
+> - **GROUPING SETS / ROLLUP / CUBE** compute several groupings in one pass (subtotals and grand totals); `GROUPING(col)` tells a "subtotal NULL" apart from a real NULL.
+> - **Execution**: engines aggregate by **hashing** (HashAggregate: one pass, memory proportional to number of groups, spills to disk past `work_mem`) or by **sorting** (GroupAggregate: cheap if input is already ordered by an index).
+> - **Decorrelation** of arbitrary nested queries is a solved problem in research (Neumann and Kemper, "Unnesting Arbitrary Queries", BTW 2015, used in HyPer/Umbra/DuckDB), but Postgres still decorrelates only simple shapes (IN/EXISTS into semi joins), so scalar correlated subqueries in SELECT lists may really run per row.
+> - `DISTINCT`, `GROUP BY`, `UNION` and `INTERSECT` treat NULLs as equal to each other ("not distinct"), while `=` does not. SQL is consistent here only if you remember two different notions of equality.
+
+> [!REMEMBER]
+> - Aggregates skip NULLs except COUNT(*); AVG divides by the non-NULL count.
+> - Comparisons with NULL are UNKNOWN; WHERE keeps only TRUE.
+> - Correlated subquery = per-row logic; rewrite as pre-aggregated join or window function.
 
 ### Check yourself
 - COUNT(*) vs COUNT(col) vs COUNT(DISTINCT col)? :: Rows; non-NULL values of col; distinct non-NULL values of col
@@ -918,11 +1179,15 @@ Expect "COUNT(*) vs COUNT(col)", "EXISTS vs IN", "correlated vs non-correlated s
 # Window functions and CTEs
 <!-- mins: 11 | tags: sql, window-functions, cte -->
 
+> [!TLDR]
+> A **window function** computes an aggregate, rank or neighbour value over related rows **without collapsing them**: `f() OVER (PARTITION BY ... ORDER BY ... frame)`. It runs during SELECT, so filter on it from an outer query. **CTEs** name subqueries for readability, and **recursive CTEs** walk hierarchies by iterating until no new rows appear.
+
 ## The problem
 
 GROUP BY collapses rows. But often you want an aggregate **and** the individual rows: "each employee with their department average", "rank employees within each department", "change from previous month". Before window functions, that needed self joins or correlated subqueries. A **window function** computes over a set of related rows (the window) **without collapsing** them.
 
-Analogy: GROUP BY is a class photo replaced by one summary card. A window function is the class photo with each student holding a card showing their rank in the class.
+> [!ANALOGY]
+> GROUP BY is a class photo replaced by one summary card. A window function is the class photo with each student holding a card showing their rank in the class.
 
 ## Syntax
 
@@ -934,7 +1199,8 @@ function(args) OVER (
 )
 ```
 
-Window functions are evaluated **after WHERE, GROUP BY and HAVING**, during SELECT. So you **cannot use them in WHERE**. To filter on them, wrap in a subquery or CTE.
+> [!KEY]
+> Window functions are evaluated **after WHERE, GROUP BY and HAVING**, during SELECT. So you **cannot use them in WHERE**. To filter on them, wrap in a subquery or CTE.
 
 ## Ranking functions
 
@@ -964,6 +1230,12 @@ Meera | 90     | 3  | 2   | 2
 John  | 80     | 4  | 4   | 3
 ```
 
+```diagram
+{"type":"matrix","title":"Three ranking functions on a tie","rows":["Asha","Ravi","Meera","John"],"cols":["salary","rn","rnk","drnk"],
+ "values":[[100,1,1,1],[90,2,2,2],[90,3,2,2],[80,4,4,3]],"hl":[[3,2],[3,3]],
+ "caption":"After the 90-90 tie, RANK jumps to 4 (gap) while DENSE_RANK continues at 3; ROW_NUMBER never ties."}
+```
+
 - `ROW_NUMBER`: unique sequential numbers; ties broken arbitrarily (add a tiebreaker column to make it deterministic).
 - `RANK`: ties share a rank, then **gaps** (1, 2, 2, 4). Like Olympic medals.
 - `DENSE_RANK`: ties share a rank, **no gaps** (1, 2, 2, 3). Use for "Nth highest distinct salary".
@@ -981,6 +1253,16 @@ FROM employee;
 ```
 
 Every row is kept; each row sees its department's average and its rank inside the department.
+
+```diagram
+{"type":"matrix","title":"PARTITION BY dept: each window restarts","cols":["name","dept","sal","rank","avg"],
+ "values":[["Asha","Eng",90,1,66.7],["Meera","Eng",70,2,66.7],["Ravi","Eng",40,3,66.7],["John","HR",60,1,45],["Lina","HR",30,2,45],["Omar","Ops",80,1,80]],
+ "steps":[
+  {"hl":[[0,1],[1,1],[2,1]],"note":"Rows are sorted by (dept, salary DESC). The Eng partition is one window of 3 rows."},
+  {"hl":[[0,3],[1,3],[2,3],[0,4],[1,4],[2,4]],"note":"Within Eng: ranks 1, 2, 3 and every row sees the same avg 66.7. Nothing collapsed."},
+  {"hl":[[3,3],[4,3],[3,4],[4,4]],"note":"New partition (HR): the rank restarts at 1 and the average is recomputed (45)."},
+  {"hl":[[5,3],[5,4]],"note":"Ops has one row, so rank 1 and avg = its own salary."}]}
+```
 
 ## LAG and LEAD
 
@@ -1015,8 +1297,21 @@ SELECT day, amount,
 FROM sales;
 ```
 
+```diagram
+{"type":"array","title":"Frame: ROWS BETWEEN 2 PRECEDING AND CURRENT ROW","rows":[{"label":"amount","cells":[10,20,30,40,50]}],
+ "steps":[
+  {"window":{"row":0,"from":0,"to":0,"label":"avg 10"},"pointers":[{"at":0,"label":"cur"}],"note":"Row 1: only itself is in the frame."},
+  {"window":{"row":0,"from":0,"to":1,"label":"avg 15"},"pointers":[{"at":1,"label":"cur"}],"note":"Row 2: frame grows to two rows."},
+  {"window":{"row":0,"from":0,"to":2,"label":"avg 20"},"pointers":[{"at":2,"label":"cur"}],"note":"Row 3: full 3-row frame."},
+  {"window":{"row":0,"from":1,"to":3,"label":"avg 30"},"pointers":[{"at":3,"label":"cur"}],"note":"Row 4: the frame slides; 10 drops out."},
+  {"window":{"row":0,"from":2,"to":4,"label":"avg 40"},"pointers":[{"at":4,"label":"cur"}],"note":"Row 5: a 3-day moving average, computed per row, no rows collapsed."}]}
+```
+
 Frame details that bite:
-- With ORDER BY and no explicit frame, the default is `RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`. **RANGE includes all peers (ties)**, so two rows with the same `day` get the same running total. Use `ROWS` for strict row-by-row.
+
+> [!PITFALL] The default frame is RANGE, not ROWS
+> With ORDER BY and no explicit frame, the default is `RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`. **RANGE includes all peers (ties)**, so two rows with the same `day` get the same running total. Use `ROWS` for strict row-by-row.
+
 - Without ORDER BY, the frame is the whole partition.
 - `LAST_VALUE(x) OVER (ORDER BY ...)` often surprises: with the default frame it returns the current row. Use `ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING`.
 
@@ -1046,7 +1341,8 @@ rich AS (
 SELECT dept, COUNT(*) FROM rich GROUP BY dept;
 ```
 
-CTEs improve readability; they are not automatically faster. Postgres before version 12 always materialized CTEs (an "optimization fence"); since 12 it inlines non-recursive CTEs referenced once unless you write `AS MATERIALIZED`.
+> [!KEY] CTEs are for humans
+> CTEs improve readability; they are not automatically faster. Postgres before version 12 always materialized CTEs (an "optimization fence"); since 12 it inlines non-recursive, side-effect-free CTEs referenced once unless you write `AS MATERIALIZED`.
 
 ## Recursive CTEs
 
@@ -1065,6 +1361,17 @@ SELECT * FROM chain ORDER BY lvl;
 ```
 
 Mechanism: run the anchor; then repeatedly run the recursive part using only the rows produced in the **previous iteration**, appending results, until an iteration produces no rows. Always ensure termination (cycles in data cause infinite loops; guard with a depth limit or a visited path).
+
+```diagram
+{"type":"tree","title":"WITH RECURSIVE chain over the emp table","root":{"id":"a","label":"Asha","sub":"lvl 1","children":[
+  {"id":"r","label":"Ravi","sub":"lvl 2","children":[{"id":"j","label":"John","sub":"lvl 3"}]},
+  {"id":"m","label":"Meera","sub":"lvl 2"}]},
+ "steps":[
+  {"hl":["a"],"dim":["r","m","j"],"note":"Anchor: mgr IS NULL gives Asha (lvl 1)."},
+  {"ok":["a"],"hl":["r","m"],"dim":["j"],"note":"Iteration 1 joins emp to the previous rows only: Ravi and Meera report to Asha (lvl 2)."},
+  {"ok":["a","r","m"],"hl":["j"],"note":"Iteration 2: John reports to Ravi (lvl 3)."},
+  {"ok":["a","r","m","j"],"note":"Iteration 3 finds nobody whose manager is John: zero new rows, recursion stops."}]}
+```
 
 Generating a date series:
 
@@ -1086,9 +1393,19 @@ SELECT dt FROM d;
 - Default RANGE frame merging ties in running totals.
 - ROW_NUMBER without a unique ORDER BY is non-deterministic.
 
-### Interview angle
+> [!INTERVIEW] The biggest single upgrade
+> Window functions are the single biggest upgrade to your SQL interview answers. "Top N per group", "running total", "month-over-month change", "remove duplicates keeping the latest" are all one window function plus an outer filter. Be ready to explain RANK vs DENSE_RANK vs ROW_NUMBER with a tie example, and to write a recursive CTE for a manager hierarchy.
 
-Window functions are the single biggest upgrade to your SQL interview answers. "Top N per group", "running total", "month-over-month change", "remove duplicates keeping the latest" are all one window function plus an outer filter. Be ready to explain RANK vs DENSE_RANK vs ROW_NUMBER with a tie example, and to write a recursive CTE for a manager hierarchy.
+> [!DEEP] How engines execute windows
+> - **Execution**: the WindowAgg operator needs input sorted by (PARTITION BY, ORDER BY). Each distinct window spec may need its own sort; name shared specs with a `WINDOW w AS (...)` clause and order them so one sort serves several. An index on `(dept, salary DESC)` can remove the sort entirely.
+> - **Top-N per group**: Postgres 15+ stops evaluating a partition early when the outer query filters `row_number() <= N` (a "run condition"), and pushes plain WHERE predicates down below the window only when they are on PARTITION BY columns. For tiny N with an index, `LATERAL (... ORDER BY ... LIMIT N)` per group often beats any window.
+> - **Frame modes**: `ROWS` (physical rows), `RANGE` (value distance, e.g. `RANGE BETWEEN INTERVAL '7 days' PRECEDING AND CURRENT ROW` for a calendar-correct 7-day window even with missing days) and `GROUPS` (count peer groups), plus `EXCLUDE CURRENT ROW / TIES` (SQL:2011, Postgres 11+).
+> - **Recursive CTE semantics**: `UNION` (not ALL) discards duplicate rows each iteration, which terminates many cyclic graphs; Postgres 14 adds `SEARCH DEPTH/BREADTH FIRST` and `CYCLE ... SET is_cycle USING path` clauses so you no longer hand-roll path arrays.
+
+> [!REMEMBER]
+> - Window = aggregate without collapsing; PARTITION BY restarts it, ORDER BY makes it cumulative.
+> - Windows run in SELECT: filter them from an outer query or CTE.
+> - RANK leaves gaps, DENSE_RANK does not; default frame RANGE merges ties.
 
 ### Check yourself
 - How does a window function differ from GROUP BY? :: It computes over related rows but keeps every row instead of collapsing them
@@ -1108,6 +1425,9 @@ Window functions are the single biggest upgrade to your SQL interview answers. "
 
 # Classic SQL interview queries, part 1
 <!-- mins: 12 | tags: sql, interview-problems -->
+
+> [!TLDR]
+> Most SQL rounds reuse a handful of patterns: Nth highest (DENSE_RANK or OFFSET in a scalar subquery), find/delete duplicates (GROUP BY HAVING, ROW_NUMBER), self join (employee vs manager), top-N per group (rank in a CTE, filter outside) and anti join (NOT EXISTS). The grading is on ties, NULLs and empty results, so say how you handle each.
 
 These patterns cover most SQL rounds. For each, understand the idea, not just the text. Tables used:
 
@@ -1133,7 +1453,16 @@ SELECT (SELECT DISTINCT salary FROM employee
         ORDER BY salary DESC LIMIT 1 OFFSET 1) AS second_highest;
 ```
 
-The scalar subquery wrapper matters: a bare `LIMIT 1 OFFSET 1` returns **zero rows** when there is no second salary; the wrapper turns it into one NULL row. `DISTINCT` matters because salaries 100, 100, 90 should give 90, not 100.
+> [!PITFALL] Zero rows is not NULL
+> The scalar subquery wrapper matters: a bare `LIMIT 1 OFFSET 1` returns **zero rows** when there is no second salary; the wrapper turns it into one NULL row. `DISTINCT` matters because salaries 100, 100, 90 should give 90, not 100.
+
+```diagram
+{"type":"array","title":"Second highest of {100, 100, 90, 80}","rows":[{"label":"ORDER BY DESC","cells":[100,100,90,80]}],
+ "steps":[
+  {"pointers":[{"at":1,"label":"OFFSET 1"}],"rows":[{"label":"ORDER BY DESC","cells":[100,100,90,80],"bad":[1]}],"note":"Without DISTINCT, OFFSET 1 lands on the duplicate 100: wrong."},
+  {"rows":[{"label":"DISTINCT","cells":[100,90,80],"ok":[1]}],"pointers":[{"at":1,"label":"OFFSET 1"}],"note":"With DISTINCT, OFFSET 1 lands on 90: correct."},
+  {"rows":[{"label":"DISTINCT","cells":[100]}],"pointers":[{"at":0,"label":"only"}],"note":"If every salary is 100, OFFSET 1 finds nothing; the scalar-subquery wrapper turns that into NULL."}]}
+```
 
 ## 2. Nth highest salary (multiple ways)
 
@@ -1204,6 +1533,12 @@ JOIN users u2
 
 The double-nesting in the first form is needed in MySQL (which forbids selecting from the table being deleted in a direct subquery) and harmless elsewhere. After cleanup, add `UNIQUE(email)` so it cannot recur.
 
+```diagram
+{"type":"matrix","title":"ROW_NUMBER() OVER (PARTITION BY email ORDER BY id)","cols":["id","email","rn"],
+ "values":[[1,"a@x",1],[4,"a@x",2],[7,"a@x",3],[2,"b@x",1],[5,"c@x",1],[6,"c@x",2]],"hl":[[1,2],[2,2],[5,2]],
+ "caption":"Highlighted rows have rn > 1: they are the duplicates to delete. The lowest id per email keeps rn = 1."}
+```
+
 ## 5. Employees earning more than their manager
 
 ```sql
@@ -1214,6 +1549,14 @@ WHERE e.salary > m.salary;
 ```
 
 Self join; INNER join correctly excludes employees with no manager.
+
+```diagram
+{"type":"graph","title":"employee → manager edges (salary in the note)","nodes":[
+ {"id":"A","label":"Asha","x":1.5,"y":0},{"id":"R","label":"Ravi","x":0.5,"y":1.4},{"id":"M","label":"Meera","x":2.5,"y":1.4},{"id":"J","label":"John","x":0.5,"y":2.8}],
+ "edges":[{"from":"R","to":"A","directed":true},{"from":"M","to":"A","directed":true},{"from":"J","to":"R","directed":true,"hl":true}],
+ "notes":{"A":"100","R":"60","M":"90","J":"70"},"hl":["J"],
+ "caption":"The self join pairs each row e with row m = e's manager. Only John (70) out-earns his manager Ravi (60)."}
+```
 
 ## 6. Highest-paid employee(s) in each department
 
@@ -1242,7 +1585,8 @@ WHERE r.r <= 3
 ORDER BY dept, r.salary DESC;
 ```
 
-Clarify with the interviewer: "top 3 people" (ROW_NUMBER) or "people with the top 3 salary values" (DENSE_RANK)? Asking this is a positive signal.
+> [!INTERVIEW] Ask the tie question
+> Clarify with the interviewer: "top 3 people" (ROW_NUMBER) or "people with the top 3 salary values" (DENSE_RANK)? Asking this is a positive signal.
 
 Without window functions:
 
@@ -1262,9 +1606,20 @@ WHERE NOT EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = c.id);
 
 Anti join. Mention why not `NOT IN` (NULLs).
 
-### Interview angle
+> [!KEY] What interviewers watch for
+> Handling ties (DENSE_RANK vs ROW_NUMBER), returning NULL when nothing qualifies, NULL-safe anti joins, and whether you ask clarifying questions ("distinct salaries or people?"). Write the window-function version first, then offer a portable alternative.
 
-Interviewers watch for: handling ties (DENSE_RANK vs ROW_NUMBER), returning NULL when nothing qualifies, NULL-safe anti joins, and whether you ask clarifying questions ("distinct salaries or people?"). Write the window-function version first, then offer a portable alternative.
+> [!DEEP] Production-grade versions of these patterns
+> - **Ties built in**: standard `FETCH FIRST 1 ROWS WITH TIES` (Postgres 13+, Oracle, SQL Server `TOP 1 WITH TIES`) returns all rows tied with the last one, so "highest-paid employee(s)" needs no subquery.
+> - **OFFSET is O(offset)**: the engine still produces and discards the skipped rows; `OFFSET 1` is fine, deep pagination is not (see keyset pagination in the practical lesson).
+> - **Dedup on huge tables**: one giant `DELETE ... WHERE id IN (...)` holds locks and bloats WAL. Delete in batches (`LIMIT 10000` per loop in MySQL; ctid or id ranges in Postgres), then add the UNIQUE constraint with `CREATE UNIQUE INDEX CONCURRENTLY` so writes are not blocked.
+> - **Top-N per group with an index on (dept_id, salary DESC)**: `SELECT ... FROM department d CROSS JOIN LATERAL (SELECT ... WHERE e.dept_id = d.id ORDER BY salary DESC LIMIT 3) e` does N index probes per department instead of sorting the whole table; for few groups and big tables this is dramatically faster than a window.
+> - MySQL error 1093 ("can't specify target table for update in FROM clause") is the reason for the double nesting; the inner derived table gets materialized first.
+
+> [!REMEMBER]
+> - Nth highest: DENSE_RANK = N, or DISTINCT ... OFFSET N-1 wrapped in a scalar subquery.
+> - Duplicates: GROUP BY HAVING COUNT(*) > 1 to find; ROW_NUMBER rn > 1 to delete.
+> - Always state how ties, NULLs and empty input are handled.
 
 ### Check yourself
 - Why wrap LIMIT/OFFSET in a scalar subquery for "second highest"? :: So an empty result becomes a single NULL row instead of zero rows
@@ -1284,11 +1639,15 @@ Interviewers watch for: handling ties (DENSE_RANK vs ROW_NUMBER), returning NULL
 # Classic SQL interview queries, part 2
 <!-- mins: 12 | tags: sql, interview-problems -->
 
+> [!TLDR]
+> The advanced patterns: **gaps and islands** (`date - ROW_NUMBER` is constant inside a streak), **pivot** with `SUM(CASE ...)`, running totals and percentages with window sums, growth with `LAG`, latest-per-group with `ROW_NUMBER`, and unordered pairs with `a < b`. Plus a five-step method for problems you have never seen.
+
 ## 9. Consecutive days (gaps and islands)
 
 Find users who logged in on at least 3 consecutive days. Table `logins(user_id, login_date)`, possibly with duplicates per day.
 
-The trick: for consecutive dates, `date - row_number` is **constant**. Each run of consecutive dates shares one "group key".
+> [!KEY] The islands trick
+> For consecutive dates, `date - row_number` is **constant**. Each run of consecutive dates shares one "group key".
 
 ```text
 user | date   | rn | date - rn
@@ -1297,6 +1656,16 @@ user | date   | rn | date - rn
 1    | Jan 03 | 3  | Dec 31   <- island of 3
 1    | Jan 05 | 4  | Jan 01
 1    | Jan 06 | 5  | Jan 01   <- island of 2
+```
+
+```diagram
+{"type":"matrix","title":"Gaps and islands for user 1","cols":["date","rn","date - rn"],
+ "values":[["Jan 01",1,"Dec 31"],["Jan 02",2,"Dec 31"],["Jan 03",3,"Dec 31"],["Jan 05",4,"Jan 01"],["Jan 06",5,"Jan 01"]],
+ "steps":[
+  {"hl":[[0,1],[1,1],[2,1],[3,1],[4,1]],"note":"Number the distinct dates 1..n in order."},
+  {"hl":[[0,2],[1,2],[2,2]],"note":"While dates advance one day per row, date - rn stays at Dec 31: island 1 (3 days)."},
+  {"hl":[[3,2],[4,2]],"note":"The gap (Jan 04 missing) shifts the key to Jan 01: island 2 (2 days)."},
+  {"hl":[[0,0],[1,0],[2,0]],"note":"GROUP BY (user, date - rn) HAVING COUNT(*) >= 3 keeps island 1: Jan 01 to Jan 03."}]}
 ```
 
 ```sql
@@ -1350,6 +1719,13 @@ GROUP BY region;
 
 Unpivot (columns to rows) uses `UNION ALL` of one SELECT per column, or `LATERAL`/`UNPIVOT` where supported.
 
+```diagram
+{"type":"matrix","title":"Pivot with SUM(CASE ...)","items":[
+ {"label":"sales (long)","cols":["region","qtr","amt"],"values":[["N","Q1",10],["N","Q2",20],["N","Q2",5],["S","Q1",30],["S","Q4",40]],"hl":[[1,2],[2,2]]},
+ {"label":"result (wide)","cols":["region","q1","q2","q3","q4"],"values":[["N",10,25,0,0],["S",30,0,0,40]],"hl":[[0,2]]}],"ops":["→"],
+ "caption":"Each CASE routes an amount into one column; SUM adds the two N/Q2 rows into 25; GROUP BY region gives one row per region."}
+```
+
 ## 12. Running total and cumulative percentage
 
 ```sql
@@ -1400,7 +1776,8 @@ WITH c AS (
 SELECT dept_id, n FROM c WHERE n = (SELECT MAX(n) FROM c);
 ```
 
-`ORDER BY n DESC LIMIT 1` would silently drop ties.
+> [!PITFALL] LIMIT 1 drops ties
+> `ORDER BY n DESC LIMIT 1` would silently drop ties.
 
 ## 16. Swap or recode values in one UPDATE
 
@@ -1434,6 +1811,12 @@ WHERE f1.a < f1.b;
 
 The `a < b` condition keeps each unordered pair once.
 
+```diagram
+{"type":"graph","title":"follows(a, b): which pairs are mutual?","nodes":[{"id":"1","x":0,"y":0},{"id":"2","x":2,"y":0},{"id":"3","x":0,"y":1.6},{"id":"4","x":2,"y":1.6}],
+ "edges":[{"from":"1","to":"2","directed":true,"bend":14,"hl":true},{"from":"2","to":"1","directed":true,"bend":14,"hl":true},{"from":"1","to":"3","directed":true},{"from":"3","to":"4","directed":true,"bend":14,"hl":true},{"from":"4","to":"3","directed":true,"bend":14,"hl":true},{"from":"2","to":"4","directed":true}],
+ "caption":"Mutual pairs (1,2) and (3,4) each appear twice in the self join, as (1,2) and (2,1); WHERE a < b keeps one copy."}
+```
+
 ## A method for unseen problems
 
 1. Restate the output: one row per what? Which columns?
@@ -1442,9 +1825,29 @@ The `a < b` condition keeps each unordered pair once.
 4. Ask about ties, NULLs, and empty results.
 5. Build with CTEs step by step, checking intermediate output on a tiny example.
 
-### Interview angle
+```diagram
+{"type":"flow","title":"Attacking an unseen SQL problem","gap":[170,80],"nodes":[
+ {"id":"g","label":"1. Output grain","sub":"one row per what?","col":0,"row":0},
+ {"id":"c","label":"2. Collapse or keep?","sub":"GROUP BY vs window","col":1,"row":0,"hl":true},
+ {"id":"x","label":"3. Cross-row compare","sub":"self join, LAG, subquery","col":2,"row":0},
+ {"id":"e","label":"4. Edge cases","sub":"ties, NULLs, empty","col":2,"row":1},
+ {"id":"b","label":"5. Build in CTEs","sub":"check each on tiny data","col":1,"row":1}],
+ "edges":[{"from":"g","to":"c"},{"from":"c","to":"x"},{"from":"x","to":"e"},{"from":"e","to":"b"}]}
+```
 
-"Gaps and islands" (consecutive days, streaks) separates strong candidates; know the `date - ROW_NUMBER` trick. Pivots via `SUM(CASE ...)` are common in analytics-flavoured rounds. Always say how your query handles ties and empty input.
+> [!INTERVIEW] What separates strong candidates
+> "Gaps and islands" (consecutive days, streaks) separates strong candidates; know the `date - ROW_NUMBER` trick. Pivots via `SUM(CASE ...)` are common in analytics-flavoured rounds. Always say how your query handles ties and empty input.
+
+> [!DEEP] Sessionization and other analytics staples
+> - **Sessionization** generalizes islands to "gap > threshold": `flag = CASE WHEN ts - LAG(ts) OVER w > INTERVAL '30 min' THEN 1 ELSE 0 END`, then `session_id = SUM(flag) OVER (w ROWS UNBOUNDED PRECEDING)`. A running sum of "new group starts here" flags is the most reusable trick in analytical SQL.
+> - **Median**: `PERCENTILE_CONT(0.5)` interpolates between the two middle values; `PERCENTILE_DISC(0.5)` returns an actual value from the data. Both need a sort, so exact medians on billions of rows are expensive; warehouses offer approximate versions (`APPROX_PERCENTILE`, t-digest, KLL sketches).
+> - **Native pivots**: SQL Server/Oracle/Snowflake/DuckDB have `PIVOT`; Postgres has `crosstab()` in the tablefunc extension; `FILTER (WHERE ...)` is the cleanest portable-ish form: `SUM(amount) FILTER (WHERE quarter = 'Q1')`.
+> - **Integer division**: in Postgres and SQL Server `5 / 2 = 2`; MySQL's `/` returns a decimal (2.5000), with `DIV` for integer division. A real source of silent percentage bugs when porting queries.
+
+> [!REMEMBER]
+> - Streaks: date - ROW_NUMBER is constant per island; group by it.
+> - Pivot: SUM(CASE WHEN key = X THEN val END) per column, GROUP BY the row key.
+> - Latest per group: ROW_NUMBER with a unique tiebreaker, keep rn = 1.
 
 ### Check yourself
 - What is the trick for finding consecutive-date streaks? :: date minus ROW_NUMBER over the ordered dates is constant within a streak; group by that value
@@ -1465,6 +1868,9 @@ The `a < b` condition keeps each unordered pair once.
 # Normalization: 1NF to BCNF
 <!-- mins: 12 | tags: dbms, normalization -->
 
+> [!TLDR]
+> Redundancy causes **update, insert and delete anomalies**. Normalization removes it by splitting tables along **functional dependencies** so each fact lives in one place: 1NF (atomic cells), 2NF (no partial dependency), 3NF (no transitive dependency), BCNF (every determinant is a super key). Splits must be **lossless**; you **denormalize** deliberately, later, for measured read hot paths.
+
 ## The problem: anomalies
 
 Imagine one wide table for everything:
@@ -1479,17 +1885,34 @@ student_id | student_name | course_id | course_name | instructor | instr_phone
 
 Rao's phone appears in every DBMS row. This redundancy causes three **anomalies**:
 
+```diagram
+{"type":"matrix","title":"One wide table, one fact stored many times","cols":["sid","name","cid","course","instr","phone"],
+ "values":[[1,"Asha","C1","DBMS","Rao",111],[1,"Asha","C2","OS","Iyer",222],[2,"Ravi","C1","DBMS","Rao",111]],
+ "hl":[[0,4],[0,5],[2,4],[2,5]],
+ "caption":"'Rao teaches DBMS, phone 111' is written twice. Change one copy and the table contradicts itself."}
+```
+
 - **Update anomaly**: Rao changes phone; you must update many rows. Miss one and data contradicts itself.
 - **Insert anomaly**: you cannot record a new course with its instructor until some student enrolls (student_id is part of the key).
 - **Delete anomaly**: if Ravi and Asha drop DBMS, you lose the fact that Rao teaches DBMS and his phone.
 
-**Normalization** decomposes tables so each fact is stored once, eliminating these anomalies, while keeping decomposition **lossless** (you can rejoin to get the original) and ideally **dependency-preserving**.
+> [!KEY]
+> **Normalization** decomposes tables so each fact is stored once, eliminating these anomalies, while keeping decomposition **lossless** (you can rejoin to get the original) and ideally **dependency-preserving**.
 
 ## Functional dependencies (FDs)
 
 `X → Y` means: if two rows agree on X, they must agree on Y. "X determines Y."
 
 From the table: `student_id → student_name`, `course_id → course_name, instructor`, `instructor → instr_phone`, and the key `{student_id, course_id}` determines everything.
+
+```diagram
+{"type":"graph","title":"Functional dependencies in enrollment","nodes":[
+ {"id":"sid","label":"student_id","x":0,"y":0},{"id":"sn","label":"student_name","x":0,"y":1.5},
+ {"id":"cid","label":"course_id","x":2.2,"y":0},{"id":"cn","label":"course_name","x":1.4,"y":1.5},
+ {"id":"in","label":"instructor","x":3,"y":1.5},{"id":"ph","label":"instr_phone","x":3,"y":3}],
+ "edges":[{"from":"sid","to":"sn","directed":true,"hl":true},{"from":"cid","to":"cn","directed":true,"hl":true},{"from":"cid","to":"in","directed":true,"hl":true},{"from":"in","to":"ph","directed":true,"style":"dashed"}],
+ "caption":"Solid arrows start from HALF of the key {student_id, course_id}: partial dependencies (2NF). The dashed arrow hangs off a non-key: transitive (3NF)."}
+```
 
 Vocabulary:
 - **Prime attribute**: part of some candidate key. Non-prime: not part of any.
@@ -1499,7 +1922,19 @@ Vocabulary:
 
 ## The normal forms
 
-Memory hook: every non-key attribute must depend on "**the key** (1NF), **the whole key** (2NF), and **nothing but the key** (3NF)."
+> [!KEY] Memory hook
+> Every non-key attribute must depend on "**the key** (1NF), **the whole key** (2NF), and **nothing but the key** (3NF)."
+
+```diagram
+{"type":"stack","title":"Each normal form is a stricter subset","layers":[
+ {"label":"1NF","sub":"atomic cells, no lists"},
+ {"label":"2NF","sub":"+ no partial dependency"},
+ {"label":"3NF","sub":"+ no transitive dependency","hl":true},
+ {"label":"BCNF","sub":"every determinant a super key"},
+ {"label":"4NF","sub":"+ no multivalued dependency"},
+ {"label":"5NF","sub":"+ no join dependency"}],
+ "caption":"Going down, each form adds a rule; OLTP schemas usually target 3NF/BCNF."}
+```
 
 **1NF**: every cell atomic, no repeating groups or lists. `phones = '111,222'` violates 1NF. Fix: one row per value or a separate table.
 
@@ -1532,7 +1967,28 @@ instructor(instructor PK, instr_phone)
 
 Final schema: `student`, `course`, `instructor`, `enrollment`. Rao's phone lives in one row. All three anomalies are gone.
 
-**Lossless check**: each split shares a column that is a key in one of the pieces (`course.instructor` references `instructor.instructor`). That is the condition for a lossless binary decomposition: the common attributes must be a super key of at least one side.
+```diagram
+{"type":"flow","title":"Decomposing enrollment","gap":[175,92],"nodes":[
+ {"id":"w","label":"enrollment","sub":"sid, name, cid, course, instr, phone","col":1,"row":0,"hl":true}],
+ "edges":[],
+ "steps":[
+  {"note":"Start: one wide table, key {student_id, course_id}. It is 1NF (atomic cells)."},
+  {"nodes":[{"id":"w","label":"enrollment","sub":"sid, name, cid, ...","col":1,"row":0,"dim":true},
+   {"id":"s","label":"student","sub":"sid PK, name","col":0,"row":1,"hl":true},
+   {"id":"e","label":"enrollment","sub":"(sid, cid) PK","col":1,"row":1},
+   {"id":"c","label":"course","sub":"cid PK, course, instr, phone","col":2,"row":1,"hl":true}],
+   "edges":[{"from":"w","to":"s","label":"sid →"},{"from":"w","to":"e"},{"from":"w","to":"c","label":"cid →"}],
+   "note":"2NF: move each partial dependency into a table keyed by the part of the key it depends on."},
+  {"nodes":[{"id":"s","label":"student","sub":"sid PK, name","col":0,"row":1},
+   {"id":"e","label":"enrollment","sub":"(sid, cid) PK","col":1,"row":1},
+   {"id":"c","label":"course","sub":"cid PK, course, instr","col":2,"row":1},
+   {"id":"i","label":"instructor","sub":"instr PK, phone","col":2,"row":2,"hl":true}],
+   "edges":[{"from":"e","to":"s","label":"FK"},{"from":"e","to":"c","label":"FK"},{"from":"c","to":"i","label":"FK","hl":true}],
+   "note":"3NF: course_id → instructor → phone is transitive, so phone moves to its own instructor table."}]}
+```
+
+> [!KEY] Lossless check
+> Each split shares a column that is a key in one of the pieces (`course.instructor` references `instructor.instructor`). That is the condition for a lossless binary decomposition: the common attributes must be a super key of at least one side.
 
 ## 3NF but not BCNF
 
@@ -1562,15 +2018,34 @@ Cost: every write must update the copies (in the same transaction, via triggers,
 
 Rule of thumb: **normalize OLTP to 3NF by default; denormalize specific read paths when measurements show joins are the bottleneck.** Read-heavy analytics (OLAP) is typically denormalized.
 
+```diagram
+{"type":"compare","title":"Normalized vs denormalized","cols":[
+ {"title":"Normalized (3NF/BCNF)","points":["Each fact stored once","Cheap, safe writes","Reads need joins"],"verdict":"OLTP default","hl":true},
+ {"title":"Denormalized","points":["Copies of facts","Fast reads, fewer joins","Writes must update every copy"],"verdict":"Measured hot read paths, OLAP"}]}
+```
+
 ## Pitfalls
 
-- 2NF only matters with composite keys. A table with a single-column PK in 1NF is automatically in 2NF.
+> [!PITFALL] 2NF needs a composite key
+> 2NF only matters with composite keys. A table with a single-column PK in 1NF is automatically in 2NF.
+
 - BCNF is not always "better": it may lose dependency preservation.
 - Normalization is about correctness of updates, not performance; often it improves write performance and hurts some reads.
 
-### Interview angle
+> [!INTERVIEW]
+> Expect "explain 1NF, 2NF, 3NF, BCNF with an example" and "difference between 3NF and BCNF". Have the enrollment example ready and the tutor example for BCNF. Then "when would you denormalize?" Answer with a concrete read-heavy example and the cost on writes.
 
-Expect "explain 1NF, 2NF, 3NF, BCNF with an example" and "difference between 3NF and BCNF". Have the enrollment example ready and the tutor example for BCNF. Then "when would you denormalize?" Answer with a concrete read-heavy example and the cost on writes.
+> [!DEEP] The theory underneath
+> - **Armstrong's axioms** generate every implied FD: reflexivity (if \( Y \subseteq X \) then \( X \to Y \)), augmentation (\( X \to Y \Rightarrow XZ \to YZ \)) and transitivity (\( X \to Y, Y \to Z \Rightarrow X \to Z \)). They are sound and complete.
+> - **Closure algorithm**: start with \( X^+ = X \); repeatedly, for any FD \( A \to B \) with \( A \subseteq X^+ \), add \( B \). In the example, \( \{\text{course\_id}\}^+ = \{\text{course\_id}, \text{course\_name}, \text{instructor}, \text{instr\_phone}\} \), which lacks student columns, so course_id alone is not a key.
+> - **3NF synthesis** (Bernstein, 1976): compute a minimal cover, make one table per left-hand side, add a table containing a candidate key if none has one. The result is always lossless **and** dependency-preserving, which is why 3NF, not BCNF, is the guaranteed-achievable target.
+> - **Lossless join, formally**: decomposing R into R1 and R2 is lossless iff \( (R_1 \cap R_2) \to R_1 \) or \( (R_1 \cap R_2) \to R_2 \).
+> - **Warehouses**: star schemas keep dimensions denormalized (one join from fact to each dimension); snowflake schemas normalize dimensions. Columnar compression makes the redundancy cheap, which is why OLAP tolerates what OLTP avoids.
+
+> [!REMEMBER]
+> - The key, the whole key, nothing but the key: 1NF, 2NF, 3NF.
+> - BCNF: every determinant is a super key; it may lose dependency preservation.
+> - Decompositions must be lossless: shared columns are a key of one side.
 
 ### Check yourself
 - Name the three anomalies normalization prevents :: Update, insert, and delete anomalies
@@ -1592,32 +2067,59 @@ Expect "explain 1NF, 2NF, 3NF, BCNF with an example" and "difference between 3NF
 # Indexing
 <!-- mins: 13 | tags: dbms, indexing, b-tree -->
 
+> [!TLDR]
+> An index is a separate sorted structure that turns an O(n) table scan into an O(log n) lookup. Databases use **B+ trees**: hundreds of keys per page-sized node keep the height at 3–4 for billions of rows, and linked leaves make range scans cheap. Know clustered vs secondary, the **leftmost-prefix** rule, covering indexes, and why an index gets ignored.
+
 ## The problem
 
 Without an index, `SELECT * FROM users WHERE email = 'x'` reads **every page** of the table: a full table scan, O(n). With 100 million rows that is gigabytes of I/O per lookup. An **index** is a separate sorted data structure mapping key values to row locations, turning lookups into O(log n).
 
-Analogy: the index at the back of a textbook. Sorted terms with page numbers. You do not read the whole book to find "B-tree".
+> [!ANALOGY]
+> The index at the back of a textbook. Sorted terms with page numbers. You do not read the whole book to find "B-tree".
 
 ## Why B+ trees
 
 Disks and SSDs read in **pages** (blocks), not bytes. A binary search tree with 100 million keys has height about 27, meaning up to 27 random page reads. A **B+ tree** stores hundreds of keys per node (one node = one page), so its fanout is in the hundreds and height is 3 to 4 for billions of rows.
 
+$$
+h \approx \lceil \log_f N \rceil
+$$
+
+Here \( h \) is the number of levels (page reads per lookup), \( f \) is the fanout (children per node) and \( N \) is the number of keys. Raising \( f \) from 2 to 1000 divides the height by about \( \log_2 1000 \approx 10 \).
+
 Quick math: 16 KB page, about 16-byte key plus pointer, so fanout about 1000. Height 3 gives 1000^3 = 1 billion keys. The root and upper levels stay cached in RAM, so a lookup typically costs 1 to 2 actual disk reads.
+
+```diagram
+{"type":"bars","title":"Page reads to find 1 key among 10^9","width":220,"items":[
+ {"label":"Full scan","value":10000000},{"label":"Binary tree","value":30},{"label":"B+ tree","value":3,"note":"f = 1000","hl":true}],"log":true}
+```
 
 ## B+ tree structure
 
-```text
-                      [ 30 | 60 ]                  root (internal)
-                /          |          \
-        [10|20]         [40|50]        [70|80]      internal
-        /  |  \         /  |  \        /  |  \
-      leaf leaf leaf  leaf leaf leaf  leaf leaf leaf
-      [1..9]<->[10..19]<->[20..29]<->[30..39]<-> ...  leaves linked
+```diagram
+{"type":"tree","title":"B+ tree: search for 45, then range 45..62","root":{"id":"r","label":"30 | 60","children":[
+  {"id":"i1","label":"15","children":[{"id":"l1","label":"5 10"},{"id":"l2","label":"15 20"}]},
+  {"id":"i2","label":"45","children":[{"id":"l3","label":"30 40"},{"id":"l4","label":"45 50"}]},
+  {"id":"i3","label":"75","children":[{"id":"l5","label":"60 62"},{"id":"l6","label":"75 80"}]}]},
+ "steps":[
+  {"hl":["r"],"note":"Root: 30 ≤ 45 < 60, so follow the middle pointer. (The root is almost always cached in RAM.)"},
+  {"hl":["r","i2"],"note":"Internal node: 45 ≥ separator 45, so follow the right pointer."},
+  {"hl":["r","i2","l4"],"ok":["l4"],"note":"Leaf found in 3 page reads = the tree height. 45 is here, with its row or row pointer."},
+  {"ok":["l4","l5"],"dim":["l6"],"note":"Range 45..62: no more descending. Walk the linked leaves right (45, 50 → 60, 62) and stop at 75 > 62."}]}
 ```
+
 
 - **Internal nodes** hold only separator keys and child pointers (routing).
 - **Leaf nodes** hold all keys plus either row pointers or the rows themselves, and are **linked** left-to-right in sorted order.
 - The tree stays **balanced**: all leaves at the same depth. Inserts that overflow a node **split** it and push a separator up; deletes may merge.
+
+```diagram
+{"type":"tree","title":"Insert 47 into a full leaf (max 2 keys per leaf)","root":{"id":"p","label":"40 | 50","children":[{"id":"a","label":"30 35"},{"id":"b","label":"40 45"},{"id":"c","label":"50 55"}]},
+ "steps":[
+  {"hl":["b"],"note":"47 belongs in leaf [40 45], but the leaf is full."},
+  {"root":{"id":"p","label":"40 | 45 | 50","children":[{"id":"a","label":"30 35"},{"id":"b","label":"40"},{"id":"b2","label":"45 47"},{"id":"c","label":"50 55"}]},"hl":["b","b2","p"],"note":"Split: half the keys move to a new leaf, and its first key (45) is copied up into the parent as a separator."},
+  {"root":{"id":"p","label":"40 | 45 | 50","children":[{"id":"a","label":"30 35"},{"id":"b","label":"40"},{"id":"b2","label":"45 47"},{"id":"c","label":"50 55"}]},"ok":["b2"],"note":"If the parent overflows too, it splits the same way; a root split adds a level. Height grows only at the top, so all leaves stay at equal depth."}]}
+```
 
 B-tree vs B+ tree: a classic B-tree stores values in internal nodes too; B+ keeps data only in leaves, which gives higher fanout in internal nodes and cheap range scans via the leaf chain. Databases use B+ trees (often just called "B-tree").
 
@@ -1636,11 +2138,34 @@ A hash table: hash(key) → bucket → row pointers. O(1) for equality. Cannot d
 - **Clustered index**: the table rows themselves are stored in the index leaf pages, in key order. Only one per table (rows can be physically ordered one way). In **InnoDB**, the primary key is the clustered index.
 - **Non-clustered (secondary) index**: a separate tree whose leaves hold the key plus a **pointer** to the row. In InnoDB the pointer is the **primary key value**, so a secondary lookup is: search secondary tree → get PK → search clustered tree (a second traversal, sometimes called a bookmark lookup). In Postgres, all indexes are secondary: tables are unordered **heaps** and index entries point to a physical tuple id (ctid).
 
-Consequence: in InnoDB a large PK (like a 36-char UUID string) bloats every secondary index, because each entry contains the PK.
+```diagram
+{"type":"flow","title":"WHERE email = 'x' via a secondary index","gap":[175,92],"nodes":[
+ {"id":"q","label":"Query","kind":"actor","col":0,"row":0},
+ {"id":"s","label":"Secondary B+ tree","sub":"email → PK","col":1,"row":0},
+ {"id":"c","label":"Clustered B+ tree","sub":"PK → full row","col":2,"row":0,"hl":true},
+ {"id":"ps","label":"Postgres index","sub":"email → ctid","col":1,"row":1},
+ {"id":"h","label":"Heap page","sub":"unordered rows","kind":"store","col":2,"row":1}],
+ "edges":[{"from":"q","to":"s","label":"InnoDB"},{"from":"s","to":"c","label":"PK 42","hl":true},{"from":"q","to":"ps","label":"Postgres"},{"from":"ps","to":"h","label":"(page 7, slot 3)"}],
+ "caption":"InnoDB pays a second tree traversal per match (top); Postgres jumps straight to a physical address but must check tuple visibility in the heap (bottom)."}
+```
+
+> [!PITFALL] Fat primary keys
+> In InnoDB a large PK (like a 36-char UUID string) bloats every secondary index, because each entry contains the PK.
 
 ## Composite index and leftmost prefix rule
 
 An index on `(last_name, first_name, age)` is sorted by last_name, then first_name within equal last_name, then age. Like a phone book.
+
+```diagram
+{"type":"matrix","title":"Index (last, first, age) in sorted order","cols":["last","first","age"],
+ "values":[["Iyer","Ravi",41],["Rao","Asha",25],["Rao","Asha",34],["Rao","Meera",29],["Rao","Zoya",31],["Shah","Asha",30]],
+ "steps":[
+  {"hl":[[1,0],[2,0],[3,0],[4,0]],"note":"last = 'Rao': one contiguous slice. Seekable."},
+  {"hl":[[1,1],[2,1]],"note":"last = 'Rao' AND first = 'Asha': a smaller contiguous slice. Still seekable."},
+  {"hl":[[2,2]],"note":"... AND age > 30: within that slice, age is sorted too, so the seek narrows to one row."},
+  {"hl":[[0,1],[1,1],[2,1],[5,1]],"note":"first = 'Asha' alone: matches are scattered across the index, not contiguous. No seek; full index scan at best."},
+  {"hl":[[3,1],[4,1],[3,2],[4,2]],"note":"last = 'Rao' AND first > 'B' AND age = 30: after the range on first, ages (29, 31) are not sorted globally; age is only a filter, not a seek."}]}
+```
 
 It can be used for:
 - `WHERE last_name = 'Rao'`
@@ -1652,7 +2177,10 @@ It cannot efficiently be used for:
 - `WHERE first_name = 'Asha'` (skips the leftmost column; like finding all "Asha"s in a phone book)
 - `WHERE age = 30`
 
-Range stops the prefix: for `WHERE last_name = 'Rao' AND first_name > 'A' AND age = 30`, the index narrows by last_name and the first_name range, but age cannot be used for seeking because after a range the next column is no longer sorted globally. Column order rule of thumb: **equality columns first, then the range column**, and put more selective equality columns earlier when it does not hurt other queries.
+Range stops the prefix: for `WHERE last_name = 'Rao' AND first_name > 'A' AND age = 30`, the index narrows by last_name and the first_name range, but age cannot be used for seeking because after a range the next column is no longer sorted globally.
+
+> [!KEY] Column order rule of thumb
+> **Equality columns first, then the range column**, and put more selective equality columns earlier when it does not hurt other queries.
 
 (Some engines have "skip scan" to partially work around a missing leftmost column; do not rely on it in interviews.)
 
@@ -1679,7 +2207,10 @@ An index on `gender` (2 values) usually does not help: matching 50% of rows via 
 - **Writes slow down**: every INSERT/DELETE updates every index; UPDATE updates indexes on changed columns. Ten indexes means roughly ten extra tree modifications per insert.
 - **Storage and memory**: indexes compete with data for buffer pool space.
 - **Unused or redundant indexes**: `(a)` is redundant if `(a, b)` exists.
-- **Index cannot be used** when you wrap the column in a function or cast: `WHERE LOWER(email) = 'x'`, `WHERE YEAR(created_at) = 2026`, `WHERE id + 1 = 5`, or an implicit type conversion (`varchar_col = 123` in MySQL). Fix: rewrite as a range (`created_at >= '2026-01-01' AND created_at < '2027-01-01'`) or create an expression index (`CREATE INDEX ON users (LOWER(email))`).
+
+> [!PITFALL] Functions on the column disable the index
+> **Index cannot be used** when you wrap the column in a function or cast: `WHERE LOWER(email) = 'x'`, `WHERE YEAR(created_at) = 2026`, `WHERE id + 1 = 5`, or an implicit type conversion (`varchar_col = 123` in MySQL). Fix: rewrite as a range (`created_at >= '2026-01-01' AND created_at < '2027-01-01'`) or create an expression index (`CREATE INDEX ON users (LOWER(email))`).
+
 - Leading wildcard `LIKE '%abc'` cannot seek; use full-text or trigram indexes.
 
 ## Other index types (awareness)
@@ -1689,9 +2220,20 @@ An index on `gender` (2 values) usually does not help: matching 50% of rows via 
 - **GiST / R-tree** for geospatial.
 - **Partial index**: `CREATE INDEX ... WHERE status = 'pending'` indexes only a subset.
 
-### Interview angle
+> [!INTERVIEW] The four index questions
+> Expect: "how does an index work internally?" (B+ tree, fanout, height 3-4, linked leaves), "clustered vs non-clustered", "why isn't my index being used?" (leftmost prefix, function on column, low selectivity, type mismatch), "what are the costs of indexes?" (write amplification, space). Bonus: explain the double lookup through a secondary index in InnoDB and how a covering index removes it.
 
-Expect: "how does an index work internally?" (B+ tree, fanout, height 3-4, linked leaves), "clustered vs non-clustered", "why isn't my index being used?" (leftmost prefix, function on column, low selectivity, type mismatch), "what are the costs of indexes?" (write amplification, space). Bonus: explain the double lookup through a secondary index in InnoDB and how a covering index removes it.
+> [!DEEP] B-tree internals practitioners tune
+> - **Page splits and fill factor**: a random-key insert into a full leaf splits it ~50/50, leaving two half-empty pages, so random-UUID indexes settle around 60–70% full. Engines special-case the rightmost leaf: sequential inserts leave the old page full and start a fresh one (InnoDB fills to ~15/16; Postgres B-tree `fillfactor` defaults to 90 for leaves, to leave room for updates). Lower fillfactor = fewer splits on update-heavy tables, more pages to read.
+> - **Concurrency**: Postgres uses Lehman-Yao **B-link trees** (1981): each page has a right-link and a "high key", so a reader that lands on a page mid-split just moves right instead of locking the path. InnoDB uses latch coupling ("crabbing") down the tree.
+> - **Postgres-specific wins**: suffix truncation of separator keys (v12) and **deduplication** of equal keys in leaves (v13) shrink indexes a lot on low-cardinality columns. **HOT updates** (heap-only tuples) skip index maintenance entirely when no indexed column changes and the new version fits on the same heap page, which is a reason not to over-index frequently updated columns.
+> - **Index-only scans in Postgres** still consult the **visibility map**: if a heap page is not marked all-visible (VACUUM sets the bit), the engine must visit the heap anyway. A covering index on a table that is never vacuumed is not really covering.
+> - **Bloat**: deleted entries leave space that B-trees reuse only for keys in the same range; `REINDEX CONCURRENTLY` (Postgres 12+) rebuilds without blocking writes.
+
+> [!REMEMBER]
+> - B+ tree: fanout in hundreds, height 3–4, data in linked leaves.
+> - Composite (a, b, c) serves a, (a, b), (a, b, c); equality first, range last.
+> - Indexes are ignored for functions on columns, low selectivity, or a skipped leftmost column.
 
 ### Check yourself
 - Why do databases use B+ trees instead of binary search trees? :: High fanout (one node per page) keeps height at 3-4, minimizing page reads; linked leaves give cheap range scans
@@ -1713,24 +2255,30 @@ Expect: "how does an index work internally?" (B+ tree, fanout, height 3-4, linke
 # Query processing and execution plans
 <!-- mins: 11 | tags: dbms, query-optimizer, joins, explain -->
 
+> [!TLDR]
+> The query processor parses SQL, rewrites it, then a **cost-based optimizer** uses statistics to estimate row counts and pick the cheapest plan: access paths (seq scan, index scan, bitmap) and join algorithms (**nested loop**, **hash**, **sort-merge**). `EXPLAIN ANALYZE` shows the plan tree with estimated vs actual rows; a big mismatch is the root of most bad plans.
+
 ## The problem
 
 SQL says what you want, not how. For a 3-table join there are many valid plans (join orders, index choices, algorithms) whose costs can differ by a factor of 10,000. The **query processor** turns text into the cheapest plan it can find.
 
 ## Pipeline
 
-```text
-SQL text
-  -> Parser: tokens -> parse tree; syntax check
-  -> Binder/analyzer: resolve tables, columns, types, permissions
-  -> Rewriter: expand views, simplify, flatten subqueries
-  -> Optimizer: enumerate plans, estimate cost, pick cheapest
-  -> Executor: run the plan tree, produce rows
+```diagram
+{"type":"stack","title":"From SQL text to rows","layers":[
+ {"label":"Parser","sub":"tokens → parse tree; syntax","tag":"1"},
+ {"label":"Binder / analyzer","sub":"tables, columns, types, grants","tag":"2"},
+ {"label":"Rewriter","sub":"views, flatten subqueries","tag":"3"},
+ {"label":"Optimizer","sub":"enumerate, cost, pick cheapest","tag":"4","hl":true},
+ {"label":"Executor","sub":"run plan tree, emit rows","tag":"5"}],
+ "caption":"Only step 4 needs statistics; a wrong row estimate there poisons everything after it."}
 ```
 
-The **cost-based optimizer** estimates cost (mostly I/O plus CPU) for candidate plans using **statistics**: table row counts, distinct values per column, histograms of value distribution, and most-common values. It estimates **cardinality** (rows out of each operator) and picks the plan with lowest estimated cost.
+> [!KEY] Cardinality estimation drives everything
+> The **cost-based optimizer** estimates cost (mostly I/O plus CPU) for candidate plans using **statistics**: table row counts, distinct values per column, histograms of value distribution, and most-common values. It estimates **cardinality** (rows out of each operator) and picks the plan with lowest estimated cost.
 
-If statistics are stale (after a large bulk load), estimates go wrong and plans go bad. `ANALYZE` (Postgres) or `ANALYZE TABLE` (MySQL) refreshes them.
+> [!PITFALL] Stale statistics
+> If statistics are stale (after a large bulk load), estimates go wrong and plans go bad. `ANALYZE` (Postgres) or `ANALYZE TABLE` (MySQL) refreshes them.
 
 Classic rewrites: **predicate pushdown** (filter as early as possible), **projection pushdown** (read only needed columns), subquery decorrelation into joins, and join reordering.
 
@@ -1765,6 +2313,17 @@ build: H = hash table of S keyed on join key     # S smaller
 probe: for r in R: for s in H[r.key]: emit (r, s)
 ```
 
+```diagram
+{"type":"matrix","title":"Hash join: build on dept, probe with emp","items":[
+ {"label":"hash table (dept)","rows":["h(10)","h(20)","h(30)"],"cols":["id","name"],"values":[[10,"Eng"],[20,"HR"],[30,"Ops"]]},
+ {"label":"probe (emp)","cols":["name","dept"],"values":[["Asha",10],["Ravi",10],["Meera",20],["John","NULL"]]}],
+ "steps":[
+  {"items":[{"label":"hash table (dept)","rows":["h(10)","h(20)","h(30)"],"cols":["id","name"],"values":[[10,"Eng"],[20,"HR"],[30,"Ops"]],"hl":[[0,0],[1,0],[2,0]]},{"label":"probe (emp)","cols":["name","dept"],"values":[["Asha",10],["Ravi",10],["Meera",20],["John","NULL"]]}],"note":"Build: read the smaller input once and hash each row by the join key. O(|S|), needs memory."},
+  {"items":[{"label":"hash table (dept)","rows":["h(10)","h(20)","h(30)"],"cols":["id","name"],"values":[[10,"Eng"],[20,"HR"],[30,"Ops"]],"hl":[[0,0]]},{"label":"probe (emp)","cols":["name","dept"],"values":[["Asha",10],["Ravi",10],["Meera",20],["John","NULL"]],"hl":[[0,1]]}],"note":"Probe Asha: hash 10, O(1) bucket lookup, emit (Asha, Eng)."},
+  {"items":[{"label":"hash table (dept)","rows":["h(10)","h(20)","h(30)"],"cols":["id","name"],"values":[[10,"Eng"],[20,"HR"],[30,"Ops"]],"hl":[[1,0]]},{"label":"probe (emp)","cols":["name","dept"],"values":[["Asha",10],["Ravi",10],["Meera",20],["John","NULL"]],"hl":[[2,1]]}],"note":"Ravi then Meera: one lookup each. Total work O(|R| + |S|)."},
+  {"items":[{"label":"hash table (dept)","rows":["h(10)","h(20)","h(30)"],"cols":["id","name"],"values":[[10,"Eng"],[20,"HR"],[30,"Ops"]]},{"label":"probe (emp)","cols":["name","dept"],"values":[["Asha",10],["Ravi",10],["Meera",20],["John","NULL"]],"hl":[[3,1]]}],"note":"John's NULL key never matches anything (inner join). Equality only: a hash cannot answer '<'."}]}
+```
+
 - O(|R| + |S|). Equality joins only. Needs memory for the build side; if it does not fit, it partitions both inputs to disk (grace hash join).
 - Best for large unsorted inputs with equality conditions; the workhorse of analytics.
 
@@ -1772,6 +2331,16 @@ probe: for r in R: for s in H[r.key]: emit (r, s)
 
 - O(|R| log |R| + |S| log |S|) for sorting, then O(|R| + |S|) merge; the sort is free if inputs already come sorted (from an index or earlier step).
 - Good for large inputs already sorted, for range-style joins, and when output must be sorted anyway.
+
+```diagram
+{"type":"array","title":"Sort-merge join: walk two sorted inputs","rows":[{"label":"R","cells":[1,3,5,8]},{"label":"S","cells":[3,4,5,9]}],
+ "steps":[
+  {"pointers":[{"row":0,"at":0,"label":"r"},{"row":1,"at":0,"label":"s"}],"note":"1 < 3: advance r."},
+  {"rows":[{"label":"R","cells":[1,3,5,8],"ok":[1]},{"label":"S","cells":[3,4,5,9],"ok":[0]}],"pointers":[{"row":0,"at":1,"label":"r"},{"row":1,"at":0,"label":"s"}],"note":"3 = 3: emit a match, advance both."},
+  {"pointers":[{"row":0,"at":2,"label":"r"},{"row":1,"at":1,"label":"s"}],"note":"5 > 4: advance s."},
+  {"rows":[{"label":"R","cells":[1,3,5,8],"ok":[2]},{"label":"S","cells":[3,4,5,9],"ok":[2]}],"pointers":[{"row":0,"at":2,"label":"r"},{"row":1,"at":2,"label":"s"}],"note":"5 = 5: emit, advance both."},
+  {"pointers":[{"row":0,"at":3,"label":"r"},{"row":1,"at":3,"label":"s"}],"note":"8 < 9: advance r, R is exhausted, done. One linear pass, O(|R| + |S|) after sorting."}]}
+```
 
 | Algorithm | Good when | Conditions |
 |---|---|---|
@@ -1804,6 +2373,18 @@ HashAggregate  (rows=120) (actual rows=118)
 
 How to read it:
 - It is a **tree**; read from the innermost (most indented) nodes upward. Leaves are scans.
+
+```diagram
+{"type":"tree","title":"The same plan as a tree (rows flow up)","root":{"id":"agg","label":"HashAggregate","sub":"est 120 / actual 118","children":[
+  {"id":"hj","label":"Hash Join","sub":"o.customer_id = c.id","children":[
+    {"id":"seq","label":"Seq Scan orders","sub":"1,000,000 rows"},
+    {"id":"h","label":"Hash","children":[{"id":"ix","label":"Index Scan customer","sub":"city = 'Pune', 120 rows"}]}]}]},
+ "steps":[
+  {"hl":["ix"],"note":"Start at the leaves: the index finds 120 Pune customers."},
+  {"hl":["ix","h"],"note":"Hash builds an in-memory table from those 120 rows (the small side)."},
+  {"hl":["seq","hj"],"note":"Hash Join streams 1M orders through the hash table; only Pune customers' orders survive."},
+  {"hl":["agg"],"ok":["agg"],"note":"HashAggregate sums per customer name. Estimated 120 vs actual 118: statistics are healthy."}]}
+```
 - `EXPLAIN` shows estimates; `EXPLAIN ANALYZE` actually runs the query and shows real rows and time.
 - Compare **estimated vs actual rows**. A large mismatch (estimated 10, actual 1,000,000) means bad statistics or correlated predicates, which leads to wrong join algorithms.
 - Red flags: `Seq Scan` on a big table with a selective filter (missing index), `Sort` spilling to disk, nested loop with a huge outer side.
@@ -1816,9 +2397,26 @@ Query: `SELECT * FROM orders WHERE customer_id = 7` on 10 million rows; customer
 
 Now `WHERE status = 'delivered'` matching 80% of rows: index scan would do ~8M random fetches; full scan reads 100,000 pages sequentially. Full scan wins, and the optimizer chooses it even though an index exists.
 
-### Interview angle
+```diagram
+{"type":"bars","title":"Pages touched on a 10M-row table (log scale)","width":220,"items":[
+ {"label":"20 rows via index","value":24,"hl":true},{"label":"Full scan","value":100000},{"label":"80% rows via index","value":8000000}],"log":true,
+ "caption":"Selective predicate: the index wins 4000×. Unselective: random fetches lose 80× to one sequential scan."}
+```
 
-Common prompts: "a query is slow, how do you debug it?" Answer: run EXPLAIN ANALYZE, look for full scans with selective filters, estimate vs actual mismatches, sorts and temp tables; check indexes and statistics; rewrite non-sargable predicates. "Explain hash join vs nested loop" is common for SDE-2. Mention the optimizer may correctly ignore an index for low-selectivity predicates.
+> [!INTERVIEW] "A query is slow, how do you debug it?"
+> Answer: run EXPLAIN ANALYZE, look for full scans with selective filters, estimate vs actual mismatches, sorts and temp tables; check indexes and statistics; rewrite non-sargable predicates. "Explain hash join vs nested loop" is common for SDE-2. Mention the optimizer may correctly ignore an index for low-selectivity predicates.
+
+> [!DEEP] Why optimizers still get it wrong
+> - **Search**: System R (Selinger et al., 1979) introduced dynamic programming over join subsets, keeping the best plan per subset plus "interesting orders" (a sorted output that a later merge join or ORDER BY can reuse). It is exponential in the number of tables, hence Postgres's switch to a genetic search (GEQO) at 12 tables.
+> - **Estimation is the weak link**: optimizers assume predicates are **independent** and joins are uniform. `city = 'Pune' AND state = 'MH'` is estimated as the product of two selectivities, wildly too low. Leis et al., "How Good Are Query Optimizers, Really?" (VLDB 2015) showed estimates off by orders of magnitude after a few joins, and that the cost model matters far less than the cardinalities. Postgres `CREATE STATISTICS (dependencies, ndistinct, mcv)` adds multi-column stats.
+> - **Cost constants**: Postgres's `random_page_cost = 4` vs `seq_page_cost = 1` dates from spinning disks; on SSDs many teams set ~1.1, which makes index scans attractive at higher selectivities.
+> - **Parameter sniffing / generic plans**: a prepared statement may be planned once for a typical value and reused for a skewed one (SQL Server "parameter sniffing"; Postgres switches to a generic plan after 5 executions unless `plan_cache_mode` says otherwise).
+> - **Adaptive execution**: SQL Server's adaptive joins pick hash vs nested loop at run time once the actual build-side row count is known; most engines still commit at plan time.
+
+> [!REMEMBER]
+> - Optimizer = statistics → cardinality estimates → cheapest plan.
+> - Nested loop: small outer + indexed inner. Hash: big, equality. Merge: pre-sorted.
+> - In EXPLAIN ANALYZE, compare estimated vs actual rows first.
 
 ### Check yourself
 - What does a cost-based optimizer rely on? :: Statistics (row counts, distinct values, histograms) to estimate cardinalities and costs of candidate plans
@@ -1839,6 +2437,9 @@ Common prompts: "a query is slow, how do you debug it?" Answer: run EXPLAIN ANAL
 
 # Transactions and ACID
 <!-- mins: 9 | tags: dbms, transactions, acid -->
+
+> [!TLDR]
+> A **transaction** groups statements into one unit with **ACID** guarantees: **A**tomicity (all or nothing, via undo), **C**onsistency (constraints and invariants hold, partly your job), **I**solation (concurrent transactions behave as if serial, via locks/MVCC) and **D**urability (committed means survives crashes, via WAL + fsync). Name the mechanism behind each letter, not just the word.
 
 ## The problem
 
@@ -1864,6 +2465,14 @@ UPDATE account SET balance = balance + 100 WHERE id = 'ravi';
 COMMIT;      -- or ROLLBACK on any error
 ```
 
+```diagram
+{"type":"mindmap","center":"ACID","width":520,"branches":[
+ {"label":"Atomicity","items":["All or nothing","Undo log / old versions","Rollback on crash"]},
+ {"label":"Consistency","items":["Constraints hold","App invariants","Partly your job"]},
+ {"label":"Isolation","items":["As if serial","Locks / MVCC","Isolation levels"],"hl":true},
+ {"label":"Durability","items":["Survives crash","WAL + fsync at commit","Replicas for disk loss"]}]}
+```
+
 ## A: Atomicity
 
 All or nothing. If anything fails before COMMIT (error, crash, explicit ROLLBACK), every change is undone. There is no state where Asha is debited but Ravi is not credited.
@@ -1880,13 +2489,23 @@ ALTER TABLE account ADD CONSTRAINT non_negative CHECK (balance >= 0);
 
 Now debiting Asha below zero fails the CHECK, the statement errors, and the app rolls back.
 
-Important nuance: the C in ACID is partly the **application's** responsibility. The database enforces declared constraints; it cannot know that your business requires money to be conserved unless you code the transaction correctly. Atomicity, isolation, and durability are tools that help you keep consistency. (This "C" is unrelated to the C in CAP, which means linearizability.)
+> [!KEY] Consistency is a shared responsibility
+> The C in ACID is partly the **application's** responsibility. The database enforces declared constraints; it cannot know that your business requires money to be conserved unless you code the transaction correctly. Atomicity, isolation, and durability are tools that help you keep consistency. (This "C" is unrelated to the C in CAP, which means linearizability.)
 
 ## I: Isolation
 
 Concurrent transactions should not interfere: ideally the result equals some **serial** execution (one after another). This ideal is called **serializability**.
 
 Example of interference without isolation: two transfers both read Asha's balance 500, both subtract 100, both write 400. One debit vanishes (a **lost update**).
+
+```diagram
+{"type":"sequence","title":"Lost update without isolation","actors":["T1","DB","T2"],"gap":170,"reveal":true,"messages":[
+ {"from":"T1","to":"DB","label":"read balance → 500","why":"T1 reads Asha's balance."},
+ {"from":"T2","to":"DB","label":"read balance → 500","why":"T2 reads the same value before T1 writes."},
+ {"from":"T1","to":"DB","label":"write 400","why":"T1 subtracts 100 and writes."},
+ {"from":"T2","to":"DB","label":"write 400","hl":true,"why":"T2 also writes 500 - 100 = 400, overwriting T1's write."},
+ {"note":"Two debits, one recorded: 100 vanished","over":["T1","T2"],"why":"Any serial order would give 300. Isolation exists to forbid this interleaving."}]}
+```
 
 **Mechanism**: locking, MVCC (multi-version concurrency control), or optimistic validation. Full serializability is expensive, so databases offer weaker **isolation levels** (next lesson).
 
@@ -1898,16 +2517,14 @@ Once COMMIT returns success, the change survives crashes and power loss.
 
 ## Transaction states
 
-```text
-BEGIN --> Active --(last statement)--> Partially committed --(log flushed)--> Committed
-            |                                  |
-            | error / abort                    | failure before commit is durable
-            v                                  |
-          Failed <-----------------------------+
-            |
-            | rollback (undo) done
-            v
-          Aborted
+```diagram
+{"type":"flow","title":"Transaction state machine","gap":[175,90],"nodes":[
+ {"id":"a","label":"Active","col":0,"row":0},
+ {"id":"p","label":"Partially committed","sub":"last statement done","col":1,"row":0},
+ {"id":"c","label":"Committed","sub":"log flushed","col":2,"row":0,"hl":true},
+ {"id":"f","label":"Failed","col":0.5,"row":1},
+ {"id":"x","label":"Aborted","sub":"undo done; retry?","col":1.5,"row":1}],
+ "edges":[{"from":"a","to":"p"},{"from":"p","to":"c","label":"fsync","hl":true},{"from":"a","to":"f","label":"error / abort"},{"from":"p","to":"f","label":"failure"},{"from":"f","to":"x","label":"rollback"}]}
 ```
 
 After abort, the application may retry the transaction (useful for deadlocks and serialization failures) or give up.
@@ -1927,17 +2544,31 @@ COMMIT;      -- order is kept, coupon change undone
 
 ## Autocommit
 
-Most clients run in **autocommit** mode: each statement is its own transaction. The two-UPDATE transfer above without `BEGIN` would commit after the first UPDATE, which is exactly the bug ACID was meant to prevent. ORMs and frameworks (`@Transactional` in Spring) manage BEGIN/COMMIT for you; know where your boundaries are.
+> [!PITFALL] Autocommit splits your transfer in two
+> Most clients run in **autocommit** mode: each statement is its own transaction. The two-UPDATE transfer above without `BEGIN` would commit after the first UPDATE, which is exactly the bug ACID was meant to prevent. ORMs and frameworks (`@Transactional` in Spring) manage BEGIN/COMMIT for you; know where your boundaries are.
 
 ## Pitfalls
 
 - Long transactions hold locks (or old MVCC versions) and hurt concurrency. Never wait for user input or call a slow external API inside a transaction.
-- Calling an external system (sending an email, charging a card) inside a transaction is not undone by ROLLBACK. Use patterns like the **transactional outbox**: write an "event to send" row in the same transaction, and a separate worker sends it.
+
+> [!PITFALL] ROLLBACK cannot unsend an email
+> Calling an external system (sending an email, charging a card) inside a transaction is not undone by ROLLBACK. Use patterns like the **transactional outbox**: write an "event to send" row in the same transaction, and a separate worker sends it.
+
 - DDL in MySQL causes an implicit commit; in Postgres DDL is transactional.
 
-### Interview angle
+> [!INTERVIEW] "Explain ACID with an example"
+> Near-guaranteed. Use the bank transfer, and give the **mechanism** for each letter: atomicity via undo/rollback, consistency via constraints plus correct app logic, isolation via locks/MVCC, durability via WAL with fsync at commit. Follow-ups: "what happens if the server crashes after COMMIT but before data pages are written?" (redo from WAL) and "difference between C in ACID and C in CAP".
 
-"Explain ACID with an example" is near-guaranteed. Use the bank transfer, and give the **mechanism** for each letter: atomicity via undo/rollback, consistency via constraints plus correct app logic, isolation via locks/MVCC, durability via WAL with fsync at commit. Follow-ups: "what happens if the server crashes after COMMIT but before data pages are written?" (redo from WAL) and "difference between C in ACID and C in CAP".
+> [!DEEP] What "durable" and "atomic" really cost
+> - **Commit latency = one fsync** of the WAL. On a laptop SSD that is ~0.1–1 ms; on cloud network disks often 1–5 ms. **Group commit** batches many transactions' log records into one fsync, so throughput scales even though each commit still waits.
+> - **Relaxed durability knobs**: Postgres `synchronous_commit = off` acknowledges before the flush (a crash can lose the last ~3× `wal_writer_delay` of commits, but never corrupts); MySQL `innodb_flush_log_at_trx_commit = 2` writes to the OS cache per commit and fsyncs once a second. Both trade a small loss window for big throughput.
+> - **Hardware lies**: drives with volatile write caches that ignore flush commands, and the 2018 "fsyncgate" discovery that Linux could drop dirty pages after a failed fsync and report success on retry, made Postgres switch to PANIC on fsync failure (v12).
+> - **Distributed atomicity** needs a protocol: two-phase commit (prepare, then commit) blocks if the coordinator dies after prepare; Sagas replace it with a sequence of local transactions plus compensating actions, trading isolation for availability.
+
+> [!REMEMBER]
+> - A = undo, C = constraints + your logic, I = locks/MVCC, D = WAL fsync at commit.
+> - Autocommit makes each statement its own transaction: wrap multi-step changes in BEGIN/COMMIT.
+> - Keep transactions short and never do external side effects inside them (use an outbox).
 
 ### Check yourself
 - Define atomicity and its mechanism :: All-or-nothing execution; implemented by undo information (undo log / old versions) used to roll back incomplete transactions
@@ -1958,6 +2589,9 @@ Most clients run in **autocommit** mode: each statement is its own transaction. 
 # Isolation levels and anomalies
 <!-- mins: 12 | tags: dbms, isolation, concurrency -->
 
+> [!TLDR]
+> Isolation levels trade correctness for concurrency by allowing named **anomalies**: dirty read, non-repeatable read, phantom, lost update, write skew. Read Committed stops only dirty reads; snapshot isolation stops all but **write skew**; Serializable stops everything but aborts transactions you must retry. Defaults differ (Postgres RC, MySQL RR), and so do the meanings of the same level names.
+
 ## The problem
 
 Perfect isolation (serializable) makes transactions wait for or abort each other. Many apps accept some anomalies in exchange for throughput. You must know exactly **which** anomalies each level allows, because bugs from weak isolation are silent and appear only under load.
@@ -1968,27 +2602,30 @@ Notation: T1, T2 are concurrent transactions.
 
 **Dirty read**: reading data written by a transaction that has **not committed**.
 
-```text
-T1: UPDATE acct SET bal = 0 WHERE id = 1      (not committed)
-T2: SELECT bal FROM acct WHERE id = 1  -> 0
-T1: ROLLBACK
-T2 acted on a value that never existed.
+```diagram
+{"type":"sequence","title":"Dirty read","actors":["T1","DB","T2"],"gap":170,"reveal":true,"messages":[
+ {"from":"T1","to":"DB","label":"UPDATE bal = 0 (uncommitted)","why":"T1 changes the balance but has not committed."},
+ {"from":"T2","to":"DB","label":"SELECT bal → 0","hl":true,"why":"Under Read Uncommitted, T2 sees T1's uncommitted write."},
+ {"from":"T1","to":"DB","label":"ROLLBACK","why":"T1 aborts; the 0 is undone."},
+ {"note":"T2 acted on a value that never existed","over":["T1","T2"],"why":"Read Committed and above forbid this."}]}
 ```
 
 **Non-repeatable read (fuzzy read)**: reading the same row twice in one transaction and getting different values, because another transaction committed an update in between.
 
-```text
-T1: SELECT bal WHERE id = 1  -> 500
-T2: UPDATE bal = 400 WHERE id = 1; COMMIT
-T1: SELECT bal WHERE id = 1  -> 400
+```diagram
+{"type":"sequence","title":"Non-repeatable read","actors":["T1","DB","T2"],"gap":170,"reveal":true,"messages":[
+ {"from":"T1","to":"DB","label":"SELECT bal → 500","why":"T1 reads the row."},
+ {"from":"T2","to":"DB","label":"UPDATE bal = 400; COMMIT","why":"T2 commits a change to the same row."},
+ {"from":"T1","to":"DB","label":"SELECT bal → 400","hl":true,"why":"Same query, same transaction, different value. Allowed under Read Committed (each statement gets a new snapshot)."}]}
 ```
 
 **Phantom read**: re-running a **range/predicate** query returns a different **set** of rows, because another transaction inserted or deleted matching rows.
 
-```text
-T1: SELECT COUNT(*) FROM orders WHERE day = today -> 10
-T2: INSERT INTO orders (day) VALUES (today); COMMIT
-T1: SELECT COUNT(*) ... -> 11
+```diagram
+{"type":"sequence","title":"Phantom read","actors":["T1","DB","T2"],"gap":170,"reveal":true,"messages":[
+ {"from":"T1","to":"DB","label":"COUNT(*) today → 10","why":"T1 reads a predicate (a set of rows)."},
+ {"from":"T2","to":"DB","label":"INSERT order; COMMIT","why":"T2 adds a row that matches T1's predicate. No existing row changed, so row locks do not help."},
+ {"from":"T1","to":"DB","label":"COUNT(*) today → 11","hl":true,"why":"A phantom row appeared. Preventing this needs predicate/range (gap) locks or a transaction-wide snapshot."}]}
 ```
 
 **Lost update**: two read-modify-write cycles overlap and one overwrites the other.
@@ -2001,14 +2638,17 @@ Two items sold, stock should be 8.
 
 **Write skew**: two transactions read an **overlapping set** of data, each makes a decision based on what it read, and each writes a **different** row. Individually fine; together they violate an invariant.
 
-```text
-Rule: at least one doctor must be on call. Asha and Ravi are both on call.
-T1 (Asha): SELECT COUNT(*) on call -> 2; so Asha may leave: UPDATE asha SET on_call = false
-T2 (Ravi): SELECT COUNT(*) on call -> 2; so Ravi may leave: UPDATE ravi SET on_call = false
-Both commit. Zero doctors on call.
+```diagram
+{"type":"sequence","title":"Write skew: at least one doctor on call","actors":["Asha (T1)","DB","Ravi (T2)"],"gap":170,"reveal":true,"messages":[
+ {"from":"Asha (T1)","to":"DB","label":"COUNT on call → 2","why":"Both doctors are on call; Asha's snapshot says it is safe to leave."},
+ {"from":"Ravi (T2)","to":"DB","label":"COUNT on call → 2","why":"Ravi's snapshot says the same thing."},
+ {"from":"Asha (T1)","to":"DB","label":"UPDATE asha off; COMMIT","why":"T1 writes only Asha's row."},
+ {"from":"Ravi (T2)","to":"DB","label":"UPDATE ravi off; COMMIT","hl":true,"why":"T2 writes only Ravi's row. No write-write conflict, so snapshot isolation lets both commit."},
+ {"note":"Zero doctors on call: invariant broken","over":["Asha (T1)","Ravi (T2)"],"why":"No serial order could produce this. Only Serializable (or explicit locking) catches it."}]}
 ```
 
-No row was written twice, so row locks on written rows do not catch it. Write skew is the anomaly that separates **snapshot isolation** from true serializability.
+> [!KEY] Write skew is the dividing line
+> No row was written twice, so row locks on written rows do not catch it. Write skew is the anomaly that separates **snapshot isolation** from true serializability.
 
 ## The standard levels
 
@@ -2020,6 +2660,12 @@ No row was written twice, so row locks on written rows do not catch it. Write sk
 | Serializable | prevented | prevented | prevented |
 
 The standard defines levels by these three anomalies only, which turned out to be incomplete: lost update and write skew are not in the table, and real implementations differ.
+
+```diagram
+{"type":"matrix","title":"What each level (as implemented with MVCC) allows","rows":["Read Uncommitted","Read Committed","Snapshot (PG RR)","Serializable"],"cols":["dirty","fuzzy","phantom","lost","skew"],
+ "values":[["allowed","allowed","allowed","allowed","allowed"],["blocked","allowed","allowed","allowed","allowed"],["blocked","blocked","blocked","blocked","allowed"],["blocked","blocked","blocked","blocked","blocked"]],
+ "hl":[[2,4]],"caption":"Snapshot isolation blocks everything except write skew; that one cell is why Serializable (SSI) exists."}
+```
 
 ## What real databases do
 
@@ -2052,13 +2698,25 @@ The standard defines levels by these three anomalies only, which turned out to b
 
 ## Pitfalls
 
-- Assuming "Repeatable Read" means the same thing in Postgres and MySQL. It does not.
+> [!PITFALL] Same name, different level
+> Assuming "Repeatable Read" means the same thing in Postgres and MySQL. It does not.
+
 - Assuming Serializable never fails. It aborts transactions; your code must retry.
 - Thinking snapshot isolation is serializable. Write skew breaks it.
 
-### Interview angle
+> [!INTERVIEW] "Explain isolation levels and the anomalies each prevents"
+> Draw the table. SDE-2 follow-ups: "what is the default in Postgres/MySQL?" (RC / RR), "how would you prevent overselling inventory?" (atomic conditional update, FOR UPDATE, or optimistic version), "what is write skew?" (doctors on call). Mentioning snapshot isolation and SSI signals depth.
 
-Classic: "explain isolation levels and the anomalies each prevents" (draw the table). SDE-2 follow-ups: "what is the default in Postgres/MySQL?" (RC / RR), "how would you prevent overselling inventory?" (atomic conditional update, FOR UPDATE, or optimistic version), "what is write skew?" (doctors on call). Mentioning snapshot isolation and SSI signals depth.
+> [!DEEP] The research behind the table
+> - **Berenson et al., "A Critique of ANSI SQL Isolation Levels" (SIGMOD 1995)** showed the standard's three phenomena are ambiguous and incomplete, defined dirty write (P0), lost update (P4), read skew (A5A) and write skew (A5B), and introduced **snapshot isolation**. Adya's thesis (MIT, 1999) later redefined all levels via dependency graphs, independent of locking.
+> - **SSI** (Cahill, Röhm, Fekete, SIGMOD 2008; in Postgres 9.1 by Ports and Grittner, VLDB 2012): track **rw-antidependencies** (T1 read something T2 later overwrote) with non-blocking SIREAD "locks". Every SI anomaly contains a "dangerous structure": a pivot transaction with both an incoming and an outgoing rw edge among concurrent transactions. Abort when one appears. It has false positives but never blocks readers.
+> - **Read-only anomaly** (Fekete, O'Neil, O'Neil, 2004): under SI even a read-only transaction can observe a state no serial order produces; Postgres's `SERIALIZABLE READ ONLY DEFERRABLE` waits for a safe snapshot to avoid it without any abort risk.
+> - **Hermitage** (Kleppmann, 2014) tests what each database's levels really prevent; e.g. MySQL RR permits lost update and read skew in some patterns, Oracle "serializable" permits write skew. Trust tests, not level names.
+
+> [!REMEMBER]
+> - RC stops dirty reads; snapshot stops all but write skew; Serializable stops all and needs retries.
+> - Defaults: Postgres Read Committed, MySQL InnoDB Repeatable Read.
+> - Lost updates: atomic UPDATE, SELECT FOR UPDATE, or a version check.
 
 ### Check yourself
 - Dirty read vs non-repeatable read? :: Dirty: reading uncommitted data. Non-repeatable: re-reading a row returns a different committed value
@@ -2079,6 +2737,9 @@ Classic: "explain isolation levels and the anomalies each prevents" (draw the ta
 # Concurrency control: locks, 2PL, MVCC
 <!-- mins: 13 | tags: dbms, locking, mvcc, concurrency -->
 
+> [!TLDR]
+> Concurrency control is the machinery behind isolation levels. **Locks** (S/X, plus intention locks for hierarchy) under **strict two-phase locking** give serializability but make readers and writers wait and can deadlock. **MVCC** keeps multiple row versions so readers read a snapshot and never block writers. In application code, choose **pessimistic** (`SELECT ... FOR UPDATE`) for hot contention and **optimistic** (version column) for rare conflicts.
+
 ## The problem
 
 Isolation levels are promises. **Concurrency control** is the machinery that keeps them. Two families: **pessimistic** (prevent conflicts by locking before access) and **optimistic/multi-version** (let transactions proceed, detect or sidestep conflicts).
@@ -2094,6 +2755,12 @@ Compatibility:
          held S   held X
 want S    yes      no
 want X    no       no
+```
+
+```diagram
+{"type":"matrix","title":"Full compatibility matrix (row = requested, col = held)","rows":["IS","IX","S","SIX","X"],"cols":["IS","IX","S","SIX","X"],
+ "values":[["yes","yes","yes","yes","no"],["yes","yes","no","no","no"],["yes","no","yes","no","no"],["yes","no","no","no","no"],["no","no","no","no","no"]],
+ "hl":[[1,1]],"caption":"IX is compatible with IX: many transactions can update different rows of one table at once. A table-level X conflicts with everything."}
 ```
 
 ## Granularity and intention locks
@@ -2118,9 +2785,18 @@ Locking individual items is not enough; you need a **protocol** about when to re
 
 Once you release any lock, you can never acquire another. Theorem: 2PL guarantees **conflict-serializable** schedules.
 
+```diagram
+{"type":"plot","title":"Locks held over a transaction's life","x":[0,10],"y":[0,5],"xlabel":"time","ylabel":"locks held","series":[
+ {"label":"basic 2PL","points":[[0,0],[1,1],[2,2],[3,3],[4,4],[5,4],[6,3],[7,2],[8,1],[9,0]],"kind":"line"},
+ {"label":"strict / rigorous 2PL","points":[[0,0],[1,1],[2,2],[3,3],[4,4],[8.9,4],[9,0]],"kind":"line","style":"dashed"}],
+ "marks":[{"x":4,"label":"lock point"},{"x":9,"label":"commit"}],
+ "caption":"Basic 2PL may release early (shrinking phase), exposing uncommitted data; strict 2PL drops everything at commit."}
+```
+
 Problem: if T1 releases an X lock before committing, T2 can read that value, and if T1 then aborts, T2 must abort too (**cascading aborts**), and T2 may have already committed (unrecoverable).
 
-**Strict 2PL**: hold all **X locks until commit/abort**. **Rigorous 2PL**: hold **all** locks until commit/abort. This prevents dirty reads and cascading aborts. Practical lock-based databases use strict or rigorous 2PL.
+> [!KEY] Strict 2PL is what real systems run
+> **Strict 2PL**: hold all **X locks until commit/abort**. **Rigorous 2PL**: hold **all** locks until commit/abort. This prevents dirty reads and cascading aborts. Practical lock-based databases use strict or rigorous 2PL.
 
 Phantoms with 2PL: locking existing rows does not stop new rows from being inserted into a range. Needs **predicate locks** or **range/gap locks** (InnoDB next-key locks) on the index.
 
@@ -2131,16 +2807,29 @@ T1: lock row A (X)            T2: lock row B (X)
 T1: wait for row B            T2: wait for row A     -> cycle, both stuck
 ```
 
+```diagram
+{"type":"graph","title":"Wait-for graph","nodes":[{"id":"T1","x":0,"y":0},{"id":"T2","x":2.5,"y":0},{"id":"T3","x":1.25,"y":1.6}],
+ "edges":[{"from":"T1","to":"T2","directed":true,"bend":18,"w":"wants B"},{"from":"T2","to":"T1","directed":true,"bend":18,"w":"wants A"},{"from":"T3","to":"T2","directed":true,"w":"wants C"}],
+ "steps":[
+  {"note":"Edge X → Y means X waits for a lock Y holds. T3 merely waits; that alone is fine."},
+  {"hlEdges":[["T1","T2"],["T2","T1"]],"hl":["T1","T2"],"note":"T1 → T2 → T1 is a cycle: neither can ever proceed. That is a deadlock."},
+  {"dim":["T2"],"done":["T1","T3"],"note":"Abort a victim (T2, say the one with least work). Its locks release, T1 and then T3 proceed; T2's client gets a deadlock error and retries."}]}
+```
+
 Databases handle this by:
 - **Detection**: maintain a **wait-for graph** (edge T1 → T2 when T1 waits for T2's lock); periodically or on each wait, look for a cycle; abort a **victim** (often the transaction with least work done). InnoDB and Postgres do this; the victim gets a deadlock error.
 - **Timeouts**: give up after waiting too long (`innodb_lock_wait_timeout`).
 - **Prevention** via timestamps: **wait-die** (older waits for younger; younger requesting from older dies) and **wound-wait** (older preempts/aborts younger; younger waits for older). Both use transaction age to make cycles impossible.
 
-Application-level prevention: **acquire locks in a consistent order** (always lock the lower account id first in a transfer), keep transactions short, and retry on deadlock errors.
+> [!KEY] Application-level prevention
+> **Acquire locks in a consistent order** (always lock the lower account id first in a transfer), keep transactions short, and retry on deadlock errors.
 
 ## MVCC (multi-version concurrency control)
 
 Idea: instead of making readers wait for writers, keep **multiple versions** of each row. Readers see the version that was committed as of their **snapshot**; writers create new versions. **Readers never block writers and writers never block readers.** Writers still conflict with writers.
+
+> [!ANALOGY]
+> A wiki page with history. Editors save new revisions; a reader who opened the page at 10:00 keeps reading the 10:00 revision even while someone saves a new one, and nobody waits.
 
 Postgres mechanism (simplified):
 - Every row version (tuple) has `xmin` (transaction id that created it) and `xmax` (transaction id that deleted or replaced it).
@@ -2157,6 +2846,17 @@ t1: T1 BEGIN, snapshot S1; reads balance = 500 (version v1)
 t2: T2 UPDATE balance = 400 -> creates v2; COMMIT
 t3: T1 reads balance again -> still 500 (v1 visible to S1)
 t4: new transaction T3 reads -> 400 (v2)
+```
+
+```diagram
+{"type":"flow","title":"Postgres version chain for one row","gap":[170,92],"nodes":[
+ {"id":"v1","label":"v1: balance 500","sub":"xmin 100, xmax 105","kind":"store","col":0,"row":0},
+ {"id":"v2","label":"v2: balance 400","sub":"xmin 105, xmax -","kind":"store","col":2,"row":0},
+ {"id":"t1","label":"T1 snapshot S1","sub":"taken before 105 committed","kind":"actor","col":0,"row":1},
+ {"id":"t3","label":"T3 snapshot","sub":"taken after 105 committed","kind":"actor","col":2,"row":1},
+ {"id":"vac","label":"VACUUM","sub":"frees v1 once S1 ends","kind":"note","col":1,"row":1}],
+ "edges":[{"from":"v1","to":"v2","label":"UPDATE by xid 105"},{"from":"t1","to":"v1","label":"sees","hl":true},{"from":"t3","to":"v2","label":"sees"},{"from":"vac","to":"v1","style":"dashed"}],
+ "caption":"Visibility is a pure function of (xmin, xmax, snapshot). No reader ever waits; dead versions wait for VACUUM instead."}
 ```
 
 ## Optimistic vs pessimistic locking (application level)
@@ -2193,13 +2893,26 @@ This works even across separate HTTP requests (a user edits a form for 5 minutes
 
 ## Pitfalls
 
-- `FOR UPDATE` outside an explicit transaction in autocommit mode locks and immediately releases: useless.
+> [!PITFALL] FOR UPDATE in autocommit
+> `FOR UPDATE` outside an explicit transaction in autocommit mode locks and immediately releases: useless.
+
 - Forgetting the `version` check in WHERE turns optimistic locking into a lost-update bug.
 - MVCC does not eliminate write-write conflicts; two updates to the same row still serialize on the row lock.
 
-### Interview angle
+> [!INTERVIEW]
+> "How does MVCC work?" "What is 2PL and why strict 2PL?" "How do you handle deadlocks?" "Optimistic vs pessimistic locking, which for a ticket booking system?" For a hot seat with high contention, pessimistic (`FOR UPDATE` / `SKIP LOCKED`) or an atomic conditional UPDATE; for rarely contended edits like profile updates, optimistic with a version column.
 
-"How does MVCC work?" "What is 2PL and why strict 2PL?" "How do you handle deadlocks?" "Optimistic vs pessimistic locking, which for a ticket booking system?" For a hot seat with high contention, pessimistic (`FOR UPDATE` / `SKIP LOCKED`) or an atomic conditional UPDATE; for rarely contended edits like profile updates, optimistic with a version column.
+> [!DEEP] MVCC and locking in production engines
+> - **Postgres xid wraparound**: transaction ids are 32-bit and compared modulo \( 2^{32} \), so each xid sees ~2 billion "past" and ~2 billion "future" xids. VACUUM must **freeze** old tuples (mark them visible to everyone) before their xmin is 2 billion transactions old. `autovacuum_freeze_max_age` (default 200M) forces an anti-wraparound vacuum; if freezing falls too far behind, Postgres stops assigning new xids (refuses writes) until a manual VACUUM runs. Long transactions, abandoned replication slots and forgotten prepared transactions all block freezing and dead-tuple cleanup.
+> - **Bloat**: an UPDATE in Postgres is delete + insert, so update-heavy tables grow dead tuples until vacuumed; HOT updates and a lower table `fillfactor` reduce index churn. InnoDB's in-place update plus undo log avoids heap bloat but grows the undo "history list" when a long read view prevents purge.
+> - **InnoDB lock types**: record locks lock an index entry; **gap locks** lock the open interval between entries (they only inhibit inserts, and gap locks from different transactions do not conflict with each other); a **next-key lock** = record + the gap before it; inserts take an **insert intention** lock that waits on gap locks. Two sessions running "SELECT ... FOR UPDATE where not found, then INSERT" both get the gap lock and then deadlock on insert; that is the classic InnoDB upsert deadlock. Under READ COMMITTED, InnoDB mostly disables gap locking.
+> - **Postgres row locks** live in the tuple header (`xmax` plus infomask bits, MultiXact ids for shared lockers), not in a lock table, so locking a million rows needs no memory and there is no lock escalation, but it does dirty the pages.
+> - **Optimistic concurrency control** in its pure form (Kung and Robinson, 1981): read phase, validation phase, write phase. Modern in-memory engines (Silo, Hekaton) use OCC/MVCC variants to reach millions of transactions per second.
+
+> [!REMEMBER]
+> - Strict 2PL: hold X locks to commit; serializable but blocking and deadlock-prone.
+> - MVCC: readers see a snapshot and never block writers; writer-writer still conflicts.
+> - Hot contention → FOR UPDATE / atomic UPDATE; rare conflicts → version column.
 
 ### Check yourself
 - What does the growing/shrinking rule of 2PL guarantee? :: Conflict-serializable schedules
@@ -2221,6 +2934,9 @@ This works even across separate HTTP requests (a user edits a form for 5 minutes
 # Recovery and durability: WAL, checkpoints, ARIES
 <!-- mins: 10 | tags: dbms, recovery, wal -->
 
+> [!TLDR]
+> Databases keep dirty pages in RAM and write them lazily (**steal + no-force**), so after a crash committed work may be missing and uncommitted work may be on disk. The **write-ahead log** fixes both: log before data, log flushed before commit is acknowledged. **ARIES** recovers in three passes: analysis, redo (repeat history), undo (roll back losers with CLRs).
+
 ## The problem
 
 The buffer pool keeps modified pages in RAM and writes them to disk later (writing every page at every commit would be far too slow, mostly random I/O). So at any moment:
@@ -2236,15 +2952,33 @@ Recovery must **redo** the first kind and **undo** the second.
 
 Real databases use **steal + no-force** for performance, which is why they need both undo and redo, and the log is how they get them.
 
+```diagram
+{"type":"matrix","title":"Buffer policy → what recovery must do","rows":["force","no-force"],"cols":["no-steal","steal"],
+ "values":[["nothing","undo"],["redo","undo + redo"]],"hl":[[1,1]],
+ "caption":"Fastest runtime (bottom-right) means the most recovery work; every serious engine picks it anyway."}
+```
+
 ## Write-ahead logging (WAL)
 
-Analogy: a shopkeeper writes every sale in a journal before rearranging the shelves. If the shop is ransacked mid-rearrangement, the journal says exactly what the shelves should look like.
+> [!ANALOGY]
+> A shopkeeper writes every sale in a journal before rearranging the shelves. If the shop is ransacked mid-rearrangement, the journal says exactly what the shelves should look like.
 
-Rules:
-1. **Log before data**: a log record describing a change must be on stable storage **before** the modified data page is written to disk.
-2. **Log before commit**: all log records of a transaction, including its COMMIT record, must be flushed before the commit is acknowledged.
+> [!KEY] The two WAL rules
+> 1. **Log before data**: a log record describing a change must be on stable storage **before** the modified data page is written to disk.
+> 2. **Log before commit**: all log records of a transaction, including its COMMIT record, must be flushed before the commit is acknowledged.
 
 Why this is fast: the log is **append-only sequential** writes, and one fsync can cover many transactions' commits (**group commit**). Data pages are flushed lazily in the background.
+
+```diagram
+{"type":"flow","title":"Write path with WAL","gap":[170,96],"nodes":[
+ {"id":"tx","label":"UPDATE ... COMMIT","kind":"actor","col":0,"row":0},
+ {"id":"lb","label":"WAL buffer","sub":"RAM","kind":"queue","col":1,"row":0},
+ {"id":"wal","label":"WAL on disk","sub":"sequential, fsync","kind":"store","col":2,"row":0,"hl":true},
+ {"id":"bp","label":"Buffer pool","sub":"dirty page","kind":"cache","col":1,"row":1},
+ {"id":"df","label":"Data files","sub":"random, lazy","kind":"store","col":2,"row":1}],
+ "edges":[{"from":"tx","to":"lb","label":"1. log record"},{"from":"lb","to":"wal","label":"2. fsync at commit","hl":true},{"from":"tx","to":"bp","label":"change page"},{"from":"bp","to":"df","label":"3. later (checkpoint)","style":"dashed"}],
+ "caption":"COMMIT returns after step 2. Step 3 can happen seconds or minutes later; a crash in between is repaired from the WAL."}
+```
 
 A log record typically holds: **LSN** (log sequence number, monotonically increasing), transaction id, page id, the **redo** information (new value or operation) and the **undo** information (old value), and a pointer to the transaction's previous record. Each data page stores the **pageLSN**: the LSN of the latest change applied to it.
 
@@ -2286,6 +3020,24 @@ LSN 13: T2 update Ravi 200 -> 150
 CRASH
 ```
 
+```diagram
+{"type":"timeline","title":"Before the crash (labels are LSNs)","lanes":["T1","T2","RAM","Disk"],"max":6,"tick":1,"spans":[
+ {"lane":"T1","start":0,"end":1,"label":"10 Asha"},{"lane":"T1","start":1,"end":2,"label":"11 Ravi"},{"lane":"T1","start":2,"end":3,"label":"12 commit","hl":true},
+ {"lane":"T2","start":3,"end":4,"label":"13 Ravi"},{"lane":"RAM","start":0,"end":5.5,"label":"Asha page dirty, never flushed","kind":"idle"},
+ {"lane":"Disk","start":4,"end":5,"label":"Ravi pg","kind":"comm"}],
+ "markers":[{"at":3,"label":"fsync"},{"at":5.5,"label":"CRASH"}],
+ "caption":"T1's commit is only in the WAL; T2's uncommitted change is on disk. Recovery must redo the first and undo the second."}
+```
+
+```diagram
+{"type":"array","title":"ARIES over the log","rows":[{"label":"LSN","cells":[10,11,12,13],"marks":{"0":"T1 Asha","1":"T1 Ravi","2":"T1 commit","3":"T2 Ravi"}}],
+ "steps":[
+  {"rows":[{"label":"LSN","cells":[10,11,12,13],"marks":{"0":"T1 Asha","1":"T1 Ravi","2":"T1 commit","3":"T2 Ravi"},"ok":[0,1,2],"bad":[3]}],"note":"Analysis: T1 has a COMMIT record (winner); T2 does not (loser). Rebuild the dirty page table."},
+  {"rows":[{"label":"LSN","cells":[10,11,12,13],"marks":{"0":"redo","1":"skip","2":"","3":"skip"},"hl":[0],"dim":[1,3]}],"note":"Redo: Asha's page on disk has pageLSN < 10, so apply 10 (Asha = 400). Ravi's page has pageLSN 13, so 11 and 13 are already there."},
+  {"rows":[{"label":"LSN","cells":[10,11,12,13,14],"marks":{"3":"undo","4":"CLR"},"bad":[3],"ok":[4]}],"note":"Undo: roll back loser T2's LSN 13 (Ravi 150 → 200) and log CLR 14 so a crash during recovery never undoes it twice."},
+  {"rows":[{"label":"LSN","cells":[10,11,12,13,14],"ok":[0,1,2,4]}],"note":"Final: Asha 400, Ravi 200. T1 is durable, T2 never happened."}]}
+```
+
 Recovery:
 - Analysis: T1 committed (winner), T2 active (loser).
 - Redo: Asha's page on disk has pageLSN < 10, so redo LSN 10: Asha = 400. Ravi's page has pageLSN 13, so skip 11 and 13 (already applied).
@@ -2300,13 +3052,26 @@ Recovery:
 
 ## Pitfalls
 
-- "Durable means written to the data file." No: durable means the **log** is on stable storage.
+> [!PITFALL] Durable means the log, not the data file
+> "Durable means written to the data file." No: durable means the **log** is on stable storage.
+
 - Disabling fsync (`synchronous_commit = off`, `innodb_flush_log_at_trx_commit = 2`) increases throughput but can lose the last moments of committed transactions on crash. Know this trade-off.
 - WAL protects against crashes, not against disk loss. That needs replicas or backups.
 
-### Interview angle
+> [!INTERVIEW] "How does a database guarantee durability without writing every page on commit?"
+> Answer: WAL, sequential log flushed at commit, group commit, lazy page writes, redo on recovery. SDE-2 follow-up: "what if an uncommitted change reached disk?" (steal policy; undo during recovery). Name ARIES's three phases.
 
-"How does a database guarantee durability without writing every page on commit?" Answer: WAL, sequential log flushed at commit, group commit, lazy page writes, redo on recovery. SDE-2 follow-up: "what if an uncommitted change reached disk?" (steal policy; undo during recovery). Name ARIES's three phases.
+> [!DEEP] ARIES and WAL details that matter in practice
+> - **ARIES bookkeeping** (Mohan et al., ACM TODS 1992): the **dirty page table** stores each dirty page's `recLSN` (first LSN that dirtied it since it was last flushed); redo starts at the minimum recLSN. The **transaction table** stores each active transaction's `lastLSN`; undo follows per-transaction `prevLSN` chains. A CLR carries `undoNextLSN`, pointing past the record it compensated, which is why undo never repeats work. Logging is **physiological**: physical to a page, logical within it.
+> - **Torn pages**: an 8–16 KB page write is not atomic on most storage (4 KB sectors). Postgres's `full_page_writes` logs a full page image the first time a page is modified after each checkpoint, so redo always starts from a whole page; InnoDB instead writes pages to the **doublewrite buffer** first. That is why WAL volume spikes right after every checkpoint.
+> - **Checkpoint tuning**: frequent checkpoints mean fast recovery but more full-page images and more random writes; Postgres spreads checkpoint I/O over `checkpoint_completion_target` (0.9) of the interval and triggers on `max_wal_size` or `checkpoint_timeout`.
+> - **The log is the database**: Amazon Aurora (SIGMOD 2017) ships only redo records to a storage tier that applies them per page across 6 replicas in 3 AZs (write quorum 4/6), eliminating checkpoints and page writes from the database host entirely.
+> - **PITR**: base backup + archived WAL lets you replay to any timestamp, e.g. one second before an accidental `DROP TABLE`.
+
+> [!REMEMBER]
+> - Steal needs undo; no-force needs redo; WAL provides both.
+> - Log before data, log flushed before commit; data pages flush lazily.
+> - ARIES: analysis → redo (repeat history, pageLSN check) → undo (CLRs).
 
 ### Check yourself
 - State the two WAL rules :: Log record must reach stable storage before the data page it describes; all of a transaction's log records (incl. commit) must be flushed before commit is acknowledged
@@ -2327,6 +3092,9 @@ Recovery:
 
 # Storage engines: pages, row vs column, B-tree vs LSM
 <!-- mins: 12 | tags: dbms, storage, lsm, oltp, olap -->
+
+> [!TLDR]
+> The storage engine decides physical layout, and layout decides what is fast. **Row stores** suit OLTP (fetch/update whole rows); **column stores** suit OLAP (scan a few columns, compress well). **B+ trees** update pages in place (predictable reads, random writes); **LSM trees** buffer writes in memory and flush sorted immutable files merged by **compaction** (fast sequential writes, more read and compaction work).
 
 ## The problem
 
@@ -2372,6 +3140,15 @@ salary: [90, 40, 70, ...]
 
 Great for OLAP: `SELECT dept, AVG(salary) FROM emp GROUP BY dept` reads only two columns out of maybe 100. Same-type values compress extremely well (run-length encoding for `Eng, Eng, Eng`, dictionary encoding, bit packing), and CPUs process them in vectorized batches. Cost: inserting or updating one row touches many column files, so writes are batched.
 
+```diagram
+{"type":"matrix","title":"Same table, two layouts","cols":["id","name","dept","salary"],
+ "values":[[1,"Asha","Eng",90],[2,"Ravi","Eng",40],[3,"Meera","HR",70],[4,"John","HR",60]],
+ "steps":[
+  {"hl":[[1,0],[1,1],[1,2],[1,3]],"note":"Row store: 'get employee 2' reads one contiguous record from one page. Ideal for OLTP."},
+  {"hl":[[0,2],[1,2],[2,2],[3,2],[0,3],[1,3],[2,3],[3,3]],"note":"Column store: AVG(salary) GROUP BY dept reads just two column files; id and name are never touched."},
+  {"hl":[[0,2],[1,2]],"note":"Column values are similar and adjacent: Eng, Eng, HR, HR compresses to (Eng ×2, HR ×2) with run-length encoding."}]}
+```
+
 | | OLTP | OLAP |
 |---|---|---|
 | Workload | Many small reads/writes by key | Few huge scans and aggregations |
@@ -2393,6 +3170,22 @@ A B+ tree engine (InnoDB, Postgres indexes) finds the page holding a key and mod
 
 Designed for **write-heavy** workloads. Idea: never update in place; buffer writes in memory, then flush them as sorted immutable files, merging files in the background.
 
+> [!ANALOGY]
+> An inbox tray instead of a filing cabinet. New papers go on the tray instantly (memtable); when it fills, you sort it into a folder (SSTable); now and then you merge folders and throw away superseded drafts (compaction).
+
+```diagram
+{"type":"flow","title":"LSM write and read paths","gap":[170,92],"nodes":[
+ {"id":"w","label":"put(k, v)","kind":"actor","col":0,"row":0},
+ {"id":"wal","label":"WAL","sub":"append only","kind":"store","col":1,"row":0},
+ {"id":"mt","label":"Memtable","sub":"sorted, in RAM","kind":"cache","col":2,"row":0,"hl":true},
+ {"id":"l0","label":"L0 SSTables","sub":"may overlap","kind":"store","col":2,"row":1},
+ {"id":"l1","label":"L1..Ln","sub":"sorted runs, 10× each","kind":"store","col":1,"row":1},
+ {"id":"r","label":"get(k)","kind":"actor","col":0,"row":1}],
+ "edges":[{"from":"w","to":"wal","label":"1"},{"from":"wal","to":"mt","label":"2"},{"from":"mt","to":"l0","label":"flush when full"},{"from":"l0","to":"l1","label":"compaction","style":"dashed"},
+ {"from":"r","to":"mt","label":"newest first","style":"dashed","bend":-30},{"from":"r","to":"l1","label":"Bloom-filtered"}],
+ "caption":"Writes never seek: an append plus an in-memory insert. Reads pay instead, checking newest to oldest."}
+```
+
 ```text
 write --> WAL (append) + memtable (in-memory sorted tree, e.g. skiplist)
                    |
@@ -2410,6 +3203,15 @@ write --> WAL (append) + memtable (in-memory sorted tree, e.g. skiplist)
 - **Read path**: check memtable, then SSTables from newest to oldest, stopping at the first hit. Bloom filters let you skip files that definitely do not contain the key ("maybe present" or "definitely absent").
 - **Deletes**: write a **tombstone** marker; the data is removed during compaction.
 - **Compaction**: merge-sort SSTables, keep the newest version of each key, drop tombstoned data. Strategies: **size-tiered** (merge similar-sized files; better write throughput, more space) and **leveled** (non-overlapping levels; better reads and space, more write amplification).
+
+```diagram
+{"type":"array","title":"Flush and compaction","rows":[{"label":"memtable","cells":["c=1","a=1","d=1"]},{"label":"L0 sst","cells":["-"]},{"label":"L1","cells":["-"]}],
+ "steps":[
+  {"rows":[{"label":"memtable","cells":["a=1","c=1","d=1"],"hl":[0,1,2]},{"label":"L0 sst","cells":["-"]},{"label":"L1","cells":["-"]}],"note":"Writes land in the memtable, kept sorted by key."},
+  {"rows":[{"label":"memtable","cells":["a=2","b=1","d=✝"],"hl":[0,1,2]},{"label":"L0 sst","cells":["a=1","c=1","d=1"],"ok":[0,1,2]},{"label":"L1","cells":["-"]}],"note":"Memtable full: flushed as an immutable sorted file. New writes: a updated to 2, b added, d deleted (✝ = tombstone)."},
+  {"rows":[{"label":"memtable","cells":["-"]},{"label":"L0 sst","cells":["a=2","b=1","d=✝","a=1","c=1","d=1"],"dim":[3,5]},{"label":"L1","cells":["-"]}],"note":"Second flush. Now a and d exist in two files; reads must take the newest. Older copies are dead weight."},
+  {"rows":[{"label":"memtable","cells":["-"]},{"label":"L0 sst","cells":["-"]},{"label":"L1","cells":["a=2","b=1","c=1"],"ok":[0,1,2]}],"note":"Compaction merge-sorts both files: keeps a=2, drops a=1, and removes d entirely (tombstone met the data). One clean sorted run."}]}
+```
 
 ## B-tree vs LSM trade-offs
 
@@ -2432,12 +3234,31 @@ write --> WAL (append) + memtable (in-memory sorted tree, e.g. skiplist)
 
 ## Pitfalls
 
-- "LSM is always faster." Faster for writes; reads and range scans can be slower, and compaction can cause latency spikes.
+> [!PITFALL] "LSM is always faster."
+> Faster for writes; reads and range scans can be slower, and compaction can cause latency spikes.
+
 - "Column stores are for big data only." They win whenever queries scan few columns over many rows, even at moderate size.
 
-### Interview angle
+```diagram
+{"type":"compare","title":"B+ tree vs LSM tree","cols":[
+ {"title":"B+ tree","points":["Update in place","One traversal per read","Random writes, page splits"],"verdict":"Read-heavy OLTP"},
+ {"title":"LSM tree","points":["Append + memtable","Reads check several runs","Compaction I/O, spikes"],"verdict":"Write-heavy ingest","hl":true}]}
+```
 
-"Why is Cassandra fast for writes?" (LSM: memtable + WAL, sequential SSTable flushes, no read-before-write). "Row store vs column store, OLTP vs OLAP?" "What is a Bloom filter doing in an LSM tree?" In system design, choosing an LSM-based store for high-ingest data (logs, metrics, events) and a B-tree OLTP store for transactional data is a strong signal.
+> [!INTERVIEW]
+> "Why is Cassandra fast for writes?" (LSM: memtable + WAL, sequential SSTable flushes, no read-before-write). "Row store vs column store, OLTP vs OLAP?" "What is a Bloom filter doing in an LSM tree?" In system design, choosing an LSM-based store for high-ingest data (logs, metrics, events) and a B-tree OLTP store for transactional data is a strong signal.
+
+> [!DEEP] Amplification, the real currency of storage engines
+> - **Three amplifications**: write amp (bytes written to disk per byte written by the user), read amp (I/Os per lookup), space amp (bytes on disk per live byte). The **RUM conjecture** (Athanassoulis et al., EDBT 2016) says you can optimize two of Read, Update and Memory overhead only at the expense of the third.
+> - **Leveled LSM**: each level is ~10× the previous, and pushing one file down rewrites the ~10 overlapping files below it, so worst-case write amp is about \( \text{fanout} \times \text{levels} \) (10 × 5 = 50); measured RocksDB deployments typically see 10–30, while space amp stays ~1.1×. **Size-tiered**: write amp near the number of tiers (lower) but space amp up to 2× during a big merge, and more files to check per read.
+> - **Bloom filters**: with \( m \) bits, \( n \) keys and \( k \) hash functions the false-positive rate is about \( (1 - e^{-kn/m})^k \); 10 bits per key with \( k \approx 7 \) gives ~1%. They help point reads only, not range scans (prefix Bloom filters partially fix that).
+> - **B-tree write amp** is also large: changing a 100-byte row dirties an 8–16 KB page (plus WAL, plus a full-page image or doublewrite), i.e. 100×+ for random small updates. LSMs win on write amp for small random writes; B-trees win on read amp.
+> - **Variants**: WiscKey (FAST 2016) separates keys from values so compaction moves only small keys (used in Badger, TiKV's Titan); RocksDB's universal compaction is size-tiered. Columnar formats like Parquet use a hybrid **PAX** layout: row groups of ~128 MB, columns stored separately inside each group, with min/max stats per chunk to skip data.
+
+> [!REMEMBER]
+> - Row store for OLTP, column store for OLAP scans and compression.
+> - B+ tree: in-place updates, cheap reads. LSM: memtable + SSTables + compaction, cheap writes.
+> - LSM reads use Bloom filters; deletes are tombstones until compaction.
 
 ### Check yourself
 - Why are column stores good for analytics? :: Queries read only needed columns, same-type values compress well, and vectorized processing is efficient
@@ -2459,11 +3280,25 @@ write --> WAL (append) + memtable (in-memory sorted tree, e.g. skiplist)
 # NoSQL families
 <!-- mins: 12 | tags: nosql, redis, mongodb, cassandra -->
 
+> [!TLDR]
+> "NoSQL" is six different tools, each trading some relational features for scale, flexible schema or a specialized access pattern: **key-value** (Redis), **document** (MongoDB), **wide-column** (Cassandra), **graph** (Neo4j), **time-series** (InfluxDB) and **search** (Elasticsearch). The mindset flips: model the **queries** first, then shape the data to serve them.
+
 ## Why NoSQL appeared
 
 Around 2005-2010, web companies hit limits of single-node relational databases: write volumes beyond one machine, schemas changing weekly, data shapes that did not fit tables (graphs, documents), and a need for availability across data centres. "NoSQL" ("not only SQL") is an umbrella for stores that relax some relational features (joins, multi-row transactions, fixed schema) to gain **horizontal scale, flexible schemas, or specialized access patterns**.
 
-The key mental shift: in relational design you model the **data** then write any query; in most NoSQL design you model the **queries** (access patterns) first and shape the data for them.
+> [!KEY] Model queries, not data
+> In relational design you model the **data** then write any query; in most NoSQL design you model the **queries** (access patterns) first and shape the data for them.
+
+```diagram
+{"type":"mindmap","center":"NoSQL","width":520,"branches":[
+ {"label":"Key-value","items":["Redis, DynamoDB","Cache, sessions","Rate limits"]},
+ {"label":"Document","items":["MongoDB","Nested JSON","Catalogs, profiles"]},
+ {"label":"Wide-column","items":["Cassandra, Bigtable","Partition + cluster key","Write-heavy, multi-DC"],"hl":true},
+ {"label":"Graph","items":["Neo4j (Cypher)","Multi-hop traversals","Social, fraud"]},
+ {"label":"Time-series","items":["InfluxDB, Timescale","Delta compression","Metrics, IoT"]},
+ {"label":"Search","items":["Elasticsearch","Inverted index","Full text, logs"]}]}
+```
 
 ## 1. Key-value stores
 
@@ -2513,6 +3348,15 @@ CREATE TABLE messages_by_chat (
 
 Query "latest 50 messages in chat X" hits one partition on one replica set and reads a contiguous sorted range. Very fast.
 
+```diagram
+{"type":"matrix","title":"messages_by_chat: partitions and clustering","rows":["chat A","chat A","chat A","chat B","chat B"],"cols":["time ↓","sender","body"],
+ "values":[["10:05","u2","ok!"],["10:03","u1","lunch?"],["09:58","u2","hey"],["11:20","u7","ship it"],["11:02","u9","PR up"]],
+ "steps":[
+  {"hl":[[0,0],[1,0],[2,0]],"note":"Partition key chat_id: all of chat A lives together on the same replicas (placement by hash)."},
+  {"hl":[[0,0],[0,1],[0,2],[1,0],[1,1],[1,2]],"note":"Clustering key sent_at DESC: rows are pre-sorted, so 'latest 2 in chat A' is one contiguous read, no sort."},
+  {"hl":[[1,1],[3,1]],"note":"WHERE sender = 'u1' across chats has no partition key: it would scan every node. Design another table for that query."}]}
+```
+
 - Examples: **Apache Cassandra**, ScyllaDB, HBase, Google Bigtable.
 - Strength: massive write throughput (LSM storage), linear horizontal scaling, multi-datacenter replication, tunable consistency (Cassandra).
 - Constraints: you design one table **per query**; no joins; filtering on non-key columns is discouraged; a partition must not grow unbounded (bucket by time, e.g. `(chat_id, month)`).
@@ -2525,6 +3369,15 @@ Model: **nodes** and **edges** (relationships), both with properties. Traversing
 ```text
 (Asha)-[:FOLLOWS]->(Ravi)-[:FOLLOWS]->(Meera)
 (Asha)-[:PURCHASED]->(Laptop)<-[:PURCHASED]-(Ravi)
+```
+
+```diagram
+{"type":"graph","title":"Friends of friends of Asha","nodes":[{"id":"A","label":"Asha","x":0,"y":1},{"id":"R","label":"Ravi","x":1.6,"y":0},{"id":"J","label":"John","x":1.6,"y":2},{"id":"M","label":"Meera","x":3.2,"y":0},{"id":"L","label":"Lina","x":3.2,"y":2}],
+ "edges":[{"from":"A","to":"R","directed":true},{"from":"A","to":"J","directed":true},{"from":"R","to":"M","directed":true},{"from":"J","to":"L","directed":true},{"from":"J","to":"R","directed":true}],
+ "steps":[
+  {"hl":["A"],"note":"Start at Asha: one index lookup to find the node."},
+  {"hl":["A","R","J"],"hlEdges":[["A","R"],["A","J"]],"note":"Hop 1: follow Asha's FOLLOWS pointers (no join, no index)."},
+  {"hl":["M","L"],"done":["A","R","J"],"hlEdges":[["R","M"],["J","L"]],"note":"Hop 2: Meera and Lina. Ravi is reachable via John too but is excluded because Asha already follows him."}]}
 ```
 
 ```text
@@ -2556,6 +3409,12 @@ Model: documents indexed into an **inverted index**: term → list of documents 
 query "fast laptop" -> intersect/union postings, score by relevance
 ```
 
+```diagram
+{"type":"matrix","title":"Inverted index: term → postings","rows":["fast","laptop","cheap"],"cols":["doc1","doc2","doc4","doc9"],
+ "values":[["✓",null,"✓","✓"],["✓","✓",null,"✓"],[null,"✓","✓",null]],"hl":[[0,0],[1,0],[0,3],[1,3]],
+ "caption":"Query 'fast laptop' (AND) intersects two postings lists: doc1 and doc9. No document is scanned."}
+```
+
 - Examples: **Elasticsearch**, OpenSearch, Apache Solr (all built on Lucene).
 - Use for: product search, log search (ELK stack), autocomplete.
 - Usually **not** the system of record: data is synced from the primary database (often via CDC), and indexing is near-real-time (refresh interval, about 1 second by default), not immediately consistent.
@@ -2573,13 +3432,26 @@ query "fast laptop" -> intersect/union postings, score by relevance
 
 ## Pitfalls
 
-- "NoSQL has no schema." The schema moves into application code (schema-on-read); you still need to manage it.
+> [!PITFALL] "NoSQL has no schema."
+> The schema moves into application code (schema-on-read); you still need to manage it.
+
 - "NoSQL doesn't support transactions." Many now do in limited forms (single-document or single-partition atomicity; some multi-document).
 - Using Elasticsearch or Redis as the only copy of critical data without understanding their durability settings.
 
-### Interview angle
+> [!INTERVIEW] Name the family and the reason
+> In system design, name the family and the reason: "chat messages in Cassandra partitioned by chat_id, clustered by time, because it is write-heavy and read by recent range"; "sessions and rate limits in Redis"; "product search in Elasticsearch fed by CDC from Postgres". Interviewers look for access-pattern-driven choices, not buzzwords.
 
-In system design, name the family and the reason: "chat messages in Cassandra partitioned by chat_id, clustered by time, because it is write-heavy and read by recent range"; "sessions and rate limits in Redis"; "product search in Elasticsearch fed by CDC from Postgres". Interviewers look for access-pattern-driven choices, not buzzwords.
+> [!DEEP] Sharp edges of popular NoSQL stores
+> - **DynamoDB** partitions have hard per-partition limits (about 3,000 read units and 1,000 write units per second), so a hot key throttles even when table capacity is free; adaptive capacity and write sharding (`key#0..N` suffixes) mitigate it. "Single-table design" stores several entity types in one table with overloaded PK/SK so each access pattern is one Query.
+> - **Redis locks**: replication is asynchronous, so a lock acquired on a primary that fails over before replicating can be granted twice. Kleppmann's critique of Redlock (2016) shows that any lease-based lock also needs **fencing tokens** (a monotonically increasing number the storage layer checks) to be safe against GC pauses.
+> - **MongoDB** durability depends on write concern: `w:1` acknowledges after the primary only and can roll back on failover; `w:"majority"` survives it. Pair with `readConcern: "majority"` to avoid reading data that later rolls back.
+> - **Cassandra lightweight transactions** (`IF NOT EXISTS`) run Paxos per partition: linearizable but ~4 round trips, so use them sparingly.
+> - **Lucene** is itself LSM-like: immutable segments flushed from an in-memory buffer and merged in the background; "near-real-time" means a new segment is opened every refresh interval.
+
+> [!REMEMBER]
+> - Six families: key-value, document, wide-column, graph, time-series, search.
+> - Design from access patterns; one table (or document shape) per query pattern.
+> - Search engines and caches are rarely the system of record.
 
 ### Check yourself
 - What is the core modelling difference between relational and most NoSQL design? :: Relational models data then queries flexibly; NoSQL models the access patterns first and shapes data to fit them

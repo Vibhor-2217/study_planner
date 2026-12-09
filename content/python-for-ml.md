@@ -1,6 +1,9 @@
 # Python for a C++ developer: the mental model
 <!-- mins: 9 | tags: python, basics, references, mutability -->
 
+> [!TLDR]
+> Python is a slow, convenient steering wheel over fast C/C++/CUDA engines. Every value is a heap object and every variable is a reference to one, like a `std::shared_ptr`: assignment copies the pointer, never the object. Mutation is visible through every alias; rebinding a name is not.
+
 ## Why this exists
 
 Almost all ML code is written in Python. Not because Python is fast (it is roughly 10–100x slower than C++ for plain loops), but because Python is a convenient *steering wheel* over fast engines written in C, C++ and CUDA: NumPy, PyTorch, scikit-learn.
@@ -55,6 +58,29 @@ print(a == b)   # True: equal values
 
 `is` compares identity (same object, like comparing pointers). `==` compares values (calls `__eq__`, like `operator==`). Use `is` only for `None`: `if x is None:`.
 
+Step through what happens in memory. Predict each frame before pressing Next.
+
+```diagram
+{"type":"flow","title":"Names are references to heap objects","gap":[230,70],
+ "nodes":[{"id":"a","label":"a","kind":"tensor","col":0,"row":0},{"id":"L1","label":"list object","sub":"[1, 2, 3]   refcount 1","col":1,"row":0}],
+ "edges":[{"from":"a","to":"L1"}],
+ "steps":[
+  {"note":"a = [1, 2, 3]: Python allocates a list object on the heap and binds the name a to it."},
+  {"nodes":[{"id":"a","label":"a","kind":"tensor","col":0,"row":0},{"id":"b","label":"b","kind":"tensor","col":0,"row":1},{"id":"L1","label":"list object","sub":"[1, 2, 3]   refcount 2","col":1,"row":0.5}],
+   "edges":[{"from":"a","to":"L1"},{"from":"b","to":"L1","hl":true}],"note":"b = a copies the reference, not the list: one object, two names, refcount 2."},
+  {"nodes":[{"id":"a","label":"a","kind":"tensor","col":0,"row":0},{"id":"b","label":"b","kind":"tensor","col":0,"row":1},{"id":"c","label":"c","kind":"tensor","col":0,"row":2},{"id":"L1","label":"list object","sub":"[1, 2, 3]   refcount 2","col":1,"row":0.5},{"id":"L2","label":"new list object","sub":"[1, 2, 3]   refcount 1","col":1,"row":2}],
+   "edges":[{"from":"a","to":"L1"},{"from":"b","to":"L1"},{"from":"c","to":"L2","hl":true}],"note":"c = a.copy() allocates a second list (its slots still point at the same int objects: a shallow copy)."},
+  {"nodes":[{"id":"a","label":"a","kind":"tensor","col":0,"row":0},{"id":"b","label":"b","kind":"tensor","col":0,"row":1},{"id":"c","label":"c","kind":"tensor","col":0,"row":2},{"id":"L1","label":"list object","sub":"[1, 2, 3, 4]   refcount 2","col":1,"row":0.5,"hl":true},{"id":"L2","label":"new list object","sub":"[1, 2, 3]   refcount 1","col":1,"row":2}],
+   "edges":[{"from":"a","to":"L1","hl":true},{"from":"b","to":"L1","hl":true},{"from":"c","to":"L2"}],"note":"a.append(4) mutates the shared object, so a and b both see 4; c is a different object and does not."}],
+ "caption":"Variables are arrows, objects are boxes. Assignment draws a new arrow; only mutation changes a box."}
+```
+
+> [!KEY]
+> A Python variable is a name bound to an object. Assignment, argument passing and `return` all copy the *reference*. Nothing is ever copied unless you ask for a copy.
+
+> [!ANALOGY]
+> Names are luggage tags tied to suitcases. `b = a` ties a second tag to the same suitcase. Packing a shirt into it (mutation) is visible whichever tag you follow; moving a tag to another suitcase (rebinding) does not touch the first one.
+
 ## Mutable vs immutable
 
 Some types can be changed in place, others cannot.
@@ -81,6 +107,12 @@ a += [3]    # list += extends in place
 print(b)    # [1, 2, 3]
 ```
 
+```diagram
+{"type":"compare","title":"Rebinding vs mutating","cols":[
+ {"title":"Rebind: x = x + 1, s = s + 'a'","points":["Builds a NEW object","Moves only this one name","Aliases keep the old object"],"verdict":"Invisible to aliases"},
+ {"title":"Mutate: xs.append(1), xs[0] = 9, arr += 1","points":["Changes the object in place","Every name bound to it sees the change","Only possible for mutable types"],"verdict":"Visible to aliases","hl":true}]}
+```
+
 ## How arguments are passed
 
 Python passes *object references by value* (often called "call by sharing"). Think: the function receives a copy of the `shared_ptr`.
@@ -98,7 +130,8 @@ add_item(data)
 print(data)          # [1, 99]
 ```
 
-This matters in ML: a function that "normalises" an array in place will silently change the caller's data.
+> [!PITFALL] In-place helpers corrupt the caller's data
+> A helper that does `x -= x.mean()` on a NumPy array you passed in rewrites the caller's array. If that array was your raw training data, every later experiment silently runs on modified data. Either document "in place" loudly or start with `x = x.copy()`.
 
 ## Copying
 
@@ -132,31 +165,41 @@ print(grid)            # [[1, 0, 0], [1, 0, 0], [1, 0, 0]]
 grid = [[0] * 3 for _ in range(3)]  # correct: 3 separate inner lists
 ```
 
-## Try it
+> [!TRY]
+> Paste into a Google Colab cell and run it (Shift+Enter).
+>
+> ```python
+> a = [1, 2, 3]
+> b = a                    # alias, not copy
+> c = a.copy()             # real (shallow) copy
+> a.append(4)
+> print(a, b, c)           # [1, 2, 3, 4] [1, 2, 3, 4] [1, 2, 3]
+> print(a is b, a is c)    # True False
+> print(id(a), id(b), id(c))  # id() is like the address of the object
+>
+> def double_in_place(xs):
+>     for i in range(len(xs)):
+>         xs[i] *= 2       # mutates the caller's list
+>
+> double_in_place(c)
+> print(c)                 # [2, 4, 6]
+> print(7 / 2, 7 // 2, -7 // 2, 2 ** 100)
+> ```
 
-Paste into a Google Colab cell and run it (Shift+Enter).
+> [!INTERVIEW]
+> "What is the difference between `is` and `==`?" and "Are Python arguments passed by value or by reference?" are standard warm-ups. The precise answer: names are references; the reference is passed by value; mutation is visible, rebinding is not.
 
-```python
-a = [1, 2, 3]
-b = a                    # alias, not copy
-c = a.copy()             # real (shallow) copy
-a.append(4)
-print(a, b, c)           # [1, 2, 3, 4] [1, 2, 3, 4] [1, 2, 3]
-print(a is b, a is c)    # True False
-print(id(a), id(b), id(c))  # id() is like the address of the object
+> [!DEEP] What CPython actually does
+> - **Object header.** Every object starts with a reference count and a pointer to its type (16 bytes on 64-bit). That is why `sys.getsizeof(3)` is 28 bytes and a list of a million floats costs about 32 MB (8-byte pointer + 24-byte float each) versus 8 MB in a NumPy `float64` array.
+> - **Memory management.** Reference counting frees most objects the instant the last name lets go (deterministic, like `shared_ptr`). A generational cycle collector (`gc` module) handles reference cycles that refcounting cannot. Since Python 3.12, objects such as `None`, `True` and small ints are *immortal* (PEP 683): their refcount is never touched.
+> - **Caches that fool `is`.** Ints from -5 to 256 are pre-allocated singletons and many short strings are interned, so `a is b` can be `True` for equal small values and `False` for equal large ones. Never use `is` for value comparison.
+> - **`+=` is two operations.** `x += y` calls `x.__iadd__(y)` (mutate if supported) and then *rebinds* `x` to the result. Famous consequence: `t = ([1],); t[0] += [2]` raises `TypeError` (tuples cannot rebind a slot) yet `t` is now `([1, 2],)`, because the list was already mutated.
+> - **The GIL.** Only one thread executes Python bytecode at a time in standard CPython, which is why ML libraries release the GIL inside their C/CUDA kernels and why data loading uses worker *processes*. Python 3.13 ships an experimental free-threaded build (PEP 703).
 
-def double_in_place(xs):
-    for i in range(len(xs)):
-        xs[i] *= 2       # mutates the caller's list
-
-double_in_place(c)
-print(c)                 # [2, 4, 6]
-print(7 / 2, 7 // 2, -7 // 2, 2 ** 100)
-```
-
-### Interview angle
-
-"What is the difference between `is` and `==`?" and "Are Python arguments passed by value or by reference?" are standard warm-ups. The precise answer: names are references; the reference is passed by value; mutation is visible, rebinding is not.
+> [!REMEMBER]
+> - Every variable is a reference; assignment and argument passing never copy objects.
+> - Mutation is visible through all aliases; rebinding (including `+=` on immutables) is not.
+> - Use `is` only for `None`; use `==` for values; copy explicitly with `.copy()` or `copy.deepcopy`.
 
 ### Check yourself
 - What does `b = a` do when `a` is a list? :: It makes `b` a second name for the same list object; no copy is made.
@@ -177,6 +220,9 @@ print(7 / 2, 7 // 2, -7 // 2, 2 ** 100)
 # Core data structures: list, dict, set, tuple
 <!-- mins: 9 | tags: python, data-structures, complexity -->
 
+> [!TLDR]
+> `list` is a growable array of pointers (`std::vector<PyObject*>`), `dict` and `set` are hash tables (`unordered_map`/`unordered_set`, but `dict` keeps insertion order), and `tuple` is an immutable, hashable sequence. Pick by the operation you do most: index → list, lookup/membership → dict/set, fixed record or dict key → tuple.
+
 ## Why this exists
 
 ML code constantly shuffles small collections around: lists of file paths, dicts of hyperparameters, sets of vocabulary words, tuples of `(image, label)`. Knowing which structure to use, and what each operation costs, is the same skill as choosing between `std::vector` and `std::unordered_map`.
@@ -186,6 +232,26 @@ Python has four built-in workhorses. All of them store *references* to objects, 
 ## list: a dynamic array
 
 A `list` is essentially `std::vector<PyObject*>`: contiguous array of pointers, grows by over-allocating.
+
+```diagram
+{"type":"array","title":"Same four numbers: Python list vs NumPy array","rows":[
+ {"label":"list slots","cells":["ptr","ptr","ptr","ptr"],"hl":[0,1,2,3]},
+ {"label":"heap objects","cells":["int 3","int 1","int 2","int 5"],"indices":false,"dim":[0,1,2,3]},
+ {"label":"ndarray buffer","cells":[3,1,2,5],"ok":[0,1,2,3],"indices":true}],
+ "caption":"A list stores pointers to separately allocated objects (28+ bytes each, scattered); a NumPy int64 array stores the raw 8-byte values back to back."}
+```
+
+`append` is amortised O(1) because the list keeps spare capacity and only reallocates when it runs out:
+
+```diagram
+{"type":"array","title":"Why append is amortised O(1)","rows":[{"label":"capacity 4","cells":["a","b","c",""],"dim":[3]}],
+ "note":"len 3, capacity 4: one spare slot.",
+ "steps":[
+  {"rows":[{"label":"capacity 4","cells":["a","b","c",""],"dim":[3]}],"note":"len 3, capacity 4: one spare slot."},
+  {"rows":[{"label":"capacity 4","cells":["a","b","c","d"],"ok":[3]}],"note":"append(d): fits in the spare slot, O(1)."},
+  {"rows":[{"label":"capacity 8","cells":["a","b","c","d","e","","",""],"hl":[0,1,2,3],"ok":[4],"dim":[5,6,7]}],"note":"append(e): full, so allocate a bigger block, copy 4 pointers, then write e. Rare O(n) step."},
+  {"rows":[{"label":"capacity 8","cells":["a","b","c","d","e","f","g",""],"ok":[5,6],"dim":[7]}],"note":"The next appends are O(1) again. Geometric growth makes the copying cost O(1) per append on average."}]}
+```
 
 ```python
 xs = [3, 1, 2]        # literal
@@ -234,7 +300,14 @@ unique = set([3, 3, 1])      # dedupe a list -> {1, 3}
 empty = set()                # NOT {} -- that is an empty dict
 ```
 
-A classic speed bug: checking `if word in big_list` inside a loop is O(n) per check. Converting to a set first makes it O(1).
+> [!PITFALL] Membership tests on a list inside a loop
+> Checking `if word in big_list` inside a loop is O(n) per check, so the loop is O(n·m). Converting to a set first (`big = set(big_list)`) makes each check O(1) on average. This one-line fix routinely turns minutes into milliseconds in tokenisation and dedup code.
+
+> [!KEY]
+> Choose the container by its hot operation: positional access and append → `list`; "have I seen this?" or key lookup → `set`/`dict`; an immutable record or a composite key → `tuple`.
+
+> [!ANALOGY]
+> A list is a numbered shelf: instant if you know the slot number, slow if you must look at every item. A dict is a coat check: hand over the ticket (key) and the attendant goes straight to the right hook (hash bucket).
 
 ## tuple: an immutable sequence
 
@@ -299,32 +372,42 @@ print(people)                      # [('bo', 25), ('ana', 31), ('cy', 40)]
 
 `key=` replaces the C++ custom comparator. It is called once per element.
 
-## Try it
+> [!TRY]
+> ```python
+> from collections import Counter
+> labels = ["cat", "dog", "cat", "bird", "cat", "dog"]
+> counts = Counter(labels)                 # class balance check
+> print(counts)                            # Counter({'cat': 3, 'dog': 2, 'bird': 1})
+>
+> classes = sorted(set(labels))            # unique, sorted
+> class_to_idx = {c: i for i, c in enumerate(classes)}  # dict comprehension
+> print(class_to_idx)                      # {'bird': 0, 'cat': 1, 'dog': 2}
+>
+> y = [class_to_idx[c] for c in labels]    # encode labels as ints
+> print(y)                                 # [1, 2, 1, 0, 1, 2]
+>
+> cache = {}
+> cache[(2, 3)] = 6                        # tuple as key: fine
+> try:
+>     cache[[2, 3]] = 6                    # list as key: error
+> except TypeError as e:
+>     print("Error:", e)
+> ```
 
-```python
-from collections import Counter
-labels = ["cat", "dog", "cat", "bird", "cat", "dog"]
-counts = Counter(labels)                 # class balance check
-print(counts)                            # Counter({'cat': 3, 'dog': 2, 'bird': 1})
+> [!INTERVIEW]
+> Expect "Why can't a list be a dict key?" (unhashable because mutable) and "What is the complexity of `x in list` vs `x in set`?" (O(n) vs O(1) average). The `class_to_idx` pattern above appears in nearly every classification codebase.
 
-classes = sorted(set(labels))            # unique, sorted
-class_to_idx = {c: i for i, c in enumerate(classes)}  # dict comprehension
-print(class_to_idx)                      # {'bird': 0, 'cat': 1, 'dog': 2}
+> [!DEEP] Inside the hash tables, and a reproducibility trap
+> - **Compact dict (CPython 3.6+).** A dict is two arrays: a sparse *index table* of small integers and a dense *entries* array of `(hash, key, value)` rows in insertion order. Lookups hash into the index table (open addressing with perturbed probing), then jump to the entry. Insertion order is a free by-product of appending to the dense array; it became a language guarantee in 3.7.
+> - **Load factor.** The table resizes when it is about 2/3 full, so a dict uses noticeably more memory than its contents. Millions of tiny dicts (one per sample) are a classic memory hog; use arrays, a DataFrame, or `__slots__` classes instead.
+> - **Hash randomisation.** `str` and `bytes` hashes are salted per process (`PYTHONHASHSEED`) to resist hash-flooding attacks. So iteration order of a `set` of strings can differ between runs. If you build `class_to_idx` by iterating `set(labels)`, class ids can change from run to run and a saved model's output layer silently means something else. Always `sorted(set(labels))`.
+> - **Worst case.** Average O(1) assumes a good hash spread; adversarial or degenerate hashes make lookups O(n).
+> - **Timsort** (lists' sort) is stable, finds existing sorted runs and merges them, so already sorted or nearly sorted data sorts in about O(n).
 
-y = [class_to_idx[c] for c in labels]    # encode labels as ints
-print(y)                                 # [1, 2, 1, 0, 1, 2]
-
-cache = {}
-cache[(2, 3)] = 6                        # tuple as key: fine
-try:
-    cache[[2, 3]] = 6                    # list as key: error
-except TypeError as e:
-    print("Error:", e)
-```
-
-### Interview angle
-
-Expect "Why can't a list be a dict key?" (unhashable because mutable) and "What is the complexity of `x in list` vs `x in set`?" (O(n) vs O(1) average). The `class_to_idx` pattern above appears in nearly every classification codebase.
+> [!REMEMBER]
+> - `list` = dynamic array of references; `in` on a list is O(n), on a `set`/`dict` O(1) average.
+> - Dict keys must be hashable: immutable built-ins and tuples of them, never lists.
+> - Build label maps from `sorted(set(labels))` so ids are stable across runs.
 
 ### Check yourself
 - Which C++ containers correspond to `list`, `dict`, `set`? :: `std::vector` (of pointers), `std::unordered_map`, `std::unordered_set`.
@@ -345,6 +428,9 @@ Expect "Why can't a list be a dict key?" (unhashable because mutable) and "What 
 # Idiomatic Python: comprehensions, slicing, unpacking, f-strings
 <!-- mins: 8 | tags: python, idioms, slicing -->
 
+> [!TLDR]
+> Five building blocks decode almost every dense line of ML code: comprehensions (a loop in one expression), half-open slicing `[start:stop:step]`, unpacking (`a, *rest = xs`), `enumerate`/`zip`, and f-strings. Learn to read them left to right and the one-liners stop being scary.
+
 ## Why this exists
 
 AI-generated and research ML code is dense with Python idioms. A single line like `xs, ys = zip(*[(a[::2], b) for a, b in pairs if b])` is unreadable until you know the four or five building blocks. This lesson covers them.
@@ -352,6 +438,9 @@ AI-generated and research ML code is dense with Python idioms. A single line lik
 ## List, dict and set comprehensions
 
 A comprehension builds a collection from a loop in one expression. Read it as "collect EXPRESSION for each ITEM in ITERABLE if CONDITION".
+
+> [!ANALOGY]
+> A comprehension is a tiny SQL query: `[x.name for x in rows if x.age > 30]` is `SELECT name FROM rows WHERE age > 30`. The expression is the SELECT, the `for` is the FROM, the `if` is the WHERE.
 
 ```python
 squares = [x * x for x in range(5)]            # [0, 1, 4, 9, 16]
@@ -389,6 +478,20 @@ a[:]      # shallow copy of the whole list
 ```
 
 Half-open intervals behave like C++ iterators `[begin, end)`: `a[:k] + a[k:] == a` always holds.
+
+```diagram
+{"type":"array","title":"Slicing a = [0, 1, 2, 3, 4, 5]","rows":[{"label":"a","cells":[0,1,2,3,4,5]},{"label":"negative","cells":[-6,-5,-4,-3,-2,-1],"indices":false,"dim":[0,1,2,3,4,5]}],
+ "window":{"row":0,"from":1,"to":3,"label":"a[1:4]"},"note":"a[1:4] takes indices 1, 2, 3: stop is excluded.",
+ "steps":[
+  {"window":{"row":0,"from":1,"to":3,"label":"a[1:4]"},"note":"a[1:4] takes indices 1, 2, 3: stop is excluded, so the length is 4 - 1 = 3."},
+  {"window":{"row":0,"from":0,"to":2,"label":"a[:3]"},"note":"a[:3] = first 3 elements. a[:k] + a[k:] rebuilds a exactly."},
+  {"window":{"row":0,"from":4,"to":5,"label":"a[-2:]"},"note":"Negative indices count from the end: -2 is index 4, so a[-2:] = [4, 5]."},
+  {"window":null,"rows":[{"label":"a","cells":[0,1,2,3,4,5],"hl":[0,2,4]},{"label":"negative","cells":[-6,-5,-4,-3,-2,-1],"indices":false,"dim":[0,1,2,3,4,5]}],"note":"a[::2] steps by 2: indices 0, 2, 4."},
+  {"window":null,"rows":[{"label":"a","cells":[0,1,2,3,4,5],"hl":[5,4,3,2,1,0]},{"label":"a[::-1]","cells":[5,4,3,2,1,0],"indices":false,"ok":[0,1,2,3,4,5]}],"note":"A negative step walks backwards: a[::-1] is a reversed copy."}]}
+```
+
+> [!KEY]
+> Slices are half-open `[start, stop)`: the length is `stop - start`, and splitting at `k` with `a[:k]`, `a[k:]` never loses or duplicates an element.
 
 Crucial difference for later: **slicing a list copies; slicing a NumPy array returns a view** that shares memory. You will meet this again in the NumPy lesson.
 
@@ -464,30 +567,44 @@ The `with` statement is Python's RAII: cleanup runs on exit even when an excepti
 
 ## Pitfalls
 
+> [!PITFALL] `zip` silently truncates
+> `zip(images, labels)` with 1000 images and 999 labels yields 999 pairs and no error, so one sample vanishes and, worse, every pair after a missing item may be misaligned. Use `zip(images, labels, strict=True)` (Python 3.10+) in data pipelines.
+
 - Over-nested comprehensions are unreadable. If you need two `for`s and an `if`, a normal loop is often clearer.
 - `zip` silently truncates to the shortest input. In Python 3.10+ use `zip(a, b, strict=True)` to raise an error on length mismatch, which catches data bugs.
 - `a[::-1]` on a list is a reversed copy; it does not reverse in place (`a.reverse()` does).
 
-## Try it
+> [!TRY]
+> ```python
+> data = [("img1.png", "cat"), ("img2.png", "dog"), ("img3.png", "cat"), ("img4.png", "bird")]
+>
+> paths, labels = zip(*data)                       # unzip into two tuples
+> print(paths, labels)
+>
+> cats = [p for p, lab in data if lab == "cat"]    # filter with a comprehension
+> print(cats)                                      # ['img1.png', 'img3.png']
+>
+> train, val = data[:3], data[3:]                  # simple split with slicing
+> print(len(train), len(val))                      # 3 1
+>
+> for epoch, (p, lab) in enumerate(train, start=1):  # enumerate can start at 1
+>     print(f"{epoch:02d} {p:>10} -> {lab.upper()}")
+>
+> losses = [2.3, 1.1, 0.71234, 0.5]
+> print(f"best={min(losses):.3f} at step {losses.index(min(losses))}")
+> ```
 
-```python
-data = [("img1.png", "cat"), ("img2.png", "dog"), ("img3.png", "cat"), ("img4.png", "bird")]
+> [!DEEP] What the syntax compiles to
+> - **Slices are objects.** `a[1:4:2]` calls `a.__getitem__(slice(1, 4, 2))`. That is how NumPy and PyTorch receive tuples of slices like `x[:, 1:3, ::2]` and turn them into strided views. `slice.indices(len)` normalises negative and missing bounds.
+> - **Slice assignment can resize** a list: `a[1:3] = [9, 9, 9, 9]` replaces 2 elements with 4. `del a[::2]` removes every other element. NumPy arrays cannot resize this way.
+> - **Comprehensions are faster than append loops** because they use a dedicated `LIST_APPEND` bytecode and avoid the `.append` attribute lookup per item; since Python 3.12 they are also inlined rather than run as a hidden function (PEP 709). They have their own scope: the loop variable does not leak, unlike a `for` loop.
+> - **Generators compose lazily.** `sum(len(l) for l in open(path))` streams a file of any size in constant memory. `itertools` (`islice`, `chain`, `groupby`, `product`) gives C-speed building blocks for such pipelines.
+> - **`zip(*rows)` materialises everything.** Unzipping a million pairs builds two million-element tuples at once; fine for metadata, wrong for tensors (use `np.stack` or keep arrays separate).
 
-paths, labels = zip(*data)                       # unzip into two tuples
-print(paths, labels)
-
-cats = [p for p, lab in data if lab == "cat"]    # filter with a comprehension
-print(cats)                                      # ['img1.png', 'img3.png']
-
-train, val = data[:3], data[3:]                  # simple split with slicing
-print(len(train), len(val))                      # 3 1
-
-for epoch, (p, lab) in enumerate(train, start=1):  # enumerate can start at 1
-    print(f"{epoch:02d} {p:>10} -> {lab.upper()}")
-
-losses = [2.3, 1.1, 0.71234, 0.5]
-print(f"best={min(losses):.3f} at step {losses.index(min(losses))}")
-```
+> [!REMEMBER]
+> - Read a comprehension as EXPRESSION / for ITEM in ITERABLE / if CONDITION.
+> - Slices are half-open `[start, stop)`; list slices copy, NumPy slices are views.
+> - `zip` stops at the shortest input; use `strict=True` when lengths must match.
 
 ### Check yourself
 - What does `a[-3:]` return? :: The last three elements of `a`.
@@ -508,6 +625,9 @@ print(f"best={min(losses):.3f} at step {losses.index(min(losses))}")
 
 # Functions: arguments, lambdas, decorators, generators
 <!-- mins: 10 | tags: python, functions, decorators, generators -->
+
+> [!TLDR]
+> Python functions are objects: you can pass them, store them, and wrap them. Defaults are evaluated once (so never use a mutable default), `*args/**kwargs` collect and spread arguments, a decorator is just `f = deco(f)`, and a generator (`yield`) produces values lazily, which is how data loaders stream datasets that do not fit in memory.
 
 ## Why this exists
 
@@ -581,6 +701,9 @@ def append_good(item, bucket=None):
 
 Rule: never use a mutable object (`[]`, `{}`, an array) as a default. Use `None` and create it inside.
 
+> [!PITFALL] The default is shared state
+> `def f(x, cache={})` creates ONE dict when the module loads, and every call shares it. It looks like a fresh empty dict per call and behaves like a global. Linters flag this (`B006` in ruff/flake8-bugbear); turn that rule on.
+
 ## Lambdas
 
 A `lambda` is a small anonymous function limited to a single expression. It is the C++ `[](auto x) { return ...; }`.
@@ -603,6 +726,19 @@ print([f() for f in fns])           # [0, 1, 2]  -- default freezes the value
 ## Decorators
 
 A decorator is a function that takes a function and returns a (usually wrapped) function. `@deco` above a `def` is shorthand for `f = deco(f)`.
+
+```diagram
+{"type":"flow","title":"What @timed builds","gap":[180,86],"nodes":[
+ {"id":"c","label":"caller","sub":"slow_sum(10**6)","kind":"actor","col":0,"row":0},
+ {"id":"w","label":"wrapper","sub":"start timer","col":1,"row":0,"hl":true},
+ {"id":"f","label":"original slow_sum","sub":"does the work","col":2,"row":0},
+ {"id":"p","label":"print elapsed","sub":"then return result","kind":"note","col":1,"row":1}],
+ "edges":[{"from":"c","to":"w","label":"1. call"},{"from":"w","to":"f","label":"2. fn(*args)"},{"from":"f","to":"p","label":"3. result","style":"dashed"},{"from":"p","to":"c","label":"4. result","style":"dashed"}],
+ "caption":"After decoration the name slow_sum points at wrapper; the original survives inside wrapper's closure."}
+```
+
+> [!ANALOGY]
+> A decorator is gift wrapping: the present (your function) is unchanged inside, but whoever receives it must go through the wrapping first. Middleware in a web framework is the same idea.
 
 ```python
 import time
@@ -648,6 +784,22 @@ print(list(gen))       # [[8, 9]] -- the rest
 
 Why generators matter in ML: a dataset may not fit in memory. A generator reads and yields one batch at a time, so memory stays constant. PyTorch's `DataLoader` is iterated exactly like this: `for x, y in loader:`.
 
+```diagram
+{"type":"sequence","title":"for b in batches(list(range(10)), 4)","actors":["for loop","batches()"],"reveal":true,"messages":[
+ {"from":"for loop","to":"batches()","label":"call: build generator","why":"Calling a generator function runs NO body code; it returns a paused generator object."},
+ {"from":"for loop","to":"batches()","label":"next()","why":"The for loop asks for the first item; the body runs until the first yield."},
+ {"from":"batches()","to":"for loop","label":"yield [0, 1, 2, 3]","why":"Execution pauses; the local variable start = 0 is kept in the frame."},
+ {"from":"for loop","to":"batches()","label":"next()","why":"Resume right after the yield, with start advanced to 4."},
+ {"from":"batches()","to":"for loop","label":"yield [4, 5, 6, 7]","why":"Only one batch exists in memory at any moment."},
+ {"from":"for loop","to":"batches()","label":"next()","why":"Resume again with start = 8."},
+ {"from":"batches()","to":"for loop","label":"yield [8, 9]","why":"The last, shorter batch."},
+ {"from":"for loop","to":"batches()","label":"next()","why":"The loop asks once more."},
+ {"from":"batches()","to":"for loop","label":"StopIteration","hl":true,"why":"The body returned, so the generator raises StopIteration and the for loop ends cleanly."}]}
+```
+
+> [!KEY]
+> A generator is a paused function. Each `next()` resumes it until the next `yield`. Memory holds one item at a time, which is why streaming data pipelines are built from generators and iterators.
+
 Under the hood, a `for` loop calls `iter(obj)` once, then `next()` repeatedly until a `StopIteration` exception. Any object implementing that protocol is iterable.
 
 A generator can be consumed only once. If you `list(gen)` it, it is exhausted.
@@ -656,39 +808,49 @@ A generator can be consumed only once. If you `list(gen)` it, it is exhausted.
 
 Python looks up names Local, then Enclosing function, then Global, then Built-in (LEGB). Assigning to a name inside a function makes it local unless declared `global` or `nonlocal`. Loops and `if` blocks do **not** create a new scope: a variable defined inside a `for` is still visible after it.
 
-## Try it
+> [!TRY]
+> ```python
+> import functools
+>
+> def count_calls(fn):
+>     @functools.wraps(fn)
+>     def wrapper(*args, **kwargs):
+>         wrapper.calls += 1                 # functions are objects: attach an attribute
+>         return fn(*args, **kwargs)
+>     wrapper.calls = 0
+>     return wrapper
+>
+> @count_calls
+> def mse(y_true, y_pred, *, reduction="mean"):
+>     errs = [(t - p) ** 2 for t, p in zip(y_true, y_pred)]
+>     return sum(errs) / len(errs) if reduction == "mean" else sum(errs)
+>
+> print(mse([1, 2, 3], [1, 2, 5]))                    # 1.333...
+> print(mse([1, 2, 3], [1, 2, 5], reduction="sum"))   # 4
+> print("calls:", mse.calls)                           # 2
+>
+> def batches(xs, bs):
+>     for i in range(0, len(xs), bs):
+>         yield xs[i:i + bs]
+>
+> for b in batches(list(range(7)), 3):
+>     print(b)                                         # [0,1,2] [3,4,5] [6]
+> ```
 
-```python
-import functools
+> [!INTERVIEW]
+> The mutable default argument is a favourite Python trick question. Also common: "What is a decorator?" and "Generator vs list: when and why?" (memory: lazy, one item at a time; single pass).
 
-def count_calls(fn):
-    @functools.wraps(fn)
-    def wrapper(*args, **kwargs):
-        wrapper.calls += 1                 # functions are objects: attach an attribute
-        return fn(*args, **kwargs)
-    wrapper.calls = 0
-    return wrapper
+> [!DEEP] Closures, decorator factories and generator plumbing
+> - **Closures store cells, not values.** An inner function that uses an outer variable holds a reference to a *cell* (`fn.__closure__[0].cell_contents`). All lambdas created in one loop share the same cell, which is why they all see the final `i`. A default argument (`i=i`) copies the current value instead.
+> - **Decorators with arguments are factories.** `@torch.no_grad()` has parentheses: `no_grad()` builds an object, and *that* object decorates your function. Writing your own needs three levels: `def retry(n): def deco(fn): def wrapper(*a, **k): ...`. `functools.wraps` also sets `wrapper.__wrapped__`, so tools can reach the original.
+> - **`torch.no_grad` is both** a context manager (`with torch.no_grad():`) and a decorator; `contextlib.contextmanager` lets you build the same thing from a generator with one `yield` (code before the yield is `__enter__`, after it is `__exit__`).
+> - **Generators are coroutines.** `gen.send(v)` resumes the generator with `yield` evaluating to `v`; `yield from sub` delegates to a sub-generator; `gen.close()` raises `GeneratorExit` inside it so `finally` blocks run. Async `await` grew out of this machinery.
+> - **Multiprocessing caveat.** A `DataLoader` with `num_workers > 0` pickles the dataset to send it to worker processes. Lambdas, local functions and live generators cannot be pickled, so prefer module-level functions and map-style datasets.
 
-@count_calls
-def mse(y_true, y_pred, *, reduction="mean"):
-    errs = [(t - p) ** 2 for t, p in zip(y_true, y_pred)]
-    return sum(errs) / len(errs) if reduction == "mean" else sum(errs)
-
-print(mse([1, 2, 3], [1, 2, 5]))                    # 1.333...
-print(mse([1, 2, 3], [1, 2, 5], reduction="sum"))   # 4
-print("calls:", mse.calls)                           # 2
-
-def batches(xs, bs):
-    for i in range(0, len(xs), bs):
-        yield xs[i:i + bs]
-
-for b in batches(list(range(7)), 3):
-    print(b)                                         # [0,1,2] [3,4,5] [6]
-```
-
-### Interview angle
-
-The mutable default argument is a favourite Python trick question. Also common: "What is a decorator?" and "Generator vs list: when and why?" (memory: lazy, one item at a time; single pass).
+> [!REMEMBER]
+> - Defaults are evaluated once at `def` time: use `None`, then create the object inside.
+> - `@deco` means `f = deco(f)`; use `functools.wraps` in every wrapper you write.
+> - Generators yield lazily, keep their state between `next()` calls, and can be consumed only once.
 
 ### Check yourself
 - When are default argument values evaluated? :: Once, when the `def` statement executes; so a mutable default is shared across calls.
@@ -709,6 +871,9 @@ The mutable default argument is a favourite Python trick question. Also common: 
 
 # Classes, dunder methods, type hints, dataclasses
 <!-- mins: 10 | tags: python, oop, dunder, pytorch -->
+
+> [!TLDR]
+> Python syntax is a set of protocols: `len(x)` calls `x.__len__()`, `x[i]` calls `__getitem__`, `x(...)` calls `__call__`. PyTorch is built on them: a Dataset is anything with `__len__` and `__getitem__`, and `model(x)` runs `nn.Module.__call__`, which then calls your `forward`. Type hints document intent but are not enforced; dataclasses give you configs for free.
 
 ## Why this exists
 
@@ -760,9 +925,18 @@ class Child(Base):                 # inherit from Base
 
 In PyTorch, forgetting `super().__init__()` in a model's `__init__` raises an error as soon as you assign a layer, because `nn.Module` sets up its internal registries there.
 
+> [!PITFALL] Forgetting `super().__init__()`
+> `nn.Module` overrides attribute assignment so that `self.fc = nn.Linear(...)` registers the layer's parameters. That machinery is created in `nn.Module.__init__`. Skip the `super()` call and the first layer assignment fails with "cannot assign module before Module.__init__() call". Make it the first line of every model's `__init__`.
+
 ## Dunder methods: operator overloading by protocol
 
 Python calls special methods when you use built-in syntax. This is the equivalent of C++ operator overloading.
+
+> [!KEY]
+> Every piece of built-in syntax is a call to a dunder method on the object's type. Implement the method and your class plugs into the syntax: that is how NumPy arrays support `+`, `@` and `[...]`, and how PyTorch models become callable.
+
+> [!ANALOGY]
+> Dunder methods are standard sockets in a wall. `len()`, `for`, `[]` and `()` are plugs that fit any object exposing the right socket; nobody checks the object's family tree (duck typing).
 
 | You write | Python calls | C++ analogue |
 |---|---|---|
@@ -801,6 +975,18 @@ In real PyTorch you subclass `torch.utils.data.Dataset`, but the methods you wri
 ## Why `model(x)` calls `forward`
 
 `nn.Module` defines `__call__`. When you write `model(x)`, Python calls `model.__call__(x)`, which runs hooks and then calls your `forward(x)`. That is why you always write `model(x)`, not `model.forward(x)`: calling `forward` directly skips the hooks.
+
+```diagram
+{"type":"flow","title":"What model(x) really runs","gap":[180,84],"nodes":[
+ {"id":"u","label":"model(x)","kind":"actor","col":0,"row":0},
+ {"id":"c","label":"nn.Module.__call__","sub":"type(model).__call__","col":1,"row":0,"hl":true},
+ {"id":"pre","label":"forward pre-hooks","col":2,"row":0},
+ {"id":"f","label":"your forward(x)","sub":"layers, maths","col":2,"row":1},
+ {"id":"post","label":"forward hooks","sub":"logging, feature grabs","col":1,"row":1},
+ {"id":"o","label":"output tensor","kind":"tensor","col":0,"row":1}],
+ "edges":[{"from":"u","to":"c"},{"from":"c","to":"pre","label":"1"},{"from":"pre","to":"f","label":"2"},{"from":"f","to":"post","label":"3"},{"from":"post","to":"o","label":"4"}],
+ "caption":"Calling forward directly skips steps 1 and 3, which tools like profilers, quantisation and feature extractors rely on."}
+```
 
 ```python
 class Linear1D:
@@ -866,45 +1052,55 @@ class Rect:
         return self.w * self.h
 ```
 
-## Try it
+> [!TRY]
+> ```python
+> from dataclasses import dataclass
+>
+> @dataclass
+> class Config:
+>     n: int = 5
+>     scale: float = 2.0
+>
+> class LinearDataset:
+>     def __init__(self, cfg: Config):
+>         self.xs = [float(i) for i in range(cfg.n)]
+>         self.scale = cfg.scale
+>     def __len__(self) -> int:
+>         return len(self.xs)
+>     def __getitem__(self, i: int):
+>         x = self.xs[i]
+>         return x, self.scale * x + 1.0       # y = 2x + 1
+>
+> class Model:
+>     def __init__(self):
+>         self.w, self.b = 0.0, 0.0
+>     def __call__(self, x: float) -> float:
+>         return self.w * x + self.b
+>     def __repr__(self):
+>         return f"Model(w={self.w:.2f}, b={self.b:.2f})"
+>
+> cfg = Config()
+> ds = LinearDataset(cfg)
+> model = Model()
+> print(len(ds), ds[2], model)                 # 5 (2.0, 5.0) Model(w=0.00, b=0.00)
+> for x, y in ds:                              # works thanks to __getitem__ + IndexError
+>     print(x, y, model(x))
+> ```
 
-```python
-from dataclasses import dataclass
+> [!INTERVIEW]
+> "How does `model(x)` end up calling `forward`?" (`nn.Module.__call__`) and "What must a PyTorch Dataset implement?" (`__len__`, `__getitem__`) are common in ML engineering screens. Knowing that type hints are not enforced also comes up.
 
-@dataclass
-class Config:
-    n: int = 5
-    scale: float = 2.0
+> [!DEEP] Attribute lookup, descriptors and how nn.Module registers parameters
+> - **Lookup order.** `obj.attr` checks data descriptors on the class (like `@property`), then the instance `__dict__`, then the class and its bases in MRO order (`Cls.__mro__`, C3 linearisation for multiple inheritance), and finally `__getattr__` if defined.
+> - **Methods are descriptors.** A function stored on a class has a `__get__` method; `c.increment` calls it and returns a *bound method* with `self` pre-filled. That is the whole mechanism behind the explicit `self`.
+> - **nn.Module's trick.** It overrides `__setattr__`: assigning an `nn.Parameter` or sub-module stores it in `self._parameters` / `self._modules` instead of the plain `__dict__`, and `__getattr__` finds it there later. This is how `model.parameters()` discovers every weight recursively, and why a plain Python list of layers is invisible to the optimiser (use `nn.ModuleList`).
+> - **`__slots__`** replaces the per-instance `__dict__` with fixed slots: less memory and faster attribute access for millions of small objects. `@dataclass(slots=True, frozen=True)` (3.10+) gives immutable, slotted records.
+> - **Checking hints for real.** `mypy`/`pyright` check statically; `pydantic` validates at runtime (common for configs and APIs); `jaxtyping` lets you annotate tensor shapes like `Float[Tensor, "batch dim"]`.
 
-class LinearDataset:
-    def __init__(self, cfg: Config):
-        self.xs = [float(i) for i in range(cfg.n)]
-        self.scale = cfg.scale
-    def __len__(self) -> int:
-        return len(self.xs)
-    def __getitem__(self, i: int):
-        x = self.xs[i]
-        return x, self.scale * x + 1.0       # y = 2x + 1
-
-class Model:
-    def __init__(self):
-        self.w, self.b = 0.0, 0.0
-    def __call__(self, x: float) -> float:
-        return self.w * x + self.b
-    def __repr__(self):
-        return f"Model(w={self.w:.2f}, b={self.b:.2f})"
-
-cfg = Config()
-ds = LinearDataset(cfg)
-model = Model()
-print(len(ds), ds[2], model)                 # 5 (2.0, 5.0) Model(w=0.00, b=0.00)
-for x, y in ds:                              # works thanks to __getitem__ + IndexError
-    print(x, y, model(x))
-```
-
-### Interview angle
-
-"How does `model(x)` end up calling `forward`?" (`nn.Module.__call__`) and "What must a PyTorch Dataset implement?" (`__len__`, `__getitem__`) are common in ML engineering screens. Knowing that type hints are not enforced also comes up.
+> [!REMEMBER]
+> - Built-in syntax dispatches to dunder methods; a Dataset needs only `__len__` and `__getitem__`.
+> - Call `model(x)`, never `model.forward(x)`; start every `__init__` with `super().__init__()`.
+> - Type hints are documentation for tools, not runtime checks.
 
 ### Check yourself
 - What two methods must a map-style PyTorch Dataset implement? :: `__len__` (number of items) and `__getitem__` (return item `i`).
@@ -925,6 +1121,9 @@ for x, y in ds:                              # works thanks to __getitem__ + Ind
 # NumPy 1: arrays, shape, dtype, indexing, axes
 <!-- mins: 11 | tags: numpy, arrays, indexing, axis -->
 
+> [!TLDR]
+> A NumPy array is one contiguous typed buffer plus metadata (`dtype`, `shape`, `strides`), so whole-array operations run as compiled C loops. Master three things: shapes (`(n,)` is not `(n, 1)`), views vs copies (basic slices share memory), and the axis rule: **the axis you reduce over disappears**.
+
 ## Why this exists
 
 A Python list of a million floats is a million separate heap objects plus a million pointers. Adding two such lists in a loop costs a type check and a dynamic dispatch per element.
@@ -944,6 +1143,19 @@ ndarray
 ```
 
 The shape is how the same flat buffer is interpreted. Changing shape (reshape) usually just changes metadata, no copying.
+
+```diagram
+{"type":"stack","title":"Anatomy of a (2, 3) float64 ndarray","layers":[
+ {"label":"header: ndim = 2, size = 6","sub":"tiny Python object","tag":"meta"},
+ {"label":"dtype = float64","sub":"8 bytes per element"},
+ {"label":"shape = (2, 3)","sub":"rows, columns"},
+ {"label":"strides = (24, 8)","sub":"bytes per step on each axis","hl":true},
+ {"label":"data → [1.0][2.0][3.0][4.0][5.0][6.0]","sub":"48 contiguous bytes","tag":"buffer","h":46}],
+ "caption":"Element [i, j] lives at byte offset i·24 + j·8. Reshape, transpose and slicing only rewrite the metadata."}
+```
+
+> [!ANALOGY]
+> The buffer is a long tape of numbers; shape and strides are the instructions for folding it into a table. Refolding (reshape, transpose) does not move any numbers, it just changes how you read the tape.
 
 ```python
 import numpy as np
@@ -1013,6 +1225,18 @@ c = a[1:4].copy()   # explicit copy when you need independence
 
 This is the opposite of Python list slicing, and a frequent source of silent data corruption.
 
+```diagram
+{"type":"array","title":"A view is a window onto the same buffer","rows":[{"label":"a buffer","cells":[0,1,2,3,4]}],
+ "window":{"row":0,"from":1,"to":3,"label":"v = a[1:4]"},"note":"v is a new header pointing at a's memory, offset 1 element.",
+ "steps":[
+  {"note":"v = a[1:4] creates a new header (offset 1, shape (3,)) over a's buffer. No numbers are copied."},
+  {"rows":[{"label":"a buffer","cells":[0,100,2,3,4],"bad":[1]}],"note":"v[0] = 100 writes into the shared buffer, so a[1] is now 100 as well."},
+  {"rows":[{"label":"a buffer","cells":[0,100,2,3,4]},{"label":"c = copy","cells":[100,2,3],"ok":[0,1,2],"indices":false}],"window":null,"note":"a[1:4].copy() allocates a separate buffer; writing to c can never touch a."}]}
+```
+
+> [!PITFALL] Views write through
+> Basic slicing (`a[1:4]`, `a[:, 0]`, `a[::2]`) returns a view. Code like `x = data[:100]; x -= x.mean()` modifies `data`. Boolean masks and integer-array indexing return copies, so the same code with `data[mask]` does not. Check with `np.shares_memory(x, data)` when unsure.
+
 ## Boolean masks and fancy indexing
 
 ```python
@@ -1058,6 +1282,21 @@ X.sum(axis=1, keepdims=True)  # [[ 6] [15]]  shape (2, 1): axis kept with size 1
 
 Worked by hand: `axis=0` walks *down* each column: `1+4=5`, `2+5=7`, `3+6=9`. `axis=1` walks *across* each row: `1+2+3=6`, `4+5+6=15`.
 
+```diagram
+{"type":"matrix","title":"X.sum(axis=0) vs X.sum(axis=1)","ops":["→"],"items":[
+ {"label":"X (2, 3)","rows":["s0","s1"],"cols":["f0","f1","f2"],"values":[[1,2,3],[4,5,6]],"hl":[[0,0],[1,0]]},
+ {"label":"sum(axis=0) (3,)","values":[[5,null,null]],"hl":[[0,0]]}],
+ "steps":[
+  {"items":[{"label":"X (2, 3)","rows":["s0","s1"],"cols":["f0","f1","f2"],"values":[[1,2,3],[4,5,6]],"hl":[[0,0],[1,0]]},{"label":"sum(axis=0) (3,)","values":[[5,null,null]],"hl":[[0,0]]}],"note":"axis=0 runs down the rows: column f0 gives 1 + 4 = 5."},
+  {"items":[{"label":"X (2, 3)","rows":["s0","s1"],"cols":["f0","f1","f2"],"values":[[1,2,3],[4,5,6]],"hl":[[0,1],[1,1]]},{"label":"sum(axis=0) (3,)","values":[[5,7,null]],"hl":[[0,1]]}],"note":"Column f1: 2 + 5 = 7."},
+  {"items":[{"label":"X (2, 3)","rows":["s0","s1"],"cols":["f0","f1","f2"],"values":[[1,2,3],[4,5,6]],"hl":[[0,2],[1,2]]},{"label":"sum(axis=0) (3,)","values":[[5,7,9]],"hl":[[0,2]]}],"note":"Column f2: 3 + 6 = 9. Axis 0 (2 samples) vanished; shape (2, 3) became (3,): one number per feature."},
+  {"items":[{"label":"X (2, 3)","rows":["s0","s1"],"cols":["f0","f1","f2"],"values":[[1,2,3],[4,5,6]],"hl":[[0,0],[0,1],[0,2]]},{"label":"sum(axis=1) (2,)","values":[[6],[null]],"hl":[[0,0]]}],"note":"axis=1 runs across the columns: row s0 gives 1 + 2 + 3 = 6."},
+  {"items":[{"label":"X (2, 3)","rows":["s0","s1"],"cols":["f0","f1","f2"],"values":[[1,2,3],[4,5,6]],"hl":[[1,0],[1,1],[1,2]]},{"label":"sum(axis=1) (2,)","values":[[6],[15]],"hl":[[1,0]]}],"note":"Row s1: 4 + 5 + 6 = 15. Axis 1 (3 features) vanished: one number per sample. keepdims=True would give shape (2, 1)."}]}
+```
+
+> [!KEY]
+> Name the axis you want to **collapse**, not the one you want to keep. For `(n_samples, n_features)` data, `axis=0` gives per-feature statistics and `axis=1` gives per-sample statistics.
+
 For images in PyTorch, shape `(batch, channels, height, width)` is common, so `x.mean(axis=(2, 3))` averages over all pixels and leaves `(batch, channels)`.
 
 `argmax(axis=1)` on a `(n_samples, n_classes)` score matrix gives the predicted class for each sample. You will write this line hundreds of times.
@@ -1069,29 +1308,41 @@ For images in PyTorch, shape `(batch, channels, height, width)` is common, so `x
 - Shape `(n,)` vs `(n, 1)`: broadcasting behaves very differently (next lesson).
 - Integer arrays truncate floats assigned into them.
 
-## Try it
+> [!TRY]
+> ```python
+> import numpy as np
+>
+> rng = np.random.default_rng(0)
+> scores = rng.normal(size=(4, 3))          # 4 samples, 3 class scores each
+> print(scores.round(2))
+> print("shape:", scores.shape, "dtype:", scores.dtype)
+>
+> preds = scores.argmax(axis=1)             # predicted class per sample, shape (4,)
+> labels = np.array([0, 2, 1, 1])
+> print("preds:", preds, "accuracy:", (preds == labels).mean())  # mean of booleans = fraction True
+>
+> col_means = scores.mean(axis=0)           # per-class mean, shape (3,)
+> row_sums = scores.sum(axis=1, keepdims=True)  # shape (4, 1)
+> print(col_means.shape, row_sums.shape)
+>
+> v = scores[:2]                            # view
+> v[:] = 0                                  # writes through to scores
+> print(scores[:2])                         # zeros now
+> print(np.arange(12).reshape(3, -1).T.shape)  # (4, 3)
+> ```
 
-```python
-import numpy as np
+> [!DEEP] Strides, memory order and the dtype traps experts watch for
+> - **Transpose is free.** `a.T` swaps the shape *and* the strides: `(2, 3)` with strides `(24, 8)` becomes `(3, 2)` with strides `(8, 24)`. No data moves, but the result is no longer C-contiguous (row-major), so a later `reshape` may have to copy and some kernels run slower. `np.ascontiguousarray` forces a compact copy.
+> - **C vs Fortran order.** NumPy and PyTorch default to row-major (last axis fastest), so iterating over the last axis is cache-friendly. Summing along `axis=1` of a C-ordered matrix streams memory; along `axis=0` it strides, which is why the two can differ in speed on big arrays.
+> - **`reshape` vs `view` in PyTorch.** `tensor.view` refuses non-contiguous inputs; `reshape` silently copies when needed. "View or copy?" is the question to ask for every reshape after a transpose.
+> - **Integer wrap-around.** Images arrive as `uint8`: `np.uint8(250) + np.uint8(10)` is `4`, not 260. Convert with `.astype(np.float32)` before arithmetic.
+> - **Precision.** `float32` keeps about 7 significant decimal digits, `float64` about 16. Summing millions of `float32` values can lose small terms; NumPy uses pairwise summation to limit the error.
+> - **Mixed indexing moves axes.** With `x` of shape `(5, 6, 7)`, `x[:, [0, 1], :]` is `(5, 2, 7)`, but `x[[0, 1], :, [0, 1]]` is `(2, 6)`: separated advanced indices are broadcast together and their axis goes first.
 
-rng = np.random.default_rng(0)
-scores = rng.normal(size=(4, 3))          # 4 samples, 3 class scores each
-print(scores.round(2))
-print("shape:", scores.shape, "dtype:", scores.dtype)
-
-preds = scores.argmax(axis=1)             # predicted class per sample, shape (4,)
-labels = np.array([0, 2, 1, 1])
-print("preds:", preds, "accuracy:", (preds == labels).mean())  # mean of booleans = fraction True
-
-col_means = scores.mean(axis=0)           # per-class mean, shape (3,)
-row_sums = scores.sum(axis=1, keepdims=True)  # shape (4, 1)
-print(col_means.shape, row_sums.shape)
-
-v = scores[:2]                            # view
-v[:] = 0                                  # writes through to scores
-print(scores[:2])                         # zeros now
-print(np.arange(12).reshape(3, -1).T.shape)  # (4, 3)
-```
+> [!REMEMBER]
+> - An ndarray is buffer + dtype + shape + strides; reshape and transpose usually just rewrite metadata.
+> - Basic slices are views (writes go through); masks and integer arrays are copies.
+> - Reductions remove the axis you name; `keepdims=True` keeps it as size 1.
 
 ### Check yourself
 - What do `shape`, `dtype` and `ndim` tell you? :: The size along each axis, the element type, and the number of axes.
@@ -1112,6 +1363,9 @@ print(np.arange(12).reshape(3, -1).T.shape)  # (4, 3)
 
 # NumPy 2: broadcasting, vectorisation, matrix multiply
 <!-- mins: 11 | tags: numpy, broadcasting, vectorization, linear-algebra -->
+
+> [!TLDR]
+> Broadcasting lets arrays of different shapes combine without copying: align shapes from the right, and each pair of sizes must be equal or contain a 1, which stretches. Vectorisation replaces Python loops with one call into compiled code, typically 100–1000x faster. `*` is elementwise; `@` is matrix multiplication with `(n, k) @ (k, m) -> (n, m)`.
 
 ## Why this exists
 
@@ -1159,6 +1413,27 @@ Picture `(3, 1) + (1, 4)`:
  [2]]                               [12, 22, 32, 42]]
 ```
 
+Now step through a smaller case, then a failure and its fix:
+
+```diagram
+{"type":"matrix","title":"Broadcasting (3, 1) + (1, 3)","ops":["+","="],"items":[
+ {"label":"a (3, 1)","values":[[0],[10],[20]]},
+ {"label":"b (1, 3)","values":[[1,2,3]]},
+ {"label":"result","values":[[null,null,null],[null,null,null],[null,null,null]]}],
+ "steps":[
+  {"note":"Align shapes from the right: (3, 1) vs (1, 3). Each pair is equal or contains a 1, so they are compatible and the result is (3, 3)."},
+  {"items":[{"label":"a stretched","values":[[0,0,0],[10,10,10],[20,20,20]],"hl":[[0,0],[1,0],[2,0]]},{"label":"b stretched","values":[[1,2,3],[1,2,3],[1,2,3]],"hl":[[0,0],[0,1],[0,2]]},{"label":"result","values":[[null,null,null],[null,null,null],[null,null,null]]}],"note":"Size-1 axes are virtually repeated (highlighted = the real data). No memory is copied: the stretched axis just has stride 0."},
+  {"items":[{"label":"a stretched","values":[[0,0,0],[10,10,10],[20,20,20]],"hl":[[1,2]]},{"label":"b stretched","values":[[1,2,3],[1,2,3],[1,2,3]],"hl":[[1,2]]},{"label":"result","values":[[1,2,3],[11,12,13],[21,22,23]],"hl":[[1,2]]}],"note":"Then it is plain elementwise addition: result[1, 2] = 10 + 3 = 13."},
+  {"items":[{"label":"X (3, 4)","values":[[1,1,1,1],[1,1,1,1],[1,1,1,1]]},{"label":"v (3,) as (1, 3)","values":[[5,6,7]],"hl":[[0,0],[0,1],[0,2]]},{"label":"error","values":[["4 vs 3"]],"hl":[[0,0]]}],"note":"(3, 4) + (3,): v is padded to (1, 3); trailing sizes 4 and 3 differ and neither is 1, so NumPy raises a ValueError."},
+  {"items":[{"label":"X (3, 4)","values":[[1,1,1,1],[1,1,1,1],[1,1,1,1]]},{"label":"v[:, None] (3, 1)","values":[[5],[6],[7]],"hl":[[0,0],[1,0],[2,0]]},{"label":"result (3, 4)","values":[[6,6,6,6],[7,7,7,7],[8,8,8,8]],"hl":[[1,0],[1,1],[1,2],[1,3]]}],"note":"Fix: make v a column with v[:, None] (or keepdims=True). Now (3, 4) + (3, 1) adds one value per row."}]}
+```
+
+> [!KEY]
+> Compare shapes right to left; sizes must match or be 1. When you mean "one value per row", your array must be shaped `(n, 1)`, not `(n,)`.
+
+> [!ANALOGY]
+> Broadcasting is a rubber stamp: a single row (or column) is stamped down along the missing direction as many times as needed, without carving a bigger stamp.
+
 ## Broadcasting in real ML code
 
 Standardising features (each column to mean 0, std 1):
@@ -1200,7 +1475,19 @@ s2 = np.dot(x, x)           # one call into compiled code
 print("numpy", time.perf_counter() - t)
 ```
 
-Typically the NumPy version is 50–500x faster. Reasons:
+Typically the NumPy version is 100–1000x faster. One measured run on a laptop (sum of squares of a million floats, best of 3):
+
+```diagram
+{"type":"bars","title":"Sum of squares of 1,000,000 floats (log scale)","unit":"ms","log":true,"items":[
+ {"label":"for loop over ndarray","value":177},
+ {"label":"sum(v*v for v in list)","value":46},
+ {"label":"for loop over list","value":32},
+ {"label":"(x * x).sum()","value":4.7},
+ {"label":"np.dot(x, x)","value":0.16,"hl":true}],
+ "caption":"Looping over a NumPy array in Python is the worst option (each element is boxed into a new object); np.dot calls BLAS with SIMD and no temporary array."}
+```
+
+Reasons:
 
 - **No interpreter overhead per element**: one Python call, then a tight C loop.
 - **No boxing**: raw `double`s, not Python float objects with refcounts.
@@ -1230,6 +1517,14 @@ print(v @ v)                    # 1-D @ 1-D = dot product: 2
 
 With 3-D arrays, `@` treats leading axes as a batch: `(b, n, k) @ (b, k, m) -> (b, n, m)`. Attention in transformers is written exactly this way.
 
+```diagram
+{"type":"matrix","title":"Y = X @ W: (3, 2) @ (2, 3) → (3, 3)","ops":["@","="],"items":[
+ {"label":"X (3, 2)","values":[[1,2],[3,4],[5,6]],"hl":[[0,0],[0,1]]},
+ {"label":"W (2, 3)","values":[[1,0,2],[0,1,3]],"hl":[[0,2],[1,2]]},
+ {"label":"Y (3, 3)","values":[[1,2,8],[3,4,18],[5,6,28]],"hl":[[0,2]]}],
+ "caption":"Y[0, 2] = row 0 of X · column 2 of W = 1·2 + 2·3 = 8. The shared size 2 disappears."}
+```
+
 ## Common operations you will meet
 
 ```python
@@ -1247,34 +1542,47 @@ np.linalg.solve(A, b)            # solve A x = b (better than inverting A)
 
 ## Pitfalls
 
+> [!PITFALL] The silent (n, n) loss
+> `y_pred` from a model is often `(n, 1)` while `y` is `(n,)`. Then `y_pred - y` broadcasts to `(n, n)`: every prediction minus every target. The loss is a finite, plausible-looking number, training "works", and the model is wrong. Assert shapes (`assert y_pred.shape == y.shape`) right before every loss.
+
 - `*` vs `@`: elementwise vs matrix product. Both may run without error on square matrices, giving silently wrong results.
 - Unintended broadcasting: `(n,)` minus `(n, 1)` gives `(n, n)`, not `(n,)`. Example: `y_pred` of shape `(n, 1)` minus `y` of shape `(n,)` makes an n-by-n matrix and a wrong loss. Always check shapes.
 - Float comparisons: never `==` on computed floats; use `np.allclose`.
 
-## Try it
+> [!TRY]
+> ```python
+> import numpy as np
+> rng = np.random.default_rng(0)
+>
+> y = rng.normal(size=5)                 # shape (5,)
+> y_pred = y[:, None] + 0.1              # shape (5, 1) -- the classic bug setup
+> bad = ((y_pred - y) ** 2).mean()       # broadcasts to (5, 5)!
+> good = ((y_pred.ravel() - y) ** 2).mean()
+> print((y_pred - y).shape, bad, good)   # (5, 5) ... 0.01
+>
+> X = rng.normal(10, 3, size=(1000, 4))
+> Xs = (X - X.mean(axis=0)) / X.std(axis=0)
+> print(Xs.mean(axis=0).round(6), Xs.std(axis=0).round(6))  # ~0 and 1
+>
+> W = rng.normal(size=(4, 2)); b = np.array([0.5, -0.5])
+> out = Xs @ W + b                       # (1000,4)@(4,2) + (2,) -> (1000,2)
+> print(out.shape, np.maximum(out, 0).min())   # ReLU output is >= 0
+> ```
 
-```python
-import numpy as np
-rng = np.random.default_rng(0)
+> [!INTERVIEW]
+> "Explain broadcasting" and "why is vectorised NumPy faster than a Python loop" are standard. Also expect a shape puzzle: "what is the shape of `(32, 1, 5) + (4, 1)`?" Answer: pad to `(1, 4, 1)`, result `(32, 4, 5)`.
 
-y = rng.normal(size=5)                 # shape (5,)
-y_pred = y[:, None] + 0.1              # shape (5, 1) -- the classic bug setup
-bad = ((y_pred - y) ** 2).mean()       # broadcasts to (5, 5)!
-good = ((y_pred.ravel() - y) ** 2).mean()
-print((y_pred - y).shape, bad, good)   # (5, 5) ... 0.01
+> [!DEEP] Stride-0 views, memory-bound kernels and einsum
+> - **How broadcasting is free.** `np.broadcast_to(b, (3, 3))` returns a read-only view whose stretched axis has stride 0: every "row" points at the same bytes. The C loop just never advances the pointer along that axis.
+> - **But intermediates are not free.** `A[:, None, :] - B[None, :, :]` materialises an `(n, m, d)` array: with n = m = 10,000 and d = 512 in float32 that is 200 GB. Use the identity \( \lVert a-b \rVert^2 = \lVert a \rVert^2 + \lVert b \rVert^2 - 2\,a\cdot b \), which needs only one `(n, m)` matmul (`A @ B.T`), or `scipy.spatial.distance.cdist`.
+> - **Memory-bound vs compute-bound.** Elementwise ops do about one flop per 8–16 bytes moved, so they run at memory bandwidth no matter how many cores you have. Matmul does about \( 2nkm \) flops on \( nk + km \) numbers, so it can saturate the FPUs. That is why fusing chains of elementwise ops (numexpr, `torch.compile`, XLA) matters, and why `np.dot` beat `(x * x).sum()` above: the latter writes and re-reads an 8 MB temporary.
+> - **einsum** names axes explicitly: `np.einsum("bik,bkj->bij", A, B)` is a batched matmul, `"ij,ij->i"` a row-wise dot product. Repeated letters are multiplied, letters missing from the output are summed. It is the clearest way to write attention-style code.
+> - **`np.dot` vs `@`.** For 2-D they agree; for N-D, `@` (matmul) broadcasts batch axes while `np.dot` does a sum-product over the last axis of the first and second-to-last of the second, producing a different shape. Prefer `@`.
 
-X = rng.normal(10, 3, size=(1000, 4))
-Xs = (X - X.mean(axis=0)) / X.std(axis=0)
-print(Xs.mean(axis=0).round(6), Xs.std(axis=0).round(6))  # ~0 and 1
-
-W = rng.normal(size=(4, 2)); b = np.array([0.5, -0.5])
-out = Xs @ W + b                       # (1000,4)@(4,2) + (2,) -> (1000,2)
-print(out.shape, np.maximum(out, 0).min())   # ReLU output is >= 0
-```
-
-### Interview angle
-
-"Explain broadcasting" and "why is vectorised NumPy faster than a Python loop" are standard. Also expect a shape puzzle: "what is the shape of `(32, 1, 5) + (4, 1)`?" Answer: pad to `(1, 4, 1)`, result `(32, 4, 5)`.
+> [!REMEMBER]
+> - Broadcasting: align right, sizes equal or 1, size-1 stretches; otherwise error.
+> - Never loop in Python over array elements; one vectorised call beats it by orders of magnitude.
+> - `*` is elementwise, `@` is matmul: `(n, k) @ (k, m) -> (n, m)`; assert shapes before every loss.
 
 ### Check yourself
 - State the broadcasting rules. :: Align shapes from the right, pad missing dims with 1; each pair must be equal or contain a 1; size-1 dims stretch.
@@ -1295,11 +1603,23 @@ print(out.shape, np.maximum(out, 0).min())   # ReLU output is >= 0
 # pandas essentials
 <!-- mins: 10 | tags: pandas, dataframe, data-cleaning -->
 
+> [!TLDR]
+> pandas gives you a labelled, mixed-type table (a `DataFrame` = dict of named columns, each a NumPy-backed `Series`) for loading, inspecting, cleaning and joining data before it becomes a NumPy array for a model. The core verbs are select (`loc`/`iloc`), filter (boolean masks), transform columns, `groupby` (split-apply-combine) and `merge` (SQL joins).
+
 ## Why this exists
 
 Real data arrives as tables: CSV files, SQL exports, spreadsheets, with mixed column types and missing values. NumPy wants a single dtype and no labels. **pandas** gives you a labelled, mixed-type table (a `DataFrame`) for loading, cleaning and exploring data before handing a clean NumPy array to a model.
 
 Mental model: a `DataFrame` is a dict of columns, where each column is a `Series` (a NumPy array plus an index of row labels). It is like a SQL table living in memory.
+
+```diagram
+{"type":"matrix","title":"df: an index plus typed columns","rows":["0","1","2","3","4"],"cols":["city (str)","rooms (float)","price (int)"],
+ "values":[["Pune",2,50],["Delhi",3,90],["Pune","NaN",65],["Mumbai",2,120],["Delhi",4,110]],"hl":[[2,1]],
+ "caption":"Each column is one Series with one dtype; the row labels on the left are the index. The highlighted NaN is a missing value you must handle."}
+```
+
+> [!ANALOGY]
+> A DataFrame is a spreadsheet where every column has a strict type and every row has a name tag (the index). Operations line rows up by name tag, not by position, which is powerful and occasionally surprising.
 
 ## Creating and loading
 
@@ -1329,6 +1649,9 @@ df.columns         # Index(['city', 'rooms', 'price'], ...)
 ```
 
 Run these four lines on every new dataset. `info()` reveals missing values and wrong dtypes (numbers read as strings). `describe()` reveals impossible values (negative ages, a max that is 1000x the median).
+
+> [!KEY]
+> Never model data you have not looked at. `head()`, `info()`, `describe()` and `value_counts()` take ten seconds and catch most data bugs: missing values, wrong dtypes, impossible values and class imbalance.
 
 ## Selecting columns and rows
 
@@ -1387,6 +1710,21 @@ df.groupby("city").agg(
 
 Worked by hand: Pune rows have prices 50 and 65, mean 57.5. Delhi: 90 and 110, mean 100.
 
+```diagram
+{"type":"flow","title":"df.groupby(\"city\")[\"price_k\"].mean()","gap":[168,70],"nodes":[
+ {"id":"df","label":"df","sub":"5 rows","kind":"tensor","col":0,"row":1},
+ {"id":"gp","label":"Pune","sub":"50, 65","col":1,"row":0},
+ {"id":"gd","label":"Delhi","sub":"90, 110","col":1,"row":1},
+ {"id":"gm","label":"Mumbai","sub":"120","col":1,"row":2},
+ {"id":"out","label":"Series","sub":"Delhi 100 · Mumbai 120 · Pune 57.5","col":2,"row":1}],
+ "edges":[{"from":"df","to":"gp"},{"from":"df","to":"gd"},{"from":"df","to":"gm"}],
+ "steps":[
+  {"edges":[{"from":"df","to":"gp","hl":true,"label":"split"},{"from":"df","to":"gd","hl":true},{"from":"df","to":"gm","hl":true}],"note":"Split: rows are partitioned by the key column city (like SQL GROUP BY)."},
+  {"nodes":[{"id":"df","label":"df","sub":"5 rows","kind":"tensor","col":0,"row":1},{"id":"gp","label":"Pune","sub":"mean = 57.5","col":1,"row":0,"hl":true},{"id":"gd","label":"Delhi","sub":"mean = 100","col":1,"row":1,"hl":true},{"id":"gm","label":"Mumbai","sub":"mean = 120","col":1,"row":2,"hl":true},{"id":"out","label":"Series","sub":"Delhi 100 · Mumbai 120 · Pune 57.5","col":2,"row":1}],"note":"Apply: the aggregation runs independently on each group's price values."},
+  {"nodes":[{"id":"df","label":"df","sub":"5 rows","kind":"tensor","col":0,"row":1},{"id":"gp","label":"Pune","sub":"mean = 57.5","col":1,"row":0},{"id":"gd","label":"Delhi","sub":"mean = 100","col":1,"row":1},{"id":"gm","label":"Mumbai","sub":"mean = 120","col":1,"row":2},{"id":"out","label":"Series","sub":"Delhi 100 · Mumbai 120 · Pune 57.5","col":2,"row":1,"hl":true}],
+   "edges":[{"from":"df","to":"gp"},{"from":"df","to":"gd"},{"from":"df","to":"gm"},{"from":"gp","to":"out","hl":true},{"from":"gd","to":"out","hl":true,"label":"combine"},{"from":"gm","to":"out","hl":true}],"note":"Combine: results become one Series indexed by the group key (sorted by default)."}]}
+```
+
 ## merge: joins
 
 ```python
@@ -1421,34 +1759,48 @@ y = df["price_k"].to_numpy()                     # 1-D target
 
 ## Pitfalls
 
-- **Chained assignment**: `df[df.a > 0]["b"] = 1` may modify a temporary copy and do nothing. Use `df.loc[df.a > 0, "b"] = 1`.
+> [!PITFALL] Chained assignment does nothing
+> `df[df.a > 0]["b"] = 1` indexes twice: the first `[...]` produces an intermediate object and the assignment lands on it. Since pandas 3.0 (Copy-on-Write always on) this **never** updates `df` and raises a `ChainedAssignmentError` warning; in older versions it sometimes did and sometimes did not. Always write one `loc`: `df.loc[df.a > 0, "b"] = 1`.
+
+- **Chained assignment**: `df[df.a > 0]["b"] = 1` modifies a temporary copy, not `df`. Use `df.loc[df.a > 0, "b"] = 1`.
 - `loc` slicing includes the end label; `iloc` excludes it.
 - Numbers stored as strings (`dtype: object`) because of one bad value like `"N/A"`. Fix with `pd.to_numeric(col, errors="coerce")`.
 - Row order and index are not reset after filtering. Use `reset_index(drop=True)` when positions matter.
 
-## Try it
+> [!TRY]
+> ```python
+> import pandas as pd, numpy as np
+>
+> df = pd.DataFrame({
+>     "city":  ["Pune", "Delhi", "Pune", "Mumbai", "Delhi", "Pune"],
+>     "rooms": [2, 3, np.nan, 2, 4, 3],
+>     "price": [50, 90, 65, 120, 110, 70],
+> })
+> print(df.info())
+> print(df.isna().sum())
+>
+> df["rooms"] = df["rooms"].fillna(df["rooms"].median())   # impute
+> df["ppr"] = df["price"] / df["rooms"]                   # new feature
+> print(df.groupby("city").agg(mean_price=("price", "mean"), n=("price", "size")))
+>
+> expensive = df.loc[df["price"] > 80, ["city", "price"]]
+> print(expensive)
+>
+> onehot = pd.get_dummies(df["city"], prefix="city", dtype=int)  # one-hot encode
+> print(pd.concat([df, onehot], axis=1).head())
+> ```
 
-```python
-import pandas as pd, numpy as np
+> [!DEEP] Index alignment, Copy-on-Write and leakage-safe pandas
+> - **Arithmetic aligns on labels.** `s1 + s2` matches rows by index label, not position: `pd.Series([1, 2], index=["x", "y"]) + pd.Series([10, 20], index=["y", "z"])` gives `x: NaN, y: 12, z: NaN`. After filtering or shuffling one side, positional intuition breaks; use `.to_numpy()` or `reset_index(drop=True)` when you mean "by position".
+> - **Copy-on-Write (default since pandas 3.0).** Every derived object behaves like a copy, but the copy is made lazily only when one side is written. Result: no more `SettingWithCopyWarning` guesswork, and fewer accidental copies.
+> - **dtypes and memory.** pandas 3 stores text in a dedicated string dtype (Arrow-backed when `pyarrow` is installed) instead of generic Python objects. A low-cardinality text column converted with `.astype("category")` stores small integer codes plus one lookup table, often cutting memory 10x and speeding up `groupby`.
+> - **`merge(..., validate="many_to_one")`** raises if the right table has duplicate keys, turning the silent row explosion into an error. `indicator=True` adds a column telling you which side each row came from.
+> - **Leakage-safe features.** `df.groupby("city")["price"].transform("mean")` (target encoding) computed on all rows leaks each row's own label into its feature. Compute statistics on the training fold only, then map them onto validation/test rows; scikit-learn `Pipeline`s enforce this for imputation and scaling.
 
-df = pd.DataFrame({
-    "city":  ["Pune", "Delhi", "Pune", "Mumbai", "Delhi", "Pune"],
-    "rooms": [2, 3, np.nan, 2, 4, 3],
-    "price": [50, 90, 65, 120, 110, 70],
-})
-print(df.info())
-print(df.isna().sum())
-
-df["rooms"] = df["rooms"].fillna(df["rooms"].median())   # impute
-df["ppr"] = df["price"] / df["rooms"]                   # new feature
-print(df.groupby("city").agg(mean_price=("price", "mean"), n=("price", "size")))
-
-expensive = df.loc[df["price"] > 80, ["city", "price"]]
-print(expensive)
-
-onehot = pd.get_dummies(df["city"], prefix="city", dtype=int)  # one-hot encode
-print(pd.concat([df, onehot], axis=1).head())
-```
+> [!REMEMBER]
+> - A DataFrame is a dict of typed Series sharing an index; `loc` = labels (end-inclusive), `iloc` = positions.
+> - One `loc` per assignment: `df.loc[mask, "col"] = v`; chained assignment never works in pandas 3.
+> - Fit imputation and encoding statistics on the training split only; check row counts after every merge.
 
 ### Check yourself
 - What is a DataFrame, conceptually? :: A table of named columns, each a Series (NumPy array plus row index); like an in-memory SQL table.
@@ -1469,6 +1821,9 @@ print(pd.concat([df, onehot], axis=1).head())
 # Plotting with matplotlib
 <!-- mins: 7 | tags: matplotlib, visualization -->
 
+> [!TLDR]
+> You debug models with your eyes: loss curves show divergence and overfitting, scatters show separability, histograms show skew, `imshow` shows images and confusion matrices. Use the object-oriented API (`fig, ax = plt.subplots()`) and always label axes.
+
 ## Why this exists
 
 You cannot debug a model by staring at numbers. A loss curve shows in one glance whether training diverged, plateaued or overfit. A scatter plot shows whether classes are separable. A histogram shows skew and outliers. matplotlib is the standard plotting library; most others (seaborn, pandas `.plot()`) are built on it.
@@ -1482,6 +1837,18 @@ Figure  (the whole window / image)
  +-- Axes  (one plot area with its own x and y axis)
  +-- Axes
 ```
+
+```diagram
+{"type":"stack","title":"The matplotlib object tree","layers":[
+ {"label":"Figure","sub":"canvas: size, dpi, savefig()","tag":"fig"},
+ {"label":"Axes (one per panel)","sub":"plot(), scatter(), hist()","tag":"ax","hl":true},
+ {"label":"Axis objects","sub":"ticks, limits, scale"},
+ {"label":"Artists","sub":"lines, points, text, images"}],
+ "caption":"plt.subplots() returns the Figure and its Axes; every drawing call is a method on an Axes."}
+```
+
+> [!ANALOGY]
+> The Figure is a sheet of paper; each Axes is a panel drawn on it, like panels in a comic strip. You draw into a specific panel (`ax.plot`), not onto "the current page".
 
 ```python
 import matplotlib.pyplot as plt
@@ -1512,6 +1879,17 @@ ax.set_xlabel("epoch"); ax.set_ylabel("loss"); ax.legend()
 ```
 
 Reading it: validation loss stops improving around epoch 4 and then rises while training loss keeps falling. That is overfitting; the best checkpoint is around epoch 4.
+
+```diagram
+{"type":"plot","title":"What the loss-curve plot shows","x":[0,7],"y":[0,2.2],"xlabel":"epoch","ylabel":"loss","series":[
+ {"label":"train","kind":"line","points":[[0,2.0],[1,1.2],[2,0.8],[3,0.6],[4,0.5],[5,0.42],[6,0.37],[7,0.33]]},
+ {"label":"val","kind":"line","points":[[0,2.1],[1,1.3],[2,0.9],[3,0.75],[4,0.72],[5,0.74],[6,0.79],[7,0.85]]}],
+ "marks":[{"x":4,"label":"best checkpoint"},{"at":[4,0.72],"label":"val min"}],
+ "caption":"After epoch 4 the gap between the curves widens: the model memorises training data instead of generalising."}
+```
+
+> [!KEY]
+> Plot train and validation loss on the same Axes every time you train. Divergence (`nan` or a jump), a plateau, and overfitting (val rising while train falls) are each obvious in a picture and nearly invisible in a log of numbers.
 
 **2. Scatter plot.** Two features, coloured by class:
 
@@ -1564,30 +1942,44 @@ fig.savefig("hists.png", dpi=150)                # write to a file
 
 ## Pitfalls
 
+> [!PITFALL] Channel order in imshow
+> `imshow` expects `(H, W)` or `(H, W, 3)` with floats in [0, 1] or ints in [0, 255]. A PyTorch image tensor is `(C, H, W)` and usually normalised (mean 0, std 1). Transpose with `img.permute(1, 2, 0)` (or `.transpose(1, 2, 0)` in NumPy) and undo the normalisation, or you get an error or a psychedelic mess.
+
 - `imshow` puts row 0 at the top and expects `(H, W)` or `(H, W, 3)`. PyTorch images are `(C, H, W)`; transpose with `img.transpose(1, 2, 0)` first.
 - Plotting a million points freezes the notebook. Subsample first.
 - Forgetting labels and legends makes your own plots unreadable a week later.
 
-## Try it
+> [!TRY]
+> ```python
+> import numpy as np, matplotlib.pyplot as plt
+> rng = np.random.default_rng(1)
+>
+> x = rng.uniform(0, 10, 60)
+> y = 2 * x + 1 + rng.normal(0, 2, 60)          # noisy line
+> w, b = np.polyfit(x, y, deg=1)                # least-squares fit of a line
+>
+> fig, axes = plt.subplots(1, 2, figsize=(10, 4))
+> axes[0].scatter(x, y, s=12, label="data")
+> xs = np.linspace(0, 10, 100)
+> axes[0].plot(xs, w * xs + b, "r", label=f"fit: y={w:.2f}x+{b:.2f}")
+> axes[0].legend()
+> axes[1].hist(y - (w * x + b), bins=15)        # residuals should look roughly Gaussian
+> axes[1].set_title("residuals")
+> fig.tight_layout()
+> plt.show()
+> ```
 
-```python
-import numpy as np, matplotlib.pyplot as plt
-rng = np.random.default_rng(1)
+> [!DEEP] Plotting like a practitioner
+> - **Headless backends.** On a server or in a training job there is no display: call `matplotlib.use("Agg")` before importing `pyplot` and only `savefig`. In loops, `plt.close(fig)` after saving, or every figure stays in memory (matplotlib warns after 20 open figures).
+> - **Smoothing noisy losses.** Mini-batch loss is noisy. Dashboards (TensorBoard, Weights & Biases) plot an exponential moving average \( s_t = \beta s_{t-1} + (1-\beta) x_t \). Smoothing hides spikes, so also look at the raw curve when debugging divergence.
+> - **Colour maps.** Use perceptually uniform maps (`viridis`, `magma`) for magnitudes and diverging maps (`coolwarm`, `RdBu`) centred with `vmin=-m, vmax=m` for signed values such as weights or correlation. `jet` invents edges that are not in the data.
+> - **Comparable panels.** Pass the same `vmin`/`vmax` to every `imshow` in a grid (or `sharex=True, sharey=True` in `subplots`), otherwise each panel autoscales and visual comparison lies.
+> - **Big data.** For 10^6 points, subsample, use `ax.hexbin` or `ax.hist2d` (density instead of dots), or `rasterized=True` so a saved PDF does not contain a million vector circles.
 
-x = rng.uniform(0, 10, 60)
-y = 2 * x + 1 + rng.normal(0, 2, 60)          # noisy line
-w, b = np.polyfit(x, y, deg=1)                # least-squares fit of a line
-
-fig, axes = plt.subplots(1, 2, figsize=(10, 4))
-axes[0].scatter(x, y, s=12, label="data")
-xs = np.linspace(0, 10, 100)
-axes[0].plot(xs, w * xs + b, "r", label=f"fit: y={w:.2f}x+{b:.2f}")
-axes[0].legend()
-axes[1].hist(y - (w * x + b), bins=15)        # residuals should look roughly Gaussian
-axes[1].set_title("residuals")
-fig.tight_layout()
-plt.show()
-```
+> [!REMEMBER]
+> - `fig, ax = plt.subplots()` then draw on `ax`; label axes and add a legend every time.
+> - Train vs val loss on one plot is the first diagnostic for any model.
+> - `imshow` wants `(H, W, C)`; PyTorch gives `(C, H, W)`.
 
 ### Check yourself
 - What is the difference between a Figure and an Axes? :: The Figure is the whole canvas; an Axes is one plot area inside it with its own axes.
@@ -1606,9 +1998,27 @@ plt.show()
 # Environment: pip, venv, conda, Jupyter, Colab, GPUs
 <!-- mins: 8 | tags: tooling, colab, jupyter, gpu -->
 
+> [!TLDR]
+> ML stacks mix Python packages with compiled C++/CUDA binaries that must match your hardware driver, so isolate every project in its own environment (venv or conda) and pin versions. Notebooks are great for exploration but carry hidden state; Colab gives you a free GPU on a disposable machine; models and tensors must live on the same device.
+
 ## Why this exists
 
 "It works on my machine" is worse in ML than elsewhere, because ML stacks combine Python packages with compiled C++/CUDA binaries that must match your GPU driver. Knowing how environments work saves hours of broken installs.
+
+```diagram
+{"type":"stack","title":"What runs when you call model(x) on a GPU","layers":[
+ {"label":"your train.py","sub":"Python"},
+ {"label":"torch, numpy, pandas","sub":"pip / conda packages","hl":true},
+ {"label":"cuBLAS, cuDNN, NCCL, MKL","sub":"compiled libraries"},
+ {"label":"CUDA runtime","sub":"bundled in torch wheels"},
+ {"label":"NVIDIA driver","sub":"installed on the OS"},
+ {"label":"GPU hardware","sub":"e.g. T4, A100"}],
+ "side":[{"label":"your environment","from":0,"to":3},{"label":"the machine","from":4,"to":5}],
+ "caption":"Everything above the driver lives in your environment; the driver must be new enough for the CUDA version your torch build expects."}
+```
+
+> [!KEY]
+> One isolated environment per project, with versions pinned in a file (`requirements.txt`, `environment.yml` or a lockfile). That file, not your memory, is what makes a result reproducible.
 
 ## Packages and pip
 
@@ -1627,6 +2037,9 @@ Use `python -m pip install ...` to be sure the pip matches the Python you are ru
 ## Virtual environments (venv)
 
 Installing everything globally means project A's `numpy 1.x` fights project B's `numpy 2.x`. A virtual environment is an isolated folder with its own Python and its own packages. Think of it as a per-project `node_modules` or a per-project install prefix.
+
+> [!ANALOGY]
+> A virtual environment is a separate toolbox per job. Upgrading the hammer in one box never breaks the job that uses the other box.
 
 ```bash
 python -m venv .venv               # create the environment in folder .venv
@@ -1656,6 +2069,9 @@ A notebook is a document of cells (code or markdown) attached to a running Pytho
 Pros: fast experimentation, inline plots, good for exploration.
 
 The big pitfall is **hidden state**: cells can run in any order, and deleting a cell does not delete the variables it created. A notebook that "works" may fail when run top to bottom. Before trusting a result, use "Restart and run all".
+
+> [!PITFALL] A notebook result you cannot reproduce
+> You ran cell 7, edited cell 3, ran cell 9, deleted cell 5. The variables in memory now come from a program that no longer exists on screen. Execution counters out of order (`[12]` above `[4]`) are the warning sign. Restart the kernel and run all before you report a number or copy code into a script.
 
 Notebook-only syntax you will see:
 
@@ -1716,24 +2132,35 @@ Even with seeds, some GPU operations are nondeterministic, so expect tiny run-to
 - Restarting the Colab runtime wipes variables and installed packages.
 - Version drift: code written for `numpy<2` or an older `transformers` breaks. Pin versions in `requirements.txt`.
 
-## Try it
+> [!TRY]
+> ```python
+> import sys, platform
+> import numpy as np, sklearn, pandas as pd
+> print(sys.version.split()[0], platform.system())
+> print("numpy", np.__version__, "| sklearn", sklearn.__version__, "| pandas", pd.__version__)
+>
+> try:
+>     import torch
+>     print("torch", torch.__version__, "| CUDA available:", torch.cuda.is_available())
+> except ImportError:
+>     print("PyTorch not installed here")
+>
+> import time
+> x = np.random.default_rng(0).random((2000, 2000))
+> t = time.perf_counter(); x @ x; print(f"2000x2000 matmul on CPU: {time.perf_counter() - t:.2f}s")
+> ```
 
-```python
-import sys, platform
-import numpy as np, sklearn, pandas as pd
-print(sys.version.split()[0], platform.system())
-print("numpy", np.__version__, "| sklearn", sklearn.__version__, "| pandas", pd.__version__)
+> [!DEEP] How the pieces really fit
+> - **A venv is tiny.** It is a folder with a `pyvenv.cfg`, a link or copy of the interpreter, and its own `site-packages`. "Activating" only prepends its `bin`/`Scripts` folder to `PATH`; running `.venv/bin/python` directly works without activation. `sys.prefix` tells you which environment is live.
+> - **Wheels and ABIs.** Packages with C/CUDA code ship pre-compiled *wheels* tagged by Python version, OS and CPU architecture (for example `cp312-manylinux_x86_64`). No matching wheel means pip tries to compile from source, which is where most install failures come from. PyTorch publishes separate wheel indexes per CUDA version.
+> - **Driver vs runtime.** `nvidia-smi` shows the driver and the *highest* CUDA version that driver supports, not what is installed. A torch build for CUDA 12.x runs on any driver new enough for 12.x, because drivers are backward compatible.
+> - **Modern tooling.** `uv` (Astral) is a much faster pip/venv replacement with lockfiles (`uv lock`) that pin every transitive dependency with hashes; lockfiles are what make "same environment next year" realistic.
+> - **Full determinism on GPU** needs more than seeds: `torch.use_deterministic_algorithms(True)`, the `CUBLAS_WORKSPACE_CONFIG=:4096:8` environment variable for cuBLAS, fixed `num_workers` seeding via `worker_init_fn`, and the same hardware and library versions. Expect a speed cost.
 
-try:
-    import torch
-    print("torch", torch.__version__, "| CUDA available:", torch.cuda.is_available())
-except ImportError:
-    print("PyTorch not installed here")
-
-import time
-x = np.random.default_rng(0).random((2000, 2000))
-t = time.perf_counter(); x @ x; print(f"2000x2000 matmul on CPU: {time.perf_counter() - t:.2f}s")
-```
+> [!REMEMBER]
+> - One environment per project; install with `python -m pip`; pin versions.
+> - Restart and run all before trusting any notebook result.
+> - Model and every input tensor must be on the same device; check with `torch.cuda.is_available()`.
 
 ### Check yourself
 - What problem does a virtual environment solve? :: Isolates each project's Python packages and versions so projects do not conflict.
@@ -1754,6 +2181,9 @@ t = time.perf_counter(); x @ x; print(f"2000x2000 matmul on CPU: {time.perf_coun
 # How to read ML code: anatomy of a training script
 <!-- mins: 12 | tags: pytorch, training-loop, code-reading -->
 
+> [!TLDR]
+> Almost every training script has the same nine parts: imports, config, data, model, loss, optimizer, training loop, evaluation, save. Inside the loop five lines do all the learning: forward, loss, `zero_grad`, `backward`, `step`. Read unfamiliar code by locating those parts and annotating tensor shapes; most bugs hide in shapes, modes and devices.
+
 ## Why this exists
 
 Whether written by a researcher, a colleague or an AI assistant, almost every ML training script has the same skeleton. Once you can see the skeleton, a 500-line file reduces to "which data, which model, which loss, which optimiser, how evaluated". You can then spot bugs by checking each part against a short list.
@@ -1773,6 +2203,24 @@ Whether written by a researcher, a colleague or an AI assistant, almost every ML
 ```
 
 The analogy: training is a feedback loop. The model guesses, the loss scores the guess, backpropagation computes which direction to nudge each parameter, and the optimiser nudges. Repeat thousands of times.
+
+```diagram
+{"type":"stack","title":"The skeleton of a training script","layers":[
+ {"label":"1. imports","tag":"setup"},
+ {"label":"2. config","sub":"lr, batch size, epochs, seed"},
+ {"label":"3. data","sub":"split, Dataset, DataLoader"},
+ {"label":"4. model","sub":"parameters live here"},
+ {"label":"5. loss","sub":"one number: how wrong"},
+ {"label":"6. optimizer","sub":"update rule"},
+ {"label":"7. training loop","sub":"forward, loss, backward, step","hl":true,"tag":"repeat"},
+ {"label":"8. evaluation","sub":"eval mode, no_grad"},
+ {"label":"9. save","sub":"state_dict + config","tag":"after"}],
+ "side":[{"label":"built once","from":0,"to":5},{"label":"per epoch","from":6,"to":7}],
+ "caption":"Parts 1–6 set the stage once; parts 7–8 repeat every epoch; part 9 persists the result."}
+```
+
+> [!ANALOGY]
+> An archer adjusting aim: shoot (forward), see how far off the arrow landed (loss), work out which way to shift the elbow and wrist (backward), shift a little (step), and shoot again. The learning rate is how bold each adjustment is.
 
 ## An annotated example (PyTorch)
 
@@ -1855,6 +2303,30 @@ optimizer.step()            parameter -= lr * gradient (or a smarter variant lik
 
 `zero_grad` can come before `backward` anywhere in the iteration; it just must happen once per step. PyTorch *accumulates* gradients by default, so forgetting it adds up gradients from all previous batches.
 
+```diagram
+{"type":"flow","title":"One iteration of the batch loop","gap":[180,92],"nodes":[
+ {"id":"x","label":"xb, yb","sub":"(64, 2), (64,)","kind":"tensor","col":0,"row":0},
+ {"id":"m","label":"model","sub":"weights W, b","col":1,"row":0},
+ {"id":"z","label":"logits","sub":"(64, 2)","kind":"tensor","col":2,"row":0},
+ {"id":"l","label":"loss","sub":"scalar","kind":"tensor","col":2,"row":1},
+ {"id":"g","label":"p.grad","sub":"one per parameter","col":1,"row":1},
+ {"id":"o","label":"optimizer","sub":"Adam","col":0,"row":1}],
+ "edges":[{"from":"x","to":"m"},{"from":"m","to":"z"},{"from":"z","to":"l"},{"from":"l","to":"g","style":"dashed"},{"from":"g","to":"o"},{"from":"o","to":"m","style":"dashed"}],
+ "steps":[
+  {"edges":[{"from":"x","to":"m","hl":true},{"from":"m","to":"z","hl":true,"label":"forward"},{"from":"z","to":"l"},{"from":"l","to":"g","style":"dashed"},{"from":"g","to":"o"},{"from":"o","to":"m","style":"dashed"}],"note":"logits = model(xb): autograd records every operation in a graph as it computes."},
+  {"edges":[{"from":"x","to":"m"},{"from":"m","to":"z"},{"from":"z","to":"l","hl":true,"label":"loss_fn"},{"from":"l","to":"g","style":"dashed"},{"from":"g","to":"o"},{"from":"o","to":"m","style":"dashed"}],"note":"loss = loss_fn(logits, yb): the whole batch is summarised by one number."},
+  {"nodes":[{"id":"x","label":"xb, yb","sub":"(64, 2), (64,)","kind":"tensor","col":0,"row":0},{"id":"m","label":"model","sub":"weights W, b","col":1,"row":0},{"id":"z","label":"logits","sub":"(64, 2)","kind":"tensor","col":2,"row":0},{"id":"l","label":"loss","sub":"scalar","kind":"tensor","col":2,"row":1},{"id":"g","label":"p.grad = None","sub":"cleared","col":1,"row":1,"hl":true},{"id":"o","label":"optimizer","sub":"Adam","col":0,"row":1}],"note":"optimizer.zero_grad(): wipe last step's gradients, because backward() adds into .grad."},
+  {"nodes":[{"id":"x","label":"xb, yb","sub":"(64, 2), (64,)","kind":"tensor","col":0,"row":0},{"id":"m","label":"model","sub":"weights W, b","col":1,"row":0},{"id":"z","label":"logits","sub":"(64, 2)","kind":"tensor","col":2,"row":0},{"id":"l","label":"loss","sub":"scalar","kind":"tensor","col":2,"row":1},{"id":"g","label":"p.grad","sub":"dLoss/dp, same shape as p","col":1,"row":1,"hl":true},{"id":"o","label":"optimizer","sub":"Adam","col":0,"row":1}],
+   "edges":[{"from":"x","to":"m"},{"from":"m","to":"z"},{"from":"z","to":"l"},{"from":"l","to":"g","hl":true,"label":"backward"},{"from":"g","to":"o"},{"from":"o","to":"m","style":"dashed"}],"note":"loss.backward(): the chain rule runs through the recorded graph in reverse and fills p.grad."},
+  {"edges":[{"from":"x","to":"m"},{"from":"m","to":"z"},{"from":"z","to":"l"},{"from":"l","to":"g","style":"dashed"},{"from":"g","to":"o","hl":true},{"from":"o","to":"m","hl":true,"label":"step"}],"note":"optimizer.step(): each parameter moves a little against its gradient. Next batch, repeat."}]}
+```
+
+> [!KEY]
+> Forward, loss, zero_grad, backward, step. Every PyTorch training loop is these five lines plus bookkeeping; when a loop misbehaves, check each one in order.
+
+> [!PITFALL] Softmax before `CrossEntropyLoss`
+> `nn.CrossEntropyLoss` applies `log_softmax` to raw logits internally. Adding your own softmax first computes the loss on probabilities squashed twice: training still runs but learns slowly and plateaus. Feed raw logits; apply softmax only when you need probabilities for reporting.
+
 ## The same skeleton in scikit-learn
 
 scikit-learn hides steps 5–7 inside `fit`:
@@ -1887,22 +2359,33 @@ acc = model.score(X_val, y_val)     # 8: evaluation
 - **`loss` accumulated without `.item()`**: keeps every computation graph alive, leaking memory.
 - **No shuffling** of training data, or shuffling of time-series data that must stay ordered.
 
-## Try it
+> [!TRY]
+> Run the annotated script above in Colab. Then break it on purpose, one change at a time, and observe:
+>
+> ```python
+> # Experiments to try (edit the script):
+> # 1. comment out optimizer.zero_grad()          -> loss behaves erratically
+> # 2. set lr=10.0                                -> loss explodes or accuracy stalls
+> # 3. replace the model with nn.Linear(2, 2)     -> accuracy stuck near 0.5 (no non-linearity)
+> # 4. set epochs=1                               -> underfit
+> print("Run each variant and compare the val accuracy")
+> ```
 
-Run the annotated script above in Colab. Then break it on purpose, one change at a time, and observe:
+> [!INTERVIEW]
+> "Walk me through a training loop" and "what happens if you forget `zero_grad`?" are standard ML engineering questions. Being able to list the red flags above signals real hands-on experience.
 
-```python
-# Experiments to try (edit the script):
-# 1. comment out optimizer.zero_grad()          -> loss behaves erratically
-# 2. set lr=10.0                                -> loss explodes or accuracy stalls
-# 3. replace the model with nn.Linear(2, 2)     -> accuracy stuck near 0.5 (no non-linearity)
-# 4. set epochs=1                               -> underfit
-print("Run each variant and compare the val accuracy")
-```
+> [!DEEP] The production version of the same loop
+> - **Gradient accumulation on purpose.** To simulate batch 256 with memory for 64, call `backward()` on `loss / 4` for four mini-batches and `step()` + `zero_grad()` only every fourth: the "bug" of accumulation becomes a feature.
+> - **Mixed precision.** Wrap forward and loss in `torch.autocast(device_type="cuda", dtype=torch.bfloat16)` to run matmuls in 16-bit (roughly 2x faster, half the activation memory). With `float16` you also need a `torch.amp.GradScaler` to avoid gradient underflow; `bfloat16` has float32's exponent range and usually does not.
+> - **Order of the extras.** Gradient clipping goes between `backward()` and `step()` (`torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)`); a per-step LR scheduler's `scheduler.step()` goes after `optimizer.step()`.
+> - **`zero_grad(set_to_none=True)`** is the default since PyTorch 2.0: gradients become `None` instead of zero tensors, which saves memory and a kernel launch.
+> - **Checkpoints that can resume.** Save `model.state_dict()`, `optimizer.state_dict()` (Adam's moment estimates), the scheduler, the epoch and the RNG states. Saving only the model lets you run inference but not continue training identically.
+> - **Input pipeline.** `DataLoader(..., num_workers=4, pin_memory=True)` plus `xb.to(device, non_blocking=True)` overlaps data loading and host-to-GPU copies with compute; a GPU waiting on data is the most common hidden bottleneck.
 
-### Interview angle
-
-"Walk me through a training loop" and "what happens if you forget `zero_grad`?" are standard ML engineering questions. Being able to list the red flags above signals real hands-on experience.
+> [!REMEMBER]
+> - Nine parts: imports, config, data, model, loss, optimizer, loop, evaluation, save.
+> - Five loop lines: forward, loss, `zero_grad`, `backward`, `step`; gradients accumulate unless cleared.
+> - Evaluate with `model.eval()` and `torch.no_grad()`; feed raw logits to `CrossEntropyLoss`.
 
 ### Check yourself
 - Name the nine parts of a typical training script. :: Imports, config, data, model, loss, optimizer, training loop, evaluation, save.

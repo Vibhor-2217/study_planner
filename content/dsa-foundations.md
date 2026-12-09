@@ -1,17 +1,27 @@
 # How to study DSA so it sticks
 <!-- mins: 9 | tags: dsa, study-method, interview-framework, communication -->
 
+> [!TLDR]
+> Own about 20 building blocks and 15-20 patterns instead of memorising 500 solutions. Struggle first, study the key insight, then re-solve from scratch after 1, 3 and 7 days. In interviews, run the same seven-step framework every time and think out loud.
+
 ## The problem
 
 Most people "study" DSA by reading a solution, nodding, and moving on. A week later they cannot solve the same problem. Recognition feels like understanding, but interviews test recall and construction.
 
-The goal is not to remember 500 solutions. It is to own about 20 building blocks and 15-20 patterns so well that a new problem looks like a remix of things you already know.
+> [!KEY]
+> The goal is not to remember 500 solutions. It is to own about 20 building blocks and 15-20 patterns so well that a new problem looks like a remix of things you already know.
 
 ## Intuition: you are training a pattern-matcher
 
-Think of a chess player. They do not calculate every move from scratch. They see a position and recognise "this is a fork pattern". That recognition comes from many deliberate repetitions, not from reading.
+> [!ANALOGY] The chess player
+> A strong chess player does not calculate every move from scratch. They see a position and recognise "this is a fork pattern". That recognition comes from many deliberate repetitions, not from reading.
 
 Your brain works the same way. Each problem you genuinely struggle with and then re-solve builds a link: "sorted array + find a pair" leads to "two pointers". You want these links to fire quickly under pressure.
+
+```diagram
+{"type":"cycle","title":"The learning loop for one problem","center":"own it by day 7","items":["Attempt 20-30 min",{"label":"Study the key insight","hl":true},"Write it yourself","Re-solve day 1, 3, 7","Log the failure cause"],
+ "caption":"Struggle creates the question; the insight answers it; spaced re-solving is what makes it stick."}
+```
 
 ## The method
 
@@ -24,6 +34,13 @@ Your brain works the same way. Each problem you genuinely struggle with and then
 **4. Study the solution actively.** Do not just read it. Ask: what is the key insight? What signal in the problem should have pointed me to it? Then close the tab and write the code yourself.
 
 **5. Re-solve from scratch after 1, 3 and 7 days.** This is spaced repetition. If you can produce the solution cold on day 7, you own it. If not, the clock resets.
+
+```diagram
+{"type":"timeline","title":"Spaced re-solves for one problem","lanes":["Problem"],"width":420,"unit":"days","max":8,"tick":1,"spans":[
+ {"lane":"Problem","start":0,"end":1,"label":"learn"},{"lane":"Problem","start":1,"end":2,"label":"R1"},
+ {"lane":"Problem","start":3,"end":4,"label":"R2"},{"lane":"Problem","start":7,"end":8,"label":"R3","hl":true}],
+ "caption":"Each gap is longer than the last; a cold success on day 7 means you own it."}
+```
 
 **6. Keep an error log.** One line per failure, focused on the cause, not the problem.
 
@@ -66,7 +83,18 @@ Optimise: "have I seen target - x before?" is a lookup -> hash map value->index.
           one pass: O(n) time, O(n) space.
 ```
 
-Notice the move in step 4: name the repeated work, then pick a structure that does it faster. That single habit solves a huge share of problems.
+> [!KEY] The optimisation move
+> Name the repeated work in the brute force, then pick a structure that does it faster. That single habit solves a huge share of problems.
+
+```diagram
+{"type":"flow","title":"From brute force to optimal (Two Sum)","gap":[175,90],"nodes":[
+ {"id":"b","label":"Brute force","sub":"all pairs, O(n^2)","col":0,"row":0},
+ {"id":"r","label":"Repeated work","sub":"scan for target - x","col":1,"row":0},
+ {"id":"s","label":"Hash map","sub":"value -> index, O(1)","col":2,"row":0,"hl":true},
+ {"id":"o","label":"One pass","sub":"O(n) time, O(n) space","col":2,"row":1,"kind":"note"}],
+ "edges":[{"from":"b","to":"r","label":"find"},{"from":"r","to":"s","label":"replace"},{"from":"s","to":"o"}],
+ "caption":"The structure you pick is whatever makes the repeated work cheap."}
+```
 
 ## How to communicate
 
@@ -78,7 +106,13 @@ Interviewers grade your process, not just the final code. Silence gives them not
 - **When stuck, say what you are trying.** "I am checking whether sorting helps... it loses indices, so let me think about hashing instead." Interviewers often hint when they can see your reasoning.
 - **Test like an engineer.** Walk through your code line by line with real values, not "this should work".
 
+> [!INTERVIEW]
+> "The brute force is O(n^2) because for each element we scan the rest. The repeated work is that scan, so I want O(1) lookup with a hash map. Shall I go with that?" One sentence that shows complexity, bottleneck, fix and buy-in.
+
 ## Common pitfalls
+
+> [!PITFALL] Recognition is not recall
+> Reading a solution and nodding feels like learning, but you only find out on a cold re-solve. If you have not produced it from a blank page, you do not own it yet.
 
 - Doing hundreds of problems once instead of fewer problems several times.
 - Reading solutions after 2 minutes. You skip the struggle that builds memory.
@@ -86,11 +120,23 @@ Interviewers grade your process, not just the final code. Silence gives them not
 - Never practising with a timer or out loud, then freezing in the real thing.
 - Memorising code instead of the one-sentence insight behind it.
 
+> [!DEEP] Why this method works (learning science)
+> - **Retrieval practice (testing effect):** Roediger and Karpicke (2006) showed that practising recall beats re-reading for long-term retention, even though re-reading feels more productive. Re-solving cold is retrieval practice.
+> - **Spacing effect:** first measured by Ebbinghaus (1885); reviews spread out over growing gaps beat the same amount of massed review. The 1-3-7 schedule is a light version of expanding intervals.
+> - **Interleaving:** mixing problem types after a blocked phase (Rohrer and Taylor, 2007) trains discrimination: the skill of choosing which method applies. Blocked practice alone inflates in-session performance but transfers worse.
+> - **Desirable difficulties** (Bjork, 1994): conditions that make practice feel harder (spacing, interleaving, generation before reading) usually improve retention. If studying feels effortless, it is probably not working.
+> - **Generation effect:** attempting a problem before seeing the answer makes the later explanation stick better, even when the attempt fails. That is why the 20-30 minute struggle is not wasted time.
+
 ### Practice
 - [Two Sum](https://leetcode.com/problems/two-sum/) (Easy) - run the full 7-step framework out loud
 - [Contains Duplicate](https://leetcode.com/problems/contains-duplicate/) (Easy) - state brute force, then optimise
 - [Valid Anagram](https://leetcode.com/problems/valid-anagram/) (Easy) - compare two approaches and their trade-offs
 - [Best Time to Buy and Sell Stock](https://leetcode.com/problems/best-time-to-buy-and-sell-stock/) (Easy) - find the repeated work in brute force
+
+> [!REMEMBER]
+> - Struggle 20-30 minutes, extract the one-sentence insight, then re-solve cold after 1, 3 and 7 days.
+> - Interview loop: clarify, examples, brute force, optimise, code, test, complexity.
+> - Optimising = name the repeated work, then choose a structure that makes it cheap.
 
 ### Check yourself
 - How long should you struggle before reading a solution? :: About 20-30 minutes of genuine attempts; stop earlier only if you have truly run out of new ideas.
@@ -110,6 +156,9 @@ Interviewers grade your process, not just the final code. Silence gives them not
 # Complexity analysis: Big-O, Omega, Theta
 <!-- mins: 11 | tags: dsa, big-o, amortized, complexity -->
 
+> [!TLDR]
+> Complexity describes how work grows as input size n grows, ignoring constants. O is an upper bound, Omega a lower bound, Theta a tight bound. Read n from the constraints and you know which complexity is allowed before you design anything.
+
 ## Why it exists
 
 You need a way to compare algorithms that does not depend on the machine, the compiler, or the input you happened to test. Complexity analysis asks: as the input size n grows, how does the work grow?
@@ -118,27 +167,43 @@ In interviews, it also tells you which algorithm is even allowed before you writ
 
 ## Intuition
 
-Imagine you have to find a name in a phone book of n pages.
+> [!ANALOGY] The phone book
+> Imagine you have to find a name in a phone book of n pages.
+> - Read every page: double the book, double the work. That is O(n).
+> - Open the middle, discard half, repeat: double the book, one extra step. That is O(log n).
+> - Compare every page with every other page: double the book, four times the work. That is O(n^2).
 
-- Read every page: work grows with n. Double the book, double the work. That is O(n).
-- Open the middle, discard half, repeat: double the book, one extra step. That is O(log n).
-- Compare every page with every other page: double the book, four times the work. That is O(n^2).
+> [!KEY]
+> Big-O ignores constants and small terms because, for large n, the growth shape dominates everything else.
 
-Big-O ignores constants and small terms because, for large n, the growth shape dominates everything else.
+```diagram
+{"type":"plot","title":"Growth curves (same y range)","x":[1,20],"y":[0,400],"xlabel":"n","ylabel":"operations","series":[
+ {"label":"n","fn":"x"},{"label":"n log2 n","fn":"x*log2(x)"},{"label":"n^2","fn":"x^2"},{"label":"2^n","fn":"2^x","style":"dashed"}],
+ "marks":[{"at":[8.5,362],"label":"2^n leaves the chart at n ≈ 8.6"}],
+ "caption":"By n = 20, n^2 is at 400 and 2^n is past a million; the shape matters far more than any constant."}
+```
 
 ## Precise definitions
 
 Let f(n) be the number of operations an algorithm performs.
 
+$$
+f(n) = O(g(n)) \iff \exists\, c > 0,\ n_0 \ \text{such that}\ f(n) \le c\, g(n) \ \text{for all}\ n \ge n_0
+$$
+
+Here \( g(n) \) is the comparison function (like \( n^2 \)), \( c \) is a constant multiplier you may choose, and \( n_0 \) is the point after which the inequality must always hold. Small inputs before \( n_0 \) do not matter.
+
 - **Big-O (upper bound):** f(n) = O(g(n)) if there exist constants c > 0 and n0 such that f(n) <= c * g(n) for all n >= n0. "Grows no faster than g."
-- **Big-Omega (lower bound):** f(n) = Omega(g(n)) if f(n) >= c * g(n) for all n >= n0. "Grows at least as fast as g."
+- **Big-Omega (lower bound):** f(n) = Omega(g(n)) if f(n) >= c * g(n) for some c > 0 and all n >= n0. "Grows at least as fast as g."
 - **Big-Theta (tight bound):** both O(g) and Omega(g). "Grows exactly like g, up to constants."
 
-Example: f(n) = 3n^2 + 5n + 20. For n >= 1, f(n) <= 28n^2, so it is O(n^2). Also f(n) >= 3n^2, so Omega(n^2). Hence Theta(n^2).
+> [!EXAMPLE]
+> f(n) = 3n^2 + 5n + 20. For n >= 1, f(n) <= 3n^2 + 5n^2 + 20n^2 = 28n^2, so it is O(n^2) with c = 28, n0 = 1. Also f(n) >= 3n^2, so Omega(n^2). Hence Theta(n^2).
 
 Technically 3n^2 is also O(n^3) (a loose upper bound). In interviews, "Big-O" colloquially means the tight bound. Always give the tightest one you can justify.
 
-**Bounds are not cases.** Best, average and worst case describe which inputs you consider. O, Omega, Theta describe how tightly you bound the function for that case. "Quicksort worst case is Theta(n^2)" is a valid sentence.
+> [!PITFALL] Bounds are not cases
+> Best, average and worst case describe which inputs you consider. O, Omega, Theta describe how tightly you bound the function for that case. "Quicksort worst case is Theta(n^2)" and "quicksort best case is Theta(n log n)" are both valid sentences. "Big-O means worst case" is a myth.
 
 ## Counting operations
 
@@ -168,36 +233,68 @@ for (int i = 0; i < n; i++)
 
 log2(n) answers: "how many times can I halve n before reaching 1?"
 
-```text
-n          log2(n)
-1,000      ~10
-1,000,000  ~20
-1e9        ~30
+```diagram
+{"type":"array","title":"Halving 8 candidates down to 1","rows":[{"label":"range","cells":[1,2,3,4,5,6,7,8]}],
+ "window":{"row":0,"from":0,"to":7,"label":"8 left"},"note":"Start: 8 candidates.",
+ "steps":[
+  {"window":{"row":0,"from":0,"to":7,"label":"8 left"},"note":"Start: 8 candidates. Each step throws away half."},
+  {"rows":[{"label":"range","cells":[1,2,3,4,5,6,7,8],"dim":[0,1,2,3]}],"window":{"row":0,"from":4,"to":7,"label":"4 left"},"note":"Step 1: 8 -> 4."},
+  {"rows":[{"label":"range","cells":[1,2,3,4,5,6,7,8],"dim":[0,1,2,3,6,7]}],"window":{"row":0,"from":4,"to":5,"label":"2 left"},"note":"Step 2: 4 -> 2."},
+  {"rows":[{"label":"range","cells":[1,2,3,4,5,6,7,8],"dim":[0,1,2,3,4,6,7],"ok":[5]}],"window":{"row":0,"from":5,"to":5,"label":"1 left"},"note":"Step 3: 2 -> 1. log2(8) = 3 steps; 16 items would need just one more."}]}
 ```
 
-Any time the problem size is cut by a constant fraction each step (binary search, balanced tree height, repeated halving), expect log n. That is why log n algorithms feel almost free: a billion elements need about 30 steps.
+| n | log2(n) |
+|---|---|
+| 1,000 | ~10 |
+| 1,000,000 | ~20 |
+| 1e9 | ~30 |
+
+> [!KEY]
+> Any time the problem size is cut by a constant fraction each step (binary search, balanced tree height, repeated halving), expect log n. That is why log n algorithms feel almost free: a billion elements need about 30 steps.
 
 ## Amortized analysis: vector doubling
 
-`std::vector::push_back` is usually O(1), but when the buffer is full it allocates a buffer twice as large and copies everything: O(n) for that one push. Is push_back O(n)?
+`std::vector::push_back` is usually O(1), but when the buffer is full it allocates a bigger buffer (libstdc++ and libc++ double it; MSVC grows by 1.5x) and copies everything: O(n) for that one push. Is push_back O(n)?
 
-Amortized analysis averages the cost over a sequence of operations. Trace pushing 9 elements into a vector starting with capacity 1:
+Amortized analysis averages the cost over a sequence of operations. Step through pushes into a vector that starts with capacity 1 and doubles (grey cells are allocated but unused):
 
-```text
-push #  size before  capacity  copies on this push
-1       0            1         0
-2       1            1 -> 2    1
-3       2            2 -> 4    2
-4       3            4         0
-5       4            4 -> 8    4
-6-8     5..7         8         0
-9       8            8 -> 16   8
-total copies = 1 + 2 + 4 + 8 = 15 < 2 * 9
+```diagram
+{"type":"array","title":"push_back with capacity doubling","rows":[{"label":"buffer","cells":["a"]}],"note":"push a: capacity 1, no copies.",
+ "steps":[
+  {"rows":[{"label":"buffer","cells":["a"],"hl":[0]}],"note":"push a: capacity 1, 0 copies. Total copies so far: 0."},
+  {"rows":[{"label":"buffer","cells":["a","b"],"ok":[0],"hl":[1]}],"note":"push b: full, so allocate 2 and copy 1 (green). Total copies: 1."},
+  {"rows":[{"label":"buffer","cells":["a","b","c",""],"ok":[0,1],"hl":[2],"dim":[3]}],"note":"push c: full, allocate 4 and copy 2. Total copies: 3."},
+  {"rows":[{"label":"buffer","cells":["a","b","c","d"],"hl":[3]}],"note":"push d: there is room, 0 copies. Cheap pushes bank time for the next resize."},
+  {"rows":[{"label":"buffer","cells":["a","b","c","d","e","","",""],"ok":[0,1,2,3],"hl":[4],"dim":[5,6,7]}],"note":"push e: full, allocate 8 and copy 4. Total copies: 7."},
+  {"rows":[{"label":"buffer","cells":["a","b","c","d","e","f","g","h"],"hl":[5,6,7]}],"note":"push f, g, h: room for all three, 0 copies. 8 pushes, 7 copies in total: fewer than 2 per push."}]}
 ```
+
+| push # | size before | capacity | copies on this push |
+|---|---|---|---|
+| 1 | 0 | 1 | 0 |
+| 2 | 1 | 1 -> 2 | 1 |
+| 3 | 2 | 2 -> 4 | 2 |
+| 4 | 3 | 4 | 0 |
+| 5 | 4 | 4 -> 8 | 4 |
+| 6-8 | 5..7 | 8 | 0 |
+| 9 | 8 | 8 -> 16 | 8 |
+| total | | | 1 + 2 + 4 + 8 = 15 < 2 * 9 |
 
 Copies form a geometric series 1 + 2 + 4 + ... + n < 2n. So n pushes cost O(n) total, which is O(1) amortized per push.
 
-Amortized is not average-case. Amortized is a guarantee over any sequence; no randomness is involved. Growing by a constant (+10 each time) instead of a factor would give O(n^2) total, which is why vectors multiply capacity.
+> [!PITFALL] Amortized is not average-case
+> Amortized is a guarantee over any sequence; no randomness is involved. Growing by a constant (+10 each time) instead of a factor would give O(n^2) total, which is why vectors multiply capacity.
+
+> [!DEEP] The potential method (a cleaner amortized proof)
+> Define a "potential" \( \Phi \) on the data structure, like money saved in a bank. The amortized cost of an operation is its actual cost plus the change in potential: \( \hat{c} = c + \Delta\Phi \). Summing over n operations, \( \sum c = \sum \hat{c} - \Phi_{\text{end}} + \Phi_{\text{start}} \), so if \( \Phi_{\text{end}} \ge 0 \) and \( \Phi_{\text{start}} \le 0 \), the real total is at most the amortized total.
+>
+> For a doubling vector choose \( \Phi = 2\cdot\text{size} - \text{capacity} \).
+> - Push with room: actual cost 1, size grows by 1, so \( \Delta\Phi = 2 \) and \( \hat{c} = 3 \).
+> - Push into a full buffer of size k: actual cost k + 1 (copy k, write 1). Before, \( \Phi = 2k - k = k \); after, \( \Phi = 2(k+1) - 2k = 2 \). So \( \hat{c} = (k+1) + (2-k) = 3 \).
+>
+> Every push costs exactly 3 amortized, so n pushes cost at most 3n: O(1) each. Intuition: each cheap push deposits 2 coins, one to pay for copying itself later and one to pay for copying an element from the older half.
+>
+> Shrinking: if you halve when the array is half empty, alternating push/pop at the boundary costs O(n) every time (thrashing). Halve only at one-quarter full instead. Growth factor 2 is simplest to analyse; 1.5 wastes less memory and lets freed blocks be reused by the allocator, which is why some libraries prefer it.
 
 ## The constraints-to-complexity table
 
@@ -216,9 +313,26 @@ A typical judge does roughly 1e8 simple operations per second. Read n from the c
 
 Example: n <= 1e5 and you have an O(n^2) idea. That is 1e10 operations, about 100 seconds. You must find O(n log n) or better.
 
+```diagram
+{"type":"bars","title":"Operations at the limit of each row (budget ≈ 1e8)","log":true,"width":250,"items":[
+ {"label":"n = 10, n!","value":3628800},
+ {"label":"n = 20, 2^n · n","value":20971520},
+ {"label":"n = 500, n^3","value":125000000},
+ {"label":"n = 5000, n^2","value":25000000},
+ {"label":"n = 1e6, n log n","value":20000000},
+ {"label":"n = 1e5, n^2","value":10000000000,"hl":true,"note":"too slow"},
+ {"label":"n = 1e18, log n","value":60}],
+ "caption":"Every feasible row lands near 1e7-1e8 operations; the highlighted mismatch is 100x over budget."}
+```
+
+> [!KEY]
+> Work backwards: n tells you the complexity, the complexity tells you the family of techniques. Plug the maximum n into your idea and compare with about 1e8 per second.
+
 ## Common pitfalls
 
-- Forgetting hidden costs: string concatenation in a loop, `s.substr()` (O(length)), copying a vector into a function by value, `list.erase(find(...))`.
+> [!PITFALL] Hidden costs inside one line
+> Forgetting hidden costs: string concatenation in a loop, `s.substr()` (O(length)), copying a vector into a function by value, `list.erase(find(...))`. "One loop" is O(n) only if the body is O(1).
+
 - Calling `v.size()` is O(1), but `std::count` or `std::find` is O(n).
 - Saying "O(n) because one loop" when the loop body itself is O(n).
 - Mixing up n and m: a grid of R x C is O(R * C), not O(n^2) where n is ambiguous.
@@ -226,7 +340,8 @@ Example: n <= 1e5 and you have an O(n^2) idea. That is 1e10 operations, about 10
 
 ### Interview angle
 
-Interviewers almost always ask "what is the time and space complexity?" Answer with the bound and a one-line justification: "O(n log n), dominated by the sort; the scan afterwards is O(n)." For amortized structures, say "amortized O(1)" explicitly.
+> [!INTERVIEW]
+> Interviewers almost always ask "what is the time and space complexity?" Answer with the bound and a one-line justification: "O(n log n), dominated by the sort; the scan afterwards is O(n)." For amortized structures, say "amortized O(1)" explicitly.
 
 ### Practice
 - [Contains Duplicate](https://leetcode.com/problems/contains-duplicate/) (Easy) - compare O(n^2), O(n log n) and O(n) solutions
@@ -234,6 +349,11 @@ Interviewers almost always ask "what is the time and space complexity?" Answer w
 - [Sqrt(x)](https://leetcode.com/problems/sqrtx/) (Easy) - O(sqrt n) versus O(log n)
 - [Pow(x, n)](https://leetcode.com/problems/powx-n/) (Medium) - O(n) versus O(log n)
 - [Two Sum](https://leetcode.com/problems/two-sum/) (Easy) - time-space trade-off
+
+> [!REMEMBER]
+> - O = upper bound, Omega = lower bound, Theta = tight; cases (best/worst/average) are a separate question.
+> - About 1e8 simple operations per second: n <= 1e5 needs O(n log n) or better, n <= 20 allows O(2^n).
+> - Doubling a buffer makes push_back amortized O(1): total copies form a geometric series below 2n.
 
 ### Check yourself
 - What is the difference between O, Omega and Theta? :: O is an upper bound, Omega a lower bound, Theta both (tight bound), each up to constant factors for large n.
@@ -255,6 +375,9 @@ Interviewers almost always ask "what is the time and space complexity?" Answer w
 # Space complexity and the recursion stack
 <!-- mins: 8 | tags: dsa, space-complexity, recursion, memory -->
 
+> [!TLDR]
+> Space complexity measures how extra memory grows with n. Interviews usually mean auxiliary space: what you allocate beyond the input and output, including recursion stack frames. Recursion space is the maximum depth, not the number of calls.
+
 ## Why it exists
 
 Time is not the only budget. A typical judge gives 256 MB. An interviewer may ask "can you do it in O(1) extra space?" And recursion can crash with a stack overflow even when the heap has plenty of room.
@@ -263,7 +386,8 @@ Space complexity measures how memory grows with input size, using the same O, Om
 
 ## Intuition
 
-Think of solving a problem at a desk. The input is the stack of papers handed to you. Auxiliary space is the scratch paper you use. Total space is both together.
+> [!ANALOGY] Scratch paper at a desk
+> The input is the stack of papers handed to you. Auxiliary space is the scratch paper you use. Total space is both together.
 
 Interviewers almost always mean auxiliary (extra) space when they say "space complexity". Clarify if unsure: "Not counting the output, it is O(1)."
 
@@ -285,9 +409,10 @@ Easy to see:
 
 Easy to miss:
 
-- **The recursion stack.** Every active call holds a stack frame (parameters, locals, return address). Maximum depth d means O(d) space, even if each call allocates nothing.
-- **Copies.** Passing `vector<int> v` by value copies it at every call. Use `const vector<int>&`.
-- **Substrings.** `s.substr(i)` in each recursive call creates new strings.
+> [!PITFALL] Invisible memory
+> - **The recursion stack.** Every active call holds a stack frame (parameters, locals, return address). Maximum depth d means O(d) space, even if each call allocates nothing.
+> - **Copies.** Passing `vector<int> v` by value copies it at every call. Use `const vector<int>&`.
+> - **Substrings.** `s.substr(i)` in each recursive call creates new strings.
 
 ## Recursion stack space: worked example
 
@@ -299,20 +424,22 @@ long long sumTo(int n) {
 }
 ```
 
-Trace for n = 3, showing the call stack at its deepest point:
+Step through n = 3 and watch the call stack grow to its deepest point, then unwind (top of the picture = top of the stack):
 
-```text
-call sumTo(3)            stack: [3]
-  call sumTo(2)          stack: [3, 2]
-    call sumTo(1)        stack: [3, 2, 1]
-      call sumTo(0)      stack: [3, 2, 1, 0]   <- max depth 4 = n + 1
-      returns 0          stack: [3, 2, 1]
-    returns 1 + 0 = 1    stack: [3, 2]
-  returns 2 + 1 = 3      stack: [3]
-returns 3 + 3 = 6        stack: []
+```diagram
+{"type":"stack","title":"Call stack for sumTo(3)","width":320,"layers":[{"label":"sumTo(3)","sub":"waiting","hl":true}],"note":"main calls sumTo(3).",
+ "steps":[
+  {"layers":[{"label":"sumTo(3)","sub":"n = 3, waiting","hl":true}],"note":"Call sumTo(3): one frame."},
+  {"layers":[{"label":"sumTo(2)","sub":"n = 2, waiting","hl":true},{"label":"sumTo(3)","sub":"waits for sumTo(2)"}],"note":"sumTo(3) cannot finish until sumTo(2) returns, so its frame stays."},
+  {"layers":[{"label":"sumTo(1)","sub":"n = 1, waiting","hl":true},{"label":"sumTo(2)","sub":"waits"},{"label":"sumTo(3)","sub":"waits"}],"note":"Three frames alive at once."},
+  {"layers":[{"label":"sumTo(0)","sub":"base case: return 0","hl":true,"tag":"max"},{"label":"sumTo(1)","sub":"waits"},{"label":"sumTo(2)","sub":"waits"},{"label":"sumTo(3)","sub":"waits"}],"note":"Maximum depth 4 = n + 1 frames. This is the space cost."},
+  {"layers":[{"label":"sumTo(1)","sub":"1 + 0 = 1","hl":true},{"label":"sumTo(2)","sub":"waits"},{"label":"sumTo(3)","sub":"waits"}],"note":"sumTo(0) returns 0 and its frame is popped."},
+  {"layers":[{"label":"sumTo(2)","sub":"2 + 1 = 3","hl":true},{"label":"sumTo(3)","sub":"waits"}],"note":"sumTo(1) returns 1."},
+  {"layers":[{"label":"sumTo(3)","sub":"3 + 3 = 6","hl":true}],"note":"sumTo(2) returns 3; sumTo(3) returns 6 and the stack is empty again."}]}
 ```
 
-The key quantity is maximum simultaneous depth, not total calls. Recursive Fibonacci `fib(n) = fib(n-1) + fib(n-2)` makes about 2^n calls, but at most n are on the stack at once, so it uses O(n) space and O(2^n) time.
+> [!KEY]
+> The key quantity is maximum simultaneous depth, not total calls. Recursive Fibonacci `fib(n) = fib(n-1) + fib(n-2)` makes about 2^n calls, but at most n are on the stack at once, so it uses O(n) space and O(2^n) time.
 
 ## Rules for recursive space
 
@@ -325,7 +452,18 @@ The key quantity is maximum simultaneous depth, not total calls. Recursive Fibon
 
 The default thread stack is often 1 MB on Windows and 8 MB on Linux. A frame of ~50-100 bytes means somewhere around 1e4 to 1e5 levels before crashing, depending on platform and frame size.
 
-So recursion depth 1e5 (DFS on a path graph, or a skewed tree) can crash. Fixes: convert to iteration with an explicit stack (heap memory, which is large), or restructure to reduce depth.
+> [!PITFALL]
+> Recursion depth 1e5 (DFS on a path graph, or a skewed tree) can crash. Fixes: convert to iteration with an explicit stack (heap memory, which is large), or restructure to reduce depth.
+
+```diagram
+{"type":"stack","title":"Where a C++ program's memory lives","width":340,"layers":[
+ {"label":"Stack","sub":"1-8 MB, call frames","hl":true,"tag":"high"},
+ {"label":"(free space)","sub":"stack grows down"},
+ {"label":"Heap","sub":"GBs, new / vector / map"},
+ {"label":"Globals and statics","sub":"fixed size"},
+ {"label":"Code","sub":"read-only","tag":"low"}],
+ "caption":"Deep recursion exhausts the small stack long before the heap; an explicit std::stack lives on the heap."}
+```
 
 ## Trading space for time
 
@@ -340,6 +478,16 @@ Many optimisations spend memory to save time:
 | Fibonacci two variables | O(n) | O(1) |
 
 The last row shows the reverse trick: if a DP only looks at the previous one or two states, keep only those, and space drops from O(n) to O(1).
+
+```diagram
+{"type":"array","title":"Rolling two variables through Fibonacci","rows":[{"label":"fib","cells":[0,1,1,2,3,5,8]}],"note":"Only two cells are ever needed.",
+ "steps":[
+  {"rows":[{"label":"fib","cells":[0,1,"","","","",""],"hl":[0,1]}],"pointers":[{"at":0,"label":"prev"},{"at":1,"label":"cur"}],"note":"Start: prev = 0, cur = 1."},
+  {"rows":[{"label":"fib","cells":[0,1,1,"","","",""],"dim":[0],"hl":[1,2]}],"pointers":[{"at":1,"label":"prev"},{"at":2,"label":"cur"}],"note":"i = 2: next = 0 + 1 = 1. The old prev is never read again."},
+  {"rows":[{"label":"fib","cells":[0,1,1,2,"","",""],"dim":[0,1],"hl":[2,3]}],"pointers":[{"at":2,"label":"prev"},{"at":3,"label":"cur"}],"note":"i = 3: next = 1 + 1 = 2."},
+  {"rows":[{"label":"fib","cells":[0,1,1,2,3,"",""],"dim":[0,1,2],"hl":[3,4]}],"pointers":[{"at":3,"label":"prev"},{"at":4,"label":"cur"}],"note":"i = 4: next = 1 + 2 = 3."},
+  {"rows":[{"label":"fib","cells":[0,1,1,2,3,5,8],"dim":[0,1,2,3,4],"ok":[6],"hl":[5]}],"pointers":[{"at":5,"label":"prev"},{"at":6,"label":"cur"}],"note":"i = 6: fib(6) = 8. The window of two slides right; grey cells could have been thrown away, so O(1) space."}]}
+```
 
 ```cpp
 // O(n) time, O(1) space: keep only the last two values.
@@ -357,20 +505,34 @@ long long fib(int n) {
 
 ## Common pitfalls
 
-- Claiming O(1) space for a recursive solution. Recursion depth counts.
+> [!PITFALL] "Recursive, so O(1) space"
+> Claiming O(1) space for a recursive solution is the most common space mistake. Recursion depth counts, even when each frame allocates nothing.
+
 - Forgetting that `sort` is not free in space: `std::sort` uses O(log n) stack; merge sort uses O(n).
 - Passing containers by value in recursion, silently turning O(n) space into O(n^2).
 - Forgetting that a hash set of n strings costs the total length of the strings, not n.
 
+> [!DEEP] Tail calls, frame sizes and what compilers really do
+> - C++ compilers may turn a tail call into a jump (tail-call optimisation) at `-O2`, but the standard never guarantees it, and destructors of locals or a `try` block can prevent it. Never rely on TCO for correctness in C++.
+> - Frame size depends on locals, saved registers and alignment; a frame holding a `std::array<int, 1000>` is about 4 KB, so even depth 2,000 overflows a 1 MB Windows stack.
+> - You can raise the limit (`ulimit -s` on Linux, linker `/STACK` on MSVC, or run the work in a `std::thread` created with a bigger stack via platform APIs), but interviewers prefer the explicit-stack rewrite.
+> - Heap allocations are not free either: each `new` carries allocator headers (often 8-16 bytes), which is why a `std::unordered_map<int,int>` costs several times more than 8 bytes per entry.
+
 ### Interview angle
 
-Common follow-up: "Can you reduce the space?" Look for (1) DP rows you can discard, (2) reusing the input array as storage when allowed, (3) replacing a hash map with a fixed-size array when keys are small (26 letters), (4) two pointers instead of a copy. Ask whether modifying the input is allowed.
+> [!INTERVIEW]
+> Common follow-up: "Can you reduce the space?" Look for (1) DP rows you can discard, (2) reusing the input array as storage when allowed, (3) replacing a hash map with a fixed-size array when keys are small (26 letters), (4) two pointers instead of a copy. Ask whether modifying the input is allowed.
 
 ### Practice
 - [Climbing Stairs](https://leetcode.com/problems/climbing-stairs/) (Easy) - reduce O(n) DP to O(1)
 - [Fibonacci Number](https://leetcode.com/problems/fibonacci-number/) (Easy) - recursion vs memo vs two variables
 - [Maximum Depth of Binary Tree](https://leetcode.com/problems/maximum-depth-of-binary-tree/) (Easy) - recursion space is O(h)
 - [Product of Array Except Self](https://leetcode.com/problems/product-of-array-except-self/) (Medium) - O(1) extra space excluding output
+
+> [!REMEMBER]
+> - Space usually means auxiliary space: extra structures plus the recursion stack, excluding input and output.
+> - Recursion space = maximum simultaneous depth, not total calls (fib: O(2^n) calls, O(n) space).
+> - Depth around 1e5 can overflow the stack; switch to an explicit stack on the heap.
 
 ### Check yourself
 - What is auxiliary space? :: Memory used beyond the input (and usually beyond the output): extra structures plus the recursion stack.
@@ -389,35 +551,59 @@ Common follow-up: "Can you reduce the space?" Look for (1) DP rows you can disca
 # Arrays, dynamic arrays and matrices
 <!-- mins: 11 | tags: dsa, arrays, vector, matrix, cache -->
 
+> [!TLDR]
+> An array is one contiguous block of equal-sized slots, so any index is one multiplication away: O(1) access. Inserting or deleting in the middle shifts everything after it: O(n). Contiguity also makes arrays cache-friendly, which is why `std::vector` beats node-based containers in practice.
+
 ## Why arrays matter
 
 The array is the most important data structure. Most interview inputs are arrays or strings, and many other structures (heaps, hash tables, adjacency lists) are built on top of arrays.
 
-Its superpower: O(1) access to any index. Its weakness: inserting or deleting in the middle is O(n).
+> [!KEY]
+> Its superpower: O(1) access to any index. Its weakness: inserting or deleting in the middle is O(n).
 
 ## Intuition: a row of numbered lockers
 
-An array is a row of identical lockers in one contiguous block. To open locker i, you do not walk past lockers 0..i-1. You compute its position directly: start + i * lockerWidth.
+> [!ANALOGY] Numbered lockers
+> An array is a row of identical lockers in one contiguous block. To open locker i, you do not walk past lockers 0..i-1. You compute its position directly: start + i * lockerWidth.
 
 That arithmetic is why indexing is O(1). It is also why inserting in the middle is expensive: every locker after it must shift right by one.
 
+```diagram
+{"type":"array","title":"Insert 5 at index 1 (shifting)","rows":[{"label":"a","cells":[7,3,9,1,""],"dim":[4]}],"note":"Start: size 4, capacity 5.",
+ "steps":[
+  {"rows":[{"label":"a","cells":[7,3,9,1,""],"dim":[4]}],"pointers":[{"at":1,"label":"insert here"}],"note":"We want 5 at index 1, but slot 1 is taken."},
+  {"rows":[{"label":"a","cells":[7,3,9,1,1],"hl":[4]}],"note":"Shift from the back: a[4] = a[3]."},
+  {"rows":[{"label":"a","cells":[7,3,9,9,1],"hl":[3]}],"note":"a[3] = a[2]."},
+  {"rows":[{"label":"a","cells":[7,3,3,9,1],"hl":[2]}],"note":"a[2] = a[1]. Three moves so far: one per element after the gap."},
+  {"rows":[{"label":"a","cells":[7,5,3,9,1],"ok":[1]}],"note":"Write 5 into a[1]. Inserting at index i costs n - i moves: O(n) at the front."}]}
+```
+
 ## Memory layout
 
-```text
-int a[5] = {7, 3, 9, 1, 4};   // int is 4 bytes
-
-address: 1000  1004  1008  1012  1016
-value  :   7     3     9     1     4
-index  :   0     1     2     3     4
-
-address of a[i] = 1000 + 4 * i
+```diagram
+{"type":"array","title":"int a[5] = {7, 3, 9, 1, 4} in memory","rows":[{"label":"a","cells":[7,3,9,1,4],"marks":{"0":"1000","1":"1004","2":"1008","3":"1012","4":"1016"},"hl":[3]}],
+ "caption":"Addresses go up by sizeof(int) = 4 bytes, so a[3] lives at 1000 + 4 * 3 = 1012 with no searching."}
 ```
+
+$$
+\text{address}(a[i]) = \text{base} + i \cdot \text{sizeof(element)}
+$$
+
+Here base is the address of a[0]. One multiply and one add, whatever i is: that is the O(1).
 
 ## Cache locality
 
 CPUs do not fetch single bytes from RAM. They fetch a cache line, usually 64 bytes (16 ints). Reading a[0] brings a[1..15] into cache for free.
 
-So scanning an array sequentially is extremely fast in practice, often 10x faster than following pointers through a linked list with the same Big-O. This is why `vector` beats `list` for almost everything.
+> [!KEY]
+> Scanning an array sequentially is extremely fast in practice, often 10x faster than following pointers through a linked list with the same Big-O. This is why `vector` beats `list` for almost everything.
+
+> [!DEEP] Cache effects in numbers
+> - Rough latencies: L1 hit about 1 ns (4 cycles), L2 about 4 ns, L3 about 10-15 ns, main memory about 60-100 ns. A cache miss costs roughly as much as 100 simple additions.
+> - Sequential scans are even better than "one miss per 64 bytes": the hardware prefetcher detects the stride and fetches lines before you ask, so a scan runs near memory bandwidth.
+> - Pointer chasing (linked lists, `std::map`, `std::list`) defeats the prefetcher because the next address is unknown until the current node is loaded. Each hop can be a full miss.
+> - Column-major traversal of a row-major `int` matrix with 1,000+ columns touches a new cache line on every access; transposing the loop order commonly gives a 3-10x speed-up with identical Big-O.
+> - Structure of arrays (separate `vector<int> x, y`) versus array of structures (`vector<Point>`) matters when a loop touches only some fields: only the bytes you read should occupy the cache.
 
 ## Dynamic arrays: std::vector
 
@@ -432,7 +618,8 @@ A fixed array cannot grow. `std::vector` stores a pointer to a heap buffer, a si
 | find a value | O(n) unsorted, O(log n) if sorted with binary search |
 | `reserve(n)` | avoids repeated reallocations |
 
-Pitfall: reallocation invalidates pointers, references and iterators into the vector. Never hold `&v[0]` across a `push_back`.
+> [!PITFALL] Iterator invalidation
+> Reallocation invalidates pointers, references and iterators into the vector. Never hold `&v[0]` across a `push_back`.
 
 ## Common operations and tricks
 
@@ -450,6 +637,19 @@ void moveZeroes(vector<int>& a) {
 }
 ```
 
+```diagram
+{"type":"array","title":"moveZeroes on [0, 1, 0, 3, 12]","rows":[{"label":"a","cells":[0,1,0,3,12]}],"note":"write marks where the next non-zero goes.",
+ "steps":[
+  {"rows":[{"label":"a","cells":[0,1,0,3,12],"bad":[0]}],"pointers":[{"at":0,"label":"read, write"}],"note":"read = 0: a zero, skip. write stays at 0."},
+  {"rows":[{"label":"a","cells":[1,0,0,3,12],"ok":[0]}],"pointers":[{"at":0,"label":"write"},{"at":1,"label":"read"}],"note":"read = 1: non-zero 1, swap into a[write = 0]; write becomes 1."},
+  {"rows":[{"label":"a","cells":[1,0,0,3,12],"ok":[0],"bad":[2]}],"pointers":[{"at":1,"label":"write"},{"at":2,"label":"read"}],"note":"read = 2: zero, skip."},
+  {"rows":[{"label":"a","cells":[1,3,0,0,12],"ok":[0,1]}],"pointers":[{"at":1,"label":"write"},{"at":3,"label":"read"}],"note":"read = 3: swap 3 into a[1]; write becomes 2."},
+  {"rows":[{"label":"a","cells":[1,3,12,0,0],"ok":[0,1,2]}],"pointers":[{"at":2,"label":"write"},{"at":4,"label":"read"}],"note":"read = 4: swap 12 into a[2]. Everything left of write is final; zeros collected at the end."}]}
+```
+
+> [!KEY] Read pointer, write pointer
+> Everything left of `write` is the finished answer; `read` scans ahead. The same skeleton solves remove-element, remove-duplicates and partition-style problems.
+
 ## 2D arrays
 
 `vector<vector<int>> g(R, vector<int>(C, 0))` is a vector of rows. Each row is contiguous, but rows may be in different places in memory.
@@ -457,6 +657,12 @@ void moveZeroes(vector<int>& a) {
 C++ is row-major: iterate rows in the outer loop and columns in the inner loop to stay cache friendly. Swapping the loops on a large matrix can be several times slower.
 
 A flat alternative is `vector<int> g(R * C)` with cell (r, c) at index `r * C + c`. This is also handy for mapping a grid cell to a single integer ID (for union-find or visited arrays).
+
+```diagram
+{"type":"matrix","title":"Row-major IDs in a 3 x 4 grid: id = r * C + c","rows":["r=0","r=1","r=2"],"cols":["c=0","c=1","c=2","c=3"],
+ "values":[[0,1,2,3],[4,5,6,7],[8,9,10,11]],"hl":[[1,2]],
+ "caption":"(1, 2) maps to 1 * 4 + 2 = 6; back again with r = 6 / 4 = 1, c = 6 % 4 = 2. Rows are stored one after another."}
+```
 
 ## Directions arrays
 
@@ -502,35 +708,34 @@ vector<int> spiralOrder(const vector<vector<int>>& m) {
 }
 ```
 
-Trace on a 3x3 matrix:
+Step through a 3x3 matrix; highlighted cells are output by the current side:
 
-```text
-1 2 3
-4 5 6
-7 8 9
-
-top=0 bottom=2 left=0 right=2
-top row    -> 1 2 3      top=1
-right col  -> 6 9        right=1
-bottom row -> 8 7        bottom=1
-left col   -> 4          left=1
-top row    -> 5          top=2
-right col  -> (none)     right=0
-top<=bottom fails, left<=right fails, loop ends
-output: 1 2 3 6 9 8 7 4 5
+```diagram
+{"type":"matrix","title":"Spiral order on a 3 x 3 matrix","values":[[1,2,3],[4,5,6],[7,8,9]],"note":"top=0 bottom=2 left=0 right=2",
+ "steps":[
+  {"hl":[],"note":"Boundaries: top=0, bottom=2, left=0, right=2."},
+  {"hl":[[0,0],[0,1],[0,2]],"note":"Top row left to right: 1 2 3. Then top = 1."},
+  {"hl":[[1,2],[2,2]],"note":"Right column top to bottom: 6 9. Then right = 1."},
+  {"hl":[[2,1],[2,0]],"note":"top <= bottom, so bottom row right to left: 8 7. Then bottom = 1."},
+  {"hl":[[1,0]],"note":"left <= right, so left column bottom to top: 4. Then left = 1."},
+  {"hl":[[1,1]],"note":"Next loop: top row is just 5; top = 2. Right column is empty (top > bottom); right = 0."},
+  {"hl":[[0,0],[0,1],[0,2],[1,2],[2,2],[2,1],[2,0],[1,0],[1,1]],"note":"Both guards now fail and the loop ends. Output: 1 2 3 6 9 8 7 4 5."}]}
 ```
 
-The two `if` checks prevent double-counting when only one row or column remains.
+> [!PITFALL]
+> The two `if` checks prevent double-counting when only one row or column remains. Without them, the 1 x 3 matrix [[1, 2, 3]] outputs 1 2 3 2 1: the bottom-row pass walks back over the row that was already taken.
 
 ## Rotate a square matrix 90 degrees clockwise in place
 
-Insight: clockwise rotation = transpose, then reverse each row.
+> [!KEY]
+> Clockwise rotation = transpose, then reverse each row.
 
-```text
-original     transpose    reverse rows
-1 2 3        1 4 7        7 4 1
-4 5 6   ->   2 5 8   ->   8 5 2
-7 8 9        3 6 9        9 6 3
+```diagram
+{"type":"matrix","title":"Rotate 90° clockwise = transpose, then reverse rows","items":[
+ {"label":"original","values":[[1,2,3],[4,5,6],[7,8,9]],"hl":[[0,0],[0,1],[0,2]]},
+ {"label":"transpose","values":[[1,4,7],[2,5,8],[3,6,9]],"hl":[[0,0],[1,0],[2,0]]},
+ {"label":"reverse rows","values":[[7,4,1],[8,5,2],[9,6,3]],"hl":[[0,2],[1,2],[2,2]]}],"ops":["→","→"],
+ "caption":"Follow the top row 1 2 3: transpose turns it into the first column, reversing rows moves it to the last column."}
 ```
 
 ```cpp
@@ -547,8 +752,10 @@ Counter-clockwise: transpose, then reverse each column (or reverse rows first, t
 
 ## Common pitfalls
 
+> [!PITFALL] Unsigned size()
+> `v.size() - 1` underflows to a huge number when v is empty, because `size()` returns an unsigned `size_t`. Cast to int first: `(int)v.size() - 1`.
+
 - Off-by-one on boundaries: `i < n` vs `i <= n`. Decide whether bounds are inclusive and stay consistent.
-- `int` vs `size_t`: `v.size() - 1` underflows to a huge number when v is empty. Cast to int first.
 - Mixing up `grid[r][c]` with `grid[x][y]`. Rows are y-like, columns are x-like. Name them r and c.
 - Transposing with `j` starting at 0 swaps every pair twice, undoing the transpose.
 
@@ -559,6 +766,11 @@ Counter-clockwise: transpose, then reverse each column (or reverse rows first, t
 - [Rotate Image](https://leetcode.com/problems/rotate-image/) (Medium) - transpose + reverse
 - [Set Matrix Zeroes](https://leetcode.com/problems/set-matrix-zeroes/) (Medium) - use first row/column as markers
 - [Transpose Matrix](https://leetcode.com/problems/transpose-matrix/) (Easy) - non-square transpose
+
+> [!REMEMBER]
+> - Index = base + i * size: O(1) access; middle insert/erase shifts n - i elements.
+> - Contiguous memory = cache lines + prefetching; iterate row-major (rows outer, columns inner).
+> - Matrix tricks: direction arrays, four shrinking boundaries for spiral, transpose + reverse rows for clockwise rotation.
 
 ### Check yourself
 - Why is array indexing O(1)? :: Elements are contiguous and equal-sized, so the address is base + i * elementSize, computed directly.
@@ -579,6 +791,9 @@ Counter-clockwise: transpose, then reverse each column (or reverse rows first, t
 # Strings
 <!-- mins: 9 | tags: dsa, strings, anagram, palindrome -->
 
+> [!TLDR]
+> A string is an array of characters with extra traps: hidden copies, encoding, and a tiny alphabet that lets a 26-slot array replace a hash map. Palindromes are two pointers from the ends; anagrams are solved by mapping each word to a canonical signature.
+
 ## Why strings deserve their own lesson
 
 A string is an array of characters, so everything from arrays applies. But strings add traps: hidden copying, character encoding, and the fact that the alphabet is often tiny (26 letters), which unlocks fixed-size counting tricks.
@@ -586,6 +801,9 @@ A string is an array of characters, so everything from arrays applies. But strin
 ## Immutability: other languages vs C++
 
 In Java, Python, JavaScript and C#, strings are immutable. `s = s + c` creates a brand-new string and copies all existing characters. Doing that in a loop of n steps copies 1 + 2 + ... + n characters: O(n^2).
+
+> [!ANALOGY]
+> Appending to an immutable string is like rewriting a whole letter by hand every time you add a word. A builder is a notebook you keep writing into, and you photocopy it once at the end.
 
 The fix in those languages is a builder: `StringBuilder` in Java, a list plus `"".join(parts)` in Python. A builder is just a dynamic array of characters with amortized O(1) append, converted to a string once at the end.
 
@@ -600,7 +818,8 @@ string t;
 for (int i = 0; i < n; i++) t = t + 'a';    // builds a temporary copy each time: O(n^2)
 ```
 
-Hidden O(length) operations in C++: `s.substr(i, len)`, `s + t`, `s == t`, passing `string` by value, `s.find(t)` (worst case O(n * m)).
+> [!PITFALL] Hidden O(length) operations in C++
+> `s.substr(i, len)`, `s + t`, `s == t`, passing `string` by value, `s.find(t)` (worst case O(n * m)). Each looks like one step but touches every character.
 
 ## Character counting arrays
 
@@ -612,6 +831,18 @@ for (char c : s) cnt[c - 'a']++;     // 'a' -> 0, 'b' -> 1, ...
 ```
 
 For any ASCII character use `int cnt[128]` and index by `(unsigned char)c`. Use `vector<int> cnt(26)` if you need to compare or copy counts.
+
+Anagram check with one count array (only the slots for a, e, t are shown): add for s = "tea", subtract for t = "eat".
+
+```diagram
+{"type":"array","title":"Anagram check: +1 for \"tea\", -1 for \"eat\"","rows":[{"label":"cnt","cells":[0,0,0],"marks":{"0":"a","1":"e","2":"t"},"indices":false}],"note":"All counts start at 0.",
+ "steps":[
+  {"rows":[{"label":"cnt","cells":[0,0,0],"marks":{"0":"a","1":"e","2":"t"},"indices":false}],"note":"All counts start at 0."},
+  {"rows":[{"label":"cnt","cells":[1,1,1],"marks":{"0":"a","1":"e","2":"t"},"indices":false,"hl":[0,1,2]}],"note":"After s = \"tea\": t, e, a each +1."},
+  {"rows":[{"label":"cnt","cells":[1,0,1],"marks":{"0":"a","1":"e","2":"t"},"indices":false,"hl":[1]}],"note":"t[0] = 'e': cnt[e]--."},
+  {"rows":[{"label":"cnt","cells":[0,0,1],"marks":{"0":"a","1":"e","2":"t"},"indices":false,"hl":[0]}],"note":"t[1] = 'a': cnt[a]--."},
+  {"rows":[{"label":"cnt","cells":[0,0,0],"marks":{"0":"a","1":"e","2":"t"},"indices":false,"ok":[0,1,2]}],"note":"t[2] = 't': cnt[t]--. Every slot is 0, so they are anagrams. O(n) time, O(26) = O(1) space."}]}
+```
 
 ## Palindromes: two pointers from the ends
 
@@ -631,13 +862,18 @@ bool isPalindrome(const string& s) {
 }
 ```
 
-Trace on `"ab,Ba"`:
+Step through `"ab,Ba"`:
 
-```text
-l=0 'a'  r=4 'a'  equal      -> l=1 r=3
-l=1 'b'  r=3 'B'  'b'=='b'   -> l=2 r=2
-l=2  r=2  l < r is false     -> stop, return true
+```diagram
+{"type":"array","title":"isPalindrome(\"ab,Ba\")","rows":[{"label":"s","cells":["a","b",",","B","a"]}],"note":"Compare the outermost pair first.",
+ "steps":[
+  {"rows":[{"label":"s","cells":["a","b",",","B","a"],"hl":[0,4]}],"pointers":[{"at":0,"label":"l"},{"at":4,"label":"r"}],"note":"l = 0 'a', r = 4 'a': equal, move both inwards."},
+  {"rows":[{"label":"s","cells":["a","b",",","B","a"],"ok":[0,4],"hl":[1,3]}],"pointers":[{"at":1,"label":"l"},{"at":3,"label":"r"}],"note":"'b' vs 'B': tolower makes both 'b', equal. Move inwards."},
+  {"rows":[{"label":"s","cells":["a","b",",","B","a"],"ok":[0,1,3,4],"dim":[2]}],"pointers":[{"at":2,"label":"l, r"}],"note":"l = r = 2: l < r is false, stop. The middle character (here ',') never needs checking. Return true."}]}
 ```
+
+> [!KEY]
+> Two pointers from the ends turn "reads the same both ways" into n/2 comparisons with O(1) space. Skipping characters is just moving one pointer without comparing.
 
 Other palindrome ideas you will meet later: expand around each centre (2n - 1 centres) for the longest palindromic substring, and DP for palindromic subsequences.
 
@@ -665,19 +901,21 @@ vector<vector<string>> groupAnagrams(const vector<string>& words) {
 }
 ```
 
-```text
-words: eat tea tan ate nat bat
-eat -> aet   groups: aet:[eat]
-tea -> aet   groups: aet:[eat, tea]
-tan -> ant   groups: aet:[eat, tea], ant:[tan]
-ate -> aet   groups: aet:[eat, tea, ate], ant:[tan]
-nat -> ant   groups: ..., ant:[tan, nat]
-bat -> abt   groups: ..., abt:[bat]
+```diagram
+{"type":"array","title":"Group anagrams: words land in the bucket of their sorted key","rows":[{"label":"aet","cells":["eat"]}],"note":"eat -> key aet.",
+ "steps":[
+  {"rows":[{"label":"aet","cells":["eat"],"hl":[0],"indices":false}],"note":"eat sorts to aet: new group."},
+  {"rows":[{"label":"aet","cells":["eat","tea"],"hl":[1],"indices":false}],"note":"tea also sorts to aet: same group."},
+  {"rows":[{"label":"aet","cells":["eat","tea"],"indices":false},{"label":"ant","cells":["tan"],"hl":[0],"indices":false}],"note":"tan sorts to ant: new group."},
+  {"rows":[{"label":"aet","cells":["eat","tea","ate"],"hl":[2],"indices":false},{"label":"ant","cells":["tan"],"indices":false}],"note":"ate -> aet."},
+  {"rows":[{"label":"aet","cells":["eat","tea","ate"],"indices":false},{"label":"ant","cells":["tan","nat"],"hl":[1],"indices":false}],"note":"nat -> ant."},
+  {"rows":[{"label":"aet","cells":["eat","tea","ate"],"ok":[0,1,2],"indices":false},{"label":"ant","cells":["tan","nat"],"ok":[0,1],"indices":false},{"label":"abt","cells":["bat"],"ok":[0],"indices":false}],"note":"bat -> abt. Three groups; total cost O(n k log k) for n words of length k."}]}
 ```
 
 Checking whether two strings are anagrams is simpler: increment counts for s, decrement for t, and verify every count is zero.
 
-The signature idea generalises: whenever you must group "equivalent" things, find a canonical form (sorted, normalised, counted) and hash it.
+> [!KEY] Canonical form
+> Whenever you must group "equivalent" things, find a canonical form (sorted, normalised, counted) and hash it. Anagrams, rotations, shapes of islands and equivalent fractions all fall to this idea.
 
 ## Useful C++ string tools
 
@@ -691,15 +929,25 @@ The signature idea generalises: whenever you must group "equivalent" things, fin
 
 ## Common pitfalls
 
+> [!PITFALL] Out-of-range counting
+> `cnt[c - 'a']` when the string can contain uppercase letters, digits or spaces indexes outside 0..25: undefined behaviour, often a silent wrong answer. Ask for the character set first.
+
 - Using `s = s + c` in a loop (O(n^2)).
-- `cnt[c - 'a']` when the string can contain uppercase letters, digits or spaces: index out of range.
 - Comparing `'5'` with `5`. Characters are codes; `'5'` is 53 in ASCII.
 - Forgetting that `substr(pos, len)` takes a length, not an end index.
 - Assuming one character is one byte. UTF-8 characters can be multiple bytes; interviews usually say ASCII, but it is worth asking.
 
+> [!DEEP] What std::string really does
+> - **Small string optimisation (SSO):** libstdc++ stores up to 15 chars and libc++ up to 22 chars inside the string object itself, with no heap allocation. Short strings are cheap to create; long ones allocate.
+> - **No copy-on-write:** since C++11, `std::string` may not share buffers between copies, so every copy of a long string really copies.
+> - **`s.find(t)`** in common libraries is a simple scan with worst case O(n * m). For guaranteed O(n + m) use KMP or the Z-function; for many patterns, Aho-Corasick; for fast average-case comparison of substrings, a rolling (Rabin-Karp) hash.
+> - **`std::string_view`** is a pointer plus length. It makes slicing O(1) but does not own the data: returning a view of a local string is a dangling reference.
+> - **Encoding:** `std::string` is bytes. `s.size()` counts bytes, not user-visible characters; "é" can be 2 bytes in UTF-8, and some emoji are 4 bytes or several code points.
+
 ### Interview angle
 
-Clarify the character set immediately: "lowercase English letters only?" That one answer decides whether you can use a 26-array. Expect follow-ups like "what if the input is Unicode?" (switch to a hash map) or "what if the strings are huge and streamed?" (counts still work in O(1) space).
+> [!INTERVIEW]
+> Clarify the character set immediately: "lowercase English letters only?" That one answer decides whether you can use a 26-array. Expect follow-ups like "what if the input is Unicode?" (switch to a hash map) or "what if the strings are huge and streamed?" (counts still work in O(1) space).
 
 ### Practice
 - [Valid Palindrome](https://leetcode.com/problems/valid-palindrome/) (Easy) - two pointers with skipping
@@ -708,6 +956,11 @@ Clarify the character set immediately: "lowercase English letters only?" That on
 - [Ransom Note](https://leetcode.com/problems/ransom-note/) (Easy) - counting
 - [Group Anagrams](https://leetcode.com/problems/group-anagrams/) (Medium) - canonical signature
 - [Reverse Words in a String](https://leetcode.com/problems/reverse-words-in-a-string/) (Medium) - parsing and building
+
+> [!REMEMBER]
+> - Build strings with `+=` / `push_back` (amortized O(1)); `s = s + c` in a loop is O(n^2).
+> - Small alphabet = fixed count array (`cnt[c - 'a']`), O(1) space.
+> - Palindrome = two pointers from the ends; anagram groups = canonical signature as a hash key.
 
 ### Check yourself
 - Why is `s = s + c` in a loop O(n^2) but `s += c` O(n) in C++? :: `s + c` builds a new temporary string copying all of s each time; `+=` appends in place with amortized O(1) growth.
@@ -727,19 +980,34 @@ Clarify the character set immediately: "lowercase English letters only?" That on
 # Hashing and hash tables
 <!-- mins: 11 | tags: dsa, hashing, unordered_map, map, collisions -->
 
+> [!TLDR]
+> A hash table turns any key into an array index with a hash function, giving O(1) average insert, find and erase. Collisions are handled by chaining (a list per bucket) or open addressing (probe other slots). Keep the load factor low by rehashing, and remember the worst case is O(n).
+
 ## Why hash tables exist
 
 Arrays give O(1) access by integer index. But we often want O(1) access by an arbitrary key: a string, a large number, a pair. A hash table turns any key into an array index, giving average O(1) insert, lookup and delete.
 
-It is the single most useful tool for turning O(n^2) brute force into O(n).
+> [!KEY]
+> It is the single most useful tool for turning O(n^2) brute force into O(n): "have I seen X before?" becomes one lookup.
 
 ## Intuition: a coat check
 
-You hand over your coat and get ticket 47. Later you show 47 and get the coat instantly, without searching every hook. A hash function is the attendant who converts "your coat" into "hook 47".
-
-Sometimes two coats map to the same hook. The coat check then needs a rule for sharing hooks. That rule is collision handling.
+> [!ANALOGY] The coat check
+> You hand over your coat and get ticket 47. Later you show 47 and get the coat instantly, without searching every hook. A hash function is the attendant who converts "your coat" into "hook 47".
+>
+> Sometimes two coats map to the same hook. The coat check then needs a rule for sharing hooks. That rule is collision handling.
 
 ## Mechanism
+
+```diagram
+{"type":"flow","title":"From key to bucket","gap":[175,90],"nodes":[
+ {"id":"k","label":"key","sub":"\"apple\"","col":0,"row":0},
+ {"id":"h","label":"hash(key)","sub":"large integer","col":1,"row":0},
+ {"id":"b","label":"% bucketCount","sub":"index 0..m-1","col":2,"row":0,"hl":true},
+ {"id":"s","label":"bucket","sub":"scan for equal key","col":2,"row":1,"kind":"store"}],
+ "edges":[{"from":"k","to":"h"},{"from":"h","to":"b"},{"from":"b","to":"s"}],
+ "caption":"Hashing picks the bucket; equality comparison inside the bucket finds the exact key."}
+```
 
 1. **Hash function:** converts a key to a large integer. Good hash functions spread keys uniformly and are fast. Equal keys must give equal hashes.
 2. **Bucket index:** `index = hash(key) % bucketCount`.
@@ -755,26 +1023,29 @@ Sometimes two coats map to the same hook. The coat check then needs a rule for s
 
 ## Worked example
 
-Insert keys 12, 7, 22, 3 into 5 buckets with `h(k) = k % 5`.
+Insert keys 12, 7, 22, 3 into 5 buckets with `h(k) = k % 5`. So 12 % 5 = 2, 7 % 5 = 2, 22 % 5 = 2, 3 % 5 = 3: three keys collide in bucket 2.
 
-```text
-12 % 5 = 2, 7 % 5 = 2, 22 % 5 = 2, 3 % 5 = 3
-
-Separate chaining:
-bucket 0: -
-bucket 1: -
-bucket 2: 12 -> 7 -> 22
-bucket 3: 3
-bucket 4: -
-
-Linear probing (one key per slot):
-insert 12: slot 2 free                 -> [_, _, 12, _, _]
-insert 7 : slot 2 taken, try 3         -> [_, _, 12, 7, _]
-insert 22: slots 2, 3 taken, try 4     -> [_, _, 12, 7, 22]
-insert 3 : slots 3, 4 taken, wrap to 0 -> [3, _, 12, 7, 22]
+```diagram
+{"type":"array","title":"Separate chaining, h(k) = k % 5","rows":[{"label":"0","cells":["-"],"dim":[0],"indices":false},{"label":"1","cells":["-"],"dim":[0],"indices":false},{"label":"2","cells":["-"],"dim":[0],"indices":false},{"label":"3","cells":["-"],"dim":[0],"indices":false},{"label":"4","cells":["-"],"dim":[0],"indices":false}],"note":"Five empty buckets.",
+ "steps":[
+  {"note":"Five empty buckets; each will hold a chain (list) of entries."},
+  {"rows":[{"label":"0","cells":["-"],"dim":[0],"indices":false},{"label":"1","cells":["-"],"dim":[0],"indices":false},{"label":"2","cells":[12],"hl":[0],"indices":false},{"label":"3","cells":["-"],"dim":[0],"indices":false},{"label":"4","cells":["-"],"dim":[0],"indices":false}],"note":"12 % 5 = 2: chain in bucket 2 is [12]."},
+  {"rows":[{"label":"0","cells":["-"],"dim":[0],"indices":false},{"label":"1","cells":["-"],"dim":[0],"indices":false},{"label":"2","cells":[12,7],"bad":[1],"indices":false},{"label":"3","cells":["-"],"dim":[0],"indices":false},{"label":"4","cells":["-"],"dim":[0],"indices":false}],"note":"7 % 5 = 2: collision, append to the chain."},
+  {"rows":[{"label":"0","cells":["-"],"dim":[0],"indices":false},{"label":"1","cells":["-"],"dim":[0],"indices":false},{"label":"2","cells":[12,7,22],"bad":[2],"indices":false},{"label":"3","cells":["-"],"dim":[0],"indices":false},{"label":"4","cells":["-"],"dim":[0],"indices":false}],"note":"22 % 5 = 2: chain grows to 3. Finding 22 now scans 3 entries."},
+  {"rows":[{"label":"0","cells":["-"],"dim":[0],"indices":false},{"label":"1","cells":["-"],"dim":[0],"indices":false},{"label":"2","cells":[12,7,22],"indices":false},{"label":"3","cells":[3],"ok":[0],"indices":false},{"label":"4","cells":["-"],"dim":[0],"indices":false}],"note":"3 % 5 = 3: its own bucket, found in one step. Chains stay short only if keys spread out."}]}
 ```
 
-Notice how one crowded region (slots 2-4) made key 3 probe three times despite hashing to its own bucket. That is clustering.
+```diagram
+{"type":"array","title":"Linear probing, h(k) = k % 5","rows":[{"label":"slots","cells":["","","","",""]}],"note":"One key per slot.",
+ "steps":[
+  {"rows":[{"label":"slots","cells":["","","12","",""],"ok":[2]}],"pointers":[{"at":2,"label":"h=2"}],"note":"insert 12: slot 2 free."},
+  {"rows":[{"label":"slots","cells":["","","12","7",""],"bad":[2],"ok":[3]}],"pointers":[{"at":2,"label":"h=2"}],"note":"insert 7: slot 2 taken, probe 3: free."},
+  {"rows":[{"label":"slots","cells":["","","12","7","22"],"bad":[2,3],"ok":[4]}],"pointers":[{"at":2,"label":"h=2"}],"note":"insert 22: slots 2 and 3 taken, probe 4: free."},
+  {"rows":[{"label":"slots","cells":["3","","12","7","22"],"bad":[3,4],"ok":[0]}],"pointers":[{"at":3,"label":"h=3"}],"note":"insert 3: hashes to 3 but 3 and 4 are taken, wrap to 0. Three probes for a key that never collided on its hash: clustering."}]}
+```
+
+> [!PITFALL] Clustering
+> One crowded region (slots 2-4) made key 3 probe three times despite hashing to its own bucket. In linear probing, filled runs grow and swallow unrelated keys.
 
 ## Complexity
 
@@ -784,6 +1055,15 @@ Notice how one crowded region (slots 2-4) made key 3 probe three times despite h
 | iterate all | O(n + buckets) | same |
 
 The worst case is real: crafted inputs can force collisions (anti-hash tests on competitive judges). Mitigations: random seeds, better hash functions, or switching to `std::map` for guaranteed O(log n).
+
+> [!DEEP] Open addressing, probe counts and modern tables
+> With load factor \( \alpha \) and a uniform hash, Knuth's analysis of linear probing gives expected probes of about \( \tfrac{1}{2}\left(1 + \tfrac{1}{1-\alpha}\right) \) for a successful search and \( \tfrac{1}{2}\left(1 + \tfrac{1}{(1-\alpha)^2}\right) \) for an unsuccessful one. At \( \alpha = 0.5 \) that is 1.5 and 2.5 probes; at \( \alpha = 0.9 \) it is 5.5 and 50.5. That cliff is why open-addressing tables cap the load factor around 0.5-0.875.
+>
+> - **Quadratic probing** (\( h + 1, h + 4, h + 9, \ldots \)) breaks up primary clusters; **double hashing** (\( h_1 + i \cdot h_2 \)) also breaks secondary clusters, since keys with the same home slot follow different paths.
+> - **Deletion** cannot simply empty a slot: a later search would stop there and miss keys that probed past it. Mark a tombstone, and rebuild when tombstones pile up. Linear probing also allows backward-shift deletion with no tombstones.
+> - **Robin Hood hashing** lets an inserting key steal a slot from a key that is closer to its home, equalising probe lengths.
+> - **Swiss tables** (Google's `absl::flat_hash_map`, 2017) store 7 bits of each hash in a metadata array and compare 16 slots at once with SIMD. Open-addressing tables like this are often 2-3x faster than `std::unordered_map`, whose node-per-entry chaining costs a cache miss per lookup; the standard's API (stable references, bucket interface) effectively forces chaining.
+> - **Anti-hash defence:** `std::hash<int>` is the identity on common implementations, so adversarial keys like multiples of the bucket count all collide. A seeded mixer such as splitmix64 with a random seed fixes this.
 
 ## unordered_map vs map
 
@@ -797,6 +1077,12 @@ The worst case is real: crafted inputs can force collisions (anti-hash tests on 
 | `pair` or `vector` keys | need a custom hash | work out of the box |
 
 Default to `unordered_map` for pure lookups. Use `map` when you need order, range queries, or the nearest key.
+
+```diagram
+{"type":"compare","title":"unordered_map or map?","cols":[
+ {"title":"unordered_map","points":["O(1) average, O(n) worst","No order","Needs std::hash for the key"],"verdict":"Pure lookups, counting","hl":true},
+ {"title":"map","points":["O(log n) guaranteed","Sorted iteration, lower_bound","Needs operator< only"],"verdict":"Order, nearest key, ranges"}]}
+```
 
 ## Frequency maps and set tricks
 
@@ -830,13 +1116,15 @@ Common tricks:
 `unordered_map<pair<int,int>, int>` does not compile without a hash. Options:
 
 ```cpp
-// Option 1: encode into one 64-bit key (works when values fit in 32 bits)
-long long key = ((long long)r << 32) | (unsigned int)c;
+// Option 1: encode into one 64-bit key (works when values fit in 32 bits).
+// Cast through unsigned so negative r or c never hits a signed-shift problem.
+unsigned long long key = ((unsigned long long)(unsigned int)r << 32) | (unsigned int)c;
 
 // Option 2: custom hash functor
 struct PairHash {
     size_t operator()(const pair<int,int>& p) const {
-        return hash<long long>()(((long long)p.first << 32) ^ (unsigned int)p.second);
+        unsigned long long k = ((unsigned long long)(unsigned int)p.first << 32) | (unsigned int)p.second;
+        return hash<unsigned long long>()(k);
     }
 };
 unordered_map<pair<int,int>, int, PairHash> m;
@@ -846,15 +1134,18 @@ Or simply use `map<pair<int,int>, int>` and accept O(log n).
 
 ## Common pitfalls
 
-- `if (m[key] > 0)` silently inserts key with value 0. Use `count` or `find` for checks.
+> [!PITFALL] operator[] inserts
+> `if (m[key] > 0)` silently inserts key with value 0 when it is missing. Use `count` or `find` for checks.
+
 - Modifying a map while iterating over it with a range-for loop.
 - Assuming iteration order of `unordered_map` is meaningful. It is not.
-- Forgetting the hash table's memory overhead: each node holds the key, value, a pointer and the cached hash.
-- Calling `reserve(n)` helps performance by avoiding rehashes when the final size is known.
+- Forgetting the hash table's memory overhead: each node holds the key, value, a pointer and often the cached hash.
+- Not calling `reserve(n)` when the final size is known: it avoids repeated rehashes.
 
 ### Interview angle
 
-"Can you do better than O(n^2)?" is very often answered by a hash map. Say "O(1) average" rather than just "O(1)". A good follow-up answer: "If worst case matters or I need ordering, I would switch to `std::map` at O(log n)."
+> [!INTERVIEW]
+> "Can you do better than O(n^2)?" is very often answered by a hash map. Say "O(1) average" rather than just "O(1)". A good follow-up answer: "If worst case matters or I need ordering, I would switch to `std::map` at O(log n)."
 
 ### Practice
 - [Two Sum](https://leetcode.com/problems/two-sum/) (Easy) - complement lookup
@@ -863,6 +1154,11 @@ Or simply use `map<pair<int,int>, int>` and accept O(log n).
 - [Design HashMap](https://leetcode.com/problems/design-hashmap/) (Easy) - implement chaining yourself
 - [Longest Consecutive Sequence](https://leetcode.com/problems/longest-consecutive-sequence/) (Medium) - set + sequence starts
 - [Subarray Sum Equals K](https://leetcode.com/problems/subarray-sum-equals-k/) (Medium) - prefix-sum counts
+
+> [!REMEMBER]
+> - Key -> hash -> % buckets -> scan bucket: O(1) average, O(n) worst when keys collide.
+> - Chaining keeps a list per bucket (std::unordered_map); open addressing probes inside the array and needs tombstones.
+> - Use `count`/`find` for membership; `operator[]` inserts. Switch to `std::map` for order or guaranteed O(log n).
 
 ### Check yourself
 - Walk through what happens on `m[key] = v` in a hash table. :: Hash the key, take modulo bucket count, look in that bucket for the key (chaining scans the list), update or insert, and rehash if the load factor exceeds the threshold.
@@ -877,11 +1173,14 @@ Or simply use `map<pair<int,int>, int>` and accept O(log n).
 - Collision strategy of std::unordered_map :: Separate chaining.
 - Clustering :: In linear probing, filled runs grow and make unrelated keys probe longer.
 - Membership check without insertion :: m.count(k) or m.find(k) != m.end().
-- Hashing a pair in C++ :: Encode as ((long long)a << 32) | (unsigned)b, write a custom hash, or use std::map.
+- Hashing a pair in C++ :: Encode as ((unsigned long long)(unsigned)a << 32) | (unsigned)b, write a custom hash, or use std::map.
 - Longest consecutive sequence trick :: Only start counting at x when x - 1 is absent, giving O(n) total.
 
 # Recursion: how to think recursively
 <!-- mins: 10 | tags: dsa, recursion, call-stack, recursion-tree -->
+
+> [!TLDR]
+> Write recursion by stating a contract, a base case, and a combination step that trusts smaller calls (the leap of faith); correctness is induction, not tracing. Time = nodes in the recursion tree times work per node; space = maximum depth. Repeated identical subtrees signal memoisation.
 
 ## Why recursion matters
 
@@ -889,7 +1188,8 @@ Trees, graphs, divide and conquer, backtracking and dynamic programming are all 
 
 ## Intuition: delegating to a clone
 
-Imagine you must count the people in a queue, but you can only see the person in front of you. You ask that person: "How many people are in front of you, including you?" They ask the next person the same question. The person at the front answers "1". Each answer flows back, plus one.
+> [!ANALOGY] Counting a queue you cannot see
+> You must count the people in a queue, but you can only see the person in front of you. You ask that person: "How many people are in front of you, including you?" They ask the next person the same question. The person at the front answers "1". Each answer flows back, plus one.
 
 Each person does a tiny amount of work and trusts the answer from the smaller problem. That trust is the "recursive leap of faith".
 
@@ -899,7 +1199,8 @@ Each person does a tiny amount of work and trusts the answer from the smaller pr
 2. **Base case:** the smallest input you can answer directly, without recursion. Every path must eventually reach one.
 3. **Recursive case:** assume the function already works for smaller inputs (leap of faith). Combine those answers to solve the current input.
 
-Do not trace the recursion to check it. Check that (a) the base case is correct, (b) each call makes progress towards a base case, and (c) the combination step is correct given correct sub-answers. That is a proof by induction.
+> [!KEY] Check, do not trace
+> Do not trace the recursion to check it. Check that (a) the base case is correct, (b) each call makes progress towards a base case, and (c) the combination step is correct given correct sub-answers. That is a proof by induction.
 
 ## Example: tree height
 
@@ -928,36 +1229,44 @@ long long power(long long x, int n) {
 }
 ```
 
-```text
-power(2,3) waits on power(2,2)       stack: [p(2,3)]
-  power(2,2) waits on power(2,1)     stack: [p(2,3), p(2,2)]
-    power(2,1) waits on power(2,0)   stack: [p(2,3), p(2,2), p(2,1)]
-      power(2,0) returns 1           stack: [..., p(2,0)] then popped
-    power(2,1) returns 2 * 1 = 2
-  power(2,2) returns 2 * 2 = 4
-power(2,3) returns 2 * 4 = 8
+```diagram
+{"type":"stack","title":"Call stack for power(2, 3)","width":320,"layers":[{"label":"power(2,3)","sub":"waiting"}],"note":"Top of the picture = top of the stack.",
+ "steps":[
+  {"layers":[{"label":"power(2,3)","sub":"needs power(2,2)","hl":true}],"note":"power(2,3) starts and immediately calls power(2,2). It is paused, not finished."},
+  {"layers":[{"label":"power(2,2)","sub":"needs power(2,1)","hl":true},{"label":"power(2,3)","sub":"paused"}],"note":"A new frame is pushed on top."},
+  {"layers":[{"label":"power(2,1)","sub":"needs power(2,0)","hl":true},{"label":"power(2,2)","sub":"paused"},{"label":"power(2,3)","sub":"paused"}],"note":"Three frames waiting."},
+  {"layers":[{"label":"power(2,0)","sub":"base case: 1","hl":true,"tag":"top"},{"label":"power(2,1)","sub":"paused"},{"label":"power(2,2)","sub":"paused"},{"label":"power(2,3)","sub":"paused"}],"note":"Base case reached at depth 4. Nothing new is pushed; answers now flow back."},
+  {"layers":[{"label":"power(2,1)","sub":"2 * 1 = 2","hl":true},{"label":"power(2,2)","sub":"paused"},{"label":"power(2,3)","sub":"paused"}],"note":"power(2,0) is popped; power(2,1) resumes and multiplies."},
+  {"layers":[{"label":"power(2,2)","sub":"2 * 2 = 4","hl":true},{"label":"power(2,3)","sub":"paused"}],"note":"Last called, first finished."},
+  {"layers":[{"label":"power(2,3)","sub":"2 * 4 = 8","hl":true}],"note":"The original call finishes with 8 and the stack is empty."}]}
 ```
 
 ## The recursion tree
 
 When a function calls itself more than once, draw the calls as a tree. It shows the time complexity (count nodes, times work per node) and reveals repeated work.
 
-```text
-fib(n) = fib(n-1) + fib(n-2)
+Step through `fib(4)` with `fib(n) = fib(n-1) + fib(n-2)`, in the order the calls really happen (green = returned):
 
-                 fib(4)
-              /         \
-          fib(3)        fib(2)
-         /     \        /    \
-     fib(2)  fib(1)  fib(1) fib(0)
-     /    \
- fib(1)  fib(0)
-
-9 calls for n = 4; fib(2) is computed twice.
-Branching factor 2, depth n -> O(2^n) time, O(n) stack space.
+```diagram
+{"type":"tree","title":"Recursion tree of fib(4)","root":{"id":"a","label":"fib(4)","children":[
+  {"id":"b","label":"fib(3)","children":[
+    {"id":"d","label":"fib(2)","children":[{"id":"h","label":"fib(1)"},{"id":"i","label":"fib(0)"}]},
+    {"id":"e","label":"fib(1)"}]},
+  {"id":"c","label":"fib(2)","children":[{"id":"f","label":"fib(1)"},{"id":"g","label":"fib(0)"}]}]},
+ "steps":[
+  {"hl":["a"],"note":"Call fib(4). It needs fib(3) first."},
+  {"hl":["a","b"],"note":"fib(3) needs fib(2) first."},
+  {"hl":["a","b","d"],"note":"fib(2) needs fib(1) and fib(0)."},
+  {"hl":["a","b","d","h"],"ok":["h"],"labels":{"h":"1"},"note":"fib(1) is a base case: returns 1. Deepest point: 4 frames on the stack."},
+  {"hl":["a","b","d","i"],"ok":["h","i"],"labels":{"h":"1","i":"0"},"note":"fib(0) returns 0."},
+  {"hl":["a","b"],"ok":["h","i","d"],"labels":{"h":"1","i":"0","d":"1"},"note":"fib(2) returns 1 + 0 = 1."},
+  {"hl":["a","b","e"],"ok":["h","i","d","e","b"],"labels":{"h":"1","i":"0","d":"1","e":"1","b":"2"},"note":"fib(1) returns 1, so fib(3) returns 1 + 1 = 2."},
+  {"hl":["a","c","f","g"],"ok":["h","i","d","e","b","f","g","c"],"labels":{"h":"1","i":"0","d":"1","e":"1","b":"2","f":"1","g":"0","c":"1"},"note":"fib(2) is computed again from scratch: the same subtree as before. This is the repeated work memoisation removes."},
+  {"ok":["a","b","c","d","e","f","g","h","i"],"labels":{"a":"3","h":"1","i":"0","d":"1","e":"1","b":"2","f":"1","g":"0","c":"1"},"note":"fib(4) = 2 + 1 = 3. 9 calls, depth 4: O(2^n) time, O(n) stack space."}]}
 ```
 
-Repeated identical subtrees are the signal for memoisation (dynamic programming). Branching with no repeats (like generating all subsets) is the signal for backtracking.
+> [!KEY] Read the tree
+> Repeated identical subtrees are the signal for memoisation (dynamic programming). Branching with no repeats (like generating all subsets) is the signal for backtracking.
 
 Quick complexity rules from the tree:
 
@@ -965,6 +1274,22 @@ Quick complexity rules from the tree:
 - One call, halving: O(log n). (Binary search, fast power.)
 - Two calls, halving, O(n) merge work: O(n log n). (Merge sort.)
 - Two calls, shrinking by 1: O(2^n). (Naive Fibonacci, subsets.)
+
+> [!DEEP] The master theorem for divide-and-conquer recurrences
+> Many recursive algorithms split a problem of size n into a subproblems of size n/b and do f(n) extra work to split and combine:
+>
+> $$
+> T(n) = a\,T\!\left(\frac{n}{b}\right) + f(n)
+> $$
+>
+> Here \( a \ge 1 \) is the number of recursive calls, \( b > 1 \) is the shrink factor, and \( f(n) \) is the non-recursive work. Compare \( f(n) \) with \( n^{\log_b a} \), the total work done at the leaves of the recursion tree:
+> - **Leaves dominate:** if \( f(n) = O(n^{c}) \) with \( c < \log_b a \), then \( T(n) = \Theta(n^{\log_b a}) \).
+> - **Balanced:** if \( f(n) = \Theta(n^{\log_b a} \log^k n) \) with \( k \ge 0 \), then \( T(n) = \Theta(n^{\log_b a} \log^{k+1} n) \). Every level does the same work, times log n levels.
+> - **Root dominates:** if \( f(n) = \Omega(n^{c}) \) with \( c > \log_b a \) and \( a f(n/b) \le k f(n) \) for some \( k < 1 \), then \( T(n) = \Theta(f(n)) \).
+>
+> Examples: binary search \( a=1, b=2, f=1 \): \( \log_2 1 = 0 \), balanced, \( \Theta(\log n) \). Merge sort \( a=2, b=2, f=n \): balanced, \( \Theta(n \log n) \). Karatsuba multiplication \( a=3, b=2, f=n \): leaves dominate, \( \Theta(n^{\log_2 3}) \approx \Theta(n^{1.585}) \). Tree traversal \( a=2, b=2, f=1 \): \( \Theta(n) \).
+>
+> It does not cover "subtract and conquer" recurrences like \( T(n) = 2T(n-1) + 1 \) (that is \( \Theta(2^n) \); draw the tree) or uneven splits like quicksort's; for those use the recursion tree or the Akra-Bazzi method.
 
 ## Tail recursion
 
@@ -981,7 +1306,8 @@ long long factAcc(int n, long long acc = 1) {
 }
 ```
 
-A compiler may reuse the frame for a tail call (tail-call optimisation), turning recursion into a loop. C++ compilers often do this at -O2, but the standard does not guarantee it, so do not rely on it for deep recursion.
+> [!PITFALL] Tail-call optimisation is not guaranteed in C++
+> A compiler may reuse the frame for a tail call (tail-call optimisation), turning recursion into a loop. C++ compilers often do this at -O2, but the standard does not guarantee it, so do not rely on it for deep recursion.
 
 ## Converting recursion to iteration
 
@@ -1001,15 +1327,18 @@ Iterative tree traversals in the trees lesson show the explicit-stack version.
 
 ## Common pitfalls
 
+> [!PITFALL] The silent missing return
+> Writing `f(n - 1);` instead of `return f(n - 1);` compiles (often with only a warning) and returns garbage. Turn on `-Wall`; it flags "control reaches end of non-void function".
+
 - Missing or wrong base case: infinite recursion and a stack overflow.
 - Not making progress: calling `f(n)` from `f(n)`, or `f(n/2)` when n can be 0 or negative in a way that never terminates.
-- Forgetting to return the recursive result: writing `f(n - 1);` instead of `return f(n - 1);`.
 - Passing large containers by value at every level.
 - Tracing deep recursion in your head instead of trusting the contract.
 
 ### Interview angle
 
-Interviewers want to hear the contract stated aloud: "This returns the height of the subtree rooted at node." For complexity, describe the recursion tree: "Each call branches twice and depth is n, so O(2^n); with memo it becomes O(n)." Be ready to give an iterative version if they ask about stack depth.
+> [!INTERVIEW]
+> Interviewers want to hear the contract stated aloud: "This returns the height of the subtree rooted at node." For complexity, describe the recursion tree: "Each call branches twice and depth is n, so O(2^n); with memo it becomes O(n)." Be ready to give an iterative version if they ask about stack depth.
 
 ### Practice
 - [Fibonacci Number](https://leetcode.com/problems/fibonacci-number/) (Easy) - draw the recursion tree
@@ -1018,6 +1347,11 @@ Interviewers want to hear the contract stated aloud: "This returns the height of
 - [Swap Nodes in Pairs](https://leetcode.com/problems/swap-nodes-in-pairs/) (Medium) - recurse on the rest
 - [Pow(x, n)](https://leetcode.com/problems/powx-n/) (Medium) - halving recursion
 - [K-th Symbol in Grammar](https://leetcode.com/problems/k-th-symbol-in-grammar/) (Medium) - reason about the parent call
+
+> [!REMEMBER]
+> - Contract, base case, combine trusted sub-answers: correctness is induction, not tracing.
+> - Time = nodes in the recursion tree x work per node; space = maximum depth.
+> - Repeated identical subtrees mean memoise (DP); branching without repeats means backtracking.
 
 ### Check yourself
 - What are the three steps for writing a recursive function? :: State the contract, write the base case(s), then combine trusted answers for smaller inputs.
@@ -1038,11 +1372,15 @@ Interviewers want to hear the contract stated aloud: "This returns the height of
 # Sorting algorithms
 <!-- mins: 14 | tags: dsa, sorting, merge-sort, quick-sort, comparators -->
 
+> [!TLDR]
+> Comparison sorts cannot beat Omega(n log n). Merge sort splits, sorts halves and merges with two pointers: always O(n log n), stable, O(n) extra space. Quick sort partitions around a pivot: O(n log n) expected, in place, not stable. `std::sort` is introsort; `std::stable_sort` keeps equal elements in order.
+
 ## Why sorting matters
 
 Sorting is rarely the whole problem, but it is the first step of countless solutions. Sorted data unlocks binary search, two pointers, grouping duplicates, sweeping intervals and greedy choices.
 
-You will almost always call `std::sort`. You study the algorithms because interviews ask about them, and because merge and partition ideas reappear in other problems (counting inversions, quickselect, Kth largest).
+> [!KEY]
+> You will almost always call `std::sort`. You study the algorithms because interviews ask about them, and because merge and partition ideas reappear in other problems (counting inversions, quickselect, Kth largest).
 
 ## The simple O(n^2) sorts (for intuition)
 
@@ -1062,11 +1400,23 @@ void insertionSort(vector<int>& a) {
 }
 ```
 
+```diagram
+{"type":"array","title":"Insertion sort on [5, 2, 4, 1]","rows":[{"label":"a","cells":[5,2,4,1]}],"note":"Green = sorted prefix.",
+ "steps":[
+  {"rows":[{"label":"a","cells":[5,2,4,1],"ok":[0]}],"pointers":[{"at":1,"label":"i"}],"note":"a[0..0] is trivially sorted. Next card: x = 2."},
+  {"rows":[{"label":"a","cells":[2,5,4,1],"ok":[0,1],"hl":[0]}],"pointers":[{"at":1,"label":"i"}],"note":"5 > 2 shifts right; 2 drops into slot 0. Sorted prefix: [2, 5]."},
+  {"rows":[{"label":"a","cells":[2,4,5,1],"ok":[0,1,2],"hl":[1]}],"pointers":[{"at":2,"label":"i"}],"note":"x = 4: 5 shifts right, 2 < 4 stops. One shift."},
+  {"rows":[{"label":"a","cells":[1,2,4,5],"ok":[0,1,2,3],"hl":[0]}],"pointers":[{"at":3,"label":"i"}],"note":"x = 1: 5, 4, 2 all shift. Shifts = inversions, so nearly sorted input costs only O(n)."}]}
+```
+
 Insertion sort is O(n) on nearly sorted input and very fast for tiny arrays, which is why real sort implementations use it for small partitions.
 
 ## Merge sort: divide and conquer
 
 Split the array in half, sort each half recursively, then merge two sorted halves with two pointers.
+
+> [!ANALOGY]
+> Two sorted piles of exam papers face up on a desk. Repeatedly take the smaller of the two top papers. You never look below the top of either pile, so merging is one pass.
 
 ```cpp
 // Sorts a[lo, hi). tmp is a buffer of the same size as a.
@@ -1084,17 +1434,35 @@ void mergeSort(vector<int>& a, vector<int>& tmp, int lo, int hi) {
 }
 ```
 
-```text
-[5, 2, 4, 1]
-split      [5, 2]        [4, 1]
-split    [5]   [2]     [4]   [1]
-merge      [2, 5]        [1, 4]
-merge [2,5] + [1,4]:
-  2 vs 1 -> take 1     out: [1]
-  2 vs 4 -> take 2     out: [1, 2]
-  5 vs 4 -> take 4     out: [1, 2, 4]
-  left has 5           out: [1, 2, 4, 5]
+The recursion first splits all the way down, then merges on the way back up:
+
+```diagram
+{"type":"tree","title":"Merge sort on [5, 2, 4, 1]","root":{"id":"r","label":"5 2 4 1","children":[
+  {"id":"L","label":"5 2","children":[{"id":"a","label":"5"},{"id":"b","label":"2"}]},
+  {"id":"R","label":"4 1","children":[{"id":"c","label":"4"},{"id":"d","label":"1"}]}]},
+ "steps":[
+  {"hl":["r"],"note":"Sort [5, 2, 4, 1]: split at mid = 2."},
+  {"hl":["r","L","R"],"note":"Each half is split again."},
+  {"ok":["a","b","c","d"],"note":"Single elements are sorted by definition (base case)."},
+  {"ok":["a","b","c","d","L"],"hl":["L"],"labels":{"L":"2 5"},"note":"Merge [5] and [2] into [2, 5]."},
+  {"ok":["a","b","c","d","L","R"],"hl":["R"],"labels":{"L":"2 5","R":"1 4"},"note":"Merge [4] and [1] into [1, 4]."},
+  {"ok":["a","b","c","d","L","R","r"],"hl":["r"],"labels":{"L":"2 5","R":"1 4","r":"1 2 4 5"},"note":"Merge [2, 5] and [1, 4]: log2(4) = 2 levels, each doing O(n) merge work."}]}
 ```
+
+The final merge, pointer by pointer:
+
+```diagram
+{"type":"array","title":"Merging [2, 5] and [1, 4]","rows":[{"label":"left","cells":[2,5]},{"label":"right","cells":[1,4]},{"label":"out","cells":["","","",""]}],"note":"Compare the two fronts; take the smaller.",
+ "steps":[
+  {"rows":[{"label":"left","cells":[2,5],"hl":[0]},{"label":"right","cells":[1,4],"hl":[0]},{"label":"out","cells":["","","",""]}],"pointers":[{"row":0,"at":0,"label":"i"},{"row":1,"at":0,"label":"j"}],"note":"2 vs 1: take 1 from the right."},
+  {"rows":[{"label":"left","cells":[2,5],"hl":[0]},{"label":"right","cells":[1,4],"dim":[0],"hl":[1]},{"label":"out","cells":[1,"","",""],"ok":[0]}],"pointers":[{"row":0,"at":0,"label":"i"},{"row":1,"at":1,"label":"j"}],"note":"2 vs 4: take 2 from the left."},
+  {"rows":[{"label":"left","cells":[2,5],"dim":[0],"hl":[1]},{"label":"right","cells":[1,4],"dim":[0],"hl":[1]},{"label":"out","cells":[1,2,"",""],"ok":[0,1]}],"pointers":[{"row":0,"at":1,"label":"i"},{"row":1,"at":1,"label":"j"}],"note":"5 vs 4: take 4. On a tie we would take from the left, which keeps the sort stable."},
+  {"rows":[{"label":"left","cells":[2,5],"dim":[0],"hl":[1]},{"label":"right","cells":[1,4],"dim":[0,1]},{"label":"out","cells":[1,2,4,""],"ok":[0,1,2]}],"pointers":[{"row":0,"at":1,"label":"i"}],"note":"Right is exhausted: copy the rest of the left."},
+  {"rows":[{"label":"left","cells":[2,5],"dim":[0,1]},{"label":"right","cells":[1,4],"dim":[0,1]},{"label":"out","cells":[1,2,4,5],"ok":[0,1,2,3]}],"note":"Done in 4 steps: one per output element, so merging is O(n)."}]}
+```
+
+> [!MATH] Why O(n log n)
+> The recurrence is \( T(n) = 2T(n/2) + cn \): two half-size sorts plus a linear merge. The recursion tree has \( \log_2 n \) levels and every level merges n elements in total, so \( T(n) = cn \log_2 n = \Theta(n \log n) \), whatever the input order.
 
 log n levels, O(n) merge work per level: O(n log n) in all cases. O(n) extra space. Stable. Great for linked lists (no random access needed) and external sorting.
 
@@ -1123,27 +1491,40 @@ void quickSort(vector<int>& a, int lo, int hi) {
 }
 ```
 
-Partition trace on `[3, 8, 2, 5, 1, 4]`, pivot 4:
+Step through the Lomuto partition of `[3, 8, 2, 5, 1, 4]` with pivot 4 (green = the "< pivot" block):
 
-```text
-i=0
-j=0: 3 < 4 swap a[0],a[0]  [3, 8, 2, 5, 1, 4]  i=1
-j=1: 8 no
-j=2: 2 < 4 swap a[1],a[2]  [3, 2, 8, 5, 1, 4]  i=2
-j=3: 5 no
-j=4: 1 < 4 swap a[2],a[4]  [3, 2, 1, 5, 8, 4]  i=3
-end: swap a[3],a[5]        [3, 2, 1, 4, 8, 5]  pivot 4 at index 3
+```diagram
+{"type":"array","title":"Lomuto partition, pivot = 4","rows":[{"label":"a","cells":[3,8,2,5,1,4]}],"note":"Invariant: a[lo..i-1] < pivot.",
+ "steps":[
+  {"rows":[{"label":"a","cells":[3,8,2,5,1,4],"hl":[5]}],"pointers":[{"at":0,"label":"i"}],"note":"Pivot 4 sits at the end. i = 0: the smaller block is empty. j will scan indexes 0..4."},
+  {"rows":[{"label":"a","cells":[3,8,2,5,1,4],"ok":[0],"hl":[5]}],"pointers":[{"at":0,"label":"j"},{"at":1,"label":"i"}],"note":"j = 0: 3 < 4, swap a[0] with itself; i becomes 1."},
+  {"rows":[{"label":"a","cells":[3,8,2,5,1,4],"ok":[0],"bad":[1],"hl":[5]}],"pointers":[{"at":1,"label":"i, j"}],"note":"j = 1: 8 is not < 4, skip. i stays at 1."},
+  {"rows":[{"label":"a","cells":[3,2,8,5,1,4],"ok":[0,1],"hl":[5]}],"pointers":[{"at":2,"label":"i, j"}],"note":"j = 2: 2 < 4, swap a[1] and a[2]; i becomes 2."},
+  {"rows":[{"label":"a","cells":[3,2,8,5,1,4],"ok":[0,1],"bad":[3],"hl":[5]}],"pointers":[{"at":2,"label":"i"},{"at":3,"label":"j"}],"note":"j = 3: 5 is not < 4, skip."},
+  {"rows":[{"label":"a","cells":[3,2,1,5,8,4],"ok":[0,1,2],"hl":[5]}],"pointers":[{"at":3,"label":"i"},{"at":4,"label":"j"}],"note":"j = 4: 1 < 4, swap a[2] and a[4]; i becomes 3."},
+  {"rows":[{"label":"a","cells":[3,2,1,4,8,5],"ok":[0,1,2],"hl":[3]}],"pointers":[{"at":3,"label":"p"}],"note":"Swap the pivot into a[i = 3]. It is now in its final sorted position; recurse on [3, 2, 1] and [8, 5]."}]}
 ```
+
+> [!KEY]
+> After one partition the pivot is exactly where it will be in the sorted array. Quick sort does its work before recursing (partition); merge sort does its work after (merge).
 
 **Partition schemes.** Lomuto (above) is simple. Hoare uses two pointers moving inwards and does about three times fewer swaps on average; it returns a split point, not the pivot's final index. Three-way (Dutch national flag) partition splits into `< pivot`, `== pivot`, `> pivot`, which keeps many duplicates from causing O(n^2).
 
-**Worst case.** If the pivot is always the smallest or largest (for example, last element on already sorted input), partitions are size n - 1 and 0: O(n^2) time and O(n) stack depth. Random pivots make this astronomically unlikely: expected O(n log n).
+> [!PITFALL] Sorted input + last-element pivot
+> If the pivot is always the smallest or largest (for example, last element on already sorted input), partitions are size n - 1 and 0: O(n^2) time and O(n) stack depth. Random pivots make this astronomically unlikely: expected O(n log n).
 
 Quick sort is in place (O(log n) expected stack) and cache friendly, so it is usually the fastest in practice. It is not stable.
 
+```diagram
+{"type":"compare","title":"Merge sort vs quick sort","cols":[
+ {"title":"Merge sort","points":["O(n log n) always","O(n) extra space","Stable","Work happens in the merge"],"verdict":"Linked lists, stability, external sort"},
+ {"title":"Quick sort","points":["O(n log n) expected, O(n^2) worst","O(log n) stack, in place","Not stable","Work happens in the partition"],"verdict":"Fastest in-memory arrays","hl":true}]}
+```
+
 ## Non-comparison sorts
 
-Any comparison sort needs Omega(n log n) comparisons in the worst case (a decision tree must distinguish n! orderings, and log2(n!) is about n log n). You beat this only by not comparing.
+> [!KEY] The comparison lower bound
+> Any comparison sort needs Omega(n log n) comparisons in the worst case (a decision tree must distinguish n! orderings, and log2(n!) is about n log n). You beat this only by not comparing.
 
 - **Counting sort:** values in a small range [0, k]. Count occurrences, then rebuild. O(n + k).
 - **Bucket sort:** spread values over buckets by range, sort each bucket. O(n) average for uniform data.
@@ -1175,11 +1556,24 @@ void countingSort(vector<int>& a, int maxVal) {      // values in [0, maxVal]
 
 A stable sort keeps equal elements in their original relative order. It matters when sorting by one key after another: sort students by name, then stable-sort by grade, and students with equal grades remain in name order.
 
+```diagram
+{"type":"array","title":"Stable sort by grade keeps name order","rows":[{"label":"by name","cells":["Ann B","Bob A","Cat B","Dan A"],"indices":false},{"label":"stable","cells":["Bob A","Dan A","Ann B","Cat B"],"ok":[0,1,2,3],"indices":false}],
+ "caption":"Among equal grades (A: Bob, Dan; B: Ann, Cat) the earlier name order survives. An unstable sort may output Dan before Bob."}
+```
+
 `std::sort` is not stable. `std::stable_sort` is (merge-sort based, O(n log n), uses extra memory).
 
 ## std::sort internals: introsort
 
 `std::sort` uses introsort: quicksort with median-of-three pivots, switching to heapsort if recursion depth exceeds about 2 log n (guaranteeing O(n log n) worst case), and finishing small partitions (around 16 elements) with insertion sort.
+
+> [!DEEP] Introsort in detail, and what came after
+> - **Origin:** David Musser (1997) proposed introspective sort to keep quicksort's speed while bounding its worst case. Since C++11 the standard requires `std::sort` to make O(n log n) comparisons in the worst case, not just on average.
+> - **libstdc++ (GCC):** depth limit is 2 * floor(log2 n). The pivot is the median of the second, middle and last elements, moved to the front, followed by an unguarded Hoare-style partition. Partitions of 16 or fewer elements are left unsorted; one final insertion-sort pass over the whole array finishes them, which is cheap because every element is within 16 slots of home.
+> - **Heapsort fallback:** when the depth budget runs out on a sub-range, that range is heap-sorted in O(m log m). Adversarial "median-of-3 killer" inputs exist, which is exactly why the fallback is needed.
+> - **pdqsort** (Orson Peters, 2016-2021) extends introsort with pattern detection: it notices already sorted or reversed runs, uses block partitioning to avoid branch mispredictions, and shuffles elements when partitions are badly unbalanced. Rust's `sort_unstable` (until its 2024 successor ipnsort), Go's `sort` (since 1.19) and Boost use it.
+> - **Stable sorts in practice:** `std::stable_sort` is a merge sort that falls back to an O(n log^2 n) in-place merge if it cannot allocate a buffer. Python and Java (objects) use Timsort (Tim Peters, 2002; Python 3.11 switched its merge policy to Powersort), a merge sort that finds natural runs and gallops, so nearly sorted data costs close to O(n).
+> - **Why insertion sort for tiny ranges:** for about 16 elements its tight loop, no recursion and sequential memory access beat the asymptotically better algorithms.
 
 ## Custom comparators
 
@@ -1198,11 +1592,11 @@ sort(p.begin(), p.end(), [](const pair<int,int>& a, const pair<int,int>& b) {
 });
 ```
 
-Using `<=` instead of `<` breaks strict weak ordering and is undefined behaviour; in practice it can crash `std::sort` by reading out of bounds.
+> [!PITFALL] `<=` in a comparator
+> Using `<=` instead of `<` breaks strict weak ordering and is undefined behaviour; in practice it can crash `std::sort` by reading out of bounds (the unguarded partition relies on `comp(x, x)` being false to stop).
 
 ## Common pitfalls
 
-- Writing `<=` in a comparator.
 - Copying large objects in comparator parameters (take `const T&`).
 - Forgetting sorting destroys original indices. Sort indices or pairs `(value, index)` instead.
 - Assuming `std::sort` is stable.
@@ -1210,7 +1604,8 @@ Using `<=` instead of `<` breaks strict weak ordering and is undefined behaviour
 
 ### Interview angle
 
-Common asks: implement merge sort or quick sort, explain why quick sort is O(n^2) worst case and how to avoid it, name a stable sort, or explain when counting sort beats O(n log n). Partition is reused in quickselect (Kth largest in O(n) average), and merge in counting inversions.
+> [!INTERVIEW]
+> Common asks: implement merge sort or quick sort, explain why quick sort is O(n^2) worst case and how to avoid it, name a stable sort, or explain when counting sort beats O(n log n). Partition is reused in quickselect (Kth largest in O(n) average), and merge in counting inversions.
 
 ### Practice
 - [Merge Sorted Array](https://leetcode.com/problems/merge-sorted-array/) (Easy) - merge from the back
@@ -1219,6 +1614,11 @@ Common asks: implement merge sort or quick sort, explain why quick sort is O(n^2
 - [Kth Largest Element in an Array](https://leetcode.com/problems/kth-largest-element-in-an-array/) (Medium) - quickselect
 - [Merge Intervals](https://leetcode.com/problems/merge-intervals/) (Medium) - sort then sweep
 - [Largest Number](https://leetcode.com/problems/largest-number/) (Medium) - custom comparator
+
+> [!REMEMBER]
+> - Merge sort: split, recurse, merge with two pointers; O(n log n) always, O(n) space, stable.
+> - Quick sort: partition so the pivot lands in its final slot; random pivot for O(n log n) expected; in place, not stable.
+> - Comparison sorts are Omega(n log n); counting/radix beat it by not comparing. Comparators must use strict `<`.
 
 ### Check yourself
 - Why is merge sort O(n log n) in every case? :: It always splits in half (log n levels) and does O(n) merge work per level, regardless of input order.
@@ -1240,6 +1640,9 @@ Common asks: implement merge sort or quick sort, explain why quick sort is O(n^2
 # Binary search fundamentals
 <!-- mins: 11 | tags: dsa, binary-search, lower-bound, invariants -->
 
+> [!TLDR]
+> Binary search finds the boundary of a monotonic yes/no predicate (F F F T T T) in O(log n) by discarding half the candidates each step. Use one half-open template, `[lo, hi)` with `if (pred(mid)) hi = mid; else lo = mid + 1;`, and every variant becomes "choose the predicate".
+
 ## Why it exists
 
 Scanning n elements is O(n). If the data has order, you can discard half the remaining candidates with each comparison: O(log n). On a billion elements, that is about 30 steps instead of a billion.
@@ -1248,19 +1651,20 @@ Binary search is simple to describe and notoriously easy to get wrong by one. Th
 
 ## Intuition: guessing a number
 
-"I am thinking of a number from 1 to 100." You guess 50; "higher". Now 51..100 remain. Each guess halves the range. Seven guesses always suffice, because 2^7 = 128 > 100.
+> [!ANALOGY] Higher or lower
+> "I am thinking of a number from 1 to 100." You guess 50; "higher". Now 51..100 remain. Each guess halves the range. Seven guesses always suffice, because 2^7 = 128 > 100.
 
 ## The key reframe: first true in a monotonic predicate
 
 Forget "find target in array". Think of a yes/no question `pred(i)` that is false for a prefix of indices and true for the rest:
 
-```text
-index : 0  1  2  3  4  5  6
-pred  : F  F  F  T  T  T  T
-                 ^ first true: the answer
+```diagram
+{"type":"array","title":"A monotonic predicate","rows":[{"label":"pred","cells":["F","F","F","T","T","T","T"],"dim":[0,1,2],"ok":[3,4,5,6]}],"pointers":[{"at":3,"label":"first true = answer"}],
+ "caption":"Once true, always true. Binary search finds this boundary without looking at most of the cells."}
 ```
 
-Binary search finds the boundary. Every variant (lower bound, upper bound, first bad version, minimum capacity, square root) is just a different predicate.
+> [!KEY]
+> Binary search finds the boundary. Every variant (lower bound, upper bound, first bad version, minimum capacity, square root) is just a different predicate.
 
 ## The template
 
@@ -1307,22 +1711,26 @@ int lowerBound(const vector<int>& a, int x) {
 
 ## Worked example
 
-lower_bound of 3 in `[1, 3, 3, 5, 8]`:
+lower_bound of 3 in `[1, 3, 3, 5, 8]` (the box is the live range `[lo, hi)`):
 
-```text
-lo=0 hi=5   mid=2  a[2]=3 >= 3 true   hi=2
-lo=0 hi=2   mid=1  a[1]=3 >= 3 true   hi=1
-lo=0 hi=1   mid=0  a[0]=1 >= 3 false  lo=1
-lo=1 hi=1   stop -> answer 1 (first 3)
+```diagram
+{"type":"array","title":"lower_bound(3): first a[i] >= 3","rows":[{"label":"a","cells":[1,3,3,5,8]}],"note":"Range [0, 5).",
+ "steps":[
+  {"window":{"row":0,"from":0,"to":4,"label":"[0, 5)"},"pointers":[{"at":2,"label":"mid"}],"rows":[{"label":"a","cells":[1,3,3,5,8],"hl":[2]}],"note":"mid = 2: a[2] = 3 >= 3 is true, so mid might be the answer: hi = 2."},
+  {"window":{"row":0,"from":0,"to":1,"label":"[0, 2)"},"pointers":[{"at":1,"label":"mid"}],"rows":[{"label":"a","cells":[1,3,3,5,8],"hl":[1],"dim":[2,3,4]}],"note":"mid = 1: a[1] = 3 >= 3 is true: hi = 1."},
+  {"window":{"row":0,"from":0,"to":0,"label":"[0, 1)"},"pointers":[{"at":0,"label":"mid"}],"rows":[{"label":"a","cells":[1,3,3,5,8],"bad":[0],"dim":[1,2,3,4]}],"note":"mid = 0: a[0] = 1 >= 3 is false, so discard it: lo = 1."},
+  {"pointers":[{"at":1,"label":"lo = hi"}],"rows":[{"label":"a","cells":[1,3,3,5,8],"ok":[1]}],"note":"lo == hi == 1: the first 3 is at index 1. Three comparisons for five elements."}]}
 ```
 
 upper_bound of 3 on the same array:
 
-```text
-lo=0 hi=5   mid=2  a[2]=3 > 3 false   lo=3
-lo=3 hi=5   mid=4  a[4]=8 > 3 true    hi=4
-lo=3 hi=4   mid=3  a[3]=5 > 3 true    hi=3
-lo=3 hi=3   stop -> answer 3; count of 3s = 3 - 1 = 2
+```diagram
+{"type":"array","title":"upper_bound(3): first a[i] > 3","rows":[{"label":"a","cells":[1,3,3,5,8]}],"note":"Range [0, 5).",
+ "steps":[
+  {"window":{"row":0,"from":0,"to":4,"label":"[0, 5)"},"pointers":[{"at":2,"label":"mid"}],"rows":[{"label":"a","cells":[1,3,3,5,8],"bad":[2]}],"note":"mid = 2: a[2] = 3 > 3 is false: lo = 3."},
+  {"window":{"row":0,"from":3,"to":4,"label":"[3, 5)"},"pointers":[{"at":4,"label":"mid"}],"rows":[{"label":"a","cells":[1,3,3,5,8],"dim":[0,1,2],"hl":[4]}],"note":"mid = 4: a[4] = 8 > 3 is true: hi = 4."},
+  {"window":{"row":0,"from":3,"to":3,"label":"[3, 4)"},"pointers":[{"at":3,"label":"mid"}],"rows":[{"label":"a","cells":[1,3,3,5,8],"dim":[0,1,2,4],"hl":[3]}],"note":"mid = 3: a[3] = 5 > 3 is true: hi = 3."},
+  {"pointers":[{"at":3,"label":"lo = hi"}],"rows":[{"label":"a","cells":[1,3,3,5,8],"ok":[3]}],"note":"Answer 3. Count of 3s = upper_bound - lower_bound = 3 - 1 = 2."}]}
 ```
 
 ## The classic exact-match version
@@ -1342,7 +1750,8 @@ int search(const vector<int>& a, int x) {
 }
 ```
 
-Notice that this uses an inclusive range, so it loops while `lo <= hi` and moves both bounds past mid. Never mix the conventions of the two templates.
+> [!PITFALL] Mixing conventions
+> This uses an inclusive range, so it loops while `lo <= hi` and moves both bounds past mid. Never mix the conventions of the two templates.
 
 ## Off-by-one discipline
 
@@ -1370,19 +1779,30 @@ set<int> s;
 auto st = s.lower_bound(x);   // use the member function on set/map: O(log n)
 ```
 
-Calling `std::lower_bound(s.begin(), s.end(), x)` on a `set` compiles but is O(n), because set iterators are not random access.
+> [!PITFALL] std::lower_bound on a set
+> Calling `std::lower_bound(s.begin(), s.end(), x)` on a `set` compiles but is O(n), because set iterators are not random access and every "jump to the middle" walks node by node.
+
+> [!DEEP] Famous bugs and faster variants
+> - **The overflow bug:** Joshua Bloch (Google, 2006) reported that `mid = (low + high) / 2` in Java's `Arrays.binarySearch` (and in the version in Bentley's *Programming Pearls*) overflowed for arrays over about 2^30 elements. It had survived for about nine years. Use `lo + (hi - lo) / 2`, or `std::midpoint` (C++20).
+> - **Comparisons:** the half-open template always makes about \( \log_2 n \) predicate calls (it never stops early, which keeps the loop simple and predictable), while the exact-match version can stop early but does two comparisons per step.
+> - **Branchless binary search:** replace the `if` with a conditional move (`lo = pred ? lo : mid`) over a shrinking length; on large arrays this avoids branch mispredictions, which cost 15-20 cycles each and are a coin flip for random queries.
+> - **Cache behaviour:** for big sorted arrays the first few probes are cache misses far apart. The Eytzinger layout (store the implicit BST in BFS order, like a heap) makes probes walk down contiguous memory and enables prefetching; it can be 2-3x faster than `std::lower_bound` on arrays larger than cache.
+> - **Interpolation search** guesses the position from the values (like opening a dictionary near "S"): O(log log n) on uniformly distributed keys, O(n) worst case.
 
 ## Common pitfalls
+
+> [!PITFALL] The infinite loop
+> `lo = mid` with floor division never shrinks the range when `hi = lo + 1`. Either use the `hi = mid` / `lo = mid + 1` template, or round mid up in the "last true" variant.
 
 - `(lo + hi) / 2` overflowing when lo and hi are near INT_MAX. Use `lo + (hi - lo) / 2`.
 - Searching an unsorted array or a non-monotonic predicate.
 - Mixing inclusive and exclusive bounds within one loop.
 - Returning lo without checking it is within range and actually matches.
-- Infinite loop from `lo = mid` with floor division.
 
 ### Interview angle
 
-Interviewers watch for confident, bug-free bounds. Say your invariant out loud: "lo is always a candidate or the answer is at or after lo; hi is always true." Rotated arrays, peak finding, and minimum-capacity problems are all binary search with a cleverer predicate.
+> [!INTERVIEW]
+> Interviewers watch for confident, bug-free bounds. Say your invariant out loud: "Everything before lo is false; everything at or after hi is true; when they meet, lo is the first true." Rotated arrays, peak finding, and minimum-capacity problems are all binary search with a cleverer predicate.
 
 ### Practice
 - [Binary Search](https://leetcode.com/problems/binary-search/) (Easy) - exact match
@@ -1391,6 +1811,11 @@ Interviewers watch for confident, bug-free bounds. Say your invariant out loud: 
 - [Sqrt(x)](https://leetcode.com/problems/sqrtx/) (Easy) - last true on mid * mid <= x
 - [Find First and Last Position of Element in Sorted Array](https://leetcode.com/problems/find-first-and-last-position-of-element-in-sorted-array/) (Medium) - lower and upper bound
 - [Search in Rotated Sorted Array](https://leetcode.com/problems/search-in-rotated-sorted-array/) (Medium) - decide which half is sorted
+
+> [!REMEMBER]
+> - Reframe every search as "first true" of a monotonic predicate.
+> - Template: `[lo, hi)`, `while (lo < hi)`, `mid = lo + (hi - lo) / 2`, `pred(mid) ? hi = mid : lo = mid + 1`.
+> - lower_bound = first >= x, upper_bound = first > x; count = ub - lb.
 
 ### Check yourself
 - What property must hold for binary search to work? :: A monotonic predicate over the search space: false for a prefix, true for the rest (or the reverse).
@@ -1411,6 +1836,9 @@ Interviewers watch for confident, bug-free bounds. Say your invariant out loud: 
 # Linked lists
 <!-- mins: 11 | tags: dsa, linked-list, two-pointers, reversal -->
 
+> [!TLDR]
+> A linked list stores each element in its own node with a pointer to the next, so inserting or deleting at a known node is O(1) but reaching the k-th node is O(k). Interviews test pointer hygiene: the dummy node, three-pointer reversal, and fast/slow pointers for middles and cycles.
+
 ## Why linked lists exist
 
 Arrays need contiguous memory and shift elements on insert. A linked list stores each element in its own node with a pointer to the next node, so inserting or deleting at a known position is O(1): just rewire pointers.
@@ -1419,7 +1847,8 @@ In practice vectors win on speed due to cache locality, but linked lists are an 
 
 ## Intuition: a treasure hunt
 
-Each clue (node) holds a prize (value) and tells you where the next clue is. To reach clue 50, you must follow 49 clues. But to insert a new clue after clue 10, you only change what clue 10 points to.
+> [!ANALOGY] A treasure hunt
+> Each clue (node) holds a prize (value) and tells you where the next clue is. To reach clue 50, you must follow 49 clues. But to insert a new clue after clue 10, you only change what clue 10 points to.
 
 ## Structure
 
@@ -1431,9 +1860,13 @@ struct ListNode {
 };
 ```
 
-```text
-singly:  head -> [1] -> [2] -> [3] -> null
-doubly:  null <- [1] <-> [2] <-> [3] -> null   (each node has prev and next)
+```diagram
+{"type":"flow","title":"Singly and doubly linked","gap":[130,80],"nodes":[
+ {"id":"h","label":"head","kind":"note","col":0,"row":0},
+ {"id":"a","label":"1","col":1,"row":0},{"id":"b","label":"2","col":2,"row":0},{"id":"c","label":"3","col":3,"row":0},
+ {"id":"x","label":"1","sub":"prev | next","col":1,"row":1},{"id":"y","label":"2","sub":"prev | next","col":2,"row":1,"hl":true},{"id":"z","label":"3","sub":"prev | next","col":3,"row":1}],
+ "edges":[{"from":"h","to":"a"},{"from":"a","to":"b"},{"from":"b","to":"c"},{"from":"x","to":"y","dir":"both"},{"from":"y","to":"z","dir":"both"}],
+ "caption":"Top: singly linked, one arrow per node. Bottom: doubly linked, so a node you hold can unlink itself in O(1)."}
 ```
 
 | Operation | Singly | Doubly |
@@ -1448,7 +1881,8 @@ Doubly linked lists cost an extra pointer per node but allow O(1) removal of any
 
 ## The dummy (sentinel) node
 
-Many bugs come from special-casing the head: "what if the node to delete is the first one?" A dummy node placed before the head makes every real node have a predecessor.
+> [!KEY] The dummy (sentinel) node
+> Many bugs come from special-casing the head: "what if the node to delete is the first one?" A dummy node placed before the head makes every real node have a predecessor, and `dummy.next` is always the current head.
 
 ```cpp
 // Remove all nodes with value val.
@@ -1481,13 +1915,32 @@ ListNode* reverseList(ListNode* head) {
 }
 ```
 
-```text
-start      prev=null  cur=1   list: 1->2->3->null
-step 1     1->null            prev=1  cur=2
-step 2     2->1->null         prev=2  cur=3
-step 3     3->2->1->null      prev=3  cur=null
-return 3
+Step through reversing 1 -> 2 -> 3 (the "sub" line under a node says which pointer variable holds it):
+
+```diagram
+{"type":"flow","title":"Iterative reversal, pointer by pointer","gap":[130,80],
+ "nodes":[{"id":"n1","label":"1","sub":"cur","col":0,"row":0,"hl":true},{"id":"n2","label":"2","col":1,"row":0},{"id":"n3","label":"3","col":2,"row":0},{"id":"nr","label":"null","kind":"external","col":3,"row":0},{"id":"nl","label":"null","sub":"prev","kind":"external","col":0,"row":1}],
+ "edges":[{"from":"n1","to":"n2"},{"from":"n2","to":"n3"},{"from":"n3","to":"nr"}],
+ "steps":[
+  {"note":"Start: prev = null, cur = 1. The list is 1 -> 2 -> 3 -> null."},
+  {"nodes":[{"id":"n1","label":"1","sub":"cur","col":0,"row":0,"hl":true},{"id":"n2","label":"2","sub":"next","col":1,"row":0},{"id":"n3","label":"3","col":2,"row":0},{"id":"nr","label":"null","kind":"external","col":3,"row":0},{"id":"nl","label":"null","sub":"prev","kind":"external","col":0,"row":1}],
+   "note":"next = cur->next: save node 2 before touching any arrow."},
+  {"nodes":[{"id":"n1","label":"1","sub":"cur","col":0,"row":0,"hl":true},{"id":"n2","label":"2","sub":"next","col":1,"row":0},{"id":"n3","label":"3","col":2,"row":0},{"id":"nr","label":"null","kind":"external","col":3,"row":0},{"id":"nl","label":"null","sub":"prev","kind":"external","col":0,"row":1}],
+   "edges":[{"from":"n1","to":"nl","hl":true},{"from":"n2","to":"n3"},{"from":"n3","to":"nr"}],
+   "note":"cur->next = prev: flip 1's arrow to null. Nothing points to 2 any more; only the saved next keeps it reachable."},
+  {"nodes":[{"id":"n1","label":"1","sub":"prev","col":0,"row":0},{"id":"n2","label":"2","sub":"cur","col":1,"row":0,"hl":true},{"id":"n3","label":"3","col":2,"row":0},{"id":"nr","label":"null","kind":"external","col":3,"row":0},{"id":"nl","label":"null","kind":"external","col":0,"row":1}],
+   "edges":[{"from":"n1","to":"nl"},{"from":"n2","to":"n3"},{"from":"n3","to":"nr"}],
+   "note":"prev = cur, cur = next. Reversed part: 1 -> null. Rest: 2 -> 3 -> null."},
+  {"nodes":[{"id":"n1","label":"1","col":0,"row":0},{"id":"n2","label":"2","sub":"prev","col":1,"row":0},{"id":"n3","label":"3","sub":"cur","col":2,"row":0,"hl":true},{"id":"nr","label":"null","kind":"external","col":3,"row":0},{"id":"nl","label":"null","kind":"external","col":0,"row":1}],
+   "edges":[{"from":"n1","to":"nl"},{"from":"n2","to":"n1","hl":true},{"from":"n3","to":"nr"}],
+   "note":"Iteration 2: save 3, flip 2 -> 1, advance. Reversed part: 2 -> 1 -> null."},
+  {"nodes":[{"id":"n1","label":"1","col":0,"row":0},{"id":"n2","label":"2","col":1,"row":0},{"id":"n3","label":"3","sub":"prev = new head","col":2,"row":0,"hl":true},{"id":"nr","label":"null","sub":"cur","kind":"external","col":3,"row":0},{"id":"nl","label":"null","kind":"external","col":0,"row":1}],
+   "edges":[{"from":"n1","to":"nl"},{"from":"n2","to":"n1"},{"from":"n3","to":"n2","hl":true}],
+   "note":"Iteration 3: flip 3 -> 2. cur is null, so the loop ends; return prev = 3. Result: 3 -> 2 -> 1 -> null."}]}
 ```
+
+> [!PITFALL] Save before you flip
+> Overwriting `cur->next` before saving it loses the rest of the list. The order is always: save next, flip, advance prev, advance cur.
 
 ## Reversal: recursive
 
@@ -1524,6 +1977,22 @@ ListNode* middle(ListNode* head) {
 
 **Cycle detection (Floyd):** if there is a cycle, fast eventually laps slow inside it and they meet. If fast reaches null, there is no cycle. O(n) time, O(1) space.
 
+> [!ANALOGY]
+> Two runners on a circular track: the faster one must eventually lap the slower one. On a straight road, the fast one simply reaches the end.
+
+```diagram
+{"type":"graph","title":"Floyd: tortoise (S) and hare (F)","nodes":[{"id":"1","x":0,"y":1},{"id":"2","x":1,"y":1},{"id":"3","x":2,"y":1},{"id":"4","x":3,"y":0},{"id":"5","x":4,"y":1},{"id":"6","x":3,"y":2}],
+ "edges":[{"from":"1","to":"2","directed":true},{"from":"2","to":"3","directed":true},{"from":"3","to":"4","directed":true},{"from":"4","to":"5","directed":true},{"from":"5","to":"6","directed":true},{"from":"6","to":"3","directed":true}],
+ "steps":[
+  {"hl":["1"],"notes":{"1":"S F"},"note":"Both start at the head. The cycle is 3 -> 4 -> 5 -> 6 -> 3."},
+  {"hl":["2","3"],"notes":{"2":"S","3":"F"},"note":"S moves 1, F moves 2."},
+  {"hl":["3","5"],"notes":{"3":"S","5":"F"},"note":"F is already inside the cycle."},
+  {"hl":["4","3"],"notes":{"4":"S","3":"F"},"note":"F goes 5 -> 6 -> 3 and is now chasing S around the loop, closing the gap by 1 each step."},
+  {"hl":["5"],"done":["5"],"notes":{"5":"S F"},"note":"They meet at 5: a cycle exists. Here a = 2 (head to start), b = 2 (start to meeting), c = 4, and a + b = c."},
+  {"hl":["2","6"],"done":["5"],"notes":{"2":"P","6":"Q"},"note":"Phase 2: P restarts at the head, Q stays on the cycle; both move 1 step."},
+  {"hl":["3"],"done":["3"],"notes":{"3":"P Q"},"note":"They meet at 3, the cycle start, because a = kc - b."}]}
+```
+
 **Cycle start:** after they meet, move one pointer to head and advance both one step at a time; they meet at the cycle start. Why: let a = head to cycle start, b = start to meeting point, c = cycle length. Slow walked a + b, fast walked 2(a + b), and the difference is a whole number of laps: a + b = k * c. So a = k * c - b, meaning walking a steps from the meeting point lands exactly on the start.
 
 **Nth from end:** advance fast n steps first, then move both until fast reaches the end.
@@ -1546,13 +2015,14 @@ ListNode* mergeTwo(ListNode* a, ListNode* b) {
 }
 ```
 
-```text
-a: 1->4    b: 2->3->5
-1 vs 2 -> take 1   out: 1
-4 vs 2 -> take 2   out: 1 2
-4 vs 3 -> take 3   out: 1 2 3
-4 vs 5 -> take 4   out: 1 2 3 4
-a empty, attach 5  out: 1 2 3 4 5
+```diagram
+{"type":"array","title":"Merging a: 1->4 and b: 2->3->5","rows":[{"label":"a","cells":[1,4]},{"label":"b","cells":[2,3,5]},{"label":"out","cells":[""]}],"note":"tail starts at the dummy node.",
+ "steps":[
+  {"rows":[{"label":"a","cells":[1,4],"hl":[0]},{"label":"b","cells":[2,3,5],"hl":[0]},{"label":"out","cells":[1],"ok":[0],"indices":false}],"note":"1 vs 2: link 1 after the dummy."},
+  {"rows":[{"label":"a","cells":[1,4],"dim":[0],"hl":[1]},{"label":"b","cells":[2,3,5],"hl":[0]},{"label":"out","cells":[1,2],"ok":[0,1],"indices":false}],"note":"4 vs 2: link 2."},
+  {"rows":[{"label":"a","cells":[1,4],"dim":[0],"hl":[1]},{"label":"b","cells":[2,3,5],"dim":[0],"hl":[1]},{"label":"out","cells":[1,2,3],"ok":[0,1,2],"indices":false}],"note":"4 vs 3: link 3."},
+  {"rows":[{"label":"a","cells":[1,4],"dim":[0],"hl":[1]},{"label":"b","cells":[2,3,5],"dim":[0,1],"hl":[2]},{"label":"out","cells":[1,2,3,4],"ok":[0,1,2,3],"indices":false}],"note":"4 vs 5: link 4. List a is now empty."},
+  {"rows":[{"label":"a","cells":[1,4],"dim":[0,1]},{"label":"b","cells":[2,3,5],"dim":[0,1],"hl":[2]},{"label":"out","cells":[1,2,3,4,5],"ok":[0,1,2,3,4],"indices":false}],"note":"Attach the rest of b in one pointer assignment: no loop needed. Return dummy.next."}]}
 ```
 
 ## Common pitfalls
@@ -1561,11 +2031,21 @@ a empty, attach 5  out: 1 2 3 4 5
 - Dereferencing null: check `fast && fast->next` before `fast->next->next`.
 - Forgetting the head can change: return `dummy.next`, not `head`.
 - Off-by-one when finding the nth-from-end; trace on a 1-node list.
-- Draw the boxes and arrows on paper. Every linked list bug is visible in a drawing.
+
+> [!KEY]
+> Draw the boxes and arrows on paper. Every linked list bug is visible in a drawing.
+
+> [!DEEP] Linked lists in real systems
+> - **Intrusive lists:** the Linux kernel's `list_head` embeds the prev/next pointers inside the object itself, so one object can sit in several lists with zero extra allocations, and removal given the object is O(1).
+> - **Why `std::list` is rarely right:** each node is a separate heap allocation (about 24 bytes of overhead on 64-bit for prev, next and allocator header around a 4-byte int), and traversal is a chain of cache misses. A `vector` with erase-and-shift often wins up to thousands of elements. Use `std::list` when you need iterator stability under insert/erase, or `splice` in O(1).
+> - **XOR linked list:** stores `prev XOR next` in one field to get a doubly linked list with one pointer per node. A curiosity: it breaks garbage collectors and debuggers.
+> - **Skip lists** (Pugh, 1990) stack express lanes of linked lists over a sorted list for O(log n) expected search; Redis sorted sets and LevelDB's memtable use them.
+> - **Floyd vs Brent:** Brent's cycle detection (1980) teleports the slow pointer to the fast one at powers of two; it finds the cycle length directly and uses about 36% fewer steps on average.
 
 ### Interview angle
 
-Interviewers watch pointer hygiene and edge cases: empty list, one node, two nodes, operation at head or tail. Often they ask for O(1) extra space, which rules out copying into a vector. Mention the dummy node by name; it signals experience.
+> [!INTERVIEW]
+> Interviewers watch pointer hygiene and edge cases: empty list, one node, two nodes, operation at head or tail. Often they ask for O(1) extra space, which rules out copying into a vector. Mention the dummy node by name; it signals experience.
 
 ### Practice
 - [Reverse Linked List](https://leetcode.com/problems/reverse-linked-list/) (Easy) - iterative and recursive
@@ -1574,6 +2054,11 @@ Interviewers watch pointer hygiene and edge cases: empty list, one node, two nod
 - [Linked List Cycle](https://leetcode.com/problems/linked-list-cycle/) (Easy) - Floyd
 - [Remove Nth Node From End of List](https://leetcode.com/problems/remove-nth-node-from-end-of-list/) (Medium) - gap of n
 - [Linked List Cycle II](https://leetcode.com/problems/linked-list-cycle-ii/) (Medium) - find the cycle start
+
+> [!REMEMBER]
+> - Reversal: save next, flip cur->next to prev, advance prev, advance cur; return prev.
+> - A dummy node removes head special cases; return dummy.next.
+> - Fast/slow pointers: middle when fast hits the end, cycle when they meet, cycle start by restarting one from head.
 
 ### Check yourself
 - What three pointers does iterative reversal use and why? :: prev (reversed part), cur (current node), next (saved so the rest is not lost when cur->next is flipped).
@@ -1594,15 +2079,25 @@ Interviewers watch pointer hygiene and edge cases: empty list, one node, two nod
 # Stacks, queues and deques
 <!-- mins: 11 | tags: dsa, stack, queue, deque, circular-queue -->
 
+> [!TLDR]
+> A stack (LIFO) resolves the most recent unfinished item first: brackets, undo, expression evaluation, recursion. A queue (FIFO) processes items in arrival order: BFS, scheduling, buffering. Restricting access to the ends makes every operation O(1); a deque allows both ends.
+
 ## Why they exist
 
 Many problems process items in a specific order. A stack processes the most recent item first (LIFO). A queue processes the oldest item first (FIFO). Restricting access to one or two ends makes operations O(1) and makes the intent of the code obvious.
 
 ## Intuition
 
-- **Stack:** a pile of plates. You add and remove from the top only. Useful when the most recent unfinished thing must be resolved first: matching brackets, undo, function calls.
-- **Queue:** a line at a ticket counter. First in, first out. Useful for fairness and level-by-level processing: BFS, task scheduling, buffering.
-- **Deque:** a line where people can join or leave at either end.
+> [!ANALOGY] Plates and ticket lines
+> - **Stack:** a pile of plates. You add and remove from the top only. Useful when the most recent unfinished thing must be resolved first: matching brackets, undo, function calls.
+> - **Queue:** a line at a ticket counter. First in, first out. Useful for fairness and level-by-level processing: BFS, task scheduling, buffering.
+> - **Deque:** a line where people can join or leave at either end.
+
+```diagram
+{"type":"compare","title":"Stack vs queue","cols":[
+ {"title":"Stack (LIFO)","points":["push and pop at the top","Most recent first","Brackets, undo, DFS, call stack"],"verdict":"Resolve the newest","hl":true},
+ {"title":"Queue (FIFO)","points":["push at back, pop at front","Oldest first","BFS, scheduling, buffers"],"verdict":"Serve in arrival order"}]}
+```
 
 ## Stack: mechanism
 
@@ -1637,18 +2132,17 @@ bool isValid(const string& s) {
 }
 ```
 
-```text
-input "{[()]}"
-{  push        stack: {
-[  push        stack: { [
-(  push        stack: { [ (
-)  pop ( ok    stack: { [
-]  pop [ ok    stack: {
-}  pop { ok    stack: (empty) -> valid
+Step through `"{[()]}"` (the stack row grows to the right; its last cell is the top):
 
-input "(]"
-(  push        stack: (
-]  pop ( mismatch -> invalid
+```diagram
+{"type":"array","title":"Bracket matching on \"{[()]}\"","rows":[{"label":"input","cells":["{","[","(",")","]","}"]},{"label":"stack","cells":[""],"indices":false}],"note":"Openers are pushed; closers must match the top.",
+ "steps":[
+  {"rows":[{"label":"input","cells":["{","[","(",")","]","}"],"hl":[0]},{"label":"stack","cells":["{"],"indices":false}],"pointers":[{"at":0,"label":"c"}],"note":"'{' is an opener: push."},
+  {"rows":[{"label":"input","cells":["{","[","(",")","]","}"],"hl":[1]},{"label":"stack","cells":["{","["],"indices":false}],"pointers":[{"at":1,"label":"c"}],"note":"'[': push."},
+  {"rows":[{"label":"input","cells":["{","[","(",")","]","}"],"hl":[2]},{"label":"stack","cells":["{","[","("],"hl":[2],"indices":false}],"pointers":[{"at":2,"label":"c"}],"note":"'(': push. The top is always the most recent unmatched opener."},
+  {"rows":[{"label":"input","cells":["{","[","(",")","]","}"],"ok":[2,3]},{"label":"stack","cells":["{","["],"indices":false}],"pointers":[{"at":3,"label":"c"}],"note":"')': pop '(' and it matches."},
+  {"rows":[{"label":"input","cells":["{","[","(",")","]","}"],"ok":[1,2,3,4]},{"label":"stack","cells":["{"],"indices":false}],"pointers":[{"at":4,"label":"c"}],"note":"']': pop '[' and it matches."},
+  {"rows":[{"label":"input","cells":["{","[","(",")","]","}"],"ok":[0,1,2,3,4,5]},{"label":"stack","cells":["empty"],"dim":[0],"indices":false}],"pointers":[{"at":5,"label":"c"}],"note":"'}': pop '{', matches. Stack empty at the end: valid. For \"(]\", popping '(' for ']' would be a mismatch: invalid."}]}
 ```
 
 ## Expression evaluation
@@ -1672,13 +2166,14 @@ int evalRPN(const vector<string>& tokens) {
 }
 ```
 
-```text
-tokens: 2 1 + 3 *
-2 -> [2]
-1 -> [2, 1]
-+ -> pop 1, 2 -> push 3 -> [3]
-3 -> [3, 3]
-* -> pop 3, 3 -> push 9 -> [9]
+```diagram
+{"type":"array","title":"Evaluating RPN: 2 1 + 3 *","rows":[{"label":"tokens","cells":["2","1","+","3","*"]},{"label":"stack","cells":[""],"indices":false}],"note":"Numbers push; operators pop two and push one.",
+ "steps":[
+  {"rows":[{"label":"tokens","cells":["2","1","+","3","*"],"hl":[0]},{"label":"stack","cells":[2],"indices":false}],"note":"2: push."},
+  {"rows":[{"label":"tokens","cells":["2","1","+","3","*"],"hl":[1]},{"label":"stack","cells":[2,1],"indices":false}],"note":"1: push."},
+  {"rows":[{"label":"tokens","cells":["2","1","+","3","*"],"hl":[2]},{"label":"stack","cells":[3],"ok":[0],"indices":false}],"note":"+: pop b = 1, then a = 2; push a + b = 3. Right operand comes off first."},
+  {"rows":[{"label":"tokens","cells":["2","1","+","3","*"],"hl":[3]},{"label":"stack","cells":[3,3],"indices":false}],"note":"3: push."},
+  {"rows":[{"label":"tokens","cells":["2","1","+","3","*"],"hl":[4]},{"label":"stack","cells":[9],"ok":[0],"indices":false}],"note":"*: pop 3 and 3, push 9. One value left: the answer, (2 + 1) * 3 = 9."}]}
 ```
 
 **Infix with precedence** (`3+2*2`, no parentheses): keep a stack of terms. For `+x` push x, for `-x` push -x, for `*x` or `/x` pop the top, combine with x, push back. The answer is the sum of the stack. With parentheses, the general tool is two stacks (operands and operators) or recursion at each `(`.
@@ -1698,6 +2193,16 @@ public:
 };
 ```
 
+```diagram
+{"type":"array","title":"Min-stack: each entry remembers the min below it","rows":[{"label":"value","cells":[5]},{"label":"min","cells":[5],"indices":false}],"note":"push 5",
+ "steps":[
+  {"rows":[{"label":"value","cells":[5]},{"label":"min","cells":[5],"hl":[0],"indices":false}],"note":"push 5: min = 5."},
+  {"rows":[{"label":"value","cells":[5,3]},{"label":"min","cells":[5,3],"hl":[1],"indices":false}],"note":"push 3: min(3, 5) = 3."},
+  {"rows":[{"label":"value","cells":[5,3,7]},{"label":"min","cells":[5,3,3],"hl":[2],"indices":false}],"note":"push 7: min stays 3."},
+  {"rows":[{"label":"value","cells":[5,3,7,2]},{"label":"min","cells":[5,3,3,2],"hl":[3],"indices":false}],"note":"push 2: new min 2. getMin() reads the top pair: O(1)."},
+  {"rows":[{"label":"value","cells":[5,3,7]},{"label":"min","cells":[5,3,3],"ok":[2],"indices":false}],"note":"pop: the old min 3 is back automatically, with no search."}]}
+```
+
 ## Queues and deques
 
 ```cpp
@@ -1710,7 +2215,8 @@ d.push_front(1); d.push_back(2); d.pop_front(); d.pop_back(); d[0];
 
 `std::deque` is implemented as a sequence of fixed-size blocks, so both ends grow without shifting. It is the backbone of the sliding-window maximum (monotonic deque) and 0-1 BFS.
 
-**Queue from two stacks:** push onto `in`; when `out` is empty, pour all of `in` into `out` (reversing order), then pop from `out`. Each element moves at most once, so operations are amortized O(1).
+> [!KEY] Queue from two stacks
+> Push onto `in`; when `out` is empty, pour all of `in` into `out` (reversing order), then pop from `out`. Each element moves at most once, so operations are amortized O(1).
 
 ## Circular queue (ring buffer)
 
@@ -1739,27 +2245,38 @@ public:
 };
 ```
 
-```text
-capacity 3
-enqueue 1   buf [1 _ _]  head=0 count=1
-enqueue 2   buf [1 2 _]  head=0 count=2
-enqueue 3   buf [1 2 3]  head=0 count=3  (full)
-dequeue     buf [1 2 3]  head=1 count=2  front=2
-enqueue 4   slot (1+2)%3=0 -> buf [4 2 3]  head=1 count=3  front=2 rear=4
+```diagram
+{"type":"array","title":"Circular queue, capacity 3","rows":[{"label":"buf","cells":["","",""]}],"note":"head = 0, count = 0",
+ "steps":[
+  {"rows":[{"label":"buf","cells":[1,"",""],"ok":[0]}],"pointers":[{"at":0,"label":"head"}],"note":"enqueue 1 at (0 + 0) % 3 = 0. count = 1."},
+  {"rows":[{"label":"buf","cells":[1,2,""],"ok":[1]}],"pointers":[{"at":0,"label":"head"}],"note":"enqueue 2 at (0 + 1) % 3 = 1. count = 2."},
+  {"rows":[{"label":"buf","cells":[1,2,3],"ok":[2]}],"pointers":[{"at":0,"label":"head"}],"note":"enqueue 3 at slot 2. count = 3: full."},
+  {"rows":[{"label":"buf","cells":[1,2,3],"dim":[0]}],"pointers":[{"at":1,"label":"head"}],"note":"dequeue: head = 1, count = 2. Slot 0 is free; nothing is shifted."},
+  {"rows":[{"label":"buf","cells":[4,2,3],"ok":[0]}],"pointers":[{"at":1,"label":"head = front"},{"at":0,"label":"rear"}],"note":"enqueue 4 at (1 + 2) % 3 = 0: it wraps around. front = 2, rear = 4, count = 3."}]}
 ```
 
-Storing `count` avoids the classic ambiguity of "head == tail" meaning both full and empty.
+> [!KEY]
+> Storing `count` avoids the classic ambiguity of "head == tail" meaning both full and empty.
 
 ## Common pitfalls
 
-- Calling `top()` or `front()` on an empty container: undefined behaviour.
+> [!PITFALL] Empty containers
+> Calling `top()` or `front()` on an empty container is undefined behaviour, not an exception. Check `empty()` first, especially on a closing bracket.
+
 - Popping operands in the wrong order for `-` and `/`.
 - `stack::pop()` returns void; read `top()` first.
 - Using a `vector` as a queue with `erase(begin())`: O(n) per pop.
 
+> [!DEEP] Under the hood
+> - `std::stack` and `std::queue` are adapters over `std::deque` by default; `std::stack<int, std::vector<int>>` is often faster because a vector is one contiguous block.
+> - `std::deque` keeps a "map" (array of pointers) to fixed-size blocks (512 bytes per block in libstdc++; libc++ uses 4096 bytes or 16 elements, whichever is larger). Push at either end fills the edge block or adds a new one, so element references stay valid on push_front/push_back, unlike a vector.
+> - Two-stack queue, potential argument: let \( \Phi = 2 \times |\text{in}| \). A push costs 1 and adds 2 to \( \Phi \) (amortized 3); pouring k elements costs 2k and drops \( \Phi \) by 2k (amortized 0), so every operation is O(1) amortized.
+> - Real ring buffers often use a power-of-two capacity and `index & (cap - 1)` instead of `%`, and keep head and tail as ever-growing counters (full when `tail - head == cap`). A single-producer single-consumer version needs only two atomics and no locks; it is the core of logging pipelines and audio buffers.
+
 ### Interview angle
 
-Stack signals: matching pairs, nested structure, "most recent", undo, and "next greater element" (monotonic stack, in the patterns file). Queue signals: level order, shortest steps in unweighted graphs, processing in arrival order. Design questions: min-stack, queue via stacks, circular buffer.
+> [!INTERVIEW]
+> Stack signals: matching pairs, nested structure, "most recent", undo, and "next greater element" (monotonic stack, in the patterns file). Queue signals: level order, shortest steps in unweighted graphs, processing in arrival order. Design questions: min-stack, queue via stacks, circular buffer.
 
 ### Practice
 - [Valid Parentheses](https://leetcode.com/problems/valid-parentheses/) (Easy) - matching with a stack
@@ -1768,6 +2285,11 @@ Stack signals: matching pairs, nested structure, "most recent", undo, and "next 
 - [Evaluate Reverse Polish Notation](https://leetcode.com/problems/evaluate-reverse-polish-notation/) (Medium) - operand stack
 - [Basic Calculator II](https://leetcode.com/problems/basic-calculator-ii/) (Medium) - precedence with a term stack
 - [Design Circular Queue](https://leetcode.com/problems/design-circular-queue/) (Medium) - ring buffer
+
+> [!REMEMBER]
+> - Stack = most recent unresolved first (brackets, RPN, undo); queue = arrival order (BFS, buffers).
+> - Min-stack stores (value, min so far); two stacks make a queue with amortized O(1).
+> - Ring buffer: slot = (head + count) % capacity; keep count to tell full from empty.
 
 ### Check yourself
 - Why is a stack the right tool for bracket matching? :: Each closer must match the most recent unmatched opener, which is exactly LIFO order.
@@ -1787,23 +2309,30 @@ Stack signals: matching pairs, nested structure, "most recent", undo, and "next 
 # Binary trees and traversals
 <!-- mins: 13 | tags: dsa, trees, traversal, bfs, recursion -->
 
+> [!TLDR]
+> A binary tree is a hierarchy where each node has at most two children. Depth-first traversals (pre, in, post) differ only in when you visit the node relative to its children; level order uses a queue. Most tree problems are "pick the traversal and decide what each call returns".
+
 ## Why trees exist
 
 Many things are hierarchical: file systems, HTML, org charts, expression parse trees. Trees also make search fast: balanced search trees, heaps and tries are all trees. Tree problems are the most common category in coding interviews after arrays.
 
 ## Intuition
 
-A tree is a family tree turned upside down. One ancestor (the root) at the top, each person has children, and people with no children are leaves. There are no cycles: you cannot be your own ancestor.
+> [!ANALOGY] An upside-down family tree
+> One ancestor (the root) at the top, each person has children, and people with no children are leaves. There are no cycles: you cannot be your own ancestor.
 
 ## Terminology
 
 - **Node, edge:** a tree with n nodes has exactly n - 1 edges.
 - **Root:** the top node with no parent. **Leaf:** a node with no children.
 - **Depth of a node:** number of edges from the root to it (root depth 0).
-- **Height of a node:** number of edges on the longest path down to a leaf (leaf height 0). Height of the tree = height of the root. Many LeetCode problems count nodes instead of edges ("maximum depth" of a single node is 1). Always confirm which convention.
+- **Height of a node:** number of edges on the longest path down to a leaf (leaf height 0). Height of the tree = height of the root.
 - **Binary tree:** each node has at most two children, left and right.
 - **Full:** every node has 0 or 2 children. **Complete:** all levels full except possibly the last, which is filled left to right (heaps). **Perfect:** all levels completely full, 2^(h+1) - 1 nodes.
 - **Balanced:** heights of left and right subtrees differ by a small bound everywhere, giving height O(log n).
+
+> [!PITFALL] Edges or nodes?
+> Many LeetCode problems count nodes instead of edges ("maximum depth" of a single node is 1). Always confirm which convention before answering a height question.
 
 ```cpp
 struct TreeNode {
@@ -1815,20 +2344,25 @@ struct TreeNode {
 
 ## The four traversals
 
-Example tree used throughout:
+Example tree used throughout. Step through a preorder walk (blue = current path, green = already visited):
 
-```text
-        1
-       / \
-      2   3
-     / \   \
-    4   5   6
-
-preorder  (root, left, right): 1 2 4 5 3 6
-inorder   (left, root, right): 4 2 5 1 3 6
-postorder (left, right, root): 4 5 2 6 3 1
-level order (by depth)       : [1] [2 3] [4 5 6]
+```diagram
+{"type":"tree","title":"Preorder: root, left, right","root":{"label":"1","children":[{"label":"2","children":[{"label":"4"},{"label":"5"}]},{"label":"3","children":[null,{"label":"6"}]}]},
+ "steps":[
+  {"hl":["1"],"note":"Visit 1 first: the root comes before its subtrees."},
+  {"hl":["1","2"],"ok":["1"],"note":"Go left: visit 2."},
+  {"hl":["1","2","4"],"ok":["1","2"],"note":"Visit 4 (a leaf), then back up."},
+  {"hl":["1","2","5"],"ok":["1","2","4"],"note":"2's right child: visit 5. The left subtree of 1 is done."},
+  {"hl":["1","3"],"ok":["1","2","4","5"],"note":"Now 1's right subtree: visit 3."},
+  {"hl":["1","3","6"],"ok":["1","2","4","5","3","6"],"note":"Visit 6. Preorder = 1 2 4 5 3 6."}]}
 ```
+
+| Traversal | Rule | Output on this tree |
+|---|---|---|
+| preorder | root, left, right | 1 2 4 5 3 6 |
+| inorder | left, root, right | 4 2 5 1 3 6 |
+| postorder | left, right, root | 4 5 2 6 3 1 |
+| level order | by depth | [1] [2 3] [4 5 6] |
 
 When to use which:
 
@@ -1839,7 +2373,8 @@ When to use which:
 
 ## Recursive traversals
 
-The three depth-first orders differ only in where the "visit" line sits.
+> [!KEY]
+> The three depth-first orders differ only in where the "visit" line sits.
 
 ```cpp
 void dfs(TreeNode* node, vector<int>& out) {
@@ -1893,17 +2428,16 @@ vector<int> inorder(TreeNode* root) {
 }
 ```
 
-```text
-dive: push 1, 2, 4           stack [1 2 4]   cur=null
-pop 4, visit 4, cur=4.right=null              out: 4
-pop 2, visit 2, cur=5        stack [1]        out: 4 2
-dive: push 5                 stack [1 5]
-pop 5, visit 5, cur=null                      out: 4 2 5
-pop 1, visit 1, cur=3        stack []         out: 4 2 5 1
-dive: push 3                 stack [3]
-pop 3, visit 3, cur=6                         out: 4 2 5 1 3
-dive: push 6; pop 6, visit 6, cur=null        out: 4 2 5 1 3 6
-cur null and stack empty -> done
+```diagram
+{"type":"tree","title":"Iterative inorder (blue = on the stack, green = visited)","root":{"label":"1","children":[{"label":"2","children":[{"label":"4"},{"label":"5"}]},{"label":"3","children":[null,{"label":"6"}]}]},
+ "steps":[
+  {"hl":["1","2","4"],"note":"Dive left pushing 1, 2, 4. stack [1 2 4], cur = null."},
+  {"hl":["1","2"],"ok":["4"],"note":"Pop 4 and visit it; cur = 4.right = null. out: 4"},
+  {"hl":["1"],"ok":["4","2"],"note":"Pop 2 and visit; cur = 5. stack [1]. out: 4 2"},
+  {"hl":["1"],"ok":["4","2","5"],"note":"Dive: push 5; pop 5 and visit; cur = null. out: 4 2 5"},
+  {"ok":["4","2","5","1"],"note":"Pop 1 and visit; cur = 3. stack []. out: 4 2 5 1"},
+  {"ok":["4","2","5","1","3"],"note":"Dive: push 3; pop 3 and visit; cur = 6. out: 4 2 5 1 3"},
+  {"ok":["4","2","5","1","3","6"],"note":"Push 6, pop and visit 6; cur = null and the stack is empty: done. out: 4 2 5 1 3 6"}]}
 ```
 
 **Postorder:** do a modified preorder (root, right, left), then reverse the output to get (left, right, root).
@@ -1949,6 +2483,15 @@ vector<vector<int>> levelOrder(TreeNode* root) {
 }
 ```
 
+```diagram
+{"type":"tree","title":"Level order with a size snapshot","root":{"label":"1","children":[{"label":"2","children":[{"label":"4"},{"label":"5"}]},{"label":"3","children":[null,{"label":"6"}]}]},
+ "steps":[
+  {"hl":["1"],"note":"queue [1], snapshot sz = 1: level 0 is [1]."},
+  {"ok":["1"],"hl":["2","3"],"note":"Popping 1 pushed 2 and 3. queue [2 3], sz = 2: level 1 is [2 3]."},
+  {"ok":["1","2","3"],"hl":["4","5","6"],"note":"Popping 2 and 3 pushed 4, 5, 6. queue [4 5 6], sz = 3: level 2."},
+  {"ok":["1","2","3","4","5","6"],"note":"Leaves push nothing; the queue empties. Result [[1], [2, 3], [4, 5, 6]]."}]}
+```
+
 ## Height and depth
 
 ```cpp
@@ -1959,7 +2502,8 @@ int maxDepth(TreeNode* root) {
 }
 ```
 
-Height is a postorder computation (needs children first). Depth is a preorder computation (pass `depth + 1` down to the children).
+> [!KEY]
+> Height is a postorder computation (needs children first). Depth is a preorder computation (pass `depth + 1` down to the children).
 
 ## Building a tree from traversals
 
@@ -1985,25 +2529,40 @@ public:
 };
 ```
 
-```text
-pre = [1 2 4 5 3 6]  in = [4 2 5 1 3 6]
-root 1 (in idx 3): left in[0..2] = 4 2 5, right in[4..5] = 3 6
-root 2 (in idx 1): left 4, right 5
-root 3 (in idx 4): left empty, right 6
+With `pre = [1 2 4 5 3 6]` and `in = [4 2 5 1 3 6]`:
+
+```diagram
+{"type":"tree","title":"Rebuilding from preorder + inorder","root":{"label":"1","children":[{"label":"2","children":[{"label":"4"},{"label":"5"}]},{"label":"3","children":[null,{"label":"6"}]}]},
+ "steps":[
+  {"hl":["1"],"dim":["2","3","4","5","6"],"note":"pre[0] = 1 is the root. In inorder it sits at index 3: left = [4 2 5], right = [3 6]."},
+  {"ok":["1"],"hl":["2"],"dim":["3","4","5","6"],"note":"Next preorder value 2 roots the left part. Inorder [4 | 2 | 5]: left 4, right 5."},
+  {"ok":["1","2","4","5"],"dim":["3","6"],"note":"4 and 5 become leaves (their ranges have one element)."},
+  {"ok":["1","2","4","5"],"hl":["3"],"dim":["6"],"note":"Next preorder value 3 roots the right part [3 6]: left range empty, right is [6]."},
+  {"ok":["1","2","3","4","5","6"],"note":"6 is a leaf. Each value is placed once with O(1) hash lookups: O(n)."}]}
 ```
 
-Inorder plus preorder (or postorder) uniquely defines a binary tree with distinct values. Preorder plus postorder alone does not, unless the tree is full.
+> [!KEY]
+> Inorder plus preorder (or postorder) uniquely defines a binary tree with distinct values. Preorder plus postorder alone does not, unless the tree is full.
 
 ## Common pitfalls
 
+> [!PITFALL] Changing queue size
+> In level order, using `q.size()` inside the for-condition while pushing children breaks the level boundary, because the size changes as you push. Snapshot it first.
+
 - Forgetting the null check at the start of recursion.
 - Confusing depth (from the root, top-down) with height (to the leaves, bottom-up), and edges vs nodes.
-- In level order, using `q.size()` inside the for-condition while pushing children (it changes). Snapshot it first.
 - Linear search in inorder when building: O(n^2). Use a hash map for O(n).
+
+> [!DEEP] O(1)-space traversal and counting trees
+> - **Morris traversal** (Joseph Morris, 1979) does inorder in O(n) time and O(1) extra space. For each node with a left child, find its inorder predecessor (rightmost node of the left subtree) and temporarily point that node's right pointer back to the current node (a "thread"). The second time you arrive via the thread, remove it, visit, and go right. The tree is restored at the end. Each edge is walked at most about three times.
+> - **How many shapes?** The number of distinct binary tree shapes with n nodes is the Catalan number \( C_n = \frac{1}{n+1}\binom{2n}{n} \): 1, 1, 2, 5, 14, 42, ... This is also the answer to "unique BSTs with values 1..n".
+> - **Recursion depth in practice:** a skewed tree of 1e5 nodes (a sorted insert into a plain BST) overflows the default stack with recursive DFS; iterative traversals or Morris avoid it.
+> - **Serialisation:** preorder with explicit null markers ("1,2,#,#,3,#,#") uniquely encodes any binary tree, even with duplicate values, because the markers fix the shape.
 
 ### Interview angle
 
-Most tree questions are "choose the traversal and decide what each call returns". Say: "I will do a postorder DFS where each call returns the height of its subtree." Expect "do it iteratively" as a follow-up, and "what is the space?" (O(h), O(n) worst case for a skewed tree; BFS uses O(width)).
+> [!INTERVIEW]
+> Most tree questions are "choose the traversal and decide what each call returns". Say: "I will do a postorder DFS where each call returns the height of its subtree." Expect "do it iteratively" as a follow-up, and "what is the space?" (O(h), O(n) worst case for a skewed tree; BFS uses O(width)).
 
 ### Practice
 - [Binary Tree Inorder Traversal](https://leetcode.com/problems/binary-tree-inorder-traversal/) (Easy) - do it iteratively
@@ -2012,6 +2571,11 @@ Most tree questions are "choose the traversal and decide what each call returns"
 - [Maximum Depth of Binary Tree](https://leetcode.com/problems/maximum-depth-of-binary-tree/) (Easy) - postorder
 - [Binary Tree Level Order Traversal](https://leetcode.com/problems/binary-tree-level-order-traversal/) (Medium) - BFS with size snapshot
 - [Construct Binary Tree from Preorder and Inorder Traversal](https://leetcode.com/problems/construct-binary-tree-from-preorder-and-inorder-traversal/) (Medium)
+
+> [!REMEMBER]
+> - Pre/in/post differ only in where the visit happens; inorder of a BST is sorted.
+> - Postorder when a node needs its children's answers; preorder when passing info down; BFS with a size snapshot for levels.
+> - DFS space is O(h) (O(n) if skewed); BFS space is O(max width).
 
 ### Check yourself
 - Give the preorder, inorder and postorder of a root 1 with left child 2 and right child 3. :: Preorder 1 2 3, inorder 2 1 3, postorder 2 3 1.
@@ -2032,31 +2596,33 @@ Most tree questions are "choose the traversal and decide what each call returns"
 # Binary search trees
 <!-- mins: 12 | tags: dsa, bst, balanced-trees, std-set, std-map -->
 
+> [!TLDR]
+> A binary search tree keeps every left subtree smaller and every right subtree larger, so search, insert and delete walk one root-to-leaf path: O(h). Inorder traversal is sorted. Balanced variants (AVL, red-black) keep h = O(log n); in C++ you use them as `std::set` and `std::map`.
+
 ## Why BSTs exist
 
 A sorted array gives O(log n) search but O(n) insert. A hash table gives O(1) average insert and search but no order. A binary search tree aims for both: O(log n) search, insert and delete, while keeping keys in sorted order (min, max, predecessor, range queries).
 
 ## Intuition
 
-A BST is binary search frozen into a data structure. At each node you ask "smaller or larger?" and go left or right, discarding a whole subtree each step, exactly like halving the range in binary search.
+> [!ANALOGY] Binary search, frozen
+> A BST is binary search frozen into a data structure. At each node you ask "smaller or larger?" and go left or right, discarding a whole subtree each step, exactly like halving the range in binary search.
 
 ## The BST property
 
 For every node: all keys in its left subtree are smaller, and all keys in its right subtree are larger. This is about whole subtrees, not just the direct children.
 
-```text
-        5
-       / \
-      3   8
-     / \ / \
-    2  4 7  9
-        /
-       6
-
-inorder: 2 3 4 5 6 7 8 9   (always sorted for a valid BST)
+```diagram
+{"type":"tree","title":"Search for 6","root":{"label":"5","children":[{"label":"3","children":[{"label":"2"},{"label":"4"}]},{"label":"8","children":[{"label":"7","children":[{"label":"6"},null]},{"label":"9"}]}]},
+ "steps":[
+  {"hl":["5"],"note":"6 > 5: the whole left subtree (2, 3, 4) is discarded. Go right."},
+  {"hl":["5","8"],"dim":["2","3","4"],"note":"6 < 8: discard 9. Go left."},
+  {"hl":["5","8","7"],"dim":["2","3","4","9"],"note":"6 < 7: go left."},
+  {"hl":["5","8","7","6"],"ok":["6"],"dim":["2","3","4","9"],"note":"Found after 4 comparisons = the depth of 6 plus one. Inserting 6 into a tree without it would follow the same path and hang a new leaf here."}]}
 ```
 
-The inorder-is-sorted property is the most useful fact about BSTs. Kth smallest, validation, and converting to a sorted list all follow from it.
+> [!KEY]
+> Inorder of a valid BST is always sorted: here 2 3 4 5 6 7 8 9. Kth smallest, validation, and converting to a sorted list all follow from it.
 
 ## Search and insert
 
@@ -2102,24 +2668,26 @@ TreeNode* deleteNode(TreeNode* root, int key) {
 
 (Interview code usually skips freeing memory; mention `delete` if asked.)
 
-Trace: delete 5 from the tree above.
+Step through deleting 5 (two children) from the tree above:
 
-```text
-5 has two children -> successor = min of right subtree
-  start at 8, go left to 7, go left to 6, no left child -> successor 6
-copy 6 into the root
-delete 6 from the right subtree: 6 is a leaf -> 7.left = null
-
-        6
-       / \
-      3   8
-     / \ / \
-    2  4 7  9
+```diagram
+{"type":"tree","title":"Delete 5: replace with the inorder successor","root":{"label":"5","children":[{"label":"3","children":[{"label":"2"},{"label":"4"}]},{"label":"8","children":[{"label":"7","children":[{"label":"6"},null]},{"label":"9"}]}]},
+ "steps":[
+  {"hl":["5"],"note":"5 has two children: case 3. Its successor is the minimum of the right subtree."},
+  {"hl":["5","8","7","6"],"ok":["6"],"note":"Start at 8, go left to 7, left to 6. 6 has no left child: successor = 6."},
+  {"hl":["5","6"],"labels":{"5":"6"},"note":"Copy 6 into the root. Now 6 appears twice."},
+  {"root":{"label":"5","children":[{"label":"3","children":[{"label":"2"},{"label":"4"}]},{"label":"8","children":[{"label":"7"},{"label":"9"}]}]},"labels":{"5":"6"},"ok":["5"],"note":"Delete the old 6 from the right subtree: it is a leaf (case 1), so 7.left = null. Inorder is still sorted: 2 3 4 6 7 8 9."}]}
 ```
 
 ## Validation
 
-Checking only `left->val < node->val < right->val` is wrong. Counter-example: root 5, left child 3, and 3 has right child 6. Every parent-child pair looks fine, but 6 sits in 5's left subtree.
+> [!PITFALL] Checking only parent and child
+> Checking only `left->val < node->val < right->val` is wrong. Counter-example: root 5, left child 3, and 3 has right child 6. Every parent-child pair looks fine, but 6 sits in 5's left subtree.
+
+```diagram
+{"type":"tree","title":"Locally fine, globally invalid","root":{"label":"5","children":[{"label":"3","children":[null,{"label":"6","sub":"must be in (3, 5)","hl":true}]},{"label":"8"}]},
+ "caption":"6 > 3 satisfies its parent, but it lives in 5's left subtree, so it must also be < 5. Passing the allowed range down catches it."}
+```
 
 Pass down the allowed range instead:
 
@@ -2138,26 +2706,33 @@ Alternative: inorder traversal, checking each value is strictly greater than the
 
 Every operation is O(h). If keys arrive in random order, h is about O(log n). If they arrive sorted (1, 2, 3, ...), each insert goes right, and the tree degenerates into a linked list: h = n, so operations become O(n).
 
+```diagram
+{"type":"tree","title":"Inserting 1, 2, 3, 4 in sorted order","root":{"label":"1","children":[null,{"label":"2","children":[null,{"label":"3","children":[null,{"label":"4","hl":true}]}]}]},
+ "caption":"Every key goes right: a linked list in disguise with height n. The same keys inserted as 2, 1, 3, 4 give height 2."}
+```
+
 ## Balanced BSTs (concept level)
 
 Self-balancing trees restructure themselves after inserts and deletes so that h stays O(log n). The basic tool is a **rotation**: a local rewiring that changes the shape but keeps the inorder order.
 
-```text
-right rotation at y:
-
-      y                x
-     / \              / \
-    x   C    --->    A   y
-   / \                  / \
-  A   B                B   C
-
-inorder before and after: A x B y C
+```diagram
+{"type":"tree","title":"Right rotation at y","root":{"label":"y","children":[{"label":"x","children":[{"label":"A"},{"label":"B"}]},{"label":"C"}]},
+ "steps":[
+  {"hl":["y","x"],"note":"Before: x is y's left child. Inorder: A x B y C."},
+  {"root":{"label":"x","children":[{"label":"A"},{"label":"y","children":[{"label":"B"},{"label":"C"}]}]},"hl":["x","y"],"ok":["B"],"note":"After: x is the root and y its right child. Subtree B moves from x's right to y's left. Inorder is still A x B y C, but A rose one level and C sank one."}]}
 ```
 
 - **AVL tree:** at every node, the heights of the left and right subtrees differ by at most 1. Rebalances with rotations after each update. Very strictly balanced (height at most about 1.44 log n), so lookups are fast.
 - **Red-black tree:** each node is red or black; no red node has a red child; every root-to-null path has the same number of black nodes. Height at most 2 log2(n + 1). Looser balance, fewer rotations on updates. This is what `std::map` and `std::set` use.
 
 You will not be asked to implement either in a typical interview. Know that they guarantee O(log n) and how rotations preserve order.
+
+> [!DEEP] Why the balance rules give O(log n)
+> - **AVL:** let \( N(h) \) be the fewest nodes in an AVL tree of height h. The sparsest tree has subtrees of heights h-1 and h-2, so \( N(h) = N(h-1) + N(h-2) + 1 \), a Fibonacci recurrence. Hence \( N(h) \ge \varphi^{h} \) roughly, with \( \varphi \approx 1.618 \), giving \( h \le 1.44 \log_2 n \).
+> - **Red-black:** every root-to-null path has the same number b of black nodes, and reds cannot be adjacent, so the longest path is at most 2b and the subtree holds at least \( 2^{b} - 1 \) nodes. That gives \( h \le 2\log_2(n+1) \).
+> - **Trade-off:** AVL does more rotations on insert/delete but gives shorter paths for lookups; red-black needs at most 2 rotations per insert and 3 per delete (plus recolouring), which is why standard libraries prefer it.
+> - **Other balanced trees:** treaps and skip lists balance by randomness (expected O(log n)); splay trees move each accessed key to the root (amortized O(log n), great for skewed access); B-trees and B+ trees put hundreds of keys per node so a lookup touches only 3-4 disk pages, which is why every database index uses them.
+> - **`std::map` node cost:** about 32 bytes of overhead (three pointers plus colour) per entry, and each lookup is a chain of cache misses. A sorted `vector` with `lower_bound` (or `boost::flat_map`) is often faster when the data changes rarely.
 
 ## std::set and std::map: your balanced BST
 
@@ -2185,15 +2760,18 @@ Use these whenever you need a sorted, dynamic collection: sliding window median,
 
 ## Common pitfalls
 
+> [!PITFALL] "O(log n)" without "if balanced"
+> Claiming BST operations are O(log n) without saying "if balanced" is a red flag. A plain BST is O(h), and h can be n.
+
 - Validating only parent-child pairs instead of full ranges.
 - Using `int` bounds in validation when node values can be INT_MIN or INT_MAX.
-- Claiming BST operations are O(log n) without saying "if balanced"; plain BSTs are O(h).
 - `multiset::erase(value)` deleting all copies.
 - Dereferencing `prev(s.begin())` or `*s.end()`.
 
 ### Interview angle
 
-Typical asks: validate a BST, kth smallest (inorder with a counter), lowest common ancestor in a BST (walk down: if both keys are smaller, go left; both larger, go right; else this node), insert and delete. Mention that `std::map` is a red-black tree when justifying O(log n).
+> [!INTERVIEW]
+> Typical asks: validate a BST, kth smallest (inorder with a counter), lowest common ancestor in a BST (walk down: if both keys are smaller, go left; both larger, go right; else this node), insert and delete. Mention that `std::map` is a red-black tree when justifying O(log n).
 
 ### Practice
 - [Search in a Binary Search Tree](https://leetcode.com/problems/search-in-a-binary-search-tree/) (Easy)
@@ -2202,6 +2780,11 @@ Typical asks: validate a BST, kth smallest (inorder with a counter), lowest comm
 - [Validate Binary Search Tree](https://leetcode.com/problems/validate-binary-search-tree/) (Medium) - range bounds
 - [Kth Smallest Element in a BST](https://leetcode.com/problems/kth-smallest-element-in-a-bst/) (Medium) - inorder
 - [Lowest Common Ancestor of a Binary Search Tree](https://leetcode.com/problems/lowest-common-ancestor-of-a-binary-search-tree/) (Medium)
+
+> [!REMEMBER]
+> - BST property is about whole subtrees; validate by passing a (lo, hi) range down.
+> - Search/insert/delete are O(h); delete with two children copies the inorder successor.
+> - Sorted inserts make a plain BST a list; balanced trees (std::set/map) guarantee O(log n).
 
 ### Check yourself
 - State the BST property precisely. :: For every node, all keys in the left subtree are smaller and all keys in the right subtree are larger (whole subtrees, not just children).
@@ -2223,57 +2806,68 @@ Typical asks: validate a BST, kth smallest (inorder with a counter), lowest comm
 # Heaps and priority queues
 <!-- mins: 12 | tags: dsa, heap, priority-queue, heapify, heap-sort -->
 
+> [!TLDR]
+> A binary heap is a complete binary tree stored in an array where every parent beats its children, so the best item is always at index 0. Push sifts up and pop sifts down, both O(log n); building from n items is O(n). Use it whenever you repeatedly need the current min or max: top-k, merge k lists, Dijkstra, running median.
+
 ## Why heaps exist
 
 Many problems repeatedly ask "give me the smallest (or largest) item" while items keep arriving: task schedulers, Dijkstra, merging k sorted lists, top-k, running median.
 
-A sorted array gives O(1) min but O(n) insert. A heap gives O(1) peek, O(log n) insert and O(log n) remove-min. It only keeps enough order to know the top, which is why it is cheaper than full sorting.
+> [!KEY]
+> A sorted array gives O(1) min but O(n) insert. A heap gives O(1) peek, O(log n) insert and O(log n) remove-min. It only keeps enough order to know the top, which is why it is cheaper than full sorting.
 
 ## Intuition: a company hierarchy
 
-In a min-heap, every manager is smaller than (ranks above) their direct reports. The CEO at the top is the overall minimum. Nobody cares how siblings compare to each other. When a new hire arrives, they start at the bottom and get promoted while smaller than their manager.
+> [!ANALOGY] A company hierarchy
+> In a min-heap, every manager is smaller than (ranks above) their direct reports. The CEO at the top is the overall minimum. Nobody cares how siblings compare to each other. When a new hire arrives, they start at the bottom and get promoted while smaller than their manager.
 
 ## Structure
 
 A binary heap is a complete binary tree stored in an array with no pointers:
 
+```diagram
+{"type":"array","title":"The array [1, 3, 5, 7, 4] ...","rows":[{"label":"h","cells":[1,3,5,7,4],"hl":[1],"ok":[3,4]}],"pointers":[{"at":1,"label":"i = 1"}],
+ "caption":"Children of index 1 are 2*1 + 1 = 3 and 2*1 + 2 = 4 (green); the parent of 3 or 4 is (i - 1) / 2 = 1."}
+```
+
+```diagram
+{"type":"tree","title":"... is this tree (index under each node)","root":{"id":"i0","label":"1","sub":"0","children":[{"id":"i1","label":"3","sub":"1","hl":true,"children":[{"id":"i3","label":"7","sub":"3"},{"id":"i4","label":"4","sub":"4"}]},{"id":"i2","label":"5","sub":"2"}]},
+ "caption":"Level by level, left to right, is exactly array order. That is why no pointers are needed."}
+```
+
 ```text
-array: [1, 3, 5, 7, 4]
-index:  0  1  2  3  4
-
-          1(0)
-         /    \
-      3(1)    5(2)
-      /  \
-   7(3)  4(4)
-
 parent(i) = (i - 1) / 2
 left(i)   = 2i + 1
 right(i)  = 2i + 2
 ```
 
-**Heap property (min-heap):** every node is less than or equal to its children. So the minimum is at index 0. Because the tree is complete, its height is floor(log2 n).
+> [!KEY] Heap property (min-heap)
+> Every node is less than or equal to its children. So the minimum is at index 0. Because the tree is complete, its height is floor(log2 n).
 
 ## Sift up (insert)
 
 Append the new value at the end, then swap it with its parent while it is smaller.
 
-```text
-push 2 into [1, 3, 5, 7, 4]
-append       [1, 3, 5, 7, 4, 2]   2 at index 5, parent index 2 holds 5
-2 < 5 swap   [1, 3, 2, 7, 4, 5]   2 at index 2, parent index 0 holds 1
-2 > 1 stop
+```diagram
+{"type":"tree","title":"push 2 into [1, 3, 5, 7, 4]","root":{"id":"i0","label":"1","children":[{"id":"i1","label":"3","children":[{"id":"i3","label":"7"},{"id":"i4","label":"4"}]},{"id":"i2","label":"5","children":[{"id":"i5","label":"2"}]}]},
+ "steps":[
+  {"hl":["i5"],"note":"Append 2 at index 5 (the next free slot keeps the tree complete). Array: [1, 3, 5, 7, 4, 2]."},
+  {"hl":["i2","i5"],"note":"Its parent (index 2) holds 5. 2 < 5, so swap."},
+  {"hl":["i0","i2"],"labels":{"i2":"2","i5":"5"},"note":"2 is now at index 2: [1, 3, 2, 7, 4, 5]. Its parent (index 0) holds 1."},
+  {"ok":["i0","i2"],"labels":{"i2":"2","i5":"5"},"note":"2 > 1: stop. At most height = floor(log2 n) swaps: O(log n)."}]}
 ```
 
 ## Sift down (pop)
 
 Move the last element to the root, shrink, then swap it with its smaller child while it is larger than that child.
 
-```text
-pop from [1, 3, 2, 7, 4, 5]
-move last to root   [5, 3, 2, 7, 4]    removed 1
-children of 5: 3, 2 -> smaller is 2 (index 2); 5 > 2 swap   [2, 3, 5, 7, 4]
-5 at index 2 has no children (5 and 6 are out of range) -> stop
+```diagram
+{"type":"tree","title":"pop from [1, 3, 2, 7, 4, 5]","root":{"id":"i0","label":"1","children":[{"id":"i1","label":"3","children":[{"id":"i3","label":"7"},{"id":"i4","label":"4"}]},{"id":"i2","label":"2","children":[{"id":"i5","label":"5"}]}]},
+ "steps":[
+  {"hl":["i0"],"note":"The answer is the root, 1. Remove it."},
+  {"root":{"id":"i0","label":"5","children":[{"id":"i1","label":"3","children":[{"id":"i3","label":"7"},{"id":"i4","label":"4"}]},{"id":"i2","label":"2"}]},"hl":["i0"],"note":"Move the last element (5) to the root and shrink: [5, 3, 2, 7, 4]. The shape stays complete."},
+  {"root":{"id":"i0","label":"5","children":[{"id":"i1","label":"3","children":[{"id":"i3","label":"7"},{"id":"i4","label":"4"}]},{"id":"i2","label":"2"}]},"hl":["i0","i2"],"note":"Children are 3 and 2; the smaller is 2. 5 > 2, so swap with it (swapping with 3 would put 3 above 2)."},
+  {"root":{"id":"i0","label":"2","children":[{"id":"i1","label":"3","children":[{"id":"i3","label":"7"},{"id":"i4","label":"4"}]},{"id":"i2","label":"5"}]},"ok":["i0","i2"],"note":"[2, 3, 5, 7, 4]. Index 2 has no children (5 and 6 are out of range): stop."}]}
 ```
 
 ## Implementation
@@ -2312,7 +2906,25 @@ public:
 
 Building a heap by n pushes costs O(n log n). Bottom-up heapify is faster: sift down every non-leaf node, from index n/2 - 1 back to 0.
 
-Why O(n): half the nodes are leaves (no work), a quarter can sink at most 1 level, an eighth at most 2, and so on. Total work is n/4 * 1 + n/8 * 2 + n/16 * 3 + ... which is at most n. Most nodes are near the bottom, where sifting down is cheap.
+```diagram
+{"type":"array","title":"Bottom-up heapify of [5, 3, 8, 1, 4] (min-heap)","rows":[{"label":"h","cells":[5,3,8,1,4]}],"note":"Leaves (indexes 2, 3, 4) are already heaps.",
+ "steps":[
+  {"rows":[{"label":"h","cells":[5,3,8,1,4],"dim":[2,3,4]}],"note":"n = 5, so start at n/2 - 1 = 1. Leaves need no work."},
+  {"rows":[{"label":"h","cells":[5,3,8,1,4],"hl":[1],"ok":[3,4]}],"pointers":[{"at":1,"label":"i"}],"note":"i = 1 (value 3): children 1 and 4. The smaller, 1, beats 3: swap."},
+  {"rows":[{"label":"h","cells":[5,1,8,3,4],"ok":[1]}],"pointers":[{"at":1,"label":"i"}],"note":"Subtree at index 1 is a heap: [1 over 3, 4]."},
+  {"rows":[{"label":"h","cells":[5,1,8,3,4],"hl":[0],"ok":[1,2]}],"pointers":[{"at":0,"label":"i"}],"note":"i = 0 (value 5): children 1 and 8; swap with 1."},
+  {"rows":[{"label":"h","cells":[1,5,8,3,4],"hl":[1],"ok":[3,4]}],"pointers":[{"at":1,"label":"5 sinks"}],"note":"5 keeps sinking: its children are 3 and 4; swap with 3."},
+  {"rows":[{"label":"h","cells":[1,3,8,5,4],"ok":[0,1,2,3,4]}],"note":"Done: [1, 3, 8, 5, 4] is a min-heap. Only 3 swaps, because most nodes sit near the bottom."}]}
+```
+
+> [!MATH] Why heapify is O(n)
+> Half the nodes are leaves (no work), a quarter can sink at most 1 level, an eighth at most 2, and so on:
+>
+> $$
+> \sum_{h \ge 1} \frac{n}{2^{h+1}} \cdot h = \frac{n}{2} \sum_{h \ge 1} \frac{h}{2^{h}} = \frac{n}{2} \cdot 2 = n
+> $$
+>
+> Here h is how far a node can sink and \( n/2^{h+1} \) is how many nodes can sink that far. Most nodes are near the bottom, where sifting down is cheap; pushing one by one instead sifts up from the bottom, where most nodes are, costing O(n log n).
 
 ## Heap sort
 
@@ -2339,7 +2951,8 @@ priority_queue<int> pqFromV(v.begin(), v.end());
 make_heap(v.begin(), v.end());                             // or work on the vector directly
 ```
 
-The comparator is "backwards": with `less` (the default) the largest element is on top. Remember: comparator true means "a goes below b".
+> [!PITFALL] The backwards comparator
+> With `less` (the default) the largest element is on top. Remember: comparator true means "a goes below b".
 
 ## Common heap techniques
 
@@ -2348,16 +2961,26 @@ The comparator is "backwards": with `less` (the default) the largest element is 
 - **Running median:** max-heap for the lower half, min-heap for the upper half, kept balanced.
 - **No decrease-key in std::priority_queue:** push a new entry and skip stale ones when popped (lazy deletion). This is the standard Dijkstra trick.
 
+> [!DEEP] Beyond the binary heap
+> - **d-ary heaps:** with d children per node, height drops to \( \log_d n \), so push is cheaper, but pop compares d children per level. A 4-ary heap is often faster than binary in practice because the children sit in one cache line.
+> - **Decrease-key matters for Dijkstra:** with a binary heap Dijkstra is O((V + E) log V). Fibonacci heaps (Fredman and Tarjan, 1984) give O(1) amortized decrease-key and O(log n) amortized pop, so Dijkstra becomes O(E + V log V), but their constants are large; pairing heaps are the practical compromise.
+> - **Lazy deletion cost:** with duplicates the heap can hold up to E entries, so pops cost O(log E) = O(log V) since E < V^2. Same asymptotics, simpler code.
+> - **Indexed heap:** store each key's position in a side array so decrease-key can sift up in O(log n); used when E is huge and memory matters.
+> - **Heap sort's weakness** is memory access: sift-down jumps from i to 2i + 1, so for large n almost every level is a cache miss, which is why it loses to quicksort and merge sort in practice despite O(1) space.
+
 ## Common pitfalls
+
+> [!PITFALL] Wrong heap for top-k
+> Using a max-heap of size k for "k largest" evicts the wrong element. You want a min-heap of size k so the smallest of the current top k is the one evicted.
 
 - Expecting `priority_queue` to be a min-heap by default. It is a max-heap.
 - Iterating a heap expecting sorted order. Only the top is guaranteed.
-- Using a max-heap of size k for "k largest" (you want a min-heap so the smallest of the k is evicted).
 - Calling `top()` on an empty heap.
 
 ### Interview angle
 
-"Kth largest", "k closest", "top k frequent", "merge k sorted", "schedule by earliest deadline": all heap signals. Explain why the heap size is k and give O(n log k). For kth largest also mention quickselect (O(n) average) as an alternative.
+> [!INTERVIEW]
+> "Kth largest", "k closest", "top k frequent", "merge k sorted", "schedule by earliest deadline": all heap signals. Explain why the heap size is k and give O(n log k). For kth largest also mention quickselect (O(n) average) as an alternative.
 
 ### Practice
 - [Last Stone Weight](https://leetcode.com/problems/last-stone-weight/) (Easy) - basic max-heap
@@ -2366,6 +2989,11 @@ The comparator is "backwards": with `less` (the default) the largest element is 
 - [K Closest Points to Origin](https://leetcode.com/problems/k-closest-points-to-origin/) (Medium) - custom comparator
 - [Merge k Sorted Lists](https://leetcode.com/problems/merge-k-sorted-lists/) (Hard) - heap of heads
 - [Find Median from Data Stream](https://leetcode.com/problems/find-median-from-data-stream/) (Hard) - two heaps
+
+> [!REMEMBER]
+> - Array heap: parent (i - 1) / 2, children 2i + 1 and 2i + 2; the root is the min (or max).
+> - Push = append + sift up; pop = move last to root + sift down toward the smaller child; both O(log n). Heapify is O(n).
+> - `priority_queue` is a max-heap by default; for k largest keep a size-k min-heap: O(n log k).
 
 ### Check yourself
 - How are parent and children indices computed in an array heap? :: parent = (i - 1) / 2, left = 2i + 1, right = 2i + 2.
@@ -2386,6 +3014,9 @@ The comparator is "backwards": with `less` (the default) the largest element is 
 # Graphs 1: representations and BFS
 <!-- mins: 13 | tags: dsa, graphs, adjacency-list, bfs, shortest-path -->
 
+> [!TLDR]
+> A graph is vertices plus edges; store it as an adjacency list by default (O(V + E) space). BFS explores outward ring by ring with a queue, so the first time it reaches a vertex is along a shortest path in an unweighted graph. Mark vertices visited when you enqueue them; the whole search is O(V + E).
+
 ## Why graphs exist
 
 A graph models things (vertices) and relationships between them (edges): roads between cities, friendships, course prerequisites, web links, states in a puzzle. Trees and linked lists are special graphs. Once you can see a problem as a graph, a small set of algorithms solves a huge range of problems.
@@ -2402,16 +3033,22 @@ A graph models things (vertices) and relationships between them (edges): roads b
 
 ## Representations
 
-```text
-undirected graph:          adjacency list:        adjacency matrix:
-                                                     0 1 2 3 4
-  0 --- 1 --- 3            0: 1 2               0 [ 0 1 1 0 0 ]
-  |     |                  1: 0 3 4             1 [ 1 0 0 1 1 ]
-  2 --- 4                  2: 0 4               2 [ 1 0 0 0 1 ]
-                           3: 1                 3 [ 0 1 0 0 0 ]
-                           4: 1 2               4 [ 0 1 1 0 0 ]
+One undirected graph, three ways to store it. Edge list: (0,1) (0,2) (1,3) (1,4) (2,4).
 
-edge list: (0,1) (0,2) (1,3) (1,4) (2,4)
+```diagram
+{"type":"graph","title":"The graph","nodes":[{"id":"0","x":0,"y":0},{"id":"1","x":1.5,"y":0},{"id":"3","x":3,"y":0},{"id":"2","x":0,"y":1.5},{"id":"4","x":1.5,"y":1.5}],
+ "edges":[{"from":"0","to":"1"},{"from":"1","to":"3"},{"from":"0","to":"2"},{"from":"1","to":"4"},{"from":"2","to":"4"}]}
+```
+
+```diagram
+{"type":"array","title":"Adjacency list: adj[u] = neighbours of u","rows":[{"label":"0","cells":[1,2],"indices":false},{"label":"1","cells":[0,3,4],"hl":[0,1,2],"indices":false},{"label":"2","cells":[0,4],"indices":false},{"label":"3","cells":[1],"indices":false},{"label":"4","cells":[1,2],"indices":false}],
+ "caption":"Each undirected edge appears twice (once per end), so the total length is 2E. Iterating the neighbours of 1 touches exactly deg(1) = 3 cells."}
+```
+
+```diagram
+{"type":"matrix","title":"Adjacency matrix: m[u][v] = 1 if u-v is an edge","rows":["0","1","2","3","4"],"cols":["0","1","2","3","4"],
+ "values":[[0,1,1,0,0],[1,0,0,1,1],[1,0,0,0,1],[0,1,0,0,0],[0,1,1,0,0]],"hl":[[1,3],[3,1]],
+ "caption":"Symmetric for undirected graphs. Checking an edge is one lookup, but V^2 cells are stored even when most are 0."}
 ```
 
 | | Adjacency list | Adjacency matrix | Edge list |
@@ -2438,9 +3075,11 @@ vector<vector<pair<int,int>>> wadj(n);
 
 ## BFS: intuition
 
-Drop a stone in a pond. Ripples spread outward one ring at a time. BFS visits all vertices at distance 1, then all at distance 2, and so on. Because it explores in order of distance, the first time BFS reaches a vertex is via a shortest path (counting edges).
+> [!ANALOGY] Ripples in a pond
+> Drop a stone in a pond. Ripples spread outward one ring at a time. BFS visits all vertices at distance 1, then all at distance 2, and so on.
 
-The ring-by-ring order comes from a queue: vertices discovered earlier are processed earlier.
+> [!KEY]
+> Because BFS explores in order of distance, the first time it reaches a vertex is via a shortest path (counting edges). The ring-by-ring order comes from a queue: vertices discovered earlier are processed earlier.
 
 ## BFS: code
 
@@ -2465,18 +3104,18 @@ vector<int> bfs(const vector<vector<int>>& adj, int src) {
 
 ## Worked trace
 
-BFS from 0 on the graph above:
+BFS from 0 on the graph above (blue = in the queue, green = popped and finished, label = dist):
 
-```text
-init           queue [0]        dist [0  -  -  -  -]
-pop 0: 1, 2    queue [1, 2]     dist [0  1  1  -  -]
-pop 1: 0 seen, 3 new, 4 new
-               queue [2, 3, 4]  dist [0  1  1  2  2]
-pop 2: 0 seen, 4 seen
-               queue [3, 4]
-pop 3: 1 seen  queue [4]
-pop 4: 1 seen, 2 seen
-               queue []         final dist [0 1 1 2 2]
+```diagram
+{"type":"graph","title":"BFS from 0","nodes":[{"id":"0","x":0,"y":0},{"id":"1","x":1.5,"y":0},{"id":"3","x":3,"y":0},{"id":"2","x":0,"y":1.5},{"id":"4","x":1.5,"y":1.5}],
+ "edges":[{"from":"0","to":"1"},{"from":"1","to":"3"},{"from":"0","to":"2"},{"from":"1","to":"4"},{"from":"2","to":"4"}],
+ "steps":[
+  {"hl":["0"],"notes":{"0":"d=0"},"note":"Init: dist[0] = 0. queue [0]."},
+  {"done":["0"],"hl":["1","2"],"hlEdges":[["0","1"],["0","2"]],"notes":{"0":"d=0","1":"d=1","2":"d=1"},"note":"Pop 0: discover 1 and 2 at distance 1, marking them as they are pushed. queue [1, 2]."},
+  {"done":["0","1"],"hl":["2","3","4"],"hlEdges":[["0","1"],["0","2"],["1","3"],["1","4"]],"notes":{"0":"d=0","1":"d=1","2":"d=1","3":"d=2","4":"d=2"},"note":"Pop 1: 0 is already seen; 3 and 4 are new at distance 2. queue [2, 3, 4]."},
+  {"done":["0","1","2"],"hl":["3","4"],"hlEdges":[["0","1"],["0","2"],["1","3"],["1","4"]],"notes":{"0":"d=0","1":"d=1","2":"d=1","3":"d=2","4":"d=2"},"note":"Pop 2: 0 and 4 are already seen, so nothing is pushed. 4 is not enqueued twice. queue [3, 4]."},
+  {"done":["0","1","2","3"],"hl":["4"],"hlEdges":[["0","1"],["0","2"],["1","3"],["1","4"]],"notes":{"0":"d=0","1":"d=1","2":"d=1","3":"d=2","4":"d=2"},"note":"Pop 3: neighbour 1 already seen. queue [4]."},
+  {"done":["0","1","2","3","4"],"hlEdges":[["0","1"],["0","2"],["1","3"],["1","4"]],"notes":{"0":"d=0","1":"d=1","2":"d=1","3":"d=2","4":"d=2"},"note":"Pop 4: all neighbours seen. queue []. dist = [0, 1, 1, 2, 2]; highlighted edges form the BFS (shortest-path) tree."}]}
 ```
 
 ## Reconstructing the path
@@ -2500,16 +3139,26 @@ Each vertex is enqueued at most once, and each adjacency list is scanned once: O
 - **0-1 BFS:** edge weights 0 or 1, using a deque (push_front for 0, push_back for 1).
 - **Weighted shortest paths** need Dijkstra (a heap instead of a queue). Plain BFS is only correct when all edges have equal weight.
 
+> [!DEEP] Why BFS is correct, and when it is not enough
+> - **Invariant:** at every moment the queue holds vertices with distances d, d, ..., d, d+1, ..., d+1: at most two consecutive values, in non-decreasing order. Popping a vertex at distance d can only push vertices at d + 1 to the back, so the invariant survives. Hence vertices are finalised in order of distance, and the first discovery of v uses a shortest path (by induction on distance).
+> - **0-1 BFS** keeps the same "two values" invariant with a deque: a 0-edge keeps distance d, so it goes to the front. It is Dijkstra specialised to weights {0, 1}, in O(V + E).
+> - **Bidirectional BFS:** search from both source and target and stop when the frontiers meet. With branching factor b and distance d, that explores about \( 2b^{d/2} \) states instead of \( b^d \), a huge win in word-ladder-style state spaces.
+> - **Implicit graphs:** in puzzle problems you never build adj; neighbours are generated on the fly from the state (a string, a board, a bitmask), and `visited` is a hash set of states.
+> - **Memory:** BFS holds a whole frontier, which on a wide graph can be O(V); iterative deepening DFS trades extra time for O(d) memory when the frontier is too large.
+
 ## Common pitfalls
 
-- Marking visited when popping instead of when pushing. A vertex can then be enqueued many times, blowing up time and memory.
+> [!PITFALL] Marking visited on pop
+> Marking visited when popping instead of when pushing lets a vertex be enqueued many times (once per already-discovered neighbour), blowing up time and memory. Mark it the moment you push it.
+
 - Forgetting the graph might be disconnected: some vertices stay at -1.
 - Adding only one direction for an undirected edge.
 - Using BFS for weighted shortest paths.
 
 ### Interview angle
 
-"Minimum number of steps/moves/transformations" in an unweighted setting is the classic BFS signal (word ladder, knight moves, open the lock). Say: "Each state is a vertex, each move an edge, all edges cost 1, so BFS gives the shortest path in O(V + E)."
+> [!INTERVIEW]
+> "Minimum number of steps/moves/transformations" in an unweighted setting is the classic BFS signal (word ladder, knight moves, open the lock). Say: "Each state is a vertex, each move an edge, all edges cost 1, so BFS gives the shortest path in O(V + E)."
 
 ### Practice
 - [Find if Path Exists in Graph](https://leetcode.com/problems/find-if-path-exists-in-graph/) (Easy) - build the list, BFS
@@ -2517,6 +3166,11 @@ Each vertex is enqueued at most once, and each adjacency list is scanned once: O
 - [Number of Islands](https://leetcode.com/problems/number-of-islands/) (Medium) - BFS on a grid
 - [Rotting Oranges](https://leetcode.com/problems/rotting-oranges/) (Medium) - multi-source BFS
 - [Shortest Path in Binary Matrix](https://leetcode.com/problems/shortest-path-in-binary-matrix/) (Medium) - 8-direction BFS distances
+
+> [!REMEMBER]
+> - Default to an adjacency list: O(V + E) space; build it from the edge list (both directions if undirected).
+> - BFS = queue + mark on push; first discovery is a shortest path in edge count; O(V + E).
+> - Weighted edges need Dijkstra; weights 0/1 need 0-1 BFS with a deque.
 
 ### Check yourself
 - Compare adjacency list and matrix in space and edge lookup. :: List O(V + E) space, edge check O(deg); matrix O(V^2) space, edge check O(1).
@@ -2537,13 +3191,17 @@ Each vertex is enqueued at most once, and each adjacency list is scanned once: O
 # Graphs 2: DFS, components and grids
 <!-- mins: 13 | tags: dsa, graphs, dfs, cycle-detection, components, grids -->
 
+> [!TLDR]
+> DFS goes as deep as possible, then backtracks, marking vertices so nothing is explored twice: O(V + E). It counts connected components (outer loop over all vertices), detects directed cycles with white/gray/black colours, and floods grids, which are graphs whose neighbours come from direction arrays.
+
 ## Why DFS exists
 
 BFS answers "how far". DFS answers "what is reachable, and what is the structure": connected components, cycles, topological order, paths, and anything where you explore one possibility fully before trying the next (backtracking is DFS over choices).
 
 ## Intuition: exploring a maze with a ball of string
 
-Walk down a corridor as far as you can. At a dead end, follow the string back to the last junction with an unexplored corridor and take it. Chalk-mark every junction you visit so you never re-explore it. That is DFS: go deep, backtrack, and keep a visited set.
+> [!ANALOGY] A maze, a ball of string and chalk
+> Walk down a corridor as far as you can. At a dead end, follow the string back to the last junction with an unexplored corridor and take it. Chalk-mark every junction you visit so you never re-explore it. That is DFS: go deep, backtrack, and keep a visited set.
 
 ## Recursive DFS
 
@@ -2556,6 +3214,24 @@ void dfs(int u, const vector<vector<int>>& adj, vector<bool>& visited) {
 ```
 
 O(V + E) time with an adjacency list, O(V) space (visited array plus recursion depth up to V).
+
+Step through recursive DFS from 0 on the graph from the BFS lesson, with `adj[0] = {1, 2}`, `adj[1] = {0, 3, 4}`, `adj[2] = {0, 4}`, `adj[3] = {1}`, `adj[4] = {1, 2}` (blue = on the call stack, green = finished):
+
+```diagram
+{"type":"graph","title":"Recursive DFS from 0","nodes":[{"id":"0","x":0,"y":0},{"id":"1","x":1.5,"y":0},{"id":"3","x":3,"y":0},{"id":"2","x":0,"y":1.5},{"id":"4","x":1.5,"y":1.5}],
+ "edges":[{"from":"0","to":"1"},{"from":"1","to":"3"},{"from":"0","to":"2"},{"from":"1","to":"4"},{"from":"2","to":"4"}],
+ "steps":[
+  {"hl":["0"],"notes":{"0":"1st"},"note":"dfs(0). Call stack: [0]."},
+  {"hl":["0","1"],"hlEdges":[["0","1"]],"notes":{"0":"1st","1":"2nd"},"note":"First neighbour of 0 is 1: go deep. Stack: [0, 1]."},
+  {"hl":["0","1","3"],"hlEdges":[["0","1"],["1","3"]],"notes":{"0":"1st","1":"2nd","3":"3rd"},"note":"From 1: 0 is visited, so go to 3. Stack: [0, 1, 3]."},
+  {"hl":["0","1"],"done":["3"],"hlEdges":[["0","1"],["1","3"]],"notes":{"0":"1st","1":"2nd","3":"3rd"},"note":"3's only neighbour is visited: dead end, backtrack to 1."},
+  {"hl":["0","1","4"],"done":["3"],"hlEdges":[["0","1"],["1","3"],["1","4"]],"notes":{"0":"1st","1":"2nd","3":"3rd","4":"4th"},"note":"Next neighbour of 1 is 4. Stack: [0, 1, 4]."},
+  {"hl":["0","1","4","2"],"done":["3"],"hlEdges":[["0","1"],["1","3"],["1","4"],["4","2"]],"notes":{"0":"1st","1":"2nd","3":"3rd","4":"4th","2":"5th"},"note":"From 4: 1 visited, go to 2. Stack depth 4: the deepest point."},
+  {"done":["0","1","2","3","4"],"hlEdges":[["0","1"],["1","3"],["1","4"],["4","2"]],"notes":{"0":"1st","1":"2nd","3":"3rd","4":"4th","2":"5th"},"note":"2's neighbours are all visited; everything unwinds. When 0 finally checks 2, it is already visited. Highlighted edges form the DFS tree."}]}
+```
+
+> [!KEY]
+> Compare with BFS on the same graph: BFS reached 2 second (distance 1), DFS reached it last via a long detour. DFS order says nothing about distance.
 
 ## Iterative DFS
 
@@ -2594,7 +3270,8 @@ int countComponents(int n, const vector<vector<int>>& adj) {
 }
 ```
 
-The outer loop matters: a single DFS from vertex 0 only sees 0's component.
+> [!PITFALL]
+> The outer loop matters: a single DFS from vertex 0 only sees 0's component.
 
 ## Visited states: white, gray, black
 
@@ -2604,7 +3281,8 @@ For cycle detection in directed graphs, a boolean visited is not enough. Use thr
 - **Gray (1):** on the current recursion path (started, not finished).
 - **Black (2):** fully finished; all descendants explored.
 
-An edge to a gray vertex points back to an ancestor on the current path: a back edge, meaning a cycle. An edge to a black vertex is safe; that vertex was fully explored with no cycle through it.
+> [!KEY]
+> An edge to a gray vertex points back to an ancestor on the current path: a back edge, meaning a cycle. An edge to a black vertex is safe; that vertex was fully explored with no cycle through it.
 
 ```cpp
 // Returns true if a cycle is reachable from u in a directed graph.
@@ -2619,27 +3297,34 @@ bool hasCycle(int u, const vector<vector<int>>& adj, vector<int>& color) {
 }
 ```
 
-Trace on edges 0->1, 1->2, 2->0, and 0->3:
+Step through edges 0->1, 1->2, 2->0, and 0->3 (blue = gray, green = black, plain = white):
 
-```text
-visit 0      color [G W W W]
-  visit 1    color [G G W W]
-    visit 2  color [G G G W]
-      edge 2->0: 0 is gray -> cycle found
+```diagram
+{"type":"graph","title":"Directed cycle: 0 -> 1 -> 2 -> 0","nodes":[{"id":"0","x":0,"y":1},{"id":"1","x":1.5,"y":0},{"id":"2","x":3,"y":1},{"id":"3","x":0,"y":2.5}],
+ "edges":[{"from":"0","to":"1","directed":true},{"from":"1","to":"2","directed":true},{"from":"2","to":"0","directed":true},{"from":"0","to":"3","directed":true}],
+ "steps":[
+  {"hl":["0"],"notes":{"0":"gray"},"note":"visit 0: colour it gray (on the current path)."},
+  {"hl":["0","1"],"hlEdges":[["0","1"]],"notes":{"0":"gray","1":"gray"},"note":"0 -> 1: 1 is white, recurse. Path: 0, 1."},
+  {"hl":["0","1","2"],"hlEdges":[["0","1"],["1","2"]],"notes":{"0":"gray","1":"gray","2":"gray"},"note":"1 -> 2: white, recurse. Path: 0, 1, 2."},
+  {"hl":["0","1","2"],"hlEdges":[["0","1"],["1","2"],["2","0"]],"notes":{"0":"gray","1":"gray","2":"gray"},"note":"2 -> 0: 0 is gray, an ancestor on the current path. Back edge: cycle found, return true. (0 -> 3 is never needed.)"}]}
 ```
 
 Now edges 0->1, 0->2, 1->2 (no cycle, a diamond):
 
-```text
-visit 0       color [G W W]
-  visit 1     color [G G W]
-    visit 2   color [G G G] -> no edges -> black [G G B]
-  1 done      color [G B B]
-  edge 0->2: 2 is black -> safe (not a cycle)
-0 done        color [B B B] -> no cycle
+```diagram
+{"type":"graph","title":"Diamond: no cycle","nodes":[{"id":"0","x":0,"y":1},{"id":"1","x":1.5,"y":0},{"id":"2","x":3,"y":1}],
+ "edges":[{"from":"0","to":"1","directed":true},{"from":"0","to":"2","directed":true},{"from":"1","to":"2","directed":true}],
+ "steps":[
+  {"hl":["0"],"notes":{"0":"gray"},"note":"visit 0: gray."},
+  {"hl":["0","1"],"hlEdges":[["0","1"]],"notes":{"0":"gray","1":"gray"},"note":"0 -> 1: white, recurse."},
+  {"hl":["0","1","2"],"hlEdges":[["0","1"],["1","2"]],"notes":{"0":"gray","1":"gray","2":"gray"},"note":"1 -> 2: white, recurse."},
+  {"hl":["0","1"],"done":["2"],"hlEdges":[["0","1"],["1","2"]],"notes":{"0":"gray","1":"gray","2":"black"},"note":"2 has no out-edges: finished, black."},
+  {"hl":["0"],"done":["1","2"],"hlEdges":[["0","1"],["1","2"]],"notes":{"0":"gray","1":"black","2":"black"},"note":"1 is finished: black."},
+  {"done":["0","1","2"],"hlEdges":[["0","1"],["1","2"],["0","2"]],"notes":{"0":"black","1":"black","2":"black"},"note":"0 -> 2: 2 is black, so it is safe, not a cycle. 0 finishes. No cycle."}]}
 ```
 
-With only a boolean visited, the edge 0->2 would look like a cycle. That is why black exists.
+> [!PITFALL] Boolean visited in directed graphs
+> With only a boolean visited, the edge 0->2 in the diamond would look like a cycle. That is why black exists: "visited" must distinguish "still on my path" from "finished earlier".
 
 **Undirected graphs** are simpler: a cycle exists if DFS meets a visited neighbour that is not the vertex it came from (pass `parent` down). Or use union-find.
 
@@ -2666,17 +3351,19 @@ int numIslands(vector<vector<char>>& g) {
 }
 ```
 
-```text
-grid        scan (0,0)='1' -> count 1, sink   scan (1,2)='1' -> count 2, sink
-1 1 0       0 0 0                              0 0 0
-0 0 1       0 0 1                              0 0 0
-0 1 1       0 1 1                              0 0 0
-total islands = 2
+```diagram
+{"type":"matrix","title":"Number of islands on a 3 x 3 grid","rows":["r0","r1","r2"],"cols":["c0","c1","c2"],"values":[[1,1,0],[0,0,1],[0,1,1]],"note":"Scan row by row.",
+ "steps":[
+  {"hl":[[0,0]],"note":"Scan reaches (0,0) = 1: new island, count = 1. Start sinking."},
+  {"values":[[0,0,0],[0,0,1],[0,1,1]],"hl":[[0,0],[0,1]],"note":"sink turns (0,0) and its land neighbour (0,1) into 0. Island 1 is gone."},
+  {"values":[[0,0,0],[0,0,1],[0,1,1]],"hl":[[1,2]],"note":"Scan continues over zeros until (1,2) = 1: count = 2."},
+  {"values":[[0,0,0],[0,0,0],[0,0,0]],"hl":[[1,2],[2,2],[2,1]],"note":"sink spreads (1,2) -> (2,2) -> (2,1). The rest of the scan sees only water: 2 islands."}]}
 ```
 
 O(R * C) time: each cell is sunk at most once and checked from at most 4 neighbours.
 
-Overwriting the grid saves memory but mutates input. Ask first, or use a separate `visited` array. On a 1000 x 1000 all-land grid, recursion depth can reach 1e6 and overflow the stack: use BFS or an iterative stack for large grids.
+> [!PITFALL] Mutating input and deep recursion
+> Overwriting the grid saves memory but mutates input. Ask first, or use a separate `visited` array. On a 1000 x 1000 all-land grid, recursion depth can reach 1e6 and overflow the stack: use BFS or an iterative stack for large grids.
 
 ## BFS or DFS?
 
@@ -2689,6 +3376,12 @@ Overwriting the grid saves memory but mutates input. Ask first, or use a separat
 | Explore all paths / choices | DFS (backtracking) |
 | Very deep graphs | BFS or iterative DFS |
 
+> [!DEEP] What DFS timestamps reveal
+> - **Edge classification** (directed DFS): a *tree* edge discovers a white vertex; a *back* edge goes to a gray ancestor (cycle); a *forward* edge goes to a black descendant; a *cross* edge goes to a black vertex in another branch. In undirected DFS only tree and back edges exist.
+> - **Topological order:** in a DAG, the reverse of finishing order is a valid topological sort, because every edge u -> v has v finishing before u.
+> - **Low-link values** (Tarjan, 1972): record each vertex's discovery time and the earliest discovery time reachable through one back edge from its subtree. This single DFS finds bridges, articulation points and strongly connected components in O(V + E).
+> - **Iterative DFS with colours:** the simple "mark on pop" stack version does not know when a vertex finishes, so it cannot colour black. For cycle detection or postorder iteratively, push (vertex, next-neighbour-index) frames and pop a frame only when its neighbours are exhausted; that is an exact simulation of recursion.
+
 ## Common pitfalls
 
 - Forgetting the outer loop over all vertices, so disconnected parts are missed.
@@ -2699,7 +3392,8 @@ Overwriting the grid saves memory but mutates input. Ask first, or use a separat
 
 ### Interview angle
 
-Expect grid problems (islands, flood fill, surrounded regions) and dependency problems (course schedule: directed cycle detection). State the graph model explicitly: "Cells are vertices, adjacent land cells share an edge, so islands are connected components."
+> [!INTERVIEW]
+> Expect grid problems (islands, flood fill, surrounded regions) and dependency problems (course schedule: directed cycle detection). State the graph model explicitly: "Cells are vertices, adjacent land cells share an edge, so islands are connected components."
 
 ### Practice
 - [Flood Fill](https://leetcode.com/problems/flood-fill/) (Easy) - grid DFS
@@ -2708,6 +3402,11 @@ Expect grid problems (islands, flood fill, surrounded regions) and dependency pr
 - [Number of Provinces](https://leetcode.com/problems/number-of-provinces/) (Medium) - components from a matrix
 - [Course Schedule](https://leetcode.com/problems/course-schedule/) (Medium) - directed cycle detection
 - [Clone Graph](https://leetcode.com/problems/clone-graph/) (Medium) - DFS with a map old -> new
+
+> [!REMEMBER]
+> - DFS: go deep, backtrack, mark visited; O(V + E). Loop over all vertices to count components.
+> - Directed cycle = edge to a gray (on-path) vertex; black vertices are finished and safe.
+> - Grids are implicit graphs: direction arrays + bounds check first; prefer BFS/iterative for huge grids.
 
 ### Check yourself
 - How do you count connected components? :: Loop over all vertices; for each unvisited one, increment the count and DFS/BFS to mark its whole component.
@@ -2728,33 +3427,40 @@ Expect grid problems (islands, flood fill, surrounded regions) and dependency pr
 # Tries (prefix trees)
 <!-- mins: 10 | tags: dsa, trie, prefix, strings -->
 
+> [!TLDR]
+> A trie stores strings letter by letter along root-to-node paths, so words with a common prefix share nodes. Insert, search and prefix queries cost O(L) for a word of length L, no matter how many words are stored. An `isEnd` flag separates real words from mere prefixes; the price is memory.
+
 ## Why tries exist
 
 A hash set answers "is this exact word present?" in O(L). It cannot efficiently answer "is any word starting with `app`?" or "list all words with this prefix" without scanning every word.
 
-A trie stores strings by sharing common prefixes, so any prefix query costs O(length of prefix), independent of how many words are stored.
+> [!KEY]
+> A trie stores strings by sharing common prefixes, so any prefix query costs O(length of prefix), independent of how many words are stored.
 
 ## Intuition: autocomplete
 
-As you type "a", "ap", "app", your phone narrows the suggestions. Each typed letter moves one step down a tree where each edge is a letter. Every path from the root spells a prefix; nodes marked "end" complete a real word.
+> [!ANALOGY] Autocomplete
+> As you type "a", "ap", "app", your phone narrows the suggestions. Each typed letter moves one step down a tree where each edge is a letter. Every path from the root spells a prefix; nodes marked "end" complete a real word.
 
 ## Structure
 
-Inserting "app", "apple", "bat":
+Inserting "app", "apple", "bat", then running queries (green = a node where a word ends, grey = not created yet):
 
-```text
-root
- |-- a
- |   `-- p
- |       `-- p  (end: "app")
- |           `-- l
- |               `-- e  (end: "apple")
- `-- b
-     `-- a
-         `-- t  (end: "bat")
+```diagram
+{"type":"tree","title":"Trie of app, apple, bat","root":{"id":"r","label":"root","children":[
+  {"id":"a1","label":"a","children":[{"id":"p1","label":"p","children":[{"id":"p2","label":"p","sub":"end","children":[{"id":"l","label":"l","children":[{"id":"e","label":"e","sub":"end"}]}]}]}]},
+  {"id":"b","label":"b","children":[{"id":"a2","label":"a","children":[{"id":"t","label":"t","sub":"end"}]}]}]},
+ "steps":[
+  {"hl":["r","a1","p1","p2"],"ok":["p2"],"dim":["l","e","b","a2","t"],"note":"insert \"app\": create a, p, p and mark the last p as end."},
+  {"hl":["r","a1","p1","p2","l","e"],"ok":["p2","e"],"dim":["b","a2","t"],"note":"insert \"apple\": reuse a, p, p (shared prefix), create l, e, mark e."},
+  {"hl":["r","b","a2","t"],"ok":["p2","e","t"],"note":"insert \"bat\": a new branch from the root."},
+  {"hl":["r","a1","p1"],"ok":["p2","e","t"],"note":"search \"ap\": the path exists but p is not an end node, so false. startsWith \"ap\" only needs the path: true."},
+  {"hl":["r","a1","p1","p2"],"ok":["p2","e","t"],"note":"search \"app\": path exists and isEnd is true: true."},
+  {"hl":["r","a1","p1","p2","l","e"],"ok":["p2","e","t"],"note":"search \"apples\": after e there is no child 's', walk returns nullptr: false. startsWith \"c\": the root has no 'c' child: false."}]}
 ```
 
-"app" and "apple" share the nodes a, p, p. Each node holds up to 26 child links (lowercase letters) and an `isEnd` flag. The flag matters: "ap" is a valid path but not a stored word.
+> [!KEY] The end flag
+> "app" and "apple" share the nodes a, p, p. Each node holds up to 26 child links (lowercase letters) and an `isEnd` flag. The flag matters: "ap" is a valid path but not a stored word.
 
 ## Implementation
 
@@ -2798,15 +3504,15 @@ public:
 
 ## Worked trace
 
-```text
-insert "app": create a, p, p; mark last p end
-insert "apple": reuse a, p, p; create l, e; mark e end
-search "ap"      : walk a -> p, node exists, isEnd false   -> false
-startsWith "ap"  : walk a -> p, node exists                -> true
-search "app"     : walk a -> p -> p, isEnd true            -> true
-search "apples"  : after e, child 's' missing -> nullptr    -> false
-startsWith "c"   : root has no child 'c'                   -> false
-```
+The stepper above walks these operations; here they are in one table for review:
+
+| Operation | Walk | Result |
+|---|---|---|
+| search "ap" | a -> p, isEnd false | false |
+| startsWith "ap" | a -> p exists | true |
+| search "app" | a -> p -> p, isEnd true | true |
+| search "apples" | after e, child 's' missing | false |
+| startsWith "c" | root has no 'c' | false |
 
 ## Complexity
 
@@ -2828,6 +3534,13 @@ The child array is fast (direct indexing) but heavy. A node with 26 pointers is 
 
 The pointer version above never frees its nodes. Interviewers usually accept that; mention a destructor or `unique_ptr` if asked, or use a node pool.
 
+> [!DEEP] Compressed and production tries
+> - **Radix (Patricia) trees** merge chains of single-child nodes into one edge labelled with a whole substring ("pple"), so the node count is at most about twice the number of words. Linux's routing tables and many key-value stores use variants; the Adaptive Radix Tree (Leis et al., 2013) switches node layouts (4, 16, 48, 256 children) by fan-out to stay cache-friendly.
+> - **Double-array tries** pack all child arrays into two integer arrays (base and check) for compact, fast lookups; widely used in tokenisers and morphological analysers.
+> - **Ternary search trees** store one character per node with less/equal/greater children: far less memory than 26-way nodes, at the cost of O(L + log n) lookups.
+> - **Aho-Corasick** (1975) adds failure links to a trie of patterns, turning it into an automaton that finds all occurrences of all patterns in one O(text + matches) pass; it powers `grep -F` with many patterns and intrusion detection.
+> - **Suffix tries/trees/automata** index every suffix of a text for substring queries; the suffix automaton has O(n) states and builds in O(n).
+
 ## Useful extensions
 
 - **Counts:** store `prefixCount` per node (incremented on insert) to answer "how many words start with p" in O(L).
@@ -2847,14 +3560,17 @@ The pointer version above never frees its nodes. Interviewers usually accept tha
 
 ## Common pitfalls
 
-- Forgetting `isEnd`, so prefixes are reported as words.
+> [!PITFALL] Forgetting isEnd
+> Without the end flag, every prefix of a stored word is reported as a word: inserting "apple" would make search("app") true.
+
 - Using `ch - 'a'` when input can contain uppercase letters or other characters.
 - Recreating nodes that already exist on insert, losing earlier words.
 - Underestimating memory when the alphabet or number of words is large.
 
 ### Interview angle
 
-Signals: "prefix", "starts with", "autocomplete", "dictionary of words" combined with search on a board, or many queries against a fixed word list. Be ready to justify trie over hash set by the prefix queries, and to discuss memory.
+> [!INTERVIEW]
+> Signals: "prefix", "starts with", "autocomplete", "dictionary of words" combined with search on a board, or many queries against a fixed word list. Be ready to justify trie over hash set by the prefix queries, and to discuss memory.
 
 ### Practice
 - [Implement Trie (Prefix Tree)](https://leetcode.com/problems/implement-trie-prefix-tree/) (Medium)
@@ -2862,6 +3578,11 @@ Signals: "prefix", "starts with", "autocomplete", "dictionary of words" combined
 - [Replace Words](https://leetcode.com/problems/replace-words/) (Medium) - shortest root prefix
 - [Longest Word in Dictionary](https://leetcode.com/problems/longest-word-in-dictionary/) (Medium) - every prefix must be a word
 - [Word Search II](https://leetcode.com/problems/word-search-ii/) (Hard) - trie + grid DFS
+
+> [!REMEMBER]
+> - Each root-to-node path spells a prefix; shared prefixes share nodes.
+> - search needs the path AND isEnd; startsWith needs only the path. Both O(L).
+> - 26-pointer nodes are about 208 bytes each: use maps, compression or a node pool when memory matters.
 
 ### Check yourself
 - What is the difference between search and startsWith in a trie? :: Both walk the path; search additionally requires the final node's isEnd flag to be true.

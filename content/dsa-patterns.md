@@ -1,6 +1,10 @@
 # 1. How to crack a problem you have never seen
 <!-- mins: 14 | tags: dsa, patterns, problem-solving, strategy -->
 
+> [!TLDR]
+> Signal → pattern: constraints give the target complexity, and words in the statement ("contiguous", "sorted", "next greater", "dependencies", "count ways") point at a pattern.
+> Key insight: the optimal solution is usually brute force minus its repeated work, and every pattern has a precondition you must check before trusting it.
+
 Interviewers rarely ask a problem you have memorised. They ask one you have not seen, and watch how you get from "no idea" to a working approach.
 
 The skill being tested is recognition: reading the statement and constraints, spotting the signals, and mapping them to a small set of known patterns. This lesson is the map. Every later lesson fills in one region of it.
@@ -57,7 +61,42 @@ Values matter too. "Values up to 10^9" kills counting arrays indexed by value. "
 | Range query with point updates | Fenwick or segment tree |
 | O(1) get/put with eviction | Hashmap + linked list |
 
-A signal is a hypothesis, not a verdict. Test it in under a minute: does the pattern's precondition hold? A sliding window needs the validity of a window to change monotonically as it grows; with negative numbers that usually fails.
+The same table as a decision path. Ask the questions top to bottom; the first "yes" gives the pattern to test first, and the right-hand column is where you go when its precondition fails.
+
+```diagram
+{"type":"flow","title":"From signals to a first pattern","gap":[185,80],"nodes":[
+ {"id":"s","label":"Constraints → target O(·)","sub":"n ≤ 20? 5000? 1e5?","kind":"actor","col":0,"row":0,"hl":true},
+ {"id":"q1","label":"Contiguous subarray or substring?","col":0,"row":1},
+ {"id":"p1","label":"Sliding window","sub":"validity monotone","col":1,"row":1},
+ {"id":"r1","label":"Prefix sums + hashmap","sub":"negatives break the window","col":2,"row":1},
+ {"id":"q2","label":"Sorted, or a monotone yes/no?","col":0,"row":2},
+ {"id":"p2","label":"Two pointers / binary search","col":1,"row":2},
+ {"id":"r2","label":"Binary search on the answer","sub":"min the max, max the min","col":2,"row":2},
+ {"id":"q3","label":"Next greater, span, window max?","col":0,"row":3},
+ {"id":"p3","label":"Monotonic stack / deque","col":1,"row":3},
+ {"id":"q4","label":"Tree, graph, grid, dependencies?","col":0,"row":4},
+ {"id":"p4","label":"DFS / BFS","sub":"BFS = fewest steps","col":1,"row":4},
+ {"id":"r4","label":"Topo sort, DSU, Dijkstra","sub":"order, groups, weights","col":2,"row":4},
+ {"id":"q5","label":"Top-k, k-th, running median?","col":0,"row":5},
+ {"id":"p5","label":"Heap / two heaps","col":1,"row":5},
+ {"id":"q6","label":"Generate all? n ≤ 20?","col":0,"row":6},
+ {"id":"p6","label":"Backtracking / bitmask","col":1,"row":6},
+ {"id":"q7","label":"Count ways or min cost, choices overlap?","col":0,"row":7},
+ {"id":"p7","label":"Dynamic programming","col":1,"row":7},
+ {"id":"r7","label":"Greedy","sub":"only with an exchange proof","col":2,"row":7}],
+ "edges":[{"from":"s","to":"q1"},
+ {"from":"q1","to":"p1","label":"yes"},{"from":"p1","to":"r1","label":"fails?","style":"dashed"},{"from":"q1","to":"q2","label":"no"},
+ {"from":"q2","to":"p2","label":"yes"},{"from":"p2","to":"r2","label":"on answer","style":"dashed"},{"from":"q2","to":"q3","label":"no"},
+ {"from":"q3","to":"p3","label":"yes"},{"from":"q3","to":"q4","label":"no"},
+ {"from":"q4","to":"p4","label":"yes"},{"from":"p4","to":"r4","label":"refine","style":"dashed"},{"from":"q4","to":"q5","label":"no"},
+ {"from":"q5","to":"p5","label":"yes"},{"from":"q5","to":"q6","label":"no"},
+ {"from":"q6","to":"p6","label":"yes"},{"from":"q6","to":"q7","label":"no"},
+ {"from":"q7","to":"p7","label":"yes"},{"from":"p7","to":"r7","label":"provable?","style":"dashed"}],
+ "caption":"The first yes is a hypothesis; the dashed arrow is where you go when its precondition fails or a sharper tool applies."}
+```
+
+> [!KEY] A signal is a hypothesis, not a verdict
+> Test it in under a minute: does the pattern's precondition hold? A sliding window needs the validity of a window to change monotonically as it grows; with negative numbers that usually fails.
 
 ## Step 3: brute force, then find the waste
 
@@ -100,6 +139,26 @@ Result:      O(n) two-pointer window
 
 If the values could be negative, the "sum only grows" check fails, so you would switch to prefix sums with a monotonic deque. That habit of checking the precondition is the whole game.
 
+```diagram
+{"type":"mindmap","center":"New problem","width":560,"branches":[
+ {"label":"1. Read constraints","items":["n ≤ 20 → 2^n","n ≤ 5000 → n^2","n ≤ 1e5 → n log n","values 1..n → index hash"],"hl":true},
+ {"label":"2. Brute force","items":["Say it out loud","Find the repeated work","Remove one loop"]},
+ {"label":"3. Match signals","items":["contiguous → window","sorted → pointers / BS","next greater → stack","deps → topo sort","count ways → DP"]},
+ {"label":"4. Check precondition","items":["Window: monotone validity","BS: monotone predicate","Greedy: exchange proof","DP: no cycles in states"]},
+ {"label":"5. When stuck","items":["Small cases by hand","Drop a constraint","Precompute a table","Reverse / reframe","Fix one element"]},
+ {"label":"6. Verify","items":["Trace a tiny input","Empty, one, duplicates","Negatives, overflow","State time and space"]}],
+ "caption":"The whole lesson on one page: constraints and signals propose a pattern, the precondition check confirms it."}
+```
+
+> [!PITFALL] Pattern-matching on keywords alone
+> "Subarray sum" does not always mean sliding window and "shortest path" does not always mean BFS. Weights, negative numbers, or a non-monotone condition silently break the pattern; the precondition check is what separates a guess from an approach.
+
+> [!DEEP] Why the constraint table works, and where it lies
+> The 10^8 simple operations per second rule is a budget for tight C++ loops with cache-friendly access. Hash maps, recursion and pointer chasing cost 5–20× more per operation, so an O(n log n) solution with a heavy hash map at n = 10^6 can still time out.
+>
+> - Interviewers at FAANG often hide the target: "n can be large" or "follow-up: the input is a stream". A stream forbids sorting and random access, which rules out two pointers on sorted data and pushes you to hashing, heaps, or sliding windows.
+> - The constraint can also be on the values, not n: "values ≤ 10^4" invites counting sort or a DP over values (knapsack), while "values up to 10^9" forces coordinate compression or binary search over the value range.
+
 ### Interview angle
 
 Narrate the process: constraints → brute force → waste → pattern → precondition check → code → test on a small case and an edge case (empty, one element, all equal, negatives).
@@ -116,6 +175,11 @@ Interviewers reward the reasoning even when you need a hint. Silent coding of a 
 - [Course Schedule](https://leetcode.com/problems/course-schedule/) — Medium
 - [Coin Change](https://leetcode.com/problems/coin-change/) — Medium
 - [Trapping Rain Water](https://leetcode.com/problems/trapping-rain-water/) — Hard
+
+> [!REMEMBER]
+> - Constraints first: they set the target complexity before you pick an algorithm.
+> - Optimal = brute force minus its repeated work.
+> - A signal proposes a pattern; its precondition (monotone, sorted, non-negative, no cycles) confirms it.
 
 ### Check yourself
 - n ≤ 10^5: which complexities are acceptable? :: O(n) or O(n log n); O(n^2) is about 10^10 operations, far too slow.
@@ -137,16 +201,21 @@ Interviewers reward the reasoning even when you need a hint. Silent coding of a 
 # 2. Two pointers
 <!-- mins: 12 | tags: dsa, patterns, two-pointers, arrays -->
 
+> [!TLDR]
+> Signal: sorted array (or sortable), pair/triple with a target, in-place compaction, or partition. Pattern: two indices that only move inward or forward.
+> Key insight: in sorted order, one comparison proves a whole row or column of the n×n pair grid useless, so O(n) steps cover all O(n^2) pairs.
+
 Many array problems ask about pairs. Checking every pair is O(n^2). Two pointers checks the same pairs implicitly in O(n), by using order (sorting) to discard many pairs per step.
 
 ## When to reach for it
 
-- The array is **sorted**, or sorting it does not break the problem (you need values, not original indices).
-- You need a **pair or triple** meeting a target: sum, difference, closest.
-- You must modify an array **in place** with O(1) extra space: remove duplicates, move zeroes, compact.
-- You need to **partition** by a predicate: evens/odds, three colours, less/equal/greater than pivot.
-- A palindrome or symmetric check: compare from both ends.
-- Two sorted sequences must be merged or intersected.
+> [!KEY] Signals for two pointers
+> - The array is **sorted**, or sorting it does not break the problem (you need values, not original indices).
+> - You need a **pair or triple** meeting a target: sum, difference, closest.
+> - You must modify an array **in place** with O(1) extra space: remove duplicates, move zeroes, compact.
+> - You need to **partition** by a predicate: evens/odds, three colours, less/equal/greater than pivot.
+> - A palindrome or symmetric check: compare from both ends.
+> - Two sorted sequences must be merged or intersected.
 
 ## Core idea
 
@@ -228,15 +297,37 @@ i=3 (0):  l=4(1) r=5(2): sum 3 > 0 -> r=4, stop
 result: [[-1,-1,2], [-1,0,1]]
 ```
 
+```diagram
+{"type":"array","title":"3Sum on sorted [-4,-1,-1,0,1,2]: fix i, two pointers on the rest","rows":[{"label":"nums","cells":[-4,-1,-1,0,1,2]}],
+ "pointers":[{"at":0,"label":"i"},{"at":1,"label":"L"},{"at":5,"label":"R"}],
+ "steps":[
+  {"rows":[{"label":"nums","cells":[-4,-1,-1,0,1,2],"hl":[0]}],"pointers":[{"at":0,"label":"i"},{"at":1,"label":"L"},{"at":5,"label":"R"}],"note":"i=0: -4 + (-1) + 2 = -3 < 0, so L must grow. Even the best pair (1, 2) gives -1, so L walks into R with no triple."},
+  {"rows":[{"label":"nums","cells":[-4,-1,-1,0,1,2],"dim":[0],"hl":[1]}],"pointers":[{"at":1,"label":"i"},{"at":2,"label":"L"},{"at":5,"label":"R"}],"note":"i=1 (-1): target for the pair is +1. -1 + 2 = 1: found [-1,-1,2]."},
+  {"rows":[{"label":"nums","cells":[-4,-1,-1,0,1,2],"dim":[0],"ok":[1,2,5]}],"pointers":[{"at":1,"label":"i"},{"at":2,"label":"L"},{"at":5,"label":"R"}],"note":"Record it, then move BOTH pointers: keeping either one with a new partner cannot hit the same sum without a duplicate."},
+  {"rows":[{"label":"nums","cells":[-4,-1,-1,0,1,2],"dim":[0],"ok":[1,3,4]}],"pointers":[{"at":1,"label":"i"},{"at":3,"label":"L"},{"at":4,"label":"R"}],"note":"L=3, R=4: 0 + 1 = 1. Found [-1,0,1]. Next L=4 > R=3, the inner loop stops."},
+  {"rows":[{"label":"nums","cells":[-4,-1,-1,0,1,2],"dim":[0,1],"bad":[2]}],"pointers":[{"at":2,"label":"i"}],"note":"i=2 has the same value as i=1, so it would produce the same triples: skip it."},
+  {"rows":[{"label":"nums","cells":[-4,-1,-1,0,1,2],"dim":[0,1,2],"hl":[3]}],"pointers":[{"at":3,"label":"i"},{"at":4,"label":"L"},{"at":5,"label":"R"}],"note":"i=3 (0): 1 + 2 = 3 > 0, so R moves left, meets L, done. Answer [[-1,-1,2],[-1,0,1]] in O(n^2)."}]}
+```
+
 ## Variations & traps
 
-- **Need original indices?** Sorting destroys them. Two Sum on an unsorted array wants a hashmap, not two pointers.
 - **Container With Most Water:** move the pointer at the *shorter* wall. The area with that wall can never improve by moving the taller one, so the shorter wall is useless.
 - **Trapping Rain Water:** move the side with the smaller max; its water level is decided by its own max because the other side is guaranteed at least as tall.
 - **Closest sum:** same loop, track `min |s - target|`.
-- **Overflow:** sums of two ints near 2^31 overflow; use `long long`.
-- **Dutch flag bug:** after swapping with `hi`, do not advance `mid`.
 - **kSum:** fix k−2 elements with loops, two pointers for the last two: O(n^(k−1)).
+
+> [!PITFALL] Traps
+> - **Need original indices?** Sorting destroys them. Two Sum on an unsorted array wants a hashmap, not two pointers.
+> - **Overflow:** sums of two ints near 2^31 overflow; use `long long`.
+> - **Dutch flag bug:** after swapping with `hi`, do not advance `mid`.
+> - **Duplicate answers:** skip equal neighbours *after* recording a match, and compare `nums[i]` with `nums[i-1]` (not `nums[i+1]`), or you skip valid triples like [-1,-1,2].
+
+> [!DEEP] Proof sketch and FAANG variants
+> Invariant: every pair (x, y) with x < l or y > r has been either checked or proven not to be an answer. If `a[l] + a[r] < target`, then for every y ≤ r, `a[l] + a[y] ≤ a[l] + a[r] < target`, so row l of the pair grid is eliminated; symmetric for r. Each step removes a row or column, so at most n−1 steps.
+>
+> - **3Sum Smaller** (count triples with sum < target): when `a[i]+a[l]+a[r] < target`, all `r − l` pairs (l, l+1..r) qualify at once; add `r − l` and move l. This counting trick appears in many "count pairs" problems.
+> - **3Sum is believed to need ~n^2 time** (the 3SUM conjecture); interviewers accept O(n^2) as optimal.
+> - **Two Sum unsorted:** sort + pointers is O(n log n) and loses indices; a hashmap is O(n). Pick by what the question returns.
 
 ### Practice
 
@@ -249,6 +340,11 @@ result: [[-1,-1,2], [-1,0,1]]
 - [Sort Colors](https://leetcode.com/problems/sort-colors/) — Medium
 - [4Sum](https://leetcode.com/problems/4sum/) — Medium
 - [Trapping Rain Water](https://leetcode.com/problems/trapping-rain-water/) — Hard
+
+> [!REMEMBER]
+> - Sorted + pair/triple target → opposite-end pointers; each move discards a row or column of pairs.
+> - In-place compaction → read/write pointers; partition → lo/mid/hi with region invariants.
+> - kSum = sort, fix k−2 elements, two pointers for the last two; skip duplicates by neighbour comparison.
 
 ### Check yourself
 - Why can you move `l` right when `a[l] + a[r] < target` in a sorted array? :: Every partner of `a[l]` still in range is ≤ `a[r]`, so all those sums are also too small; `a[l]` cannot be in any answer.
@@ -267,14 +363,19 @@ result: [[-1,-1,2], [-1,0,1]]
 # 3. Sliding window: fixed size
 <!-- mins: 10 | tags: dsa, patterns, sliding-window -->
 
+> [!TLDR]
+> Signal: "every subarray/substring of length k", anagram of a pattern, take k from the ends. Pattern: fixed-size sliding window.
+> Key insight: neighbouring windows share k−1 elements, so add the one entering, remove the one leaving, and keep an invertible aggregate (sum, counts) in O(1) per step.
+
 When the question is about every contiguous block of exactly k elements, recomputing each block from scratch costs O(n·k). Neighbouring windows share k−1 elements, so you only need to add the one entering and remove the one leaving.
 
 ## When to reach for it
 
-- "Subarray/substring **of length k**", "every window of size k", "k consecutive days".
-- Anagram/permutation of a pattern inside a string: the window size equals the pattern length.
-- "Take k from the ends" problems: the kept middle is a fixed window of size n−k.
-- n is large (10^5) and k can be large too, so O(n·k) is too slow.
+> [!KEY] Signals for a fixed window
+> - "Subarray/substring **of length k**", "every window of size k", "k consecutive days".
+> - Anagram/permutation of a pattern inside a string: the window size equals the pattern length.
+> - "Take k from the ends" problems: the kept middle is a fixed window of size n−k.
+> - n is large (10^5) and k can be large too, so O(n·k) is too slow.
 
 ## Core idea
 
@@ -336,6 +437,19 @@ r=9 "acd"  no
 answer: [0, 6]
 ```
 
+```diagram
+{"type":"array","title":"Anagrams of \"abc\" in \"cbaebabacd\" (k = 3)","rows":[{"label":"s","cells":["c","b","a","e","b","a","b","a","c","d"]}],
+ "window":{"from":0,"to":2,"label":"a1 b1 c1"},
+ "steps":[
+  {"rows":[{"label":"s","cells":["c","b","a","e","b","a","b","a","c","d"],"ok":[0,1,2]}],"window":{"from":0,"to":2,"label":"a1 b1 c1 = need"},"pointers":[{"at":2,"label":"r"}],"note":"r=2: the first full window. Its counts equal need (a1 b1 c1), so push start 0."},
+  {"window":{"from":1,"to":3,"label":"a1 b1 e1"},"pointers":[{"at":3,"label":"r"}],"note":"r=3: add 'e', drop s[0]='c'. Two counters change, nothing else is recomputed. 'e' is extra: no match."},
+  {"window":{"from":2,"to":4,"label":"a1 b1 e1"},"pointers":[{"at":4,"label":"r"}],"note":"r=4: add 'b', drop 'b'. Still contains 'e': no match."},
+  {"window":{"from":4,"to":6,"label":"a1 b2"},"pointers":[{"at":6,"label":"r"}],"note":"r=5 'eba' fails on 'e'; r=6 'bab' has b2 and no c: no match."},
+  {"window":{"from":5,"to":7,"label":"a2 b1"},"pointers":[{"at":7,"label":"r"}],"note":"r=7: 'aba' has a2: no match."},
+  {"rows":[{"label":"s","cells":["c","b","a","e","b","a","b","a","c","d"],"ok":[6,7,8]}],"window":{"from":6,"to":8,"label":"a1 b1 c1 = need"},"pointers":[{"at":8,"label":"r"}],"note":"r=8: add 'c', drop 'b'. Counts equal need again: push start 6."},
+  {"window":{"from":7,"to":9,"label":"a1 c1 d1"},"pointers":[{"at":9,"label":"r"}],"note":"r=9: 'acd' has a 'd': no match. Answer [0, 6] after n steps of O(26) work."}]}
+```
+
 To make each step strictly O(1), track `matches` = number of letters whose counts agree, and update it only for the two letters that changed. That is an optimisation, not a different idea.
 
 ## Variations & traps
@@ -344,9 +458,17 @@ To make each step strictly O(1), track `matches` = number of letters whose count
 - **Contains Duplicate II:** keep a hash set of the last k elements; it is a fixed window of values, not sums.
 - **Distinct count in window:** keep a hashmap of counts; increment distinct when a count goes 0→1, decrement when 1→0.
 - **Circular array:** iterate `r` over `2n` and index with `r % n`, or append the array to itself.
-- **Window max/min:** not invertible; use a monotonic deque.
-- **Off-by-one:** the window is complete when `r >= k - 1`, and the element leaving is `a[r - k]`.
 - **Multi-length steps:** Substring with Concatenation of All Words slides by word length, run once per offset in `[0, wordLen)`.
+
+> [!PITFALL] Traps
+> - **Window max/min:** not invertible; removing the max leaves you not knowing the new max. Use a monotonic deque.
+> - **Off-by-one:** the window is complete when `r >= k - 1`, and the element leaving is `a[r - k]`.
+> - **k > n:** there is no full window; return early (the anagram code guards `k > n`).
+
+> [!DEEP] O(1) per step and rolling hashes
+> Comparing two 26-counters costs O(26) per step. The `matches` trick keeps the number of letters whose counts agree; when a letter's count changes, it can only flip that letter between agree/disagree, so `matches` changes by at most 1 per touched letter. A window is an anagram iff `matches == 26`.
+>
+> The same idea generalises to any fixed window over a sequence: Rabin–Karp keeps a polynomial rolling hash, subtracting the outgoing character times `base^(k-1)` and multiplying in the new one, giving O(n) expected substring search.> FAANG follow-ups: "what if the alphabet is Unicode?" (switch to a hashmap of counts plus a distinct-mismatch counter), and "what if the stream is infinite?" (only a ring buffer of the last k items is needed).
 
 ### Practice
 
@@ -358,6 +480,11 @@ To make each step strictly O(1), track `matches` = number of letters whose count
 - [Maximum Points You Can Obtain from Cards](https://leetcode.com/problems/maximum-points-you-can-obtain-from-cards/) — Medium
 - [Maximum Sum of Distinct Subarrays With Length K](https://leetcode.com/problems/maximum-sum-of-distinct-subarrays-with-length-k/) — Medium
 - [Substring with Concatenation of All Words](https://leetcode.com/problems/substring-with-concatenation-of-all-words/) — Hard
+
+> [!REMEMBER]
+> - Fixed window = add `a[r]`, remove `a[r-k]`, evaluate once `r >= k-1`.
+> - Works only for invertible aggregates (sums, counts); max/min need a monotonic deque.
+> - "Take k from the ends" is a fixed window of n−k in the middle.
 
 ### Check yourself
 - Why is fixed-window sliding O(n) instead of O(n·k)? :: Each step adds one element and removes one; every element is processed twice in total.
@@ -375,14 +502,19 @@ To make each step strictly O(1), track `matches` = number of letters whose count
 # 4. Sliding window: variable size
 <!-- mins: 14 | tags: dsa, patterns, sliding-window, two-pointers -->
 
+> [!TLDR]
+> Signal: longest/shortest contiguous substring or subarray satisfying a condition, or "count subarrays where...". Pattern: variable window, grow right, shrink left.
+> Key insight: if validity is monotone (an invalid window stays invalid when grown), the best left end never moves back, so both pointers move only forward: O(n).
+
 Here the question is "the longest (or shortest) contiguous piece that satisfies a condition". Checking all O(n^2) windows is too slow. The variable window grows on the right and shrinks on the left, visiting only O(n) windows, and still never misses the optimum.
 
 ## When to reach for it
 
-- "Longest/shortest **substring/subarray** such that ..." (at most k distinct, no repeats, sum ≥ target, at most k flips).
-- "Count subarrays where ..." with a condition that only gets *harder* to satisfy as the window grows (or only easier).
-- Values are **non-negative** when the condition is about sums or products.
-- "Exactly k" of something: use `atMost(k) - atMost(k-1)`.
+> [!KEY] Signals for a variable window
+> - "Longest/shortest **substring/subarray** such that ..." (at most k distinct, no repeats, sum ≥ target, at most k flips).
+> - "Count subarrays where ..." with a condition that only gets *harder* to satisfy as the window grows (or only easier).
+> - Values are **non-negative** when the condition is about sums or products.
+> - "Exactly k" of something: use `atMost(k) - atMost(k-1)`.
 
 ## Core idea
 
@@ -468,15 +600,37 @@ r=7 b  dup b -> drop c, b (l=7)     window "b"    3
 answer 3
 ```
 
+```diagram
+{"type":"array","title":"Longest substring without repeats: \"abcabcbb\"","rows":[{"label":"s","cells":["a","b","c","a","b","c","b","b"]}],
+ "steps":[
+  {"window":{"from":0,"to":0,"label":"best 1"},"pointers":[{"at":0,"label":"l, r"}],"note":"r=0: 'a' is new. Window \"a\" is valid, best = 1."},
+  {"rows":[{"label":"s","cells":["a","b","c","a","b","c","b","b"],"ok":[0,1,2]}],"window":{"from":0,"to":2,"label":"best 3"},"pointers":[{"at":0,"label":"l"},{"at":2,"label":"r"}],"note":"r=1, r=2: 'b' and 'c' are new, only r moves. Window \"abc\", best = 3."},
+  {"rows":[{"label":"s","cells":["a","b","c","a","b","c","b","b"],"bad":[0],"hl":[3]}],"window":{"from":0,"to":3,"label":"a twice"},"pointers":[{"at":0,"label":"l"},{"at":3,"label":"r"}],"note":"r=3: adding 'a' makes the window invalid. Any window that still contains both a's is invalid too (monotone)."},
+  {"rows":[{"label":"s","cells":["a","b","c","a","b","c","b","b"],"dim":[0]}],"window":{"from":1,"to":3,"label":"best 3"},"pointers":[{"at":1,"label":"l"},{"at":3,"label":"r"}],"note":"Shrink: drop s[0]='a'. Valid again: \"bca\", length 3. l never moves back."},
+  {"rows":[{"label":"s","cells":["a","b","c","a","b","c","b","b"],"dim":[0,1,2]}],"window":{"from":3,"to":5,"label":"best 3"},"pointers":[{"at":3,"label":"l"},{"at":5,"label":"r"}],"note":"r=4, r=5: each new char repeats the oldest one, so l advances by one each time: \"cab\", then \"abc\"."},
+  {"rows":[{"label":"s","cells":["a","b","c","a","b","c","b","b"],"dim":[0,1,2,3,4],"hl":[6]}],"window":{"from":5,"to":6,"label":"len 2"},"pointers":[{"at":5,"label":"l"},{"at":6,"label":"r"}],"note":"r=6: 'b' repeats s[4]. Drop 'a' and 'b' (l=5). Window \"cb\"."},
+  {"rows":[{"label":"s","cells":["a","b","c","a","b","c","b","b"],"dim":[0,1,2,3,4,5,6],"hl":[7]}],"window":{"from":7,"to":7,"label":"len 1"},"pointers":[{"at":7,"label":"l, r"}],"note":"r=7: 'b' repeats s[6]. Drop 'c' and 'b' (l=7). Answer stays 3; l and r each moved ≤ n times."}]}
+```
+
 ## Variations & traps
 
 - **Longest Repeating Character Replacement:** valid iff `len - maxFreq ≤ k`. You may keep a stale `maxFreq` (never decrease it); the answer only improves when a truly larger `maxFreq` appears, so the result is still correct.
 - **Max Consecutive Ones III:** "at most k zeros in the window".
 - **Minimum Window Substring:** shortest-window template; track how many required characters are fully satisfied.
-- **Negative numbers break sum windows.** Adding an element may *decrease* the sum, so monotonicity fails. Use prefix sums + hashmap (exact sum) or prefix sums + monotonic deque (sum ≥ k).
-- **Subarray Product Less Than K:** count with `r - l + 1`; if `k ≤ 1` the answer is 0 (guard the shrink loop).
 - **Exactly k:** Binary Subarrays With Sum, Count Nice Subarrays, Subarrays with K Different Integers all use `atMost(k) - atMost(k-1)`.
-- `unordered_map` counts left at 0 are fine; erase keys if you use `map.size()` as "distinct count".
+
+> [!PITFALL] Traps
+> - **Negative numbers break sum windows.** Adding an element may *decrease* the sum, so monotonicity fails. Use prefix sums + hashmap (exact sum) or prefix sums + monotonic deque (sum ≥ k).
+> - **Subarray Product Less Than K:** count with `r - l + 1`; if `k ≤ 1` the answer is 0 (guard the shrink loop, or `l` runs past `r`).
+> - `unordered_map` counts left at 0 are fine; erase keys if you use `map.size()` as "distinct count".
+> - **Using `if` instead of `while` to shrink:** one removal may not restore validity. In "abcb", adding the second 'b' requires dropping both 'a' and 'b'.
+
+> [!DEEP] Why it is correct, and the hard variants
+> Let `l*(r)` be the smallest left end that makes `[l, r]` valid. Monotonicity means `l*(r+1) ≥ l*(r)`: if `[l, r+1]` were valid for some `l < l*(r)`, then its sub-window `[l, r]` would be valid too, contradicting minimality. So the left pointer only needs to move forward, and total work is O(n) amortised.
+>
+> - **Stale maxFreq** (Character Replacement): the answer is `max over r of (r − l + 1)`, and it can only grow when `maxFreq` grows; keeping an over-estimate never produces a window longer than a truly achievable one.
+> - **Shortest Subarray with Sum at Least K** (LC 862, negatives allowed): prefix sums plus a monotonic deque of increasing prefix values; a FAANG favourite precisely because the plain window fails.
+> - **Minimum Window Substring** in O(n + |t|): track `formed` = number of distinct required chars whose counts are met, updated only when a count crosses its threshold.
 
 ### Practice
 
@@ -489,6 +643,11 @@ answer 3
 - [Count Number of Nice Subarrays](https://leetcode.com/problems/count-number-of-nice-subarrays/) — Medium
 - [Minimum Window Substring](https://leetcode.com/problems/minimum-window-substring/) — Hard
 - [Subarrays with K Different Integers](https://leetcode.com/problems/subarrays-with-k-different-integers/) — Hard
+
+> [!REMEMBER]
+> - Precondition: validity is monotone in window size; with sums that means non-negative values.
+> - Longest: shrink while invalid. Shortest: shrink while valid. Count: add `r − l + 1`.
+> - Exactly k = atMost(k) − atMost(k−1).
 
 ### Check yourself
 - What property must hold for a variable sliding window to be correct? :: Monotonicity: if a window is invalid, every window containing it is invalid (equivalently, shrinking a valid window keeps it valid).
@@ -508,15 +667,20 @@ answer 3
 # 5. Prefix sums and difference arrays
 <!-- mins: 13 | tags: dsa, patterns, prefix-sum, hashing -->
 
+> [!TLDR]
+> Signal: many range sums, "subarray sum equals / divisible by k" (especially with negatives), or many range updates. Pattern: prefix sums (+ hashmap), difference arrays.
+> Key insight: every subarray sum is a difference of two prefixes, so "subarray with sum k" becomes "an earlier prefix equal to run − k", which is Two Sum on prefixes.
+
 Summing a range by looping costs O(length). If you answer many range queries, or test every subarray, that repeats the same additions over and over. A prefix array pays O(n) once, then every range sum is one subtraction.
 
 ## When to reach for it
 
-- Many **range sum** queries on a static array (1D or 2D).
-- "Number of subarrays with sum **equal to k**", "sum divisible by k", "equal 0s and 1s": especially with **negative numbers**, where sliding windows fail.
-- "Longest subarray with sum k" (store the first index of each prefix).
-- Many **range updates** ("add v to every element in [l, r]") followed by reads: difference array.
-- "Product of array except self", "left sum equals right sum": prefix and suffix aggregates.
+> [!KEY] Signals for prefix sums
+> - Many **range sum** queries on a static array (1D or 2D).
+> - "Number of subarrays with sum **equal to k**", "sum divisible by k", "equal 0s and 1s": especially with **negative numbers**, where sliding windows fail.
+> - "Longest subarray with sum k" (store the first index of each prefix).
+> - Many **range updates** ("add v to every element in [l, r]") followed by reads: difference array.
+> - "Product of array except self", "left sum equals right sum": prefix and suffix aggregates.
 
 ## Core idea
 
@@ -594,6 +758,18 @@ x=2   run=20  need 13  yes(1)  count=4      [1,4,2]
 answer 4
 ```
 
+```diagram
+{"type":"array","title":"Subarray Sum Equals K (k = 7): count earlier prefixes equal to run − 7","rows":[{"label":"nums","cells":[3,4,7,2,-3,1,4,2]},{"label":"run","cells":[3]}],
+ "steps":[
+  {"rows":[{"label":"nums","cells":[3,4,7,2,-3,1,4,2]},{"label":"run","cells":[3]}],"pointers":[{"at":0,"label":"r"}],"note":"run = 3, need 3 − 7 = −4. seen = {0}: no match. Insert 3."},
+  {"rows":[{"label":"nums","cells":[3,4,7,2,-3,1,4,2],"ok":[0,1]},{"label":"run","cells":[3,7],"hl":[1]}],"pointers":[{"at":1,"label":"r"}],"window":{"from":0,"to":1,"label":"count 1"},"note":"run = 7, need 0: the empty prefix seeded as {0:1}. Subarray [3,4]. count = 1."},
+  {"rows":[{"label":"nums","cells":[3,4,7,2,-3,1,4,2],"ok":[2]},{"label":"run","cells":[3,7,14],"ok":[1],"hl":[2]}],"pointers":[{"at":2,"label":"r"}],"window":{"from":2,"to":2,"label":"count 2"},"note":"run = 14, need 7: prefix 7 was seen after index 1, so the part after it, [7], sums to 7. count = 2."},
+  {"rows":[{"label":"nums","cells":[3,4,7,2,-3,1,4,2]},{"label":"run","cells":[3,7,14,16,13],"hl":[4]}],"pointers":[{"at":4,"label":"r"}],"note":"r=3: run 16, need 9, no. r=4: run 13, need 6, no. The sum went DOWN: a sliding window could not decide which way to move."},
+  {"rows":[{"label":"nums","cells":[3,4,7,2,-3,1,4,2],"ok":[2,3,4,5]},{"label":"run","cells":[3,7,14,16,13,14],"ok":[1],"hl":[5]}],"pointers":[{"at":5,"label":"r"}],"window":{"from":2,"to":5,"label":"count 3"},"note":"run = 14, need 7: prefix 7 again, so [7,2,-3,1] sums to 7. count = 3."},
+  {"rows":[{"label":"nums","cells":[3,4,7,2,-3,1,4,2]},{"label":"run","cells":[3,7,14,16,13,14,18],"hl":[6]}],"pointers":[{"at":6,"label":"r"}],"note":"run = 18, need 11: never seen. Insert 18."},
+  {"rows":[{"label":"nums","cells":[3,4,7,2,-3,1,4,2],"ok":[5,6,7]},{"label":"run","cells":[3,7,14,16,13,14,18,20],"ok":[4],"hl":[7]}],"pointers":[{"at":7,"label":"r"}],"window":{"from":5,"to":7,"label":"count 4"},"note":"run = 20, need 13: seen after index 4, so [1,4,2] sums to 7. Answer 4 in one pass."}]}
+```
+
 ## Variations & traps
 
 - **Divisible by k:** store prefix **remainders**. In C++ `%` can be negative: use `((run % k) + k) % k`.
@@ -601,9 +777,21 @@ answer 4
 - **Contiguous Array (equal 0s and 1s):** map 0 → −1, then "longest subarray with sum 0"; store first index, seed `{0: -1}`.
 - **Longest vs count:** for longest, store the earliest index and never overwrite; for count, store frequencies.
 - **Product Except Self:** prefix products from the left times suffix products from the right; no division.
-- **Order of operations:** query the map *before* inserting the current prefix, or you count the empty subarray when k = 0.
-- **Overflow:** sums of 10^5 values up to 10^9 need `long long`.
 - **Car Pooling / Corporate Flight Bookings:** pure difference arrays (or a sweep with sorted events when coordinates are huge).
+
+> [!PITFALL] Traps
+> - **Negative modulo:** in C++ `%` can be negative; use `((run % k) + k) % k` before using a remainder as a key.
+> - **Order of operations:** query the map *before* inserting the current prefix, or you count the empty subarray when k = 0.
+> - **Forgetting the seed:** without `{0: 1}` (count) or `{0: -1}` (longest), subarrays starting at index 0 are missed.
+> - **Overflow:** sums of 10^5 values up to 10^9 need `long long`.
+
+> [!DEEP] Why counting prefixes is exact, and where it goes next
+> Each subarray `[l, r]` corresponds to exactly one pair of prefix positions `(l, r+1)` with `l < r+1`. Processing r left to right and querying before inserting enumerates each such pair once, so the count is exact, even with negatives and zeros.
+>
+> - **Updates + queries interleaved:** a static prefix array costs O(n) per update. Use a Fenwick tree (lesson 32) for O(log n) both ways.
+> - **Sum ≥ k with negatives, shortest length** (LC 862): prefix sums + monotonic deque of increasing prefixes.
+> - **Max subarray sum ≤ k:** prefix sums in an ordered set; for each prefix find the smallest earlier prefix ≥ `run − k` (`lower_bound`), O(n log n). Shows up in 2D as "Max Sum of Rectangle No Larger Than K".
+> - **XOR works the same way:** XOR of `a[l..r]` = `px[r+1] ^ px[l]`; count subarrays with XOR k via a hashmap.
 
 ### Practice
 
@@ -617,6 +805,11 @@ answer 4
 - [Range Sum Query 2D - Immutable](https://leetcode.com/problems/range-sum-query-2d-immutable/) — Medium
 - [Car Pooling](https://leetcode.com/problems/car-pooling/) — Medium
 - [Corporate Flight Bookings](https://leetcode.com/problems/corporate-flight-bookings/) — Medium
+
+> [!REMEMBER]
+> - `sum(l..r) = pre[r+1] − pre[l]`; subarray questions become pair questions on prefixes.
+> - Count with a frequency map seeded `{0:1}`; longest with a first-index map seeded `{0:−1}`; query before insert.
+> - Range updates: `d[l] += v, d[r+1] −= v`, then one prefix sum.
 
 ### Check yourself
 - Express sum of a[l..r] with a prefix array where pre[0] = 0. :: `pre[r+1] - pre[l]`.
@@ -636,15 +829,20 @@ answer 4
 # 6. Hashing patterns
 <!-- mins: 11 | tags: dsa, patterns, hashing, hashmap -->
 
+> [!TLDR]
+> Signal: the brute force has an inner loop *searching* for a partner, a duplicate, or an equivalent item. Pattern: hashmap / hash set (complement lookup, group by signature, count).
+> Key insight: trade O(n) memory to turn each O(n) search into an O(1) lookup; choose keys so that "equivalent" items collide on purpose.
+
 A hash table turns "search for something" from O(n) into O(1) on average. Most problems where the brute force has an inner loop *looking for* a value can drop that loop by remembering what you have seen.
 
 ## When to reach for it
 
-- "Find two items whose sum/difference/XOR is X" on **unsorted** data, or when original indices matter.
-- "Has this appeared before?", "first repeated", "contains duplicate".
-- "Group items that are equivalent" (anagrams, same pattern, same shifted string).
-- "Count frequencies", "most frequent", "majority", "isomorphic".
-- You need O(1) membership for a set of values in an otherwise O(n) scan (longest consecutive sequence).
+> [!KEY] Signals for hashing
+> - "Find two items whose sum/difference/XOR is X" on **unsorted** data, or when original indices matter.
+> - "Has this appeared before?", "first repeated", "contains duplicate".
+> - "Group items that are equivalent" (anagrams, same pattern, same shifted string).
+> - "Count frequencies", "most frequent", "majority", "isomorphic".
+> - You need O(1) membership for a set of values in an otherwise O(n) scan (longest consecutive sequence).
 
 ## Core idea
 
@@ -717,17 +915,37 @@ x=3, x=2: predecessors present -> skip
 answer 4
 ```
 
+```diagram
+{"type":"array","title":"Longest Consecutive Sequence: walk only from run starts","rows":[{"label":"nums","cells":[100,4,200,1,3,2]}],
+ "steps":[
+  {"rows":[{"label":"nums","cells":[100,4,200,1,3,2],"ok":[0],"marks":{"0":"start"}}],"pointers":[{"at":0,"label":"x"}],"note":"x=100: is 99 in the set? No, so 100 starts a run. 101 is absent: length 1."},
+  {"rows":[{"label":"nums","cells":[100,4,200,1,3,2],"dim":[1],"marks":{"0":"start","1":"skip"}}],"pointers":[{"at":1,"label":"x"}],"note":"x=4: 3 is in the set, so 4 is in the middle of some run. Skip; the run's start will count it."},
+  {"rows":[{"label":"nums","cells":[100,4,200,1,3,2],"dim":[1],"ok":[2],"marks":{"0":"start","1":"skip","2":"start"}}],"pointers":[{"at":2,"label":"x"}],"note":"x=200: 199 absent, a start. 201 absent: length 1."},
+  {"rows":[{"label":"nums","cells":[100,4,200,1,3,2],"hl":[3],"marks":{"3":"start"}}],"pointers":[{"at":3,"label":"x"}],"note":"x=1: 0 absent, so 1 is a run start. Now walk upward with O(1) lookups."},
+  {"rows":[{"label":"nums","cells":[100,4,200,1,3,2],"ok":[3,5,4,1],"marks":{"3":"1st","5":"2nd","4":"3rd","1":"4th"}}],"pointers":[{"at":3,"label":"x"}],"note":"2, 3, 4 are present, 5 is absent: length 4, best = 4."},
+  {"rows":[{"label":"nums","cells":[100,4,200,1,3,2],"dim":[4,5],"ok":[3,1],"marks":{"4":"skip","5":"skip"}}],"pointers":[{"at":4,"label":"x"},{"at":5,"label":"x"}],"note":"x=3 and x=2 have predecessors: skip. Every element was walked by exactly one run, so the total is O(n). Answer 4."}]}
+```
+
 Iterating over the set (not `nums`) also avoids re-walking duplicates.
 
 ## Variations & traps
 
 - **Group Anagrams faster key:** a 26-count string like `"1#0#2#..."` avoids the O(k log k) sort.
-- **Isomorphic strings / word pattern:** need **two** maps (or a map plus a used-set) to enforce a bijection.
 - **Top K Frequent:** count, then bucket by frequency (O(n)) or a heap of size k.
-- **Pair keys:** `unordered_map<pair<int,int>, ...>` has no default hash. Encode as `long long` (`(long long)x << 32 | (unsigned)y`) or use `map`.
-- **`operator[]` inserts:** `if (m[x])` silently adds x with value 0. Use `find` or `count` for lookups.
-- **Worst case:** adversarial inputs can degrade `unordered_map` to O(n) per operation; call `reserve(n)` for speed, and mention the trade-off with `map` (O(log n), ordered).
 - **4Sum II:** hash all sums of two arrays, look up negatives of the other two: O(n^2) instead of O(n^4).
+
+> [!PITFALL] Traps
+> - **Isomorphic strings / word pattern:** one map only checks a function, not a bijection. You need **two** maps (or a map plus a used-set).
+> - **Pair keys:** `unordered_map<pair<int,int>, ...>` has no default hash. Encode as `long long` (`(long long)x << 32 | (unsigned)y`) or use `map`.
+> - **`operator[]` inserts:** `if (m[x])` silently adds x with value 0. Use `find` or `count` for lookups.
+> - **Worst case:** adversarial inputs can degrade `unordered_map` to O(n) per operation; call `reserve(n)` for speed, and mention the trade-off with `map` (O(log n), ordered).
+
+> [!DEEP] What "O(1) average" really promises
+> Hash tables give O(1) *expected* time per operation under the assumption that keys spread uniformly over buckets. `std::unordered_map` uses chaining with a prime bucket count and `std::hash<int>` is the identity on most standard libraries, so crafted inputs (multiples of the bucket count) put everything in one chain. Competitive programmers defend with a randomised hash such as splitmix64 seeded by the clock.
+>
+> - **Rehashing** doubles the bucket array when the load factor exceeds 1; individual inserts can cost O(n), but the amortised cost stays O(1). `reserve(n)` avoids all rehashes.
+> - **Longest Consecutive Sequence proof:** a walk starts only at x with x−1 absent and stops at the first gap; runs are disjoint, so total walk steps ≤ n.
+> - **FAANG variants:** "Two Sum on a stream with `add`/`find`" (hashmap of counts, careful with x + x = target), "Group Shifted Strings" (key = gaps between letters mod 26), "Subdomain Visit Count", "Find Duplicate File in System" (key = file content hash).
 
 ### Practice
 
@@ -740,6 +958,11 @@ Iterating over the set (not `nums`) also avoids re-walking duplicates.
 - [Valid Sudoku](https://leetcode.com/problems/valid-sudoku/) — Medium
 - [4Sum II](https://leetcode.com/problems/4sum-ii/) — Medium
 - [Longest Consecutive Sequence](https://leetcode.com/problems/longest-consecutive-sequence/) — Medium
+
+> [!REMEMBER]
+> - Inner loop that searches → hashmap lookup; insert after querying to avoid self-pairs.
+> - Group equivalents by a canonical key (sorted string, count vector, gap pattern).
+> - Small key range (26 letters) → plain array, not a hashmap.
 
 ### Check yourself
 - In Two Sum with a hashmap, why insert the current element after the lookup? :: So an element cannot pair with itself (e.g. target 6 with a single 3).
@@ -758,14 +981,19 @@ Iterating over the set (not `nums`) also avoids re-walking duplicates.
 # 7. Binary search on sorted and rotated arrays
 <!-- mins: 13 | tags: dsa, patterns, binary-search -->
 
+> [!TLDR]
+> Signal: sorted (or rotated sorted) data, "first/last position", "O(log n)", a peak. Pattern: boundary binary search on a monotone predicate.
+> Key insight: every binary search finds the first index where a predicate flips from false to true; in a rotated array, one half around mid is always sorted, so you can still discard half.
+
 Binary search finds a boundary in O(log n) by discarding half the candidates each step. It is easy to describe and notoriously easy to get off-by-one wrong. The fix is to always think in terms of a **predicate** that is false then true.
 
 ## When to reach for it
 
-- Input is **sorted** (or sorted then rotated) and you need a position, first/last occurrence, insertion point.
-- O(log n) is required explicitly, or n is up to 10^9 implicitly (like `isBadVersion(n)`).
-- A **peak** or boundary exists such that comparing with a neighbour tells you which side the answer is on.
-- A sorted 2D matrix (treat it as a flattened 1D array).
+> [!KEY] Signals for binary search
+> - Input is **sorted** (or sorted then rotated) and you need a position, first/last occurrence, insertion point.
+> - O(log n) is required explicitly, or n is up to 10^9 implicitly (like `isBadVersion(n)`).
+> - A **peak** or boundary exists such that comparing with a neighbour tells you which side the answer is on.
+> - A sorted 2D matrix (treat it as a flattened 1D array).
 
 ## Core idea
 
@@ -836,6 +1064,16 @@ lo=4 hi=6 mid=5 (1): a[4]=0 <= 1, left sorted; 0 in [0,1)? yes -> hi=4
 lo=4 hi=4 mid=4 (0): found -> return 4
 ```
 
+```diagram
+{"type":"array","title":"Search 0 in rotated [4,5,6,7,0,1,2]","rows":[{"label":"a","cells":[4,5,6,7,0,1,2]}],
+ "steps":[
+  {"pointers":[{"at":0,"label":"lo"},{"at":6,"label":"hi"}],"rows":[{"label":"a","cells":[4,5,6,7,0,1,2],"marks":{"3":"drop","4":"↓"}}],"note":"Start with the closed range [0, 6]. The array is two sorted runs; the drop 7 → 0 is the rotation point."},
+  {"pointers":[{"at":0,"label":"lo"},{"at":3,"label":"mid"},{"at":6,"label":"hi"}],"window":{"from":0,"to":3,"label":"sorted: 4 ≤ 7"},"rows":[{"label":"a","cells":[4,5,6,7,0,1,2],"hl":[3]}],"note":"mid=3 (7) is not 0. a[lo]=4 ≤ a[mid]=7, so the left half [4..7] is sorted and its range is known exactly."},
+  {"pointers":[{"at":4,"label":"lo"},{"at":6,"label":"hi"}],"rows":[{"label":"a","cells":[4,5,6,7,0,1,2],"dim":[0,1,2,3]}],"note":"Is 0 in [4, 7)? No. So it cannot be in the sorted left half: discard it, lo = 4."},
+  {"pointers":[{"at":4,"label":"lo"},{"at":5,"label":"mid"},{"at":6,"label":"hi"}],"window":{"from":4,"to":5,"label":"sorted: 0 ≤ 1"},"rows":[{"label":"a","cells":[4,5,6,7,0,1,2],"dim":[0,1,2,3],"hl":[5]}],"note":"mid=5 (1). a[4]=0 ≤ 1: left half [0, 1] is sorted, and 0 is in [0, 1). Go left: hi = 4."},
+  {"pointers":[{"at":4,"label":"lo, mid, hi"}],"rows":[{"label":"a","cells":[4,5,6,7,0,1,2],"dim":[0,1,2,3,5,6],"ok":[4]}],"note":"lo = hi = mid = 4 and a[4] = 0: found in 3 probes, O(log n)."}]}
+```
+
 This uses the closed `[lo, hi]` form because we return as soon as we hit the target. For boundary searches (first/last occurrence), prefer the half-open predicate template.
 
 ## Variations & traps
@@ -844,9 +1082,20 @@ This uses the closed `[lo, hi]` form because we return as soon as we hit the tar
 - **Duplicates in rotated arrays** (Search II, Find Min II): when `a[lo] == a[mid] == a[hi]` you cannot tell which half is sorted; shrink `lo++`/`hi--`. Worst case O(n).
 - **Find Peak Element:** if `a[mid] < a[mid+1]`, a peak exists to the right (the slope goes up); else at or left of mid.
 - **2D matrix (rows sorted, each row starts after previous ends):** index `mid` maps to `(mid / cols, mid % cols)`.
-- **Infinite loop:** `lo = mid` with `mid = lo + (hi - lo) / 2` loops forever when `hi = lo + 1`. If you need `lo = mid`, use the upper middle `lo + (hi - lo + 1) / 2`.
-- **Overflow:** `(lo + hi) / 2` overflows for large ints; use `lo + (hi - lo) / 2`.
 - **Median of Two Sorted Arrays:** binary search on the partition position of the shorter array.
+
+> [!PITFALL] Traps
+> - **Infinite loop:** `lo = mid` with `mid = lo + (hi - lo) / 2` loops forever when `hi = lo + 1`. If you need `lo = mid`, use the upper middle `lo + (hi - lo + 1) / 2`.
+> - **Overflow:** `(lo + hi) / 2` overflows for large ints; use `lo + (hi - lo) / 2`.
+> - **Mixing templates:** half-open `[lo, hi)` with `while (lo < hi)` and `hi = mid`, or closed `[lo, hi]` with `while (lo <= hi)` and `hi = mid - 1`. Mixing the two drops or repeats an index.
+> - **Rotated with `<` instead of `<=`:** in `a[lo] <= a[mid]`, equality happens when lo == mid; using `<` sends a 2-element range the wrong way.
+
+> [!DEEP] Invariants, duplicates, and the classic hard one
+> Half-open template invariant: `pred` is false on `[0, lo)` and true on `[hi, n)`. Each iteration keeps it and shrinks `hi − lo` by at least half, so it terminates after ⌈log2(n+1)⌉ iterations with `lo == hi` = the boundary. Writing the invariant first is the cure for off-by-one errors.
+>
+> - **Duplicates** (`[1,1,1,0,1]`): `a[lo] == a[mid] == a[hi]` gives no information, so you shrink by one; an adversary can force Θ(n). That is a real lower bound, not a coding weakness.
+> - **Median of Two Sorted Arrays:** binary search the cut `i` in the shorter array, with `j = (m+n+1)/2 − i`; valid when `A[i−1] ≤ B[j]` and `B[j−1] ≤ A[i]`. O(log min(m, n)).
+> - **Comparison lower bound:** any comparison-based search of a sorted array needs Ω(log n) comparisons (a decision tree with n leaves has depth ≥ log2 n).
 
 ### Practice
 
@@ -859,6 +1108,11 @@ This uses the closed `[lo, hi]` form because we return as soon as we hit the tar
 - [Search in Rotated Sorted Array](https://leetcode.com/problems/search-in-rotated-sorted-array/) — Medium
 - [Find Peak Element](https://leetcode.com/problems/find-peak-element/) — Medium
 - [Median of Two Sorted Arrays](https://leetcode.com/problems/median-of-two-sorted-arrays/) — Hard
+
+> [!REMEMBER]
+> - Frame every search as "first index where a monotone predicate becomes true".
+> - Half-open loop: `while (lo < hi)`, `hi = mid` on true, `lo = mid + 1` on false.
+> - Rotated array: one half around mid is always sorted; test the target against that half's range.
 
 ### Check yourself
 - What is the universal way to frame a binary search? :: Find the first index where a monotone predicate turns from false to true.
@@ -877,14 +1131,19 @@ This uses the closed `[lo, hi]` form because we return as soon as we hit the tar
 # 8. Binary search on the answer
 <!-- mins: 13 | tags: dsa, patterns, binary-search, optimisation -->
 
+> [!TLDR]
+> Signal: "minimise the maximum", "maximise the minimum", "smallest speed/capacity/days that works". Pattern: binary search over candidate answers with a greedy feasibility check.
+> Key insight: checking a guess is easy and feasibility is monotone (if x works, x+1 works), so ~30 checks over a 10^9 range replace computing the optimum directly.
+
 Some optimisation problems look nothing like searching an array: "minimum eating speed", "least ship capacity", "minimise the largest subarray sum". The trick is to stop computing the optimum directly and instead **guess an answer and check if it is feasible**.
 
 ## When to reach for it
 
-- Phrases like "**minimise the maximum**", "**maximise the minimum**", "smallest X such that ...", "least capacity/speed/time/days".
-- Checking a *given* candidate answer is easy (a greedy pass), but finding the best one directly is hard.
-- **Feasibility is monotone:** if speed s works, any faster speed works; if capacity c works, any larger capacity works.
-- The answer lies in a numeric range (often up to 10^9), so trying every value is too slow but log of it is ~30 checks.
+> [!KEY] Signals for binary search on the answer
+> - Phrases like "**minimise the maximum**", "**maximise the minimum**", "smallest X such that ...", "least capacity/speed/time/days".
+> - Checking a *given* candidate answer is easy (a greedy pass), but finding the best one directly is hard.
+> - **Feasibility is monotone:** if speed s works, any faster speed works; if capacity c works, any larger capacity works.
+> - The answer lies in a numeric range (often up to 10^9), so trying every value is too slow but log of it is ~30 checks.
 
 ## Core idea
 
@@ -950,6 +1209,16 @@ mid=4: hours 1+2+2+3 = 8  <= 8  -> hi=4
 lo == hi == 4 -> answer 4
 ```
 
+```diagram
+{"type":"array","title":"Koko: binary search over speeds k = 1..11 (piles 3,6,7,11; h = 8)","rows":[{"label":"speed k","cells":[1,2,3,4,5,6,7,8,9,10,11],"indices":false}],
+ "steps":[
+  {"pointers":[{"at":0,"label":"lo"},{"at":10,"label":"hi"}],"note":"feasible(k) = hours(k) ≤ 8. hi = max pile = 11 surely works (one pile per hour = 4 h). lo = 1 is the slowest possible speed."},
+  {"rows":[{"label":"speed k","cells":[1,2,3,4,5,6,7,8,9,10,11],"indices":false,"ok":[5],"dim":[6,7,8,9,10],"marks":{"5":"6 h"}}],"pointers":[{"at":0,"label":"lo"},{"at":5,"label":"mid, hi"}],"note":"mid = 6: hours 1+1+2+2 = 6 ≤ 8. Feasible, so every faster speed is too: hi = 6 (6 may still be the answer)."},
+  {"rows":[{"label":"speed k","cells":[1,2,3,4,5,6,7,8,9,10,11],"indices":false,"bad":[0,1,2],"dim":[6,7,8,9,10],"marks":{"2":"10 h","5":"6 h"}}],"pointers":[{"at":3,"label":"lo"},{"at":5,"label":"hi"}],"note":"mid = 3: hours 1+2+3+4 = 10 > 8. Too slow, so every slower speed is too: lo = 4."},
+  {"rows":[{"label":"speed k","cells":[1,2,3,4,5,6,7,8,9,10,11],"indices":false,"bad":[0,1,2],"ok":[4],"dim":[5,6,7,8,9,10],"marks":{"4":"8 h"}}],"pointers":[{"at":3,"label":"lo"},{"at":4,"label":"mid, hi"}],"note":"mid = 5: hours 1+2+2+3 = 8 ≤ 8. Feasible: hi = 5."},
+  {"rows":[{"label":"speed k","cells":[1,2,3,4,5,6,7,8,9,10,11],"indices":false,"bad":[0,1,2],"ok":[3],"dim":[4,5,6,7,8,9,10],"marks":{"3":"8 h"}}],"pointers":[{"at":3,"label":"lo, mid, hi"}],"note":"mid = 4: hours 1+2+2+3 = 8 ≤ 8. hi = 4 = lo, loop ends. Answer 4 after 4 checks instead of up to 11."}]}
+```
+
 **Same shape, harder statement: Split Array Largest Sum.** "Split into k parts, minimise the largest part sum." Guess a cap; `feasible(cap)` greedily packs elements left to right, starting a new part whenever adding would exceed cap, and checks `parts <= k`. Range: `[max(a), sum(a)]`.
 
 ```cpp
@@ -969,9 +1238,19 @@ bool feasible(const vector<int>& a, int k, long long cap) {
 - **Maximise the minimum (Magnetic Force Between Balls):** sort positions; `feasible(d)` greedily places balls at least d apart; find the *largest* feasible d with the upper-middle template.
 - **Minimum days for m bouquets:** `feasible(day)` counts adjacent bloomed runs.
 - **Kth Smallest in Sorted Matrix / Kth Smallest Pair Distance:** binary search the value, `feasible(v)` counts how many elements are ≤ v.
-- **Wrong bounds:** `lo` too large (e.g. 0 for speed causes division by zero), or `hi` not actually feasible.
-- **Overflow:** sums and `mid * something` often need `long long`.
-- **Non-monotone feasibility:** if "x works" does not imply "x+1 works", this pattern is invalid. Prove monotonicity in one sentence before coding.
+
+> [!PITFALL] Traps
+> - **Wrong bounds:** `lo` too large, `lo = 0` for a speed (division by zero), or `hi` not actually feasible.
+> - **Overflow:** sums and `mid * something` often need `long long`.
+> - **Non-monotone feasibility:** if "x works" does not imply "x+1 works", this pattern is invalid. Prove monotonicity in one sentence before coding.
+> - **Wrong middle for "largest feasible":** with `lo = mid` you must use the upper middle, or the loop never ends.
+
+> [!DEEP] Why the greedy check is exact, and real-valued answers
+> For Split Array / Ship Packages, greedy packing ("fill the current part until the next item would overflow") uses the fewest parts for a given cap. Exchange argument: in any valid split, move the first boundary right as far as the cap allows; the parts never increase. Repeat for each boundary and you get the greedy split. So `feasible` is both correct and monotone in cap.
+>
+> - **Tighter bounds** save iterations: for Koko, `lo = ceil(sum / h)` is a valid lower bound, since even eating non-stop you need that speed.
+> - **Real-valued answers** (Minimize Max Distance to Gas Station, LC 774): loop a fixed 60–100 times or until `hi − lo < 1e-6`; do not compare doubles for equality.
+> - **Kth smallest via counting** has answer "the smallest v with count(≤ v) ≥ k", which is always an element of the input, because the count only changes at element values.
 
 ### Practice
 
@@ -984,6 +1263,11 @@ bool feasible(const vector<int>& a, int k, long long cap) {
 - [Kth Smallest Element in a Sorted Matrix](https://leetcode.com/problems/kth-smallest-element-in-a-sorted-matrix/) — Medium
 - [Split Array Largest Sum](https://leetcode.com/problems/split-array-largest-sum/) — Hard
 - [Find K-th Smallest Pair Distance](https://leetcode.com/problems/find-k-th-smallest-pair-distance/) — Hard
+
+> [!REMEMBER]
+> - Binary search the answer when checking a guess is easy and feasibility is monotone.
+> - Bounds: `lo` = smallest possible answer, `hi` = surely feasible; cost O(check × log range).
+> - Min feasible: lower middle, `hi = mid`. Max feasible: upper middle, `lo = mid`.
 
 ### Check yourself
 - What two things must you identify before binary searching the answer? :: A monotone feasibility predicate and a correct, efficient check for a given candidate.
@@ -1002,15 +1286,20 @@ bool feasible(const vector<int>& a, int k, long long cap) {
 # 9. Monotonic stack
 <!-- mins: 13 | tags: dsa, patterns, stack, monotonic-stack -->
 
+> [!TLDR]
+> Signal: next/previous greater or smaller element, spans, histogram rectangles, "sum over all subarrays of min". Pattern: a stack of indices kept monotonic.
+> Key insight: the stack holds only elements still waiting for their answer; the arriving element that pops one IS its answer, and each index is pushed and popped once, so O(n).
+
 "For each element, find the next element to the right that is bigger." Brute force scans right from every index: O(n^2). A monotonic stack answers it for all elements in one O(n) pass by keeping only the elements still **waiting** for their answer.
 
 ## When to reach for it
 
-- "**Next greater/smaller** element", "previous greater/smaller", "how many days until warmer".
-- "Span" questions: how far left/right an element remains the max/min.
-- **Histogram** problems: largest rectangle, maximal rectangle in a binary matrix.
-- "Sum over all subarrays of min/max": each element's contribution depends on how far it extends.
-- Removing digits/characters to make the smallest/lexicographically smallest result (greedy with a stack).
+> [!KEY] Signals for a monotonic stack
+> - "**Next greater/smaller** element", "previous greater/smaller", "how many days until warmer".
+> - "Span" questions: how far left/right an element remains the max/min.
+> - **Histogram** problems: largest rectangle, maximal rectangle in a binary matrix.
+> - "Sum over all subarrays of min/max": each element's contribution depends on how far it extends.
+> - Removing digits/characters to make the smallest/lexicographically smallest result (greedy with a stack).
 
 ## Core idea
 
@@ -1089,6 +1378,19 @@ i=6 h=0  pop 5 (3): left=4 width=1 area 3
 answer 10
 ```
 
+```diagram
+{"type":"array","title":"Largest rectangle: increasing stack over h = [2,1,5,6,2,3] + sentinel 0","rows":[{"label":"h","cells":[2,1,5,6,2,3,0]},{"label":"stack","cells":[]}],
+ "steps":[
+  {"rows":[{"label":"h","cells":[2,1,5,6,2,3,0]},{"label":"stack","cells":["0(2)"]}],"pointers":[{"at":0,"label":"i"}],"note":"i=0: stack empty, push index 0. Stack holds bars whose right boundary is unknown."},
+  {"rows":[{"label":"h","cells":[2,1,5,6,2,3,0],"ok":[0]},{"label":"stack","cells":["1(1)"]}],"pointers":[{"at":1,"label":"i"}],"window":{"from":0,"to":0,"label":"area 2"},"note":"i=1 (1) ≤ 2: bar 0 can't extend right. Pop it: left = −1, width 1, area 2. Push 1."},
+  {"rows":[{"label":"h","cells":[2,1,5,6,2,3,0]},{"label":"stack","cells":["1(1)","2(5)","3(6)"]}],"pointers":[{"at":3,"label":"i"}],"note":"i=2 (5), i=3 (6): taller than the top, push both. Heights on the stack increase: 1, 5, 6."},
+  {"rows":[{"label":"h","cells":[2,1,5,6,2,3,0],"ok":[3]},{"label":"stack","cells":["1(1)","2(5)"]}],"pointers":[{"at":4,"label":"i"}],"window":{"from":3,"to":3,"label":"area 6"},"note":"i=4 (2) ≤ 6: pop 3. Its next smaller is i=4, previous smaller is the new top 2. Width 4−2−1 = 1, area 6."},
+  {"rows":[{"label":"h","cells":[2,1,5,6,2,3,0],"ok":[2,3]},{"label":"stack","cells":["1(1)","4(2)"]}],"pointers":[{"at":4,"label":"i"}],"window":{"from":2,"to":3,"label":"area 10 = best"},"note":"2 ≤ 5: pop 2. Left boundary = 1, width 4−1−1 = 2, area 5×2 = 10. 1 < 2 stops popping; push 4."},
+  {"rows":[{"label":"h","cells":[2,1,5,6,2,3,0]},{"label":"stack","cells":["1(1)","4(2)","5(3)"]}],"pointers":[{"at":5,"label":"i"}],"note":"i=5 (3) > 2: push. The stack is still increasing."},
+  {"rows":[{"label":"h","cells":[2,1,5,6,2,3,0],"ok":[2,3,4,5]},{"label":"stack","cells":["1(1)"]}],"pointers":[{"at":6,"label":"i"}],"window":{"from":2,"to":5,"label":"area 8"},"note":"Sentinel 0 flushes: pop 5 (3): width 1, area 3. Pop 4 (2): left = 1, width 6−1−1 = 4, area 8."},
+  {"rows":[{"label":"h","cells":[2,1,5,6,2,3,0],"ok":[0,1,2,3,4,5]},{"label":"stack","cells":["6(0)"]}],"pointers":[{"at":6,"label":"i"}],"window":{"from":0,"to":5,"label":"area 6"},"note":"Pop 1 (1): stack empty so left = −1, width 6, area 6. Best stays 10. Each index was pushed and popped once."}]}
+```
+
 Using `>=` for equal heights is safe: the popped equal bar underestimates its width, but the last equal bar popped gets the full width.
 
 ## Variations & traps
@@ -1096,11 +1398,23 @@ Using `>=` for equal heights is safe: the popped equal bar underestimates its wi
 - **Daily Temperatures:** answer is `i - st.top()` when popping.
 - **Next Greater Element II (circular):** loop twice over the indices.
 - **Online Stock Span:** a stack of (price, span) pairs; merge spans when popping.
-- **Sum of Subarray Minimums:** element i is the min for `(i - prevLess) * (nextLess - i)` subarrays. Use **strict** on one side and **non-strict** on the other, or equal values get double-counted.
+- **Sum of Subarray Minimums:** element i is the min for `(i - prevLess) * (nextLess - i)` subarrays.
 - **Remove K Digits / Smallest Subsequence of Distinct Characters:** keep an increasing stack; pop larger previous digits while you still have removals.
 - **Maximal Rectangle:** build a histogram per row and run the histogram algorithm on each.
 - **Trapping Rain Water:** decreasing stack; when a taller bar arrives, the popped bar is a basin bottom bounded by the new top and the current bar.
-- **Store indices, not values:** you almost always need positions for widths/distances.
+
+> [!PITFALL] Traps
+> - **Store indices, not values:** you almost always need positions for widths/distances.
+> - **Equal values double-counted:** in Sum of Subarray Minimums use **strict** on one side and **non-strict** on the other, or equal values each claim the same subarrays.
+> - **Forgetting to flush:** elements left on the stack at the end still need an answer (−1, or the sentinel trick `h.push_back(0)`).
+> - **Wrong direction:** pop while `top < current` builds a *decreasing* stack (next greater); flipping only one of the comparisons gives garbage.
+
+> [!DEEP] Amortised proof and the contribution technique
+> Potential argument: let Φ = stack size. A step that pops p elements costs p + 1 and changes Φ by 1 − p, so amortised cost = 2. Summed over n steps the total is ≤ 2n. This is the same argument behind every "each element pushed and popped once" claim.
+>
+> - **Contribution technique:** the answer to "sum over all subarrays of f" is often Σ over elements of (value × number of subarrays where it is the chosen one). With prev-less `L` and next-less `R`, element i is the min of `(i − L)(R − i)` subarrays. Sum of Subarray Ranges = Σ max-contribution − Σ min-contribution.
+> - **132 Pattern** (LC 456): scan from the right with a decreasing stack; popped values become the best "2" candidate. A frequent FAANG medium-hard.
+> - **Cartesian tree link:** the previous-smaller of each element is its parent candidate in a min-Cartesian tree, which a monotonic stack builds in O(n).
 
 ### Practice
 
@@ -1113,6 +1427,11 @@ Using `>=` for equal heights is safe: the popped equal bar underestimates its wi
 - [Sum of Subarray Minimums](https://leetcode.com/problems/sum-of-subarray-minimums/) — Medium
 - [Largest Rectangle in Histogram](https://leetcode.com/problems/largest-rectangle-in-histogram/) — Hard
 - [Maximal Rectangle](https://leetcode.com/problems/maximal-rectangle/) — Hard
+
+> [!REMEMBER]
+> - Decreasing stack → next greater; increasing stack → next smaller; store indices.
+> - When an element is popped, the current index is its next boundary and the new top is its previous boundary.
+> - Each index is pushed once and popped once: O(n).
 
 ### Check yourself
 - What invariant does a next-greater monotonic stack keep? :: Indices whose values are decreasing from bottom to top; all are still waiting for a greater element.
@@ -1132,14 +1451,19 @@ Using `>=` for equal heights is safe: the popped equal bar underestimates its wi
 # 10. Monotonic deque
 <!-- mins: 11 | tags: dsa, patterns, deque, sliding-window -->
 
+> [!TLDR]
+> Signal: max/min of every sliding window, "max − min ≤ limit", or a DP over the best value in the last k positions. Pattern: monotonic deque of indices.
+> Key insight: an element that is older AND not larger than a newer one can never be the window max again, so drop it; the front is the max, and expired indices leave from the front.
+
 The fixed sliding window handles sums easily, but not the **maximum**: when the max leaves the window, what is the new max? Re-scanning is O(k) per step. A monotonic deque keeps exactly the candidates that could still become the max, giving O(1) amortised per step.
 
 ## When to reach for it
 
-- "Maximum/minimum of every window of size k".
-- Longest subarray where `max - min ≤ limit` (need window max and min while the window slides).
-- DP where `dp[i]` depends on `max/min of dp[j]` over a sliding range `j ∈ [i-k, i-1]` (Jump Game VI, Constrained Subsequence Sum).
-- Shortest subarray with sum ≥ k when values can be **negative** (deque over prefix sums).
+> [!KEY] Signals for a monotonic deque
+> - "Maximum/minimum of every window of size k".
+> - Longest subarray where `max - min ≤ limit` (need window max and min while the window slides).
+> - DP where `dp[i]` depends on `max/min of dp[j]` over a sliding range `j ∈ [i-k, i-1]` (Jump Game VI, Constrained Subsequence Sum).
+> - Shortest subarray with sum ≥ k when values can be **negative** (deque over prefix sums).
 
 ## Core idea
 
@@ -1197,14 +1521,37 @@ i=7 (7):  pop 6(6)                dq [7(7)]   out 7
 answer [3,3,5,5,6,7]
 ```
 
+```diagram
+{"type":"array","title":"Sliding window max, k = 3: deque of indices(values)","rows":[{"label":"a","cells":[1,3,-1,-3,5,3,6,7]},{"label":"deque","cells":[]}],
+ "steps":[
+  {"rows":[{"label":"a","cells":[1,3,-1,-3,5,3,6,7],"dim":[0]},{"label":"deque","cells":["1(3)"]}],"window":{"from":0,"to":1,"label":"filling"},"pointers":[{"at":1,"label":"i"}],"note":"i=0 pushes 0(1). i=1: 3 ≥ 1, so index 0 is dominated (older and smaller) and is popped from the back."},
+  {"rows":[{"label":"a","cells":[1,3,-1,-3,5,3,6,7],"ok":[1]},{"label":"deque","cells":["1(3)","2(-1)"]}],"window":{"from":0,"to":2,"label":"max 3"},"pointers":[{"at":2,"label":"i"}],"note":"i=2: −1 < 3, push. First full window; the front 1(3) is the max: output 3."},
+  {"rows":[{"label":"a","cells":[1,3,-1,-3,5,3,6,7],"ok":[1]},{"label":"deque","cells":["1(3)","2(-1)","3(-3)"]}],"window":{"from":1,"to":3,"label":"max 3"},"pointers":[{"at":3,"label":"i"}],"note":"i=3: −3 is smaller than everything, push. Values decrease front to back. Output 3."},
+  {"rows":[{"label":"a","cells":[1,3,-1,-3,5,3,6,7],"ok":[4],"dim":[1,2,3]},{"label":"deque","cells":["4(5)"]}],"window":{"from":2,"to":4,"label":"max 5"},"pointers":[{"at":4,"label":"i"}],"note":"i=4: front 1 expired (1 ≤ 4−3). 5 dominates −3 and −1: pop both from the back. Output 5."},
+  {"rows":[{"label":"a","cells":[1,3,-1,-3,5,3,6,7],"ok":[4]},{"label":"deque","cells":["4(5)","5(3)"]}],"window":{"from":3,"to":5,"label":"max 5"},"pointers":[{"at":5,"label":"i"}],"note":"i=5: 3 < 5, push; 3 may become the max after 5 expires. Output 5."},
+  {"rows":[{"label":"a","cells":[1,3,-1,-3,5,3,6,7],"ok":[6],"dim":[4,5]},{"label":"deque","cells":["6(6)"]}],"window":{"from":4,"to":6,"label":"max 6"},"pointers":[{"at":6,"label":"i"}],"note":"i=6: 6 dominates 3 and 5: pop both. Output 6."},
+  {"rows":[{"label":"a","cells":[1,3,-1,-3,5,3,6,7],"ok":[7],"dim":[6]},{"label":"deque","cells":["7(7)"]}],"window":{"from":5,"to":7,"label":"max 7"},"pointers":[{"at":7,"label":"i"}],"note":"i=7: 7 dominates 6. Output 7. Answer [3,3,5,5,6,7]; every index entered and left the deque at most once."}]}
+```
+
 ## Variations & traps
 
 - **Longest Continuous Subarray With Absolute Diff ≤ Limit:** variable window with *two* deques (one max, one min). Shrink `l` while `max - min > limit`; pop a deque front when it equals `l` being removed.
 - **Jump Game VI:** `dp[i] = nums[i] + max(dp[i-k..i-1])`; deque over dp indices makes it O(n) instead of O(n·k).
 - **Shortest Subarray with Sum at Least K (negatives):** deque of prefix indices with *increasing* prefix values. For each i, pop front while `P[i] - P[front] >= k` (record length; that front can't do better later). Pop back while `P[back] >= P[i]` (a later, smaller prefix is a better start).
-- **Store indices, not values:** you need them for expiry.
-- **≤ vs <:** popping equal values (`<=`) keeps the deque strictly decreasing and is fine for max; keeping equals also works if expiry is by index.
 - **Heap alternative:** a max-heap with lazy deletion of expired indices gives O(n log n); acceptable if you forget the deque, but say the deque is optimal.
+
+> [!PITFALL] Traps
+> - **Store indices, not values:** you need them for expiry.
+> - **≤ vs <:** popping equal values (`<=`) keeps the deque strictly decreasing and is fine for max; keeping equals also works if expiry is by index.
+> - **Emitting too early:** only output once the first window is complete (`i >= k - 1`).
+> - **Two-deque windows:** when shrinking `l`, pop a deque's front only if its index equals `l`; popping by value breaks with duplicates.
+
+> [!DEEP] What the deque really contains
+> At every moment the deque holds the "suffix maxima" of the current window: index j is kept iff `a[j]` is strictly greater than everything after it inside the window. That set is decreasing by definition, its first element is the window max, and appending `a[i]` removes exactly the suffix maxima it beats. This characterisation makes the correctness proof one line.
+>
+> - **DP optimisation:** whenever `dp[i] = f(i) + max_{j ∈ [i−k, i−1]} g(j)`, the deque over g gives O(n). When the term couples i and j (like `dp[j] + x_i · y_j`), you need the convex hull trick instead.
+> - **Shortest subarray sum ≥ K:** a front prefix, once used, is popped because any later i would give a longer subarray; a back prefix larger than P[i] is useless since i is both later and smaller.
+> - **Max Value of Equation** (`y_i + y_j + |x_i − x_j|` with `x_j − x_i ≤ k`): rewrite as `(y_i − x_i) + (y_j + x_j)`, then window max of `y − x`. Rewriting into a separable form is the FAANG-level move.
 
 ### Practice
 
@@ -1214,6 +1561,11 @@ answer [3,3,5,5,6,7]
 - [Constrained Subsequence Sum](https://leetcode.com/problems/constrained-subsequence-sum/) — Hard
 - [Shortest Subarray with Sum at Least K](https://leetcode.com/problems/shortest-subarray-with-sum-at-least-k/) — Hard
 - [Max Value of Equation](https://leetcode.com/problems/max-value-of-equation/) — Hard
+
+> [!REMEMBER]
+> - Deque of indices, values decreasing front to back; front = window max.
+> - Pop front when expired, pop back while dominated by the newcomer.
+> - Also speeds up DP over "best of the last k" and prefix-sum problems with negatives.
 
 ### Check yourself
 - Why can an element smaller than a newer element be discarded in window max? :: It leaves the window earlier and is never larger while the newer one is present, so it can never be the max.
@@ -1231,15 +1583,20 @@ answer [3,3,5,5,6,7]
 # 11. Intervals and sweep line
 <!-- mins: 13 | tags: dsa, patterns, intervals, sorting, sweep-line -->
 
+> [!TLDR]
+> Signal: a list of [start, end] (meetings, bookings, balloons), "merge", "overlap", "minimum rooms", "fewest removals". Pattern: sort, then sweep.
+> Key insight: sort by start to merge, sort by end to keep the most non-overlapping, and turn intervals into +1/−1 events to count overlap; after sorting each interval only meets a small summary of the past.
+
 Interval problems (meetings, bookings, ranges) look messy until you **sort**. Once sorted, each interval only needs to be compared with its neighbour or with a small summary of what came before, turning O(n^2) pairwise overlap checks into O(n log n).
 
 ## When to reach for it
 
-- Input is a list of `[start, end]`: meetings, bookings, ranges, balloons, flights.
-- "Merge overlapping", "insert into sorted intervals", "do any overlap?".
-- "Minimum rooms/platforms/resources", "maximum overlap at any time".
-- "Remove the fewest intervals so the rest don't overlap", "minimum arrows".
-- Events on a timeline with +1/−1 effects (passengers boarding/leaving).
+> [!KEY] Signals for intervals and sweep line
+> - Input is a list of `[start, end]`: meetings, bookings, ranges, balloons, flights.
+> - "Merge overlapping", "insert into sorted intervals", "do any overlap?".
+> - "Minimum rooms/platforms/resources", "maximum overlap at any time".
+> - "Remove the fewest intervals so the rest don't overlap", "minimum arrows".
+> - Events on a timeline with +1/−1 effects (passengers boarding/leaving).
 
 ## Core idea
 
@@ -1309,6 +1666,16 @@ heap version: [0,30] -> {30}; [5,10]: 30 > 5, push -> {10,30}
               [15,20]: 10 <= 15, pop, push 20 -> {20,30}; size 2
 ```
 
+```diagram
+{"type":"timeline","title":"Meeting Rooms II: sweep [[0,30],[5,10],[15,20]]","lanes":["Room 1","Room 2"],"unit":"time","max":30,"tick":5,"spans":[],
+ "steps":[
+  {"spans":[{"lane":"Room 1","start":0,"end":30,"label":"[0,30]","hl":true}],"markers":[{"at":0,"label":"active 1"}],"note":"t=0: first meeting starts. No room exists, open Room 1. Heap of end times = {30}."},
+  {"spans":[{"lane":"Room 1","start":0,"end":30,"label":"[0,30]"},{"lane":"Room 2","start":5,"end":10,"label":"[5,10]","hl":true}],"markers":[{"at":5,"label":"active 2"}],"note":"t=5: the earliest end is 30 > 5, so every room is busy. Open Room 2. Heap = {10, 30}; peak = 2."},
+  {"spans":[{"lane":"Room 1","start":0,"end":30,"label":"[0,30]"},{"lane":"Room 2","start":5,"end":10,"label":"[5,10]","kind":"idle"}],"markers":[{"at":10,"label":"active 1"}],"note":"t=10: [5,10] ends (a −1 event). Room 2 is free again; the count drops to 1."},
+  {"spans":[{"lane":"Room 1","start":0,"end":30,"label":"[0,30]"},{"lane":"Room 2","start":5,"end":10,"label":"[5,10]","kind":"idle"},{"lane":"Room 2","start":15,"end":20,"label":"[15,20]","hl":true}],"markers":[{"at":15,"label":"active 2"}],"note":"t=15: heap top 10 ≤ 15, so the earliest-ending room is free: pop it and reuse Room 2. Heap = {20, 30}."},
+  {"spans":[{"lane":"Room 1","start":0,"end":30,"label":"[0,30]"},{"lane":"Room 2","start":5,"end":10,"label":"[5,10]"},{"lane":"Room 2","start":15,"end":20,"label":"[15,20]"}],"markers":[{"at":20,"label":"peak was 2"}],"note":"t=20, t=30: the remaining meetings end. The running count never exceeded 2, and the heap size is 2: answer 2 rooms."}]}
+```
+
 ## Variations & traps
 
 - **Insert Interval:** three phases on the already-sorted list: copy intervals ending before the new one, merge all overlapping into it, copy the rest. O(n), no sort.
@@ -1317,8 +1684,20 @@ heap version: [0,30] -> {30}; [5,10]: 30 > 5, push -> {10,30}
 - **Interval List Intersections:** two pointers over two sorted lists; intersection is `[max(starts), min(ends)]`; advance the one that ends first.
 - **Huge coordinates:** use events or `map<int,int>` (ordered diff map) instead of a difference array.
 - **My Calendar I:** `map` of start → end; check the neighbour via `lower_bound`.
-- **Comparator trap:** a lambda comparator must be a strict weak ordering (`<`, not `<=`), or `sort` has undefined behaviour.
 - **Minimum Interval to Include Each Query:** sort queries and intervals, push intervals whose start ≤ query into a heap keyed by size, pop those that ended.
+
+> [!PITFALL] Traps
+> - **Touching endpoints:** decide whether `[1,2]` and `[2,3]` overlap *for this problem*. Non-overlapping Intervals: no. Burst Balloons: yes, so its comparison is strict (`start > lastArrow`).
+> - **Tie order in a sweep:** at equal times process `-1` before `+1` when a meeting ending at 10 frees its room for one starting at 10; `pair` sorting does this because −1 < +1.
+> - **Comparator trap:** a lambda comparator must be a strict weak ordering (`<`, not `<=`), or `sort` has undefined behaviour.
+> - **Merging by start but forgetting `max`:** `out.back()[1] = cur[1]` breaks on nested intervals like `[1,10],[2,3]`.
+
+> [!DEEP] Why the greedy choices are optimal
+> **Earliest end first** (interval scheduling): let g be the earliest-ending interval and O an optimal set whose first interval is o. Since `end(g) ≤ end(o)`, replacing o with g keeps O valid and the same size. Induct on the rest. This exchange argument is what interviewers want to hear.
+>
+> - **Rooms = maximum depth:** at the moment of peak overlap d, d meetings need d distinct rooms (lower bound), and the heap greedy never opens a room unless all are busy (upper bound). So both methods are exact.
+> - **Weighted intervals** (Maximum Profit in Job Scheduling, LC 1235): greedy fails; sort by end and DP `dp[i] = max(dp[i−1], profit[i] + dp[p(i)])`, where p(i) is found by binary search. A favourite FAANG hard.
+> - **Online insertion** (My Calendar II/III): keep an ordered `map<int,int>` of +1/−1 deltas and re-sweep, O(n) per booking; a segment tree makes it O(log C).
 
 ### Practice
 
@@ -1331,6 +1710,11 @@ heap version: [0,30] -> {30}; [5,10]: 30 > 5, push -> {10,30}
 - [Meeting Rooms II](https://leetcode.com/problems/meeting-rooms-ii/) — Medium (premium)
 - [Car Pooling](https://leetcode.com/problems/car-pooling/) — Medium
 - [Minimum Interval to Include Each Query](https://leetcode.com/problems/minimum-interval-to-include-each-query/) — Hard
+
+> [!REMEMBER]
+> - Merge: sort by start, extend `last.end = max(...)` or start a new block.
+> - Keep the most non-overlapping: sort by end, take the earliest finisher (exchange argument).
+> - Max overlap / rooms: +1/−1 events (ends before starts at ties) or a min-heap of end times.
 
 ### Check yourself
 - To merge intervals, sort by what, and when do you start a new block? :: Sort by start; start a new block when `cur.start > last.end`, else extend `last.end`.
@@ -1348,15 +1732,20 @@ heap version: [0,30] -> {30}; [5,10]: 30 > 5, push -> {10,30}
 # 12. Heaps: top-K, K-way merge, two heaps
 <!-- mins: 13 | tags: dsa, patterns, heap, priority-queue -->
 
+> [!TLDR]
+> Signal: "k largest/closest/most frequent", "merge k sorted", "running median", "always process the most urgent next". Pattern: heap (priority queue), sized k or split into two.
+> Key insight: you rarely need everything sorted, only the current best; a size-k min-heap's top is the gatekeeper for the top k, and two heaps keep the median at their tops.
+
 A heap gives you the current min (or max) in O(1) and updates in O(log n). It shines when you need the "best few" items from a large or streaming input, without fully sorting it.
 
 ## When to reach for it
 
-- "**k largest / k smallest / k most frequent / k closest**".
-- "k-th largest" in a stream (elements arrive one by one).
-- "Merge **k sorted** lists/arrays", "smallest range covering k lists", "k-th smallest in sorted matrix".
-- "Running **median**", balancing two halves.
-- Greedy scheduling: always process the most urgent/largest/cheapest next (task scheduler, IPO, Dijkstra).
+> [!KEY] Signals for a heap
+> - "**k largest / k smallest / k most frequent / k closest**".
+> - "k-th largest" in a stream (elements arrive one by one).
+> - "Merge **k sorted** lists/arrays", "smallest range covering k lists", "k-th smallest in sorted matrix".
+> - "Running **median**", balancing two halves.
+> - Greedy scheduling: always process the most urgent/largest/cheapest next (task scheduler, IPO, Dijkstra).
 
 ## Core idea
 
@@ -1429,6 +1818,18 @@ add 1:  lo{5,1} -> move 5: lo{1} hi{5,15} -> rebalance: lo{5,1} hi{15}  median 5
 add 3:  lo{5,3,1} -> move 5: lo{3,1} hi{5,15}                       median (3+5)/2 = 4
 ```
 
+```diagram
+{"type":"array","title":"Two heaps for a running median: stream 5, 15, 1, 3","rows":[{"label":"lo (max-heap)","cells":[],"indices":false},{"label":"hi (min-heap)","cells":[]}],
+ "steps":[
+  {"rows":[{"label":"lo (max-heap)","cells":[5],"indices":false,"hl":[0]},{"label":"hi (min-heap)","cells":[]}],"note":"add 5: push to lo, move lo's top (5) to hi, hi is now bigger so move it back. lo = {5}. Median = lo.top() = 5."},
+  {"rows":[{"label":"lo (max-heap)","cells":[5],"indices":false,"hl":[0]},{"label":"hi (min-heap)","cells":[15],"hl":[0]}],"note":"add 15: push to lo, its top 15 moves to hi. Sizes equal: median = (5 + 15) / 2 = 10."},
+  {"rows":[{"label":"lo (max-heap)","cells":[1],"indices":false},{"label":"hi (min-heap)","cells":[5,15],"hl":[0]}],"note":"add 1: push to lo, then lo's top 5 moves up. Routing through lo guarantees every element of lo ≤ every element of hi. Now hi is bigger."},
+  {"rows":[{"label":"lo (max-heap)","cells":[5,1],"indices":false,"hl":[0]},{"label":"hi (min-heap)","cells":[15]}],"note":"Rebalance: hi's top 5 moves back down. lo has one extra element, so median = lo.top() = 5."},
+  {"rows":[{"label":"lo (max-heap)","cells":[3,1],"indices":false,"hl":[0]},{"label":"hi (min-heap)","cells":[5,15],"hl":[0]}],"note":"add 3: push to lo {5,3,1}, top 5 moves to hi. Sizes equal: median = (3 + 5) / 2 = 4. Each add is O(log n), each query O(1)."}]}
+```
+
+Cells are listed top first; a real heap stores them in heap order, but only the tops matter.
+
 Routing every number through `lo` then `hi` guarantees every element of `lo` ≤ every element of `hi`.
 
 ## Variations & traps
@@ -1439,8 +1840,18 @@ Routing every number through `lo` then `hi` guarantees every element of `lo` ≤
 - **Merge k Sorted Lists:** heap of `ListNode*` with a comparator on `val`; or divide-and-conquer pairwise merging, also O(N log k).
 - **Task Scheduler:** max-heap of remaining counts plus a cooldown queue; or the counting formula.
 - **Sliding Window Median:** two heaps with **lazy deletion** (a hashmap of to-be-deleted values, cleaned when they reach a top), or two multisets.
-- **Comparator direction trap:** `greater<>` gives a min-heap; a lambda `a > b` gives a min-heap too.
-- **No decrease-key:** `priority_queue` cannot update an element; push a new entry and skip stale ones on pop.
+
+> [!PITFALL] Traps
+> - **Comparator direction:** `priority_queue<int>` is a max-heap; `greater<>` gives a min-heap; a lambda `a > b` gives a min-heap too.
+> - **Wrong heap for top-k:** k *largest* needs a *min*-heap of size k (evict the smallest), not a max-heap of everything.
+> - **No decrease-key:** `priority_queue` cannot update an element; push a new entry and skip stale ones on pop.
+> - **Median overflow:** `lo.top() + hi.top()` in `int` can overflow; cast to `double` or `long long` first (the code does).
+
+> [!DEEP] Costs that interviewers probe
+> - **Heapify is O(n), not O(n log n):** sifting down from the last internal node, a node at height h costs O(h), and there are ≤ n/2^(h+1) such nodes; Σ h·n/2^(h+1) = O(n). So "heapify, then pop k" is O(n + k log n), sometimes better than O(n log k).
+> - **Quickselect** (`std::nth_element`) is O(n) average, O(n^2) worst with bad pivots; random pivots make the worst case vanishingly unlikely, and median-of-medians gives guaranteed O(n) with a large constant.
+> - **Bucket sort for Top K Frequent:** frequencies are in [1, n], so buckets indexed by frequency give O(n).
+> - **Smallest Range Covering Elements from K Lists** (LC 632): K-way merge heap while tracking the current max; the range [heap top, max] is a candidate each step. Common FAANG hard.
 
 ### Practice
 
@@ -1454,6 +1865,11 @@ Routing every number through `lo` then `hi` guarantees every element of `lo` ≤
 - [Merge k Sorted Lists](https://leetcode.com/problems/merge-k-sorted-lists/) — Hard
 - [Find Median from Data Stream](https://leetcode.com/problems/find-median-from-data-stream/) — Hard
 - [IPO](https://leetcode.com/problems/ipo/) — Hard
+
+> [!REMEMBER]
+> - Top k largest → min-heap of size k; its top is the k-th largest. O(n log k).
+> - K-way merge → heap of the k current heads, O(N log k).
+> - Running median → max-heap lower half + min-heap upper half, sizes within one.
 
 ### Check yourself
 - To keep the k largest elements, which heap and what size? :: A min-heap of size k; its top is the k-th largest.
@@ -1472,15 +1888,20 @@ Routing every number through `lo` then `hi` guarantees every element of `lo` ≤
 # 13. Fast and slow pointers
 <!-- mins: 11 | tags: dsa, patterns, linked-list, cycle-detection -->
 
+> [!TLDR]
+> Signal: cycle in a linked list or in "next = f(current)", the middle node, "n+1 values in 1..n, O(1) space, read-only". Pattern: Floyd's fast (2 steps) and slow (1 step) pointers.
+> Key insight: inside a cycle fast closes the gap by exactly one per move, so they must meet; then a = mC − b means a pointer from the head and one from the meeting point meet at the cycle entrance.
+
 Two pointers moving through the same sequence at different speeds can detect cycles, find midpoints and find cycle entrances, all with O(1) extra space. Any structure where "next" is a function (linked list, `i → nums[i]`, `n → digitSquareSum(n)`) qualifies.
 
 ## When to reach for it
 
-- "Does this linked list have a **cycle**? Where does it start?"
-- "Find the **middle** node", "is the list a palindrome" (find middle, reverse half).
-- "k-th from the end" in one pass (a fixed gap rather than different speeds).
-- A sequence generated by repeatedly applying a function: happy number, `i → nums[i]`.
-- "Array of n+1 integers in 1..n, find the duplicate, O(1) space, don't modify".
+> [!KEY] Signals for fast and slow pointers
+> - "Does this linked list have a **cycle**? Where does it start?"
+> - "Find the **middle** node", "is the list a palindrome" (find middle, reverse half).
+> - "k-th from the end" in one pass (a fixed gap rather than different speeds).
+> - A sequence generated by repeatedly applying a function: happy number, `i → nums[i]`.
+> - "Array of n+1 integers in 1..n, find the duplicate, O(1) space, don't modify".
 
 ## Core idea
 
@@ -1551,6 +1972,26 @@ phase 2: slow 0 -> 1 -> 3 -> 2
 answer 2
 ```
 
+```diagram
+{"type":"graph","title":"nums = [1,3,4,2,2] as edges i → nums[i]","nodes":[{"id":"0","x":0,"y":0.5},{"id":"1","x":1,"y":0.5},{"id":"3","x":2,"y":0.5},{"id":"2","x":3,"y":0.5,"hl":true},{"id":"4","x":3,"y":1.5}],
+ "edges":[{"from":"0","to":"1","directed":true},{"from":"1","to":"3","directed":true},{"from":"3","to":"2","directed":true},{"from":"2","to":"4","directed":true,"bend":12},{"from":"4","to":"2","directed":true,"bend":12}],
+ "caption":"Node 2 has two incoming edges (from 3 and 4): the duplicate value is the cycle's entrance."}
+```
+
+```diagram
+{"type":"array","title":"Floyd on nums = [1,3,4,2,2] (pointers are indices)","rows":[{"label":"nums","cells":[1,3,4,2,2]}],
+ "steps":[
+  {"pointers":[{"at":0,"label":"slow, fast"}],"note":"Both start at index 0. No value equals 0, so index 0 is outside any cycle: a clean 'head'."},
+  {"pointers":[{"at":1,"label":"slow"},{"at":3,"label":"fast"}],"note":"slow = nums[0] = 1; fast = nums[nums[0]] = nums[1] = 3."},
+  {"pointers":[{"at":3,"label":"slow"},{"at":4,"label":"fast"}],"note":"slow = nums[1] = 3; fast = nums[nums[3]] = nums[2] = 4."},
+  {"pointers":[{"at":2,"label":"slow"},{"at":4,"label":"fast"}],"note":"slow = nums[3] = 2; fast = nums[nums[4]] = nums[2] = 4. Both are now inside the cycle 2 → 4 → 2."},
+  {"rows":[{"label":"nums","cells":[1,3,4,2,2],"hl":[4]}],"pointers":[{"at":4,"label":"slow, fast"}],"note":"slow = 4, fast = 4: they meet. Phase 1 proved a cycle exists; it did not find the entrance yet."},
+  {"pointers":[{"at":0,"label":"slow"},{"at":4,"label":"fast"}],"note":"Phase 2: reset slow to 0. From now on both move ONE step. a = mC − b guarantees they meet at the entrance."},
+  {"pointers":[{"at":1,"label":"slow"},{"at":2,"label":"fast"}],"note":"slow = 1, fast = nums[4] = 2."},
+  {"pointers":[{"at":3,"label":"slow"},{"at":4,"label":"fast"}],"note":"slow = 3, fast = nums[2] = 4."},
+  {"rows":[{"label":"nums","cells":[1,3,4,2,2],"ok":[2]}],"pointers":[{"at":2,"label":"slow, fast"}],"note":"slow = nums[3] = 2, fast = nums[4] = 2. They meet at index 2: the duplicate is 2, found with O(1) space."}]}
+```
+
 ## Variations & traps
 
 - **Happy Number:** `next(n)` = sum of squared digits. Either it reaches 1 or loops; detect the loop with slow/fast.
@@ -1558,8 +1999,19 @@ answer 2
 - **Remove N-th Node From End:** move `fast` n steps ahead, then move both; use a dummy node so removing the head works.
 - **Reorder List:** first middle + reverse second half + merge.
 - **Circular Array Loop:** fast/slow per start index with direction checks; mark visited dead ends.
-- **Null checks:** always test `fast && fast->next` before `fast->next->next`.
-- **Do-while in the array version:** both start at 0, so a plain `while (slow != fast)` would exit immediately.
+
+> [!PITFALL] Traps
+> - **Null checks:** always test `fast && fast->next` before `fast->next->next`.
+> - **Do-while in the array version:** both start at 0, so a plain `while (slow != fast)` would exit immediately.
+> - **Wrong middle:** splitting a list for merge sort or palindrome needs the *first* middle; the second middle on a 2-node list never splits it, causing infinite recursion.
+> - **Phase 2 speed:** after the meeting both pointers move one step; keeping fast at two steps breaks the a = mC − b argument.
+
+> [!DEEP] Proofs and alternatives
+> **Meeting:** once slow enters the cycle (after a steps), fast is already in it, some g < C steps behind slow. Each move closes the gap by one, so they meet within g ≤ C − 1 moves; total O(a + C) = O(n). Slow has not completed a full loop when they meet, which is why b < C.
+>
+> - **Cycle length:** after meeting, keep one pointer fixed and walk the other until it returns; count steps = C.
+> - **Brent's algorithm** finds the cycle with fewer function evaluations by teleporting the slow pointer to fast at powers of two; useful when `f` is expensive (Pollard's rho factorisation uses it).
+> - **Why Find the Duplicate works:** values 1..n mean every index 0..n has an out-edge into 1..n; n+1 nodes with out-degree 1 must contain a cycle, and index 0 has in-degree 0, so the path from 0 enters the cycle at a node with in-degree ≥ 2: a duplicated value.
 
 ### Practice
 
@@ -1572,6 +2024,11 @@ answer 2
 - [Reorder List](https://leetcode.com/problems/reorder-list/) — Medium
 - [Find the Duplicate Number](https://leetcode.com/problems/find-the-duplicate-number/) — Medium
 - [Circular Array Loop](https://leetcode.com/problems/circular-array-loop/) — Medium
+
+> [!REMEMBER]
+> - Slow 1 step, fast 2 steps: meet iff there is a cycle; fast hits null otherwise.
+> - Entrance: reset one pointer to the head, move both 1 step, they meet at the entrance.
+> - Any "next = f(x)" sequence is a linked list: duplicates, happy numbers, permutations.
 
 ### Check yourself
 - Why must fast and slow meet if there is a cycle? :: Inside the cycle fast gains one step per move, so the gap decreases by one each step and reaches zero within C steps.
@@ -1590,14 +2047,19 @@ answer 2
 # 14. Linked list in-place manipulation
 <!-- mins: 12 | tags: dsa, patterns, linked-list, pointers -->
 
+> [!TLDR]
+> Signal: "reverse / reorder / rotate / swap / partition a linked list in place, O(1) extra memory". Pattern: dummy node + a few rewiring moves (reverse, splice, split, merge).
+> Key insight: there is no clever algorithm, only pointer bookkeeping; save `next` before you overwrite it, and a dummy node removes every "the head changed" special case.
+
 Linked list problems rarely need clever algorithms. They test whether you can rewire pointers without losing nodes. A few reusable moves (dummy node, reverse, splice, split and merge) cover almost all of them in O(1) extra space.
 
 ## When to reach for it
 
-- "Reverse" a list, a sublist `[left, right]`, or every group of k nodes.
-- "Reorder", "rotate", "swap pairs", "odd-even", "partition around x".
-- "Do it in place / O(1) extra memory" for a linked list.
-- Merging sorted lists, adding numbers stored as lists.
+> [!KEY] Signals for in-place linked list work
+> - "Reverse" a list, a sublist `[left, right]`, or every group of k nodes.
+> - "Reorder", "rotate", "swap pairs", "odd-even", "partition around x".
+> - "Do it in place / O(1) extra memory" for a linked list.
+> - Merging sorted lists, adding numbers stored as lists.
 
 ## Core idea
 
@@ -1670,6 +2132,16 @@ move 2: nxt=4   1->4->3->2->5
 done (right-left = 2 moves)   answer 1->4->3->2->5
 ```
 
+```diagram
+{"type":"array","title":"Reverse positions 2..4 of 1→2→3→4→5 by front insertion","rows":[{"label":"list","cells":["D",1,2,3,4,5]}],
+ "steps":[
+  {"rows":[{"label":"list","cells":["D",1,2,3,4,5],"dim":[0]}],"pointers":[{"at":1,"label":"prev"},{"at":2,"label":"cur"}],"note":"Dummy D sits before the head (index = 1-based position). Walk prev to position left−1 = 1. cur = 2 will end up as the sublist's tail."},
+  {"rows":[{"label":"list","cells":["D",1,2,3,4,5],"dim":[0],"hl":[3]}],"pointers":[{"at":1,"label":"prev"},{"at":2,"label":"cur"},{"at":3,"label":"nxt"}],"note":"Move 1: nxt = cur->next = 3. Unlink it (2 → 4), point it at the sublist front (3 → 2), and hang it after prev (1 → 3)."},
+  {"rows":[{"label":"list","cells":["D",1,3,2,4,5],"dim":[0],"ok":[2]}],"pointers":[{"at":1,"label":"prev"},{"at":3,"label":"cur"}],"note":"List is now 1→3→2→4→5. cur (node 2) did not move in memory; it just slid one place right in the order."},
+  {"rows":[{"label":"list","cells":["D",1,3,2,4,5],"dim":[0],"hl":[4]}],"pointers":[{"at":1,"label":"prev"},{"at":3,"label":"cur"},{"at":4,"label":"nxt"}],"note":"Move 2: nxt = cur->next = 4. Same three assignments: 2 → 5, 4 → 3, 1 → 4."},
+  {"rows":[{"label":"list","cells":["D",1,4,3,2,5],"dim":[0],"ok":[2,3,4]}],"pointers":[{"at":1,"label":"prev"},{"at":4,"label":"cur"}],"note":"After right − left = 2 moves the sublist is reversed: 1→4→3→2→5. Return dummy.next, one pass, O(1) space."}]}
+```
+
 **Harder cousin: Reverse Nodes in k-Group.** Find the k-th node from `groupPrev`; if missing, stop. Reverse the group with the three-pointer loop where the initial `prev` is the node after the group, so the reversed group's tail already points onward. Then reconnect and advance.
 
 ```cpp
@@ -1695,14 +2167,25 @@ ListNode* reverseKGroup(ListNode* head, int k) {
 
 ## Variations & traps
 
-- **Reorder List:** first middle, reverse second half, interleave. Cut the first half (`mid->next = nullptr`) or you create a cycle.
+- **Reorder List:** first middle, reverse second half, interleave.
 - **Swap Nodes in Pairs:** k-group with k = 2, or rewire 3 pointers per pair.
 - **Rotate List:** compute length, connect tail to head into a ring, break at `len - k % len`.
 - **Odd Even Linked List:** two chains (odd and even) built in one pass, then join.
 - **Add Two Numbers:** walk both with a carry; dummy node for the result; don't forget a final carry.
 - **Copy List with Random Pointer:** hashmap old → new, or interleave copies (A → A' → B → B') to get O(1) extra space.
-- **Recursion depth:** recursive reversal of 10^5 nodes can overflow the stack; prefer iterative.
-- **Lost nodes:** always save `next` before overwriting `cur->next`.
+
+> [!PITFALL] Traps
+> - **Lost nodes:** always save `next` before overwriting `cur->next`.
+> - **Accidental cycles:** in Reorder List cut the first half (`mid->next = nullptr`) or the interleave loops forever.
+> - **Recursion depth:** recursive reversal of 10^5 nodes can overflow the stack; prefer iterative.
+> - **Rotate by k ≥ len:** reduce `k %= len` first, and handle the empty list before dividing.
+
+> [!DEEP] Invariants that make pointer code provable
+> Front insertion keeps the invariant "the nodes between prev and cur are the already-reversed prefix of the sublist, and cur is its tail pointing at the unprocessed rest". Each move transfers one node from the rest to the front, so after right − left moves the whole sublist is reversed. Stating such an invariant aloud is how you convince an interviewer without tracing every case.
+>
+> - **Sort List in O(1) extra space** (LC 148): bottom-up merge sort, merging runs of size 1, 2, 4, ... with the split-and-merge moves above. Top-down recursion uses O(log n) stack.
+> - **Copy with Random Pointer, O(1) space:** interleave copies, set `copy->random = orig->random->next`, then unweave. The trick generalises: store a mapping inside the structure itself.
+> - **Doubly linked lists** (LRU cache, lesson 31) use the same moves plus a `prev` pointer; sentinels at both ends remove all null checks.
 
 ### Practice
 
@@ -1715,6 +2198,11 @@ ListNode* reverseKGroup(ListNode* head, int k) {
 - [Reorder List](https://leetcode.com/problems/reorder-list/) — Medium
 - [Copy List with Random Pointer](https://leetcode.com/problems/copy-list-with-random-pointer/) — Medium
 - [Reverse Nodes in k-Group](https://leetcode.com/problems/reverse-nodes-in-k-group/) — Hard
+
+> [!REMEMBER]
+> - Dummy node before head; return `dummy.next`.
+> - Reverse = save next, flip, advance prev, advance cur.
+> - Reorder-type problems = find middle + reverse half + merge.
 
 ### Check yourself
 - Why use a dummy node? :: It gives the head a predecessor, so operations that change the head need no special case.
@@ -1733,13 +2221,18 @@ ListNode* reverseKGroup(ListNode* head, int k) {
 # 15. Cyclic sort and index as hash
 <!-- mins: 10 | tags: dsa, patterns, arrays, cyclic-sort -->
 
+> [!TLDR]
+> Signal: values guaranteed in 1..n (or 0..n), "find missing / duplicate", O(1) extra space, input may be modified. Pattern: cyclic sort or sign marking (index as hash).
+> Key insight: value v has a natural home at index v−1, so the array itself can serve as the hash set; each swap sends one value home for good, so the nested loop is still O(n).
+
 When the values are a permutation-like range (1..n or 0..n), each value has a natural "home" index. Putting values home, or marking homes, replaces a hash set with the array itself: O(n) time, O(1) extra space.
 
 ## When to reach for it
 
-- Values are guaranteed in **1..n** (or 0..n) for an array of size n.
-- "Find the **missing** number(s)", "find the **duplicate(s)**", "find both the duplicate and missing", "first missing positive".
-- O(1) extra space is required and modifying the input is allowed.
+> [!KEY] Signals for cyclic sort / index as hash
+> - Values are guaranteed in **1..n** (or 0..n) for an array of size n.
+> - "Find the **missing** number(s)", "find the **duplicate(s)**", "find both the duplicate and missing", "first missing positive".
+> - O(1) extra space is required and modifying the input is allowed.
 
 ## Core idea
 
@@ -1811,6 +2304,17 @@ i=2: v=3 home -> i=3;  i=3: v=4 home -> i=4
 scan: a[0]=1 ok, a[1]=-1 != 2  -> answer 2
 ```
 
+```diagram
+{"type":"array","title":"First Missing Positive: cyclic sort on [3,4,-1,1]","rows":[{"label":"a","cells":[3,4,-1,1]}],
+ "steps":[
+  {"rows":[{"label":"a","cells":[3,4,-1,1],"hl":[0,2]}],"pointers":[{"at":0,"label":"i"},{"at":2,"label":"home of 3"}],"note":"i=0, v=3 is in 1..4 and its home a[2] does not hold 3: swap it home."},
+  {"rows":[{"label":"a","cells":[-1,4,3,1],"ok":[2],"bad":[0]}],"pointers":[{"at":0,"label":"i"}],"note":"Now a[0] = −1 is out of range (junk). It can never be the answer, so leave it and advance: i = 1."},
+  {"rows":[{"label":"a","cells":[-1,4,3,1],"ok":[2],"hl":[1,3]}],"pointers":[{"at":1,"label":"i"},{"at":3,"label":"home of 4"}],"note":"i=1, v=4: home a[3] holds 1, not 4. Swap. i does NOT advance: the value swapped in still needs placing."},
+  {"rows":[{"label":"a","cells":[-1,1,3,4],"ok":[2,3],"hl":[0,1]}],"pointers":[{"at":1,"label":"i"},{"at":0,"label":"home of 1"}],"note":"i=1, v=1: home a[0] holds −1. Swap 1 home."},
+  {"rows":[{"label":"a","cells":[1,-1,3,4],"ok":[0,2,3],"bad":[1]}],"pointers":[{"at":3,"label":"i"}],"note":"a[1] = −1 is junk, 3 and 4 are already home: i walks to the end. 3 swaps total, each placed a value for good."},
+  {"rows":[{"label":"a","cells":[1,-1,3,4],"ok":[0,2,3],"bad":[1],"marks":{"1":"≠ 2"}}],"pointers":[{"at":1,"label":"first gap"}],"note":"Scan: a[0] = 1 ok, a[1] ≠ 2. The answer is 2, in O(n) time and O(1) extra space."}]}
+```
+
 The check `a[v - 1] != v` (not `i != v - 1`) is what prevents an infinite loop on duplicates: if the home already holds v, swapping would change nothing.
 
 ## Variations & traps
@@ -1819,8 +2323,20 @@ The check `a[v - 1] != v` (not `i != v - 1`) is what prevents an infinite loop o
 - **Find All Numbers Disappeared:** sign marking, then indices still positive are missing.
 - **Set Mismatch:** one duplicate and one missing; cyclic sort, then the bad index gives both.
 - **Find the Duplicate Number (read-only):** you may *not* modify the array, so use Floyd's cycle detection instead.
-- **Sign marking with zeros:** `-0 == 0`, so marking fails if 0 can appear; shift values or use cyclic sort.
-- **Mutating input:** mention it to the interviewer; restore signs afterwards if needed.
+
+> [!PITFALL] Traps
+> - **Infinite loop on duplicates:** test `a[v - 1] != v`, not `i != v - 1`; if the home already holds v, swapping changes nothing.
+> - **Sign marking with zeros:** `-0 == 0`, so marking fails if 0 can appear; shift values or use cyclic sort.
+> - **Reading a marked value:** always use `abs(x)` when computing a home, since earlier steps may have negated it.
+> - **Mutating input:** mention it to the interviewer; restore signs afterwards if needed.
+> - **Gauss sum overflow:** `n(n+1)/2` overflows `int` for n near 10^5; use `long long` or XOR.
+
+> [!DEEP] Permutation cycles, the structure underneath
+> A permutation of 0..n−1 decomposes into disjoint cycles (follow i → a[i] until you return). Cyclic sort walks each cycle once, fixing one element per swap, so a cycle of length L takes L − 1 swaps. Hence the **minimum swaps to sort a permutation = n − (number of cycles)**, a FAANG favourite (also "Couples Holding Hands", LC 765).
+>
+> - **XOR missing number:** XOR of 0..n and all values cancels every present number, leaving the missing one; no overflow, O(1) space.
+> - **Missing AND duplicate with no modification:** sum and sum of squares give two equations in (dup, missing), or XOR-partition by a set bit.
+> - **Why answer ∈ [1, n+1]** in First Missing Positive is the pigeonhole principle; recognising "the answer is bounded by n" is what unlocks index-as-hash in disguised problems.
 
 ### Practice
 
@@ -1830,6 +2346,11 @@ The check `a[v - 1] != v` (not `i != v - 1`) is what prevents an infinite loop o
 - [Find All Duplicates in an Array](https://leetcode.com/problems/find-all-duplicates-in-an-array/) — Medium
 - [Find the Duplicate Number](https://leetcode.com/problems/find-the-duplicate-number/) — Medium
 - [First Missing Positive](https://leetcode.com/problems/first-missing-positive/) — Hard
+
+> [!REMEMBER]
+> - Values in 1..n → value v lives at index v−1; the array is its own hash set.
+> - Swap only while `a[v−1] != v`; at most n swaps in total.
+> - Read-only input → Floyd instead; sign marking needs no zeros.
 
 ### Check yourself
 - Why is cyclic sort O(n) despite the inner swapping? :: Every swap puts one value at its final home, so there are at most n swaps in total.
@@ -1847,14 +2368,19 @@ The check `a[v - 1] != v` (not `i != v - 1`) is what prevents an infinite loop o
 # 16. Tree DFS: top-down vs bottom-up
 <!-- mins: 15 | tags: dsa, patterns, trees, dfs, recursion -->
 
+> [!TLDR]
+> Signal: any binary-tree question about paths, depths, sums, balance, ancestors. Pattern: recursive DFS, choosing which way information flows.
+> Key insight: if a node needs its ancestors, pass state DOWN as parameters; if it needs its subtrees, return summaries UP. For paths that bend at a node, record the bent path globally but return only one branch.
+
 Most binary tree problems are a recursive DFS. The only real design decision is the direction information flows: **down** from root to leaves as parameters, or **up** from leaves to root as return values. Choosing correctly makes the code five lines; choosing wrong makes it a mess.
 
 ## When to reach for it
 
-- Any binary tree question about depth, paths, sums, balance, diameter, ancestors, subtrees.
-- **Top-down** when a node's answer depends on its **ancestors**: root-to-leaf path sum, max value on the path so far (good nodes), depth so far, valid range for a BST.
-- **Bottom-up** when a node's answer depends on its **subtrees**: height, diameter, balanced, max path sum, subtree sums, LCA.
-- "Path" questions where the path may bend at a node (diameter, max path sum): bottom-up with a global best.
+> [!KEY] Signals for tree DFS, and which direction
+> - Any binary tree question about depth, paths, sums, balance, diameter, ancestors, subtrees.
+> - **Top-down** when a node's answer depends on its **ancestors**: root-to-leaf path sum, max value on the path so far (good nodes), depth so far, valid range for a BST.
+> - **Bottom-up** when a node's answer depends on its **subtrees**: height, diameter, balanced, max path sum, subtree sums, LCA.
+> - "Path" questions where the path may bend at a node (diameter, max path sum): bottom-up with a global best.
 
 ## Core idea
 
@@ -1925,6 +2451,16 @@ gain(-10): L=9 R=35 -> bend 34, best stays 42, return 25
 answer 42  (15 -> 20 -> 7)
 ```
 
+```diagram
+{"type":"tree","title":"Max path sum: postorder gains (record bend, return one branch)","root":{"id":"r","label":"-10","children":[{"id":"a","label":"9"},{"id":"b","label":"20","children":[{"id":"c","label":"15"},{"id":"d","label":"7"}]}]},
+ "steps":[
+  {"hl":["a"],"labels":{"a":"9 → 9"},"note":"Postorder: children before parents. Leaf 9: no children, gain = 9. Bend at 9 = 9, so best = 9."},
+  {"hl":["c","d"],"labels":{"a":"9 → 9","c":"15 → 15","d":"7 → 7"},"note":"Leaves 15 and 7 return gains 15 and 7. best = 15."},
+  {"hl":["b","c","d"],"ok":["b","c","d"],"labels":{"a":"9 → 9","c":"15 → 15","d":"7 → 7","b":"20 → 35"},"note":"At 20: L = 15, R = 7. RECORD the bend 15 + 20 + 7 = 42 (best = 42). RETURN only 20 + max(15, 7) = 35, since a parent can extend one side."},
+  {"hl":["r","a","b"],"labels":{"a":"9 → 9","c":"15 → 15","d":"7 → 7","b":"20 → 35","r":"-10 → 25"},"note":"At −10: L = 9, R = 35. Bend = 9 − 10 + 35 = 34 < 42, best unchanged. Returns −10 + 35 = 25."},
+  {"ok":["b","c","d"],"dim":["r","a"],"labels":{"a":"9","c":"15","d":"7","b":"20","r":"-10"},"note":"Answer 42: the path 15 → 20 → 7 bends at 20 and never touches the root. O(n): each node did O(1) work."}]}
+```
+
 ## Variations & traps
 
 - **Diameter:** same shape with heights; diameter counts **edges** (`L + R`, where empty height is 0).
@@ -1944,8 +2480,20 @@ TreeNode* lca(TreeNode* r, TreeNode* p, TreeNode* q) {
 - **Path Sum II:** top-down with a path vector; push before recursing, pop after (backtracking).
 - **Path Sum III (any downward path):** top-down prefix sums along the current root path in a hashmap; decrement on the way back up.
 - **Count Good Nodes:** top-down with `maxSoFar`.
-- **Leaf check:** "root-to-leaf" means both children null. A node with one child is not a leaf (Minimum Depth trap).
-- **Global vs return:** if the answer can bend at a node, it goes into a global (or a reference), not the return value.
+
+> [!PITFALL] Traps
+> - **Leaf check:** "root-to-leaf" means both children null. A node with one child is not a leaf (Minimum Depth trap: `min(L, R)` picks the missing side's 0).
+> - **Global vs return:** if the answer can bend at a node, it goes into a global (or a reference), not the return value.
+> - **Initialising best to 0:** with all-negative values the answer is the largest single node; start from `INT_MIN`.
+> - **Stack overflow:** a skewed tree of 10^5 nodes means 10^5 recursion frames; use an explicit stack if depth can be that large.
+
+> [!DEEP] Rerooting and other FAANG-level tree DFS
+> **Why every path is counted once:** each path has a unique highest node (the one closest to the root); the bend computed there is the best path with that top, and every node is a possible top. So max over nodes of the bend is the global optimum.
+>
+> - **Rerooting DP** (Sum of Distances in Tree, LC 834): one bottom-up pass computes subtree sizes and the answer for the root; a second top-down pass moves the root to each child with `ans[child] = ans[parent] − size[child] + (n − size[child])`. O(n) for all roots instead of O(n^2).
+> - **Serialize / Deserialize** and **Construct from preorder + inorder**: preorder gives the root, a hashmap of inorder positions splits left/right in O(1), total O(n).
+> - **Morris traversal** visits in order with O(1) extra space by temporarily threading right pointers to inorder successors.
+> - **Tree DP with states** (House Robber III, Binary Tree Cameras) returns a small tuple per node: one value per state.
 
 ### Practice
 
@@ -1959,6 +2507,11 @@ TreeNode* lca(TreeNode* r, TreeNode* p, TreeNode* q) {
 - [Path Sum III](https://leetcode.com/problems/path-sum-iii/) — Medium
 - [Construct Binary Tree from Preorder and Inorder Traversal](https://leetcode.com/problems/construct-binary-tree-from-preorder-and-inorder-traversal/) — Medium
 - [Binary Tree Maximum Path Sum](https://leetcode.com/problems/binary-tree-maximum-path-sum/) — Hard
+
+> [!REMEMBER]
+> - Ancestors matter → top-down parameters; subtrees matter → bottom-up return values.
+> - Bending paths: record left + node + right globally, return node + max(left, right).
+> - Every tree DFS is O(n) time, O(h) stack.
 
 ### Check yourself
 - When do you use top-down vs bottom-up DFS? :: Top-down when a node needs information from its ancestors; bottom-up when it needs summaries of its subtrees.
@@ -1977,15 +2530,20 @@ TreeNode* lca(TreeNode* r, TreeNode* p, TreeNode* q) {
 # 17. Tree BFS: level-order patterns
 <!-- mins: 10 | tags: dsa, patterns, trees, bfs -->
 
+> [!TLDR]
+> Signal: "per level", "level order", "right side view", "minimum depth", "nearest", "width". Pattern: BFS with a queue, one level at a time.
+> Key insight: snapshot `sz = q.size()` at the start of each level; exactly those sz nodes are the level, and after popping them the queue holds exactly the next level.
+
 DFS goes deep first; BFS processes the tree **level by level**. Whenever the question mentions levels, depth-wise views, or "closest to the root", BFS gives the answer naturally, with each level available as a group.
 
 ## When to reach for it
 
-- "Level order", "each level", "average/max/sum per level", "zigzag".
-- "**Right side view**", "left view", "bottom view" (first/last per level).
-- "**Minimum depth**", "nearest leaf": BFS stops at the first leaf, DFS must explore everything.
-- "Width of a level", "connect next pointers on the same level".
-- "All nodes at distance k" (convert to a graph and BFS).
+> [!KEY] Signals for tree BFS
+> - "Level order", "each level", "average/max/sum per level", "zigzag".
+> - "**Right side view**", "left view", "bottom view" (first/last per level).
+> - "**Minimum depth**", "nearest leaf": BFS stops at the first leaf, DFS must explore everything.
+> - "Width of a level", "connect next pointers on the same level".
+> - "All nodes at distance k" (convert to a graph and BFS).
 
 ## Core idea
 
@@ -2056,6 +2614,16 @@ level 2: [5]      last 5     (deeper left subtree is visible)
 answer [1, 3, 5]
 ```
 
+```diagram
+{"type":"tree","title":"Right side view: BFS level by level","root":{"id":"1","label":"1","children":[{"id":"2","label":"2","children":[null,{"id":"5","label":"5"}]},{"id":"3","label":"3"}]},
+ "steps":[
+  {"hl":["1"],"ok":["1"],"note":"Level 0: queue [1], sz = 1. The only node is also the last: record 1. Enqueue its children 2, 3."},
+  {"hl":["2"],"ok":["1"],"note":"Level 1: queue [2, 3], sz = 2. Pop 2 (i = 0, not last). Enqueue its right child 5; it waits behind 3."},
+  {"hl":["3"],"ok":["1","3"],"note":"Pop 3 (i = 1 = sz − 1): last of the level, record 3. The queue now holds exactly level 2: [5]."},
+  {"hl":["5"],"ok":["1","3","5"],"note":"Level 2: queue [5], sz = 1: record 5. It sits under the LEFT subtree, which 'follow right children' would miss."},
+  {"ok":["1","3","5"],"dim":["2"],"note":"Queue empty: answer [1, 3, 5]. O(n) time, O(width) queue space."}]}
+```
+
 DFS alternative: visit right child first and record the first node seen at each new depth (`if (depth == res.size())`).
 
 ## Variations & traps
@@ -2087,7 +2655,20 @@ int widthOfBinaryTree(TreeNode* root) {
 
 - **Populating Next Right Pointers:** link nodes within each level; O(1) space version walks the already-linked level above.
 - **All Nodes Distance K:** record parent pointers (DFS), then BFS from the target over left/right/parent with a visited set.
-- **Size snapshot bug:** using `q.size()` directly in the `for` condition re-reads a growing size and mixes levels.
+
+> [!PITFALL] Traps
+> - **Size snapshot bug:** using `q.size()` directly in the `for` condition re-reads a growing size and mixes levels.
+> - **Empty tree:** pushing a null root then dereferencing it; return early.
+> - **Width overflow:** heap-style indices double per level; normalise per level and use `unsigned long long`.
+> - **Minimum depth via DFS with `min(L, R)`:** a missing child returns 0 and wins; BFS to the first leaf avoids the trap.
+
+> [!DEEP] BFS vs DFS on trees, and the FAANG variants
+> Memory is the real trade-off: BFS holds a whole level (up to ~n/2 nodes in a complete tree), DFS holds a root-to-node path (O(h)). For a balanced tree DFS is far lighter; for a long skewed chain BFS holds one node while DFS recursion goes n deep.
+>
+> - **Vertical Order Traversal** (LC 987): BFS or DFS carrying (column, row), then sort by column, row, value. A common FAANG question because tie-breaking is subtle.
+> - **Next Right Pointers, O(1) space:** use the already-linked level as a linked list to wire the level below; no queue.
+> - **Serialize/Deserialize** by levels with null markers mirrors LeetCode's own tree format.
+> - **Bottom-up level order / zigzag** are output-order variations; build levels normally and reverse, rather than complicating the queue.
 
 ### Practice
 
@@ -2100,6 +2681,11 @@ int widthOfBinaryTree(TreeNode* root) {
 - [Populating Next Right Pointers in Each Node](https://leetcode.com/problems/populating-next-right-pointers-in-each-node/) — Medium
 - [Maximum Width of Binary Tree](https://leetcode.com/problems/maximum-width-of-binary-tree/) — Medium
 - [All Nodes Distance K in Binary Tree](https://leetcode.com/problems/all-nodes-distance-k-in-binary-tree/) — Medium
+
+> [!REMEMBER]
+> - Levels = BFS with `sz = q.size()` snapshot, pop exactly sz.
+> - Right view = last per level; minimum depth = first leaf dequeued.
+> - BFS costs O(width) memory, DFS O(height); pick by the question.
 
 ### Check yourself
 - How do you separate levels in a BFS queue? :: Snapshot `sz = q.size()` at the start of each level and pop exactly sz nodes.
@@ -2117,14 +2703,19 @@ int widthOfBinaryTree(TreeNode* root) {
 # 18. BST patterns
 <!-- mins: 11 | tags: dsa, patterns, trees, bst -->
 
+> [!TLDR]
+> Signal: the input is a BST, or the question is about sorted order of tree values (k-th smallest, min difference, validate, iterator). Pattern: inorder traversal or a single root-to-leaf walk.
+> Key insight: inorder of a BST is sorted, and the BST invariant is an interval inherited from ALL ancestors, not a parent-child comparison.
+
 A binary search tree adds one invariant: everything in the left subtree is smaller than the node, everything in the right is larger. Exploit it and many tree problems become O(h) walks or a sorted inorder traversal.
 
 ## When to reach for it
 
-- The input is explicitly a **BST**: search, insert, delete, LCA, closest value, k-th smallest.
-- "Validate" a BST (the invariant itself).
-- Anything about **sorted order** of tree values: k-th smallest, min difference, two-sum in BST, recover swapped nodes, iterator.
-- Building a balanced tree from sorted data.
+> [!KEY] Signals for BST patterns
+> - The input is explicitly a **BST**: search, insert, delete, LCA, closest value, k-th smallest.
+> - "Validate" a BST (the invariant itself).
+> - Anything about **sorted order** of tree values: k-th smallest, min difference, two-sum in BST, recover swapped nodes, iterator.
+> - Building a balanced tree from sorted data.
 
 ## Core idea
 
@@ -2194,6 +2785,16 @@ valid(5, -inf, +inf)       ok
 answer false
 ```
 
+```diagram
+{"type":"tree","title":"Validate BST: each node inherits an open interval","root":{"id":"5","label":"5","children":[{"id":"4","label":"4"},{"id":"6","label":"6","children":[{"id":"3","label":"3"},{"id":"7","label":"7"}]}]},
+ "steps":[
+  {"hl":["5"],"ok":["5"],"labels":{"5":"5 in (-∞, ∞)"},"note":"The root may hold any value: interval (−∞, +∞). 5 is inside."},
+  {"hl":["4"],"ok":["5","4"],"labels":{"5":"5 in (-∞, ∞)","4":"4 in (-∞, 5)"},"note":"Going left tightens the UPPER bound to the parent: 4 must be in (−∞, 5). It is."},
+  {"hl":["6"],"ok":["5","4","6"],"labels":{"5":"5 in (-∞, ∞)","4":"4 in (-∞, 5)","6":"6 in (5, ∞)"},"note":"Going right tightens the LOWER bound: 6 must be in (5, +∞). It is."},
+  {"hl":["3"],"ok":["5","4","6"],"labels":{"5":"5 in (-∞, ∞)","4":"4 in (-∞, 5)","6":"6 in (5, ∞)","3":"3 in (5, 6)?"},"note":"3 inherits BOTH bounds: it must be in (5, 6). 3 ≤ 5, so the tree is invalid, even though the local check 3 < 6 passes."},
+  {"hl":["3"],"dim":["7"],"labels":{"5":"5","4":"4","6":"6","3":"3 ✗","7":"7"},"note":"Answer false after visiting 4 nodes; the && short-circuits so 7 is never checked. O(n) worst case, O(h) stack."}]}
+```
+
 Equivalent alternative: inorder traversal must be strictly increasing; keep `prev` and compare.
 
 Using `long long` bounds matters because node values can be `INT_MIN` or `INT_MAX`.
@@ -2219,8 +2820,18 @@ int kthSmallest(TreeNode* root, int k) {
 - **BST Iterator:** the iterative inorder's stack, paused between `next()` calls: O(h) space, amortised O(1).
 - **Recover BST (two nodes swapped):** inorder finds one or two inversions; swap the first inversion's larger value with the last inversion's smaller value.
 - **Convert Sorted Array to BST:** pick the middle as root recursively for balance.
-- **Duplicates:** clarify whether duplicates are allowed and on which side.
-- **Skewed trees:** O(h) can be O(n); mention self-balancing trees (`std::set`/`std::map` are red-black trees).
+
+> [!PITFALL] Traps
+> - **Local checks only:** comparing a node with its children misses violations against older ancestors (the 5/6/3 example).
+> - **`int` sentinels:** node values may equal `INT_MIN`/`INT_MAX`; use `long long` bounds or nullable pointers as bounds.
+> - **Duplicates:** clarify whether duplicates are allowed and on which side; strict vs non-strict comparisons change.
+> - **Skewed trees:** O(h) can be O(n); mention self-balancing trees (`std::set`/`std::map` are red-black trees).
+
+> [!DEEP] Order statistics and O(1)-space tricks
+> - **Frequent k-th smallest with inserts/deletes** (the LC 230 follow-up): augment each node with its subtree size. Then k-th smallest walks one path: if `size(left) ≥ k` go left, if `size(left) + 1 == k` answer, else go right with `k −= size(left) + 1`. O(h) per query.
+> - **Recover BST in O(1) space:** Morris inorder (threaded tree) finds the two inversions without a stack.
+> - **Delete with two children:** swapping in the inorder successor preserves the invariant because it is the smallest value larger than the node, so it is greater than the whole left subtree and smaller than the rest of the right.
+> - **Balanced BSTs** (red-black, AVL) keep h = O(log n) via rotations; in C++ use `std::set`/`std::map` and their `lower_bound` rather than writing one in an interview.
 
 ### Practice
 
@@ -2233,6 +2844,11 @@ int kthSmallest(TreeNode* root, int k) {
 - [Binary Search Tree Iterator](https://leetcode.com/problems/binary-search-tree-iterator/) — Medium
 - [Delete Node in a BST](https://leetcode.com/problems/delete-node-in-a-bst/) — Medium
 - [Recover Binary Search Tree](https://leetcode.com/problems/recover-binary-search-tree/) — Medium
+
+> [!REMEMBER]
+> - Inorder of a BST is sorted: k-th smallest, min difference, recover, iterator.
+> - Validate with an inherited open interval (lo, hi), not parent-child checks.
+> - Search, insert, LCA walk one path: O(h).
 
 ### Check yourself
 - What does inorder traversal of a BST produce? :: The values in sorted (increasing) order.
@@ -2250,15 +2866,20 @@ int kthSmallest(TreeNode* root, int k) {
 # 19. Graph BFS: shortest paths in unweighted graphs
 <!-- mins: 14 | tags: dsa, patterns, graphs, bfs, grid -->
 
+> [!TLDR]
+> Signal: "minimum steps / moves / transformations" with equal-cost moves, grids, spreading from many sources. Pattern: BFS (multi-source when starts are many).
+> Key insight: BFS dequeues nodes in rings of increasing distance, so the first time a node is reached is along a shortest path; mark visited when enqueuing.
+
 BFS explores a graph in rings of increasing distance from the start. Because every edge has the same cost, the first time BFS reaches a node is along a shortest path. Grids, word transformations and lock combinations are all graphs in disguise.
 
 ## When to reach for it
 
-- "**Minimum number of steps/moves/transformations**" where every move costs the same.
-- Grid with obstacles, shortest path from A to B.
-- Spreading processes: rot, fire, infection, "distance to the nearest X" from **many sources**.
-- State-space puzzles: lock combinations, word ladders, sliding puzzles, where states are nodes and moves are edges.
-- If edges have different weights, use Dijkstra instead; if weights are 0 or 1, use 0-1 BFS (deque).
+> [!KEY] Signals for graph BFS
+> - "**Minimum number of steps/moves/transformations**" where every move costs the same.
+> - Grid with obstacles, shortest path from A to B.
+> - Spreading processes: rot, fire, infection, "distance to the nearest X" from **many sources**.
+> - State-space puzzles: lock combinations, word ladders, sliding puzzles, where states are nodes and moves are edges.
+> - If edges have different weights, use Dijkstra instead; if weights are 0 or 1, use 0-1 BFS (deque).
 
 ## Core idea
 
@@ -2342,6 +2963,16 @@ grid          minute 1        minute 2        minute 3        minute 4
 fresh: 6  ->  4  ->  2  ->  1  ->  0          answer 4
 ```
 
+```diagram
+{"type":"matrix","title":"Rotting Oranges as multi-source BFS (R = rotten, F = fresh, number = minute it rotted)","rows":["0","1","2"],"cols":["0","1","2"],"values":[["R",1,1],[1,1,null],[null,1,1]],
+ "steps":[
+  {"values":[["R","F","F"],["F","F",null],[null,"F","F"]],"hl":[[0,0]],"note":"Minute 0: every rotten orange goes in the queue at distance 0 (here just (0,0)). fresh = 6."},
+  {"values":[["R","1","F"],["1","F",null],[null,"F","F"]],"hl":[[0,1],[1,0]],"note":"Level 1: (0,0) rots its fresh neighbours (0,1) and (1,0). Mark them rotten when enqueuing. fresh = 4."},
+  {"values":[["R","1","2"],["1","2",null],[null,"F","F"]],"hl":[[0,2],[1,1]],"note":"Level 2: (0,1) rots (0,2) and (1,1); (1,0) finds (1,1) already marked, so it is not queued twice. fresh = 2."},
+  {"values":[["R","1","2"],["1","2",null],[null,"3","F"]],"hl":[[2,1]],"note":"Level 3: (1,1) rots (2,1). (0,2) has no fresh neighbours; (1,2) is an empty cell. fresh = 1."},
+  {"values":[["R","1","2"],["1","2",null],[null,"3","4"]],"hl":[[2,2]],"note":"Level 4: (2,1) rots (2,2). fresh = 0, so stop: answer 4 = number of BFS levels. One O(m·n) pass."}]}
+```
+
 ## Variations & traps
 
 - **01 Matrix / Walls and Gates / As Far from Land:** multi-source BFS from all zeros/gates/land cells.
@@ -2349,9 +2980,21 @@ fresh: 6  ->  4  ->  2  ->  1  ->  0          answer 4
 - **Open the Lock:** state = 4-digit string, 8 neighbours (each wheel ±1), deadends as pre-visited.
 - **Shortest Path with Obstacle Elimination:** state = (r, c, eliminations left); visited is 3D.
 - **Snakes and Ladders:** map the square number to board coordinates carefully (boustrophedon rows).
-- **Marking on dequeue** causes duplicates and TLE.
-- **Don't use DFS for shortest paths** in unweighted graphs; DFS finds *a* path, not the shortest.
 - **0-1 BFS:** weights 0/1 → deque, push 0-edges to the front, 1-edges to the back.
+
+> [!PITFALL] Traps
+> - **Marking on dequeue** causes duplicates and TLE.
+> - **Don't use DFS for shortest paths** in unweighted graphs; DFS finds *a* path, not the shortest.
+> - **Counting levels wrong:** in Rotting Oranges, stop when `fresh == 0`, or you count an extra empty minute; with no fresh oranges at all the answer is 0.
+> - **Weighted edges:** a single edge of weight 2 breaks plain BFS; switch to Dijkstra or 0-1 BFS.
+
+> [!DEEP] Proof, bidirectional BFS, and FAANG-scale state spaces
+> **Correctness:** by induction, the queue always holds nodes of distance d followed by nodes of distance d+1 (never more than two consecutive distances). A node first discovered from a distance-d node gets d+1, and any shorter path would have discovered it at an earlier level.
+>
+> - **Bidirectional BFS:** search from both ends and stop when frontiers meet. With branching factor b and distance d it explores ~2·b^(d/2) states instead of b^d; the standard speed-up for Word Ladder.
+> - **State = (position, extra info):** keys collected (bitmask), eliminations left, direction faced. Visited must be indexed by the full state, which multiplies the state count; check it fits.
+> - **Bus Routes** (LC 815): BFS over routes, not stops, to count transfers; choosing the right node type is the whole problem.
+> - **A\*** adds an admissible heuristic (e.g. Manhattan distance) to Dijkstra/BFS ordering, the go-to for large grid path-finding in practice.
 
 ### Practice
 
@@ -2364,6 +3007,11 @@ fresh: 6  ->  4  ->  2  ->  1  ->  0          answer 4
 - [Snakes and Ladders](https://leetcode.com/problems/snakes-and-ladders/) — Medium
 - [Word Ladder](https://leetcode.com/problems/word-ladder/) — Hard
 - [Shortest Path in a Grid with Obstacles Elimination](https://leetcode.com/problems/shortest-path-in-a-grid-with-obstacles-elimination/) — Hard
+
+> [!REMEMBER]
+> - Equal-cost moves + minimum steps → BFS; first discovery = shortest distance.
+> - Mark visited on enqueue; many starts → push them all at distance 0.
+> - Count levels with a `sz` snapshot; weights 0/1 → deque, other weights → Dijkstra.
 
 ### Check yourself
 - Why does BFS find shortest paths in unweighted graphs? :: It dequeues nodes in non-decreasing distance order, so a node's first discovery is via a shortest path.
@@ -2383,15 +3031,20 @@ fresh: 6  ->  4  ->  2  ->  1  ->  0          answer 4
 # 20. Graph DFS: components, cycles, bipartite
 <!-- mins: 14 | tags: dsa, patterns, graphs, dfs -->
 
+> [!TLDR]
+> Signal: islands, regions, "count connected", "is there a cycle", "split into two groups", "clone a graph". Pattern: DFS (flood fill, three-colour cycle check, 2-colouring).
+> Key insight: each DFS from an unvisited node marks one whole component; in a directed graph only an edge to a node still on the recursion path (grey) is a cycle.
+
 DFS goes as deep as possible before backtracking. It is the natural tool for "explore everything reachable": counting connected pieces, filling regions, detecting cycles and 2-colouring. It does not give shortest paths, but for reachability and structure it is simpler than BFS.
 
 ## When to reach for it
 
-- Grid "**islands**", regions, flood fill, enclosed areas, "count connected components".
-- "Does this graph contain a **cycle**?" (directed: dependency deadlock; undirected: redundant edge).
-- "Can nodes be split into **two groups** with every edge across?" (bipartite / 2-colouring).
-- "**Clone**/copy a graph", "all paths from source to target".
-- Reachability from the border (surrounded regions, Pacific Atlantic): DFS **from the boundary inwards**.
+> [!KEY] Signals for graph DFS
+> - Grid "**islands**", regions, flood fill, enclosed areas, "count connected components".
+> - "Does this graph contain a **cycle**?" (directed: dependency deadlock; undirected: redundant edge).
+> - "Can nodes be split into **two groups** with every edge across?" (bipartite / 2-colouring).
+> - "**Clone**/copy a graph", "all paths from source to target".
+> - Reachability from the border (surrounded regions, Pacific Atlantic): DFS **from the boundary inwards**.
 
 ## Core idea
 
@@ -2476,6 +3129,17 @@ int numIslands(vector<vector<char>>& g) {
 answer 3
 ```
 
+```diagram
+{"type":"matrix","title":"Number of Islands: scan + sink (letters = island found by that DFS start)","values":[["1","1","0","0","0"],["1","1","0","0","0"],["0","0","1","0","0"],["0","0","0","1","1"]],
+ "steps":[
+  {"hl":[[0,0]],"note":"Scan row by row. (0,0) is unvisited land: count = 1, start a DFS from it."},
+  {"values":[["A","1","0","0","0"],["A","A","0","0","0"],["0","0","1","0","0"],["0","0","0","1","1"]],"hl":[[0,0],[1,0],[1,1]],"note":"DFS tries down first: (0,0) → (1,0); from there down is water, so it goes right to (1,1). Each cell is sunk so it is never counted again."},
+  {"values":[["A","A","0","0","0"],["A","A","0","0","0"],["0","0","1","0","0"],["0","0","0","1","1"]],"hl":[[0,1]],"note":"From (1,1) it goes up to (0,1). All four neighbours are now water or sunk: island A is complete."},
+  {"values":[["A","A","0","0","0"],["A","A","0","0","0"],["0","0","B","0","0"],["0","0","0","1","1"]],"hl":[[2,2]],"note":"The scan skips sunk and water cells. (2,2) is new land: count = 2. Its DFS finds no land neighbours (diagonals don't count)."},
+  {"values":[["A","A","0","0","0"],["A","A","0","0","0"],["0","0","B","0","0"],["0","0","0","C","C"]],"hl":[[3,3],[3,4]],"note":"(3,3) is new land: count = 3; the DFS sinks (3,4) too."},
+  {"values":[["A","A","0","0","0"],["A","A","0","0","0"],["0","0","B","0","0"],["0","0","0","C","C"]],"note":"Scan ends. Answer 3 = number of DFS starts. Every cell is visited O(1) times: O(m·n)."}]}
+```
+
 Recursion depth can reach m·n (e.g. 90,000 for a 300×300 all-land grid). If the stack is a concern, use an explicit stack or BFS.
 
 ## Variations & traps
@@ -2484,9 +3148,21 @@ Recursion depth can reach m·n (e.g. 90,000 for a 300×300 all-land grid). If th
 - **Surrounded Regions / Number of Enclaves / Pacific Atlantic:** start DFS from **border** cells to mark "safe/reachable" regions, then process the rest. Reverse thinking avoids per-cell searches.
 - **Clone Graph:** DFS with a hashmap old → new; create the copy *before* recursing into neighbours to handle cycles.
 - **Course Schedule (cycle in directed graph):** three-colour DFS, or Kahn's algorithm (next lesson).
-- **Undirected cycle with parallel edges:** skipping "the parent" by node id can miss a 2-edge cycle; skip by edge id if multi-edges exist.
 - **Find Eventual Safe States:** nodes not on or leading to a cycle = nodes that finish black without hitting grey.
-- **Modifying the input** (sinking islands) is usually fine; say so, or use a visited array.
+
+> [!PITFALL] Traps
+> - **Two colours for a directed graph:** a diamond `A→B, A→C, B→D, C→D` is wrongly flagged as a cycle; you need grey vs black.
+> - **Undirected cycle with parallel edges:** skipping "the parent" by node id can miss a 2-edge cycle; skip by edge id if multi-edges exist.
+> - **Clone Graph:** create the copy and store it in the map *before* recursing into neighbours, or cycles recurse forever.
+> - **Recursion depth:** an all-land 300×300 grid recurses 90,000 deep; use an explicit stack or BFS if the limit is a concern.
+> - **Modifying the input** (sinking islands) is usually fine; say so, or use a visited array.
+
+> [!DEEP] Edge classification and the FAANG-level DFS algorithms
+> DFS on a directed graph labels every edge as **tree**, **back** (to a grey ancestor), **forward** (to a black descendant) or **cross** (to a black node in another branch). Only back edges imply cycles, which is exactly what the grey/black distinction tests. In an undirected DFS only tree and back edges exist.
+>
+> - **Bridges and articulation points** (Critical Connections in a Network, LC 1192): Tarjan's low-link values, `low[u] = min(disc[u], disc of back-edge targets, low of children)`; edge (u, v) is a bridge iff `low[v] > disc[u]`. O(V + E), asked at Amazon/Google.
+> - **Strongly connected components:** Tarjan (one DFS with a stack) or Kosaraju (DFS order on G, then DFS on the reversed graph).
+> - **Iterative DFS:** push (node, next-neighbour-index) pairs to emulate recursion exactly, including post-order actions like colouring black.
 
 ### Practice
 
@@ -2499,6 +3175,11 @@ Recursion depth can reach m·n (e.g. 90,000 for a 300×300 all-land grid). If th
 - [Is Graph Bipartite?](https://leetcode.com/problems/is-graph-bipartite/) — Medium
 - [Find Eventual Safe States](https://leetcode.com/problems/find-eventual-safe-states/) — Medium
 - [Graph Valid Tree](https://leetcode.com/problems/graph-valid-tree/) — Medium (premium)
+
+> [!REMEMBER]
+> - Components = number of DFS starts from unvisited nodes.
+> - Directed cycle = edge to a grey (on-path) node; undirected = visited non-parent.
+> - Bipartite = 2-colouring with no same-colour edge (no odd cycle).
 
 ### Check yourself
 - How do you count connected components with DFS? :: Loop over nodes; each unvisited node starts a DFS that marks its component; count the starts.
@@ -2518,14 +3199,19 @@ Recursion depth can reach m·n (e.g. 90,000 for a 300×300 all-land grid). If th
 # 21. Topological sort
 <!-- mins: 13 | tags: dsa, patterns, graphs, topological-sort -->
 
+> [!TLDR]
+> Signal: prerequisites, dependencies, "must happen before", build order, "can all tasks finish?". Pattern: topological sort (Kahn's in-degree BFS or DFS post-order).
+> Key insight: a node with in-degree 0 has no unmet prerequisites, so it can go next; if some nodes never reach in-degree 0, they are waiting on each other in a cycle.
+
 When tasks depend on other tasks, you need an order where every task comes after its prerequisites. That order is a topological sort of a directed graph. It exists exactly when the graph has no cycle, so the same algorithm answers "is it possible?" and "give an order".
 
 ## When to reach for it
 
-- "Prerequisites", "dependencies", "must happen before", "build order", "course schedule".
-- "Is it possible to finish all tasks?" (cycle detection in a directed graph).
-- "Derive an ordering from pairwise comparisons" (alien dictionary, sequence reconstruction).
-- Longest path / earliest finish time in a DAG (parallel courses), DP over a DAG.
+> [!KEY] Signals for topological sort
+> - "Prerequisites", "dependencies", "must happen before", "build order", "course schedule".
+> - "Is it possible to finish all tasks?" (cycle detection in a directed graph).
+> - "Derive an ordering from pairwise comparisons" (alien dictionary, sequence reconstruction).
+> - Longest path / earliest finish time in a DAG (parallel courses), DP over a DAG.
 
 ## Core idea
 
@@ -2597,17 +3283,42 @@ pop 2 -> [0,1,2];  indeg 3: 0 -> queue [3]
 pop 3 -> [0,1,2,3]       size 4 == n -> valid
 ```
 
+```diagram
+{"type":"graph","title":"Kahn's algorithm on edges 0→1, 0→2, 1→3, 2→3","nodes":[{"id":"0","x":0,"y":1},{"id":"1","x":1.6,"y":0},{"id":"2","x":1.6,"y":2},{"id":"3","x":3.2,"y":1}],
+ "edges":[{"from":"0","to":"1","directed":true},{"from":"0","to":"2","directed":true},{"from":"1","to":"3","directed":true},{"from":"2","to":"3","directed":true}],
+ "steps":[
+  {"hl":["0"],"notes":{"0":"in 0","1":"in 1","2":"in 1","3":"in 2"},"note":"Count in-degrees. Only course 0 has none, so queue = [0]."},
+  {"done":["0"],"hl":["1","2"],"hlEdges":[["0","1"],["0","2"]],"notes":{"0":"#1","1":"in 0","2":"in 0","3":"in 2"},"note":"Pop 0 → order [0]. Remove its edges: in(1) and in(2) drop to 0, both join the queue [1, 2]."},
+  {"done":["0","1"],"hl":["2"],"hlEdges":[["1","3"]],"notes":{"0":"#1","1":"#2","2":"in 0","3":"in 1"},"note":"Pop 1 → order [0, 1]. in(3) drops to 1: course 3 still waits for course 2."},
+  {"done":["0","1","2"],"hl":["3"],"hlEdges":[["2","3"]],"notes":{"0":"#1","1":"#2","2":"#3","3":"in 0"},"note":"Pop 2 → order [0, 1, 2]. in(3) drops to 0: queue [3]."},
+  {"done":["0","1","2","3"],"notes":{"0":"#1","1":"#2","2":"#3","3":"#4"},"note":"Pop 3 → order [0, 1, 2, 3]. All 4 nodes output, so there is no cycle. O(V + E)."},
+  {"edges":[{"from":"0","to":"1","directed":true},{"from":"0","to":"2","directed":true},{"from":"1","to":"3","directed":true,"bend":14},{"from":"2","to":"3","directed":true},{"from":"3","to":"1","directed":true,"bend":14}],"done":["0","2"],"hl":["1","3"],"hlEdges":[["1","3"],["3","1"]],"notes":{"0":"#1","1":"in 1","2":"#2","3":"in 1"},"note":"Contrast: add edge 3→1. After 0 and 2, nodes 1 and 3 each wait on the other and never reach in-degree 0. Output size 2 < 4: cycle."}]}
+```
+
 Direction is the most common bug: decide once what an edge means ("must come before") and stick to it.
 
 ## Variations & traps
 
 - **Course Schedule I:** only return whether `order.size() == n`.
-- **Alien Dictionary (premium):** compare each pair of adjacent words; the first differing characters give one edge. If a word is followed by its own proper prefix (`"abc"` before `"ab"`), the input is invalid. Include every character as a node even with no edges.
+- **Alien Dictionary (premium):** compare each pair of adjacent words; the first differing characters give one edge.
 - **Minimum semesters / Parallel Courses:** run Kahn's level by level (size snapshot); levels = semesters. With durations (Parallel Courses III), DP: `finish[v] = max(finish[u]) + time[v]` in topo order.
 - **Minimum Height Trees:** repeatedly peel leaves (degree 1) of an undirected tree; the last 1–2 nodes are the centres.
 - **Lexicographically smallest order:** use a min-heap instead of a queue.
 - **Unique order?** It is unique iff the queue never holds more than one node.
 - **Longest Increasing Path in a Matrix:** edges from smaller to larger cells form a DAG; topo-order DP or memoised DFS.
+
+> [!PITFALL] Traps
+> - **Edge direction:** `[a, b]` = "b before a" means edge `b → a`. Decide once what an edge means and stick to it.
+> - **Alien Dictionary invalid input:** if a word is followed by its own proper prefix (`"abc"` before `"ab"`), return "". Include every character as a node even with no edges.
+> - **Duplicate edges** inflate in-degrees twice; that is fine for Kahn's as long as each edge is decremented as many times as it was counted.
+> - **Forgetting isolated nodes:** a node with no edges still has in-degree 0 and must appear in the order.
+
+> [!DEEP] Why both algorithms are correct
+> **Kahn's:** every DAG has a node with in-degree 0 (otherwise walk backwards along incoming edges forever; with finitely many nodes you revisit one, which is a cycle). Removing it leaves a DAG, so induction outputs all nodes. Conversely, nodes on a cycle always keep in-degree ≥ 1, which is why output size < V proves a cycle.
+>
+> - **DFS:** for every edge u → v in a DAG, v finishes before u (v is either finished already or is explored inside u's call). So reverse finish order puts u before v.
+> - **DP on a DAG:** longest path, number of paths, earliest finish all become one pass in topological order, since every predecessor is final before you need it.
+> - **FAANG variants:** Sort Items by Groups Respecting Dependencies (LC 1203, two-level topo sort), Sequence Reconstruction (unique order iff the queue size stays 1), Build Order with parallel workers (Kahn's with a min-heap of finish times).
 
 ### Practice
 
@@ -2619,6 +3330,11 @@ Direction is the most common bug: decide once what an edge means ("must come bef
 - [Alien Dictionary](https://leetcode.com/problems/alien-dictionary/) — Hard (premium)
 - [Parallel Courses III](https://leetcode.com/problems/parallel-courses-iii/) — Hard
 - [Longest Increasing Path in a Matrix](https://leetcode.com/problems/longest-increasing-path-in-a-matrix/) — Hard
+
+> [!REMEMBER]
+> - Dependencies → directed graph → topological sort; possible iff no cycle.
+> - Kahn's: queue the in-degree-0 nodes, pop, decrement neighbours; output < V means cycle.
+> - DFS: reverse post-order; levels of Kahn's = minimum rounds/semesters.
 
 ### Check yourself
 - When does a topological order exist? :: Exactly when the directed graph has no cycle (it is a DAG).
@@ -2638,15 +3354,20 @@ Direction is the most common bug: decide once what an edge means ("must come bef
 # 22. Union-Find (Disjoint Set Union)
 <!-- mins: 12 | tags: dsa, patterns, graphs, union-find, dsu -->
 
+> [!TLDR]
+> Signal: connections arrive one at a time and you keep asking "are these connected?", count groups, merge records that share something, find the edge that closes a cycle. Pattern: Union-Find (DSU).
+> Key insight: each group is a tree named by its root; path compression plus union by rank make find/unite effectively O(1), so incremental connectivity never needs a full re-traversal.
+
 Union-Find maintains a collection of disjoint groups with two operations: merge two groups, and ask which group an element belongs to. With two small optimisations both run in nearly O(1). It is the go-to tool when connections arrive **incrementally** and you keep asking "are these connected?".
 
 ## When to reach for it
 
-- "Number of connected components / provinces / groups" given edges or pairwise relations.
-- Edges arrive one by one; detect the **first edge that creates a cycle** (redundant connection).
-- **Merging** entities that share something: accounts sharing an email, stones sharing a row/column, equal variables.
-- Kruskal's MST (add cheapest edges that join different components).
-- Dynamic connectivity where only unions happen (no deletions), possibly interleaved with queries.
+> [!KEY] Signals for Union-Find
+> - "Number of connected components / provinces / groups" given edges or pairwise relations.
+> - Edges arrive one by one; detect the **first edge that creates a cycle** (redundant connection).
+> - **Merging** entities that share something: accounts sharing an email, stones sharing a row/column, equal variables.
+> - Kruskal's MST (add cheapest edges that join different components).
+> - Dynamic connectivity where only unions happen (no deletions), possibly interleaved with queries.
 
 ## Core idea
 
@@ -2709,6 +3430,16 @@ unite(1,3): roots 1,3 differ -> merge     groups {1,2,3}
 unite(2,3): find(2)=1, find(3)=1 -> same root -> return [2,3]
 ```
 
+```diagram
+{"type":"array","title":"Redundant Connection: DSU parent array for edges [1,2], [1,3], [2,3]","rows":[{"label":"parent","cells":["-",1,2,3],"dim":[0]},{"label":"rank","cells":["-",0,0,0],"dim":[0]}],
+ "steps":[
+  {"note":"Start: every node is its own root (parent[i] = i), rank 0, components = 3. Index 0 is unused because nodes are 1..3."},
+  {"rows":[{"label":"parent","cells":["-",1,1,3],"dim":[0],"hl":[2]},{"label":"rank","cells":["-",1,0,0],"dim":[0],"hl":[1]}],"pointers":[{"at":1,"label":"root"},{"at":2,"label":"b"}],"note":"unite(1,2): roots 1 and 2 differ, ranks tie, so parent[2] = 1 and rank[1] becomes 1. components = 2."},
+  {"rows":[{"label":"parent","cells":["-",1,1,1],"dim":[0],"hl":[3]},{"label":"rank","cells":["-",1,0,0],"dim":[0]}],"pointers":[{"at":1,"label":"root"},{"at":3,"label":"b"}],"note":"unite(1,3): roots 1 (rank 1) and 3 (rank 0). The shorter tree goes under the taller: parent[3] = 1. components = 1."},
+  {"rows":[{"label":"parent","cells":["-",1,1,1],"dim":[0],"bad":[2,3]},{"label":"rank","cells":["-",1,0,0],"dim":[0]}],"pointers":[{"at":2,"label":"a"},{"at":3,"label":"b"}],"note":"unite(2,3): find(2) = 1 and find(3) = 1. Same root: 2 and 3 are already connected, so this edge closes a cycle. Return [2,3]."},
+  {"rows":[{"label":"parent","cells":["-",1,1,1],"dim":[0],"ok":[1,2,3]},{"label":"rank","cells":["-",1,0,0],"dim":[0]}],"pointers":[{"at":1,"label":"root"}],"note":"The group is a star rooted at 1: every find is one hop. Rank and path compression keep trees this flat in general."}]}
+```
+
 ## Variations & traps
 
 - **Number of Provinces / Connected Components:** answer is `components` after all unions.
@@ -2717,8 +3448,20 @@ unite(2,3): find(2)=1, find(3)=1 -> same root -> return [2,3]
 - **Satisfiability of Equality Equations:** union all `==` pairs first, then check every `!=` pair is in different groups. Order matters.
 - **Most Stones Removed:** union each stone's row with its column (offset columns by 10001 to keep ids distinct); answer = stones − components.
 - **Swim in Rising Water / Min effort path:** sort cells or edges by weight, union until start and end connect (Kruskal-style).
-- **Deletions are not supported.** If edges are removed over time, reverse time and add them instead.
-- **Recursion depth in find:** path compression keeps it short in practice; an iterative find is safer for huge n.
+
+> [!PITFALL] Traps
+> - **Deletions are not supported.** If edges are removed over time, reverse time and add them instead.
+> - **Comparing nodes instead of roots:** `parent[a] == parent[b]` is not "connected"; always compare `find(a) == find(b)`.
+> - **Id collisions:** when unioning rows with columns (Most Stones), offset columns (e.g. by 10001) so row 3 and column 3 are different nodes.
+> - **Recursion depth in find:** path compression keeps it short in practice; an iterative find is safer for huge n.
+> - **Equality equations order:** union all `==` first, then check `!=`; checking as you go misses later merges.
+
+> [!DEEP] The α(n) bound and weighted DSU
+> Tarjan (1975) proved that path compression with union by rank costs O(m · α(n)) for m operations, where α is the inverse Ackermann function (α(n) ≤ 4 for n below the number of atoms in the universe). Either optimisation alone gives O(log n) amortised.
+>
+> - **Weighted DSU** (Evaluate Division, LC 399): store `weight[x]` = value of x relative to its parent; `find` multiplies weights along the path while compressing. Answers `a / b` in near O(1). Same idea handles parity ("is the distance between them odd?").
+> - **Offline queries sorted by threshold** (Checking Existence of Edge Length Limited Paths, LC 1697): sort edges and queries by limit, add edges as the limit grows, answer each query with one find. A common FAANG hard.
+> - **DSU with rollback** (union by rank, no compression) supports undo, which powers offline dynamic connectivity with deletions.
 
 ### Practice
 
@@ -2731,6 +3474,11 @@ unite(2,3): find(2)=1, find(3)=1 -> same root -> return [2,3]
 - [Most Stones Removed with Same Row or Column](https://leetcode.com/problems/most-stones-removed-with-same-row-or-column/) — Medium
 - [Smallest String With Swaps](https://leetcode.com/problems/smallest-string-with-swaps/) — Medium
 - [Swim in Rising Water](https://leetcode.com/problems/swim-in-rising-water/) — Hard
+
+> [!REMEMBER]
+> - DSU = forest of trees; same root = same group.
+> - Path compression + union by rank → amortised O(α(n)), effectively O(1).
+> - `unite` returning false means the edge closes a cycle; components = n − successful unions.
 
 ### Check yourself
 - What two optimisations make DSU nearly O(1) per operation? :: Path compression in find and union by rank (or size).
@@ -2750,16 +3498,21 @@ unite(2,3): find(2)=1, find(3)=1 -> same root -> return [2,3]
 # 23. Shortest paths and MST
 <!-- mins: 15 | tags: dsa, patterns, graphs, dijkstra, bellman-ford, mst -->
 
+> [!TLDR]
+> Signal: weighted edges + "minimum cost/time", "at most k stops", "connect all points cheaply". Pattern: Dijkstra (weights ≥ 0), Bellman-Ford (negative weights or edge limits), Floyd-Warshall (all pairs, small n), MST (Kruskal/Prim).
+> Key insight: with non-negative weights, the closest unfinished node can never be improved later, so a min-heap finalises nodes in order of distance.
+
 BFS solves shortest paths when every edge costs the same. Real costs differ: travel times, prices, probabilities. Dijkstra handles non-negative weights, Bellman-Ford handles negative weights and "at most k edges", Floyd-Warshall gives all pairs on small graphs. Minimum spanning trees answer a different question: the cheapest way to connect everything.
 
 ## When to reach for it
 
-- **Weighted** edges and "minimum cost/time/effort" from a source: Dijkstra (weights ≥ 0).
-- "Cheapest with **at most k stops/edges**": Bellman-Ford limited to k+1 rounds (or BFS by levels with costs).
-- Negative edge weights or detecting a negative cycle: Bellman-Ford.
-- **All pairs** shortest distances with n ≤ ~400: Floyd-Warshall O(n^3).
-- "Minimum cost to **connect all** points/cities": MST (Kruskal or Prim).
-- Path cost is a max or product (min effort, max probability): Dijkstra with a modified relaxation still works when costs are monotone along a path.
+> [!KEY] Signals for weighted shortest paths and MST
+> - **Weighted** edges and "minimum cost/time/effort" from a source: Dijkstra (weights ≥ 0).
+> - "Cheapest with **at most k stops/edges**": Bellman-Ford limited to k+1 rounds (or BFS by levels with costs).
+> - Negative edge weights or detecting a negative cycle: Bellman-Ford.
+> - **All pairs** shortest distances with n ≤ ~400: Floyd-Warshall O(n^3).
+> - "Minimum cost to **connect all** points/cities": MST (Kruskal or Prim).
+> - Path cost is a max or product (min effort, max probability): Dijkstra with a modified relaxation still works when costs are monotone along a path.
 
 ## Core idea
 
@@ -2834,6 +3587,17 @@ pop (2,4):  done
 dist: 1:1  2:0  3:1  4:2   -> answer max = 2
 ```
 
+```diagram
+{"type":"graph","title":"Dijkstra from k = 2 (Network Delay Time)","nodes":[{"id":"2","x":0,"y":1},{"id":"1","x":1.6,"y":0},{"id":"3","x":1.6,"y":2},{"id":"4","x":3.2,"y":2}],
+ "edges":[{"from":"2","to":"1","w":1,"directed":true},{"from":"2","to":"3","w":1,"directed":true},{"from":"3","to":"4","w":1,"directed":true}],
+ "steps":[
+  {"hl":["2"],"notes":{"2":"0","1":"∞","3":"∞","4":"∞"},"note":"dist(2) = 0, every other node ∞. Heap = {(0, 2)}."},
+  {"done":["2"],"hl":["1","3"],"hlEdges":[["2","1"],["2","3"]],"notes":{"2":"0","1":"1","3":"1","4":"∞"},"note":"Pop (0, 2): final. Relax 2→1 and 2→3: both improve to 1. Heap = {(1, 1), (1, 3)}."},
+  {"done":["2","1"],"hl":["3"],"notes":{"2":"0","1":"1","3":"1","4":"∞"},"note":"Pop (1, 1): the smallest tentative distance, so no other route can beat it (weights ≥ 0). Node 1 has no outgoing edges."},
+  {"done":["2","1","3"],"hl":["4"],"hlEdges":[["2","3"],["3","4"]],"notes":{"2":"0","1":"1","3":"1","4":"2"},"note":"Pop (1, 3): final. Relax 3→4: ∞ → 2. Heap = {(2, 4)}."},
+  {"done":["2","1","3","4"],"hlEdges":[["2","1"],["2","3"],["3","4"]],"notes":{"2":"0","1":"1","3":"1","4":"2"},"note":"Pop (2, 4): final. All reachable; the last node hears the signal at max(dist) = 2. Highlighted edges form the shortest-path tree."}]}
+```
+
 **At most k stops: Cheapest Flights Within K Stops.** Plain Dijkstra may finalise a cheap path that uses too many stops. Bellman-Ford with k+1 rounds respects the edge limit. Copy the array each round so a round only extends paths by one edge.
 
 ```cpp
@@ -2859,10 +3623,22 @@ int findCheapestPrice(int n, vector<vector<int>>& flights, int src, int dst, int
 - **Swim in Rising Water:** Dijkstra where the cost is the max elevation so far.
 - **Min Cost to Connect All Points:** dense graph; Prim's O(n^2) without a heap is ideal.
 - **Number of Ways to Arrive at Destination:** Dijkstra plus a count array updated on equal-distance relaxations (use modulo).
-- **Stale entries:** without `if (d > dist[u]) continue`, Dijkstra still works but can be much slower.
-- **Overflow:** use `long long` distances.
 - **0-1 weights:** deque BFS is O(V + E).
 - **Negative cycle detection:** if a V-th Bellman-Ford round still relaxes an edge, a negative cycle is reachable.
+
+> [!PITFALL] Traps
+> - **Stale entries:** without `if (d > dist[u]) continue`, Dijkstra still works but can be much slower.
+> - **Overflow:** use `long long` distances, and never add to an `INF` sentinel.
+> - **Negative weights with Dijkstra:** silently wrong answers; use Bellman-Ford.
+> - **Bellman-Ford without copying:** relaxing in place lets one round chain several edges, breaking "at most k stops".
+> - **Floyd-Warshall loop order:** k must be the outermost loop.
+
+> [!DEEP] Proofs and complexity details
+> **Dijkstra invariant:** when u is popped with distance d, every node already finished has distance ≤ d, and any path to u that leaves the finished set first reaches some unfinished node x with tentative distance ≥ d, then adds non-negative weights. So no path beats d. With a binary heap and lazy deletion: O((V + E) log V); with a Fibonacci heap O(E + V log V) (theory only).
+>
+> - **K stops with Dijkstra** works only if the state is (node, stops used), because a cheaper path with more stops must not block a pricier path with fewer.
+> - **Cut property (MST):** for any cut, the lightest crossing edge is in some MST; otherwise swapping it into an MST across that cut lowers the cost. Kruskal and Prim are both repeated applications. Kruskal is O(E log E); Prim with an array is O(V^2), best for dense complete graphs like "connect all points".
+> - **Johnson's algorithm** reweights edges with Bellman-Ford potentials so Dijkstra can run from every node with negative edges: O(VE log V).
 
 ### Practice
 
@@ -2875,6 +3651,11 @@ int findCheapestPrice(int n, vector<vector<int>>& flights, int src, int dst, int
 - [Number of Ways to Arrive at Destination](https://leetcode.com/problems/number-of-ways-to-arrive-at-destination/) — Medium
 - [Swim in Rising Water](https://leetcode.com/problems/swim-in-rising-water/) — Hard
 - [Minimum Cost to Make at Least One Valid Path in a Grid](https://leetcode.com/problems/minimum-cost-to-make-at-least-one-valid-path-in-a-grid/) — Hard
+
+> [!REMEMBER]
+> - Non-negative weights → Dijkstra with a min-heap; skip stale entries.
+> - Negative weights or "at most k edges" → Bellman-Ford rounds (copy the array each round).
+> - Connect everything cheaply → MST: Kruskal (sort + DSU) or Prim (heap / O(n^2)).
 
 ### Check yourself
 - Why can Dijkstra finalise a node when it is popped? :: With non-negative weights, every other route already costs at least the popped distance before adding more edges.
@@ -2894,15 +3675,20 @@ int findCheapestPrice(int n, vector<vector<int>>& flights, int src, int dst, int
 # 24. Backtracking
 <!-- mins: 15 | tags: dsa, patterns, backtracking, recursion -->
 
+> [!TLDR]
+> Signal: "return ALL subsets / permutations / combinations / partitions / placements", small n (≤ ~20). Pattern: backtracking, a DFS over a decision tree with one mutable path.
+> Key insight: choose → explore → unchoose keeps a single path in memory, a start index stops reordered duplicates, and pruning cuts whole subtrees the moment a partial answer cannot succeed.
+
 Backtracking is a disciplined brute force. It builds a candidate one choice at a time, and abandons a partial candidate the moment it cannot lead to a valid answer. When a problem asks for **all** solutions, exponential time is unavoidable; backtracking makes it as small as possible.
 
 ## When to reach for it
 
-- "Return **all** subsets / permutations / combinations / partitions / valid configurations".
-- Constraint puzzles: N-Queens, Sudoku, word search in a grid.
-- Small n (≤ ~15–20) with an exponential output or search space.
-- "Does any arrangement exist?" where no polynomial structure is apparent (and n is small).
-- If the question asks only for a **count** or **optimum** and subproblems repeat, consider DP instead.
+> [!KEY] Signals for backtracking
+> - "Return **all** subsets / permutations / combinations / partitions / valid configurations".
+> - Constraint puzzles: N-Queens, Sudoku, word search in a grid.
+> - Small n (≤ ~15–20) with an exponential output or search space.
+> - "Does any arrangement exist?" where no polynomial structure is apparent (and n is small).
+> - If the question asks only for a **count** or **optimum** and subproblems repeat, consider DP instead.
 
 ## Core idea
 
@@ -2998,6 +3784,25 @@ candidates [2,3,6,7], target 7
 answer [[2,2,3],[7]]
 ```
 
+```diagram
+{"type":"tree","title":"Combination Sum [2,3,6,7], target 7: choose / explore / unchoose","root":{"id":"r","label":"[]","sub":"rem 7","children":[
+  {"id":"a","label":"+2","sub":"rem 5","children":[
+    {"id":"aa","label":"+2","sub":"rem 3","children":[{"id":"aaa","label":"+2","sub":"rem 1"},{"id":"aab","label":"+3","sub":"rem 0"}]},
+    {"id":"ab","label":"+3","sub":"rem 2"}]},
+  {"id":"b","label":"+3","sub":"rem 4","children":[{"id":"bb","label":"+3","sub":"rem 1"}]},
+  {"id":"c","label":"+6","sub":"rem 1"},
+  {"id":"d","label":"+7","sub":"rem 0"}]},
+ "steps":[
+  {"hl":["r"],"note":"path = [], remain 7, start = 0. The loop will try candidates 2, 3, 6, 7 in sorted order."},
+  {"hl":["r","a","aa"],"note":"Choose 2 (start stays 0, reuse allowed), then choose 2 again: path [2,2], remain 3."},
+  {"hl":["r","a","aa"],"dim":["aaa"],"note":"Choose 2: path [2,2,2], remain 1. The smallest candidate 2 > 1, so the loop breaks at once. Dead end: unchoose 2."},
+  {"hl":["r","a","aa","aab"],"ok":["aab"],"note":"Choose 3: remain 0, record [2,2,3]. Unchoose 3; next candidate 6 > 3, break. Unchoose back to [2]."},
+  {"hl":["r","a","ab"],"ok":["aab"],"dim":["aaa","ab"],"note":"At [2] (remain 5), choose 3: [2,3], remain 2. Loop starts at index 1 (3 > 2): dead. Then 6 > 5 breaks the loop at [2]."},
+  {"hl":["r","b","bb"],"ok":["aab"],"dim":["aaa","ab","bb"],"note":"Back at the root, choose 3 (start = 1, so 2 is never reconsidered: no [3,2,2] duplicate). [3,3] has remain 1: dead."},
+  {"hl":["r","c","d"],"ok":["aab","d"],"dim":["aaa","ab","bb","c"],"note":"Choose 6: remain 1, dead. Choose 7: remain 0, record [7]."},
+  {"ok":["aab","d"],"dim":["aaa","ab","bb","c"],"note":"Answer [[2,2,3],[7]]. Sorting + break pruned every branch whose next candidate already exceeded the remainder."}]}
+```
+
 ## Variations & traps
 
 - **Subsets:** record `path` at every node, not only leaves.
@@ -3007,7 +3812,21 @@ answer [[2,2,3],[7]]
 - **Word Search:** DFS from each cell; mark the cell (e.g. `'#'`) before recursing and restore it after. Forgetting to restore breaks other starting points.
 - **Generate Parentheses:** add `(` while `open < n`, add `)` while `close < open`; invalid prefixes are never built.
 - **Copy cost:** `res.push_back(path)` copies; that is part of the output cost.
-- **Passing vectors by value** in each call silently multiplies cost; pass by reference and undo.
+
+> [!PITFALL] Traps
+> - **Forgetting to unchoose:** the path (or `used[]`, or a grid mark) leaks into sibling branches.
+> - **Word Search restore:** mark the cell (e.g. `'#'`) before recursing and restore it after; forgetting breaks other starting points.
+> - **Passing vectors by value** in each call silently multiplies cost; pass by reference and undo.
+> - **Duplicate-skip at the wrong level:** `i > start && a[i] == a[i-1]` skips equal *siblings*; writing `i > 0` also skips valid deeper picks like [1,1,2].
+> - **`i` vs `i + 1`:** recursing with `i` allows reuse (Combination Sum), `i + 1` forbids it (Combination Sum II, subsets).
+
+> [!DEEP] Counting the tree, and pruning like an expert
+> Cost ≈ (number of tree nodes) × (work per node). Subsets: 2^n leaves; permutations: n! leaves but ~e·n! nodes; Combination Sum: bounded by the number of multisets ≤ target, which is why sorting + break matters so much.
+>
+> - **Order choices well:** try the most constrained position first (Sudoku: the cell with fewest options). This "fail-first" heuristic can shrink the tree by orders of magnitude.
+> - **Bitmasks** replace `used[]`/column sets with integers: N-Queens with `cols | diag1 | diag2` masks counts all solutions for n = 14 in well under a second.
+> - **Meet in the middle:** for n ≈ 40 subset-sum style questions, enumerate 2^20 sums of each half and combine with sorting/two pointers (Partition Array Into Two Arrays to Minimize Sum Difference, LC 2035).
+> - **Backtracking vs DP:** if two different paths reach the same remaining state (index, remain) and you only need a count/optimum, memoise: that is DP. Listing all answers cannot be memoised away.
 
 ### Practice
 
@@ -3021,6 +3840,11 @@ answer [[2,2,3],[7]]
 - [Word Search](https://leetcode.com/problems/word-search/) — Medium
 - [Palindrome Partitioning](https://leetcode.com/problems/palindrome-partitioning/) — Medium
 - [N-Queens](https://leetcode.com/problems/n-queens/) — Hard
+
+> [!REMEMBER]
+> - Choose → explore → unchoose on one shared path.
+> - Start index for combinations/subsets; `used[]` for permutations; skip equal siblings after sorting.
+> - Prune early (sorted break, constraint sets); cost is driven by the size of the decision tree.
 
 ### Check yourself
 - What are the three steps of every backtracking call? :: Choose (modify state), explore (recurse), unchoose (restore state).
@@ -3040,16 +3864,21 @@ answer [[2,2,3],[7]]
 # 25. Greedy
 <!-- mins: 13 | tags: dsa, patterns, greedy -->
 
+> [!TLDR]
+> Signal: scheduling, reachability (jumps, fuel), circular gains/costs, or sorting reveals an obvious processing order. Pattern: greedy, one locally best choice per step, never undone.
+> Key insight: greedy is only correct when the greedy choice can always be part of some optimal solution; prove it with an exchange argument, and if a tiny counterexample exists, switch to DP.
+
 A greedy algorithm makes the locally best choice at each step and never reconsiders. When it works, it is the simplest and fastest solution. The danger is that it often *looks* right and is wrong, so the real skill is convincing yourself (and the interviewer) that the local choice is safe.
 
 ## When to reach for it
 
-- Scheduling: maximum non-overlapping intervals, minimum arrows, meeting choices.
-- "Can you reach the end?", "minimum jumps", "minimum refuels" style reachability.
-- A circular route with gains and costs (gas station).
-- Problems where sorting reveals an obvious order to process items (assign cookies, boats, two-city costs).
-- Counting/arrangement with frequencies (task scheduler, reorganise string).
-- **Red flags against greedy:** a small counterexample beats it (coin change with coins {1, 3, 4}, amount 6: greedy 4+1+1, optimal 3+3). Then think DP.
+> [!KEY] Signals for greedy
+> - Scheduling: maximum non-overlapping intervals, minimum arrows, meeting choices.
+> - "Can you reach the end?", "minimum jumps", "minimum refuels" style reachability.
+> - A circular route with gains and costs (gas station).
+> - Problems where sorting reveals an obvious order to process items (assign cookies, boats, two-city costs).
+> - Counting/arrangement with frequencies (task scheduler, reorganise string).
+> - **Red flags against greedy:** a small counterexample beats it (coin change with coins {1, 3, 4}, amount 6: greedy 4+1+1, optimal 3+3). Then think DP.
 
 ## Core idea
 
@@ -3133,6 +3962,17 @@ i=4 tank 6
 total = 0 >= 0 -> answer 3
 ```
 
+```diagram
+{"type":"array","title":"Gas Station: diff = gas − cost = [-2,-2,-2,3,3]","rows":[{"label":"diff","cells":[-2,-2,-2,3,3]},{"label":"tank","cells":[]}],
+ "steps":[
+  {"rows":[{"label":"diff","cells":[-2,-2,-2,3,3]},{"label":"tank","cells":[-2]}],"pointers":[{"at":0,"label":"start, i"}],"note":"Candidate start 0. After station 0 the tank is −2 < 0: we cannot even reach station 1."},
+  {"rows":[{"label":"diff","cells":[-2,-2,-2,3,3],"bad":[0]},{"label":"tank","cells":["-",-2]}],"pointers":[{"at":1,"label":"start, i"}],"note":"Jump start to 1, tank = 0. Station 1 also leaves −2: fail again."},
+  {"rows":[{"label":"diff","cells":[-2,-2,-2,3,3],"bad":[0,1]},{"label":"tank","cells":["-","-",-2]}],"pointers":[{"at":2,"label":"start, i"}],"note":"Start 2 fails the same way. Key fact: every station between a failed start and its failure point would fail too, so none is retried."},
+  {"rows":[{"label":"diff","cells":[-2,-2,-2,3,3],"bad":[0,1,2],"ok":[3]},{"label":"tank","cells":["-","-","-",3]}],"pointers":[{"at":3,"label":"start, i"}],"window":{"from":3,"to":3,"label":"tank 3"},"note":"Start 3, tank = 3 ≥ 0: keep driving."},
+  {"rows":[{"label":"diff","cells":[-2,-2,-2,3,3],"bad":[0,1,2],"ok":[3,4]},{"label":"tank","cells":["-","-","-",3,6]}],"pointers":[{"at":3,"label":"start"},{"at":4,"label":"i"}],"window":{"from":3,"to":4,"label":"tank 6"},"note":"Station 4: tank = 6. The scan ends with start = 3."},
+  {"rows":[{"label":"diff","cells":[-2,-2,-2,3,3],"ok":[3,4,0,1,2]},{"label":"tank","cells":[4,2,0,3,6]}],"pointers":[{"at":3,"label":"answer"}],"note":"total = sum(diff) = 0 ≥ 0, so a full circuit exists and it must start at 3: tank 3, 6, then 4, 2, 0 around the loop. One pass, O(n)."}]}
+```
+
 ## Variations & traps
 
 - **Task Scheduler:** the most frequent task dictates the frame: `max(n_tasks, (maxFreq - 1) * (gap + 1) + countOfMaxFreq)`.
@@ -3141,8 +3981,18 @@ total = 0 >= 0 -> answer 3
 - **Maximum Subarray (Kadane):** greedy/DP hybrid: drop the running prefix when it goes negative.
 - **Candy:** two passes (left-to-right for rising slopes, right-to-left for falling), take the max.
 - **Valid Parenthesis String:** track the range `[lo, hi]` of possible open counts.
-- **Greedy fails:** coin change with arbitrary denominations, 0/1 knapsack (fractional knapsack is greedy). If a quick counterexample exists, switch to DP.
-- **Sort key matters:** interval scheduling sorts by end, not start or length.
+
+> [!PITFALL] Traps
+> - **Greedy fails:** coin change with arbitrary denominations, 0/1 knapsack (fractional knapsack is greedy). If a quick counterexample exists, switch to DP.
+> - **Sort key matters:** interval scheduling sorts by end, not start or length.
+> - **"It passed the examples":** greedy bugs hide in cases the examples skip; always try 2–3 adversarial tiny inputs (ties, equal values, one element).
+> - **Gas Station without the total check:** the scan always returns some start; only `total >= 0` makes it valid.
+
+> [!DEEP] Proof techniques beyond the exchange argument
+> - **Greedy stays ahead:** show by induction that after every step, greedy's partial solution is at least as good as any other algorithm's after the same number of steps (Jump Game II: after k jumps greedy's reach is the maximum possible).
+> - **Matroids:** when feasible sets form a matroid (e.g. forests in a graph for MST), "sort by weight, add if still feasible" is provably optimal. This is why Kruskal is greedy and correct.
+> - **Greedy + heap** ("regret" greedy): Minimum Number of Refueling Stops (LC 871) and IPO push passed options into a heap and take the best only when forced; you defer the choice instead of committing early. A FAANG favourite.
+> - **Gas Station proof:** if total ≥ 0, the start after the last failure has a non-negative running sum to the end, and the deficit from the failed prefix is at most the surplus of the suffix, so it completes the loop.
 
 ### Practice
 
@@ -3156,6 +4006,11 @@ total = 0 >= 0 -> answer 3
 - [Task Scheduler](https://leetcode.com/problems/task-scheduler/) — Medium
 - [Valid Parenthesis String](https://leetcode.com/problems/valid-parenthesis-string/) — Medium
 - [Candy](https://leetcode.com/problems/candy/) — Hard
+
+> [!REMEMBER]
+> - Greedy = locally best choice, never undone; correct only if that choice fits some optimal solution.
+> - Prove with an exchange argument; disprove with a tiny counterexample (then use DP).
+> - The sort key is the algorithm: by end for intervals, by farthest reach for jumps.
 
 ### Check yourself
 - What does an exchange argument prove? :: That any optimal solution can be transformed, step by step, into the greedy one without getting worse, so greedy is optimal.
@@ -3175,15 +4030,20 @@ total = 0 >= 0 -> answer 3
 # 26. Dynamic programming 1: how to think
 <!-- mins: 16 | tags: dsa, patterns, dynamic-programming, recursion -->
 
+> [!TLDR]
+> Signal: "number of ways", "min/max cost", "is it possible" over a sequence of choices where the brute-force recursion repeats calls. Pattern: dynamic programming.
+> Key insight: define the state in one sentence, write the transition from the LAST decision, then cache it; time = number of states × work per state.
+
 Dynamic programming is recursion that refuses to solve the same subproblem twice. It feels mysterious because people jump straight to the table. Instead, derive it: write the brute-force recursion, notice repeated calls, cache them, then (optionally) turn the cache into a loop.
 
 ## When to reach for it
 
-- "**Number of ways**", "**minimum/maximum** cost/profit/length", "is it possible" over sequences of choices.
-- Each decision affects later options (take/skip, split here, step 1 or 2).
-- The brute-force recursion makes **overlapping** calls (the same arguments recur).
-- **Optimal substructure:** the best answer for a problem is built from best answers to smaller ones.
-- Greedy has a counterexample. Constraints like n ≤ 1000–5000 suggest O(n^2) DP; n ≤ 10^5 suggests O(n) or O(n log n) DP.
+> [!KEY] Signals for dynamic programming
+> - "**Number of ways**", "**minimum/maximum** cost/profit/length", "is it possible" over sequences of choices.
+> - Each decision affects later options (take/skip, split here, step 1 or 2).
+> - The brute-force recursion makes **overlapping** calls (the same arguments recur).
+> - **Optimal substructure:** the best answer for a problem is built from best answers to smaller ones.
+> - Greedy has a counterexample. Constraints like n ≤ 1000–5000 suggest O(n^2) DP; n ≤ 10^5 suggests O(n) or O(n log n) DP.
 
 ## Core idea
 
@@ -3240,6 +4100,13 @@ int rob(const vector<int>& a, int i) {
 }
 ```
 
+```diagram
+{"type":"tree","title":"Plain recursion for rob(4): the same calls repeat","root":{"id":"r4","label":"rob(4)","children":[
+  {"id":"r3","label":"rob(3)","children":[{"id":"r2","label":"rob(2)","children":[{"id":"r1","label":"rob(1)"},{"id":"r0","label":"rob(0)"}]},{"id":"r1a","label":"rob(1)"}]},
+  {"id":"r2a","label":"rob(2)","hl":true,"children":[{"id":"r1b","label":"rob(1)","hl":true},{"id":"r0b","label":"rob(0)","hl":true}]}]},
+ "caption":"The highlighted rob(2) subtree is solved twice, and rob(1) three times; caching each rob(i) once collapses 2^n calls to n."}
+```
+
 **Stage 2, memo.** Cache `rob(i)`: n states, O(1) each, O(n) total.
 
 **Stage 3, table.** `dp[i] = max(dp[i-1], dp[i-2] + a[i])`.
@@ -3268,6 +4135,17 @@ i=4: max(11, 11+1)= 12
 answer 12 (2 + 9 + 1)
 ```
 
+```diagram
+{"type":"array","title":"House Robber table: dp[i] = max(dp[i−1], dp[i−2] + a[i])","rows":[{"label":"a","cells":[2,7,9,3,1]},{"label":"dp","cells":[]}],
+ "steps":[
+  {"rows":[{"label":"a","cells":[2,7,9,3,1],"hl":[0]},{"label":"dp","cells":[2]}],"pointers":[{"at":0,"label":"i"}],"note":"i=0: only one house. Rob it: dp[0] = max(0, 0 + 2) = 2."},
+  {"rows":[{"label":"a","cells":[2,7,9,3,1],"hl":[1]},{"label":"dp","cells":[2,7]}],"pointers":[{"at":1,"label":"i"}],"note":"i=1: skip (dp[0] = 2) or rob 7 with nothing before it (0 + 7). dp[1] = 7."},
+  {"rows":[{"label":"a","cells":[2,7,9,3,1],"hl":[2]},{"label":"dp","cells":[2,7,11]}],"pointers":[{"at":2,"label":"i"}],"note":"i=2: skip gives 7; rob 9 forbids house 1, so 9 + dp[0] = 11. dp[2] = 11."},
+  {"rows":[{"label":"a","cells":[2,7,9,3,1],"hl":[3]},{"label":"dp","cells":[2,7,11,11]}],"pointers":[{"at":3,"label":"i"}],"note":"i=3: skip gives 11; rob 3 gives 3 + dp[1] = 10. Skipping wins: dp[3] = 11."},
+  {"rows":[{"label":"a","cells":[2,7,9,3,1],"hl":[4]},{"label":"dp","cells":[2,7,11,11,12]}],"pointers":[{"at":4,"label":"i"}],"note":"i=4: skip gives 11; rob 1 gives 1 + dp[2] = 12. dp[4] = 12."},
+  {"rows":[{"label":"a","cells":[2,7,9,3,1],"ok":[0,2,4]},{"label":"dp","cells":[2,7,11,11,12],"ok":[4]}],"note":"Answer dp[4] = 12. Walking back through the 'rob' choices recovers houses 0, 2, 4 (2 + 9 + 1). Each cell used only the two before it, hence O(1) space."}]}
+```
+
 **Decode Ways** ([LeetCode 91](https://leetcode.com/problems/decode-ways/)) with the same recipe. State: `dp[i]` = ways to decode the first i characters. Last decision: the final letter used one digit (valid if not `'0'`) or two digits (valid if 10..26).
 
 ```cpp
@@ -3292,9 +4170,20 @@ int numDecodings(const string& s) {
 - **House Robber II (circular):** run the linear version on `[0, n-2]` and `[1, n-1]`, take the max.
 - **Maximum Product Subarray:** track both max and min ending here (a negative flips them).
 - **Delete and Earn:** bucket values, then it is House Robber over values.
-- **Wrong state = wrong DP.** If the transition needs information the state lacks (e.g. "was the previous house robbed?"), add it to the state.
-- **Memo sentinel:** use a value impossible as an answer (−1 for counts, or a separate visited array).
-- **Stack depth:** deep memoised recursion (n = 10^5) can overflow; prefer tabulation.
+
+> [!PITFALL] Traps
+> - **Wrong state = wrong DP.** If the transition needs information the state lacks (e.g. "was the previous house robbed?"), add it to the state.
+> - **Memo sentinel:** use a value impossible as an answer (−1 for counts, or a separate visited array).
+> - **Stack depth:** deep memoised recursion (n = 10^5) can overflow; prefer tabulation.
+> - **Base cases:** Decode Ways must return 0 for a leading `'0'`; an off-by-one between "first i characters" and "index i" is the most common DP bug.
+
+> [!DEEP] DP as a shortest path on a DAG of states
+> Every DP is a DAG: states are nodes, transitions are edges, and the recurrence is a longest/shortest path or path count over it. That view explains the rules: no cycles allowed among states (otherwise you need Dijkstra/Bellman-Ford), evaluation order = a topological order, and complexity = nodes + edges.
+>
+> - **Pull vs push:** "pull" computes dp[i] from its predecessors; "push" adds dp[i] into its successors. Same complexity; push is easier when successors are what you know (e.g. jump lengths).
+> - **Reconstructing the answer:** store the argmax choice per state (or recompute which branch achieved dp[i]) and walk back from the final state.
+> - **Interview move:** say the state sentence and the transition out loud before coding; interviewers grade that more than the loop.
+> - **Matrix exponentiation** turns linear recurrences (Fibonacci, tribonacci) into O(k^3 log n), useful when n is 10^18.
 
 ### Practice
 
@@ -3306,6 +4195,11 @@ int numDecodings(const string& s) {
 - [Decode Ways](https://leetcode.com/problems/decode-ways/) — Medium
 - [Delete and Earn](https://leetcode.com/problems/delete-and-earn/) — Medium
 - [Maximum Product Subarray](https://leetcode.com/problems/maximum-product-subarray/) — Medium
+
+> [!REMEMBER]
+> - State in one sentence; transition from the last decision; base cases; order; answer.
+> - Recursion → memo → table → rolling variables.
+> - Counting adds options; optimising takes min/max.
 
 ### Check yourself
 - What two properties make DP applicable? :: Overlapping subproblems and optimal substructure.
@@ -3325,15 +4219,20 @@ int numDecodings(const string& s) {
 # 27. DP 2: the knapsack family
 <!-- mins: 15 | tags: dsa, patterns, dynamic-programming, knapsack -->
 
+> [!TLDR]
+> Signal: pick items (once or unlimited) to hit, stay under, or count ways to a target sum; "partition into equal sums", "coins", "+/− signs". Pattern: knapsack DP over sums.
+> Key insight: only the running sum matters, not which items made it, so `dp[sum]` replaces 2^n subsets; loop direction encodes "once" (downward) vs "reuse" (upward), and loop nesting encodes combinations vs sequences.
+
 A huge number of interview DPs are knapsacks in disguise: pick items (each once, or unlimited times) to hit or optimise a target sum. Recognise the family and the only remaining question is the loop order, which encodes "once" vs "unlimited" and "combinations" vs "permutations".
 
 ## When to reach for it
 
-- "Choose a **subset** whose sum equals / is at most a target": 0/1 knapsack (each item once).
-- "Partition into two equal-sum subsets", "assign + or − signs to reach a target", "last stone weight II": subset sum after an algebra trick.
-- "**Coins** with unlimited supply": fewest coins (min) or number of ways (count): unbounded knapsack.
-- "Perfect squares summing to n", "combination sum IV": unbounded with different loop orders.
-- Target/capacity is moderate (≤ ~10^4) so a `dp[target+1]` array fits; n items × target fits in time.
+> [!KEY] Signals for the knapsack family
+> - "Choose a **subset** whose sum equals / is at most a target": 0/1 knapsack (each item once).
+> - "Partition into two equal-sum subsets", "assign + or − signs to reach a target", "last stone weight II": subset sum after an algebra trick.
+> - "**Coins** with unlimited supply": fewest coins (min) or number of ways (count): unbounded knapsack.
+> - "Perfect squares summing to n", "combination sum IV": unbounded with different loop orders.
+> - Target/capacity is moderate (≤ ~10^4) so a `dp[target+1]` array fits; n items × target fits in time.
 
 ## Core idea
 
@@ -3408,6 +4307,17 @@ after 5:   {0,1,5,6,10,11}
 answer true  ([11] and [1,5,5])
 ```
 
+```diagram
+{"type":"matrix","title":"Partition [1,5,11,5], T = 11: dp[items][sum] (only columns that ever become true)","rows":["none","+1","+5","+11","+5"],"cols":["0","1","5","6","10","11"],
+ "values":[[null,null,null,null,null,null],[null,null,null,null,null,null],[null,null,null,null,null,null],[null,null,null,null,null,null],[null,null,null,null,null,null]],
+ "steps":[
+  {"values":[["T","·","·","·","·","·"],[null,null,null,null,null,null],[null,null,null,null,null,null],[null,null,null,null,null,null],[null,null,null,null,null,null]],"hl":[[0,0]],"note":"Base case: with no items only sum 0 is reachable (the empty subset). Every other sum is false."},
+  {"values":[["T","·","·","·","·","·"],["T","T","·","·","·","·"],[null,null,null,null,null,null],[null,null,null,null,null,null],[null,null,null,null,null,null]],"hl":[[1,1]],"note":"Item 1: dp[s] = dp[s] OR dp[s − 1] from the row above. Sum 1 becomes reachable."},
+  {"values":[["T","·","·","·","·","·"],["T","T","·","·","·","·"],["T","T","T","T","·","·"],[null,null,null,null,null,null],[null,null,null,null,null,null]],"hl":[[2,2],[2,3]],"note":"Item 5: shift every old sum by 5: 0 → 5 and 1 → 6. Reading the OLD row is what 'loop s downward' achieves in 1D."},
+  {"values":[["T","·","·","·","·","·"],["T","T","·","·","·","·"],["T","T","T","T","·","·"],["T","T","T","T","·","T"],[null,null,null,null,null,null]],"hl":[[3,5]],"note":"Item 11: 0 → 11. dp[11] is already true: the subset [11] works. (12, 16, 17 exceed T and are never stored.)"},
+  {"values":[["T","·","·","·","·","·"],["T","T","·","·","·","·"],["T","T","T","T","·","·"],["T","T","T","T","·","T"],["T","T","T","T","T","T"]],"hl":[[4,4],[4,5]],"note":"Second 5: 5 → 10 and 6 → 11 ([1,5,5]). Answer dp[T] = true. Cost O(n · T) instead of 2^n subsets."}]}
+```
+
 **Why the loop direction matters.** With nums = [5] and an upward loop, `dp[5]` becomes true from `dp[0]`, then `dp[10]` becomes true from the freshly updated `dp[5]`: item 5 used twice. Downward, `dp[10]` reads `dp[5]` before it was updated.
 
 **Combinations vs permutations, tiny check.** Coins {1, 2}, amount 3. Combinations: {1,1,1}, {1,2} = 2 (Coin Change II). Sequences: 1+1+1, 1+2, 2+1 = 3 (Combination Sum IV).
@@ -3417,10 +4327,22 @@ answer true  ([11] and [1,5,5])
 - **Target Sum (+/− signs):** let P = sum of positives, N = negatives. `P - N = target`, `P + N = total` ⇒ `P = (total + target) / 2`. Count subsets summing to P (0/1 counting, downward). Invalid if `total + target` is odd or `|target| > total`.
 - **Last Stone Weight II:** split into two groups as equal as possible: largest reachable subset sum ≤ total/2; answer `total - 2·best`.
 - **Ones and Zeroes:** 0/1 knapsack with **two** capacities (zeros, ones); loop both downward.
-- **Coin Change (min coins):** initialise with a large value, not 0; return −1 if unreachable. Guard `INT_MAX + 1` overflow.
-- **Coin Change II:** coins outer loop. Putting amount outer counts permutations: wrong answer.
 - **Perfect Squares:** unbounded min-count over squares ≤ n.
 - **2D form:** `dp[i][s]` (first i items) is clearer to derive; the 1D version is its space optimisation, which is where loop direction comes from.
+
+> [!PITFALL] Traps
+> - **Loop direction:** upward in a 0/1 knapsack silently reuses items; downward in an unbounded one forbids reuse.
+> - **Coin Change II:** coins in the outer loop. Putting amount outer counts permutations: wrong answer.
+> - **Coin Change (min coins):** initialise with a large value, not 0; return −1 if unreachable. Guard `INT_MAX + 1` overflow.
+> - **Target Sum validity:** if `total + target` is odd or `|target| > total`, the answer is 0; skipping this check indexes out of range.
+
+> [!DEEP] Pseudo-polynomial time, bitsets, and when target is huge
+> O(n · T) is **pseudo-polynomial**: polynomial in the *value* T, exponential in its bit length. Subset sum is NP-complete, so no algorithm is known that is polynomial in n and log T. That is why "values ≤ 10^4" in the constraints is the knapsack signal.
+>
+> - **Bitset speed-up:** for feasibility, `bitset<10001> b; b[0] = 1; for x: b |= b << x;` does the whole row in T/64 word operations, a 64× speed-up that interviewers love as a follow-up.
+> - **Large T, small n (≤ 40):** meet in the middle: enumerate subset sums of each half (2^20 each), sort one, two-pointer or binary search the other.
+> - **Bounded knapsack** (item i available c_i times): split counts into powers of two (1, 2, 4, ..., remainder) to turn it into O(log c_i) 0/1 items.
+> - **Profitable Schemes** adds a second dimension (profit, capped at the target), the standard "knapsack with two constraints" FAANG hard.
 
 ### Practice
 
@@ -3433,6 +4355,11 @@ answer true  ([11] and [1,5,5])
 - [Perfect Squares](https://leetcode.com/problems/perfect-squares/) — Medium
 - [Combination Sum IV](https://leetcode.com/problems/combination-sum-iv/) — Medium
 - [Profitable Schemes](https://leetcode.com/problems/profitable-schemes/) — Hard
+
+> [!REMEMBER]
+> - Knapsack state = reachable sum; O(n · target).
+> - Each item once → loop sums downward; unlimited → upward.
+> - Count combinations → items outer; count sequences → sums outer.
 
 ### Check yourself
 - In 1D 0/1 knapsack, why iterate the sum downward? :: So `dp[s - w]` still holds the value from before the current item, preventing the item from being used twice.
