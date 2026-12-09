@@ -1243,6 +1243,7 @@
     .replace(/\s+/g, ' ')
     .trim();
   const termBase = (t) => t.replace(/\s*\([^)]*\)/g, '').trim();
+  const squash = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '');
   function getIndex() {
     if (FIND_INDEX) return FIND_INDEX;
     const docs = []; const deeps = [];
@@ -1260,24 +1261,36 @@
   }
   // The glossary is cheap (one regex per lesson), so review can resolve term cards without the full search index.
   let GLOSS = null; let GLOSS_BY = null;
+  const CODE_TRACKS = new Set(['python-for-ml', 'ml-coding', 'cpp']);
   function getGlossary() {
     if (GLOSS) return GLOSS;
     const byKey = new Map();
+    let order = 0;
     for (const t of D.TRACKS) {
       for (const l of LESSONS[t.id] || []) {
+        const firstH2 = l.body.search(/^## /m);
         for (const m of l.body.matchAll(DEF_RE)) {
           const term = m[1].trim(); if (!term) continue;
           const text = m[2].split('\n').map((s) => s.replace(/^>\s?/, '')).join('\n').trim();
-          // One entry per term: the first definition (track order) wins, later ones are "also taught in".
           const k = termBase(term).toLowerCase() || term.toLowerCase();
-          const g = byKey.get(k);
-          if (g) { if (!g.also.includes(l) && g.l !== l) g.also.push(l); } else byKey.set(k, { k, term, text, l, also: [] });
+          // "Taught in" should be the lesson that is ABOUT the term: named in its title, defined in its opening block,
+          // and not a code-reading or drill track that only uses it.
+          const ab = squash((term.match(/\(([^)]+)\)/) || [])[1] || '');
+          const tl = squash(l.title);
+          const rank = (tl.includes(squash(k)) || (ab.length > 1 && tl.includes(ab)) ? 4 : 0) + (firstH2 < 0 || m.index < firstH2 ? 2 : 0) - (CODE_TRACKS.has(l.tid) ? 5 : 0);
+          const cand = { term, text, l, rank, order: order++ };
+          if (!byKey.has(k)) byKey.set(k, []);
+          byKey.get(k).push(cand);
         }
       }
     }
-    GLOSS = [...byKey.values()].sort((a, b) => a.k.replace(/^[^a-z0-9]+/, '').localeCompare(b.k.replace(/^[^a-z0-9]+/, '')));
+    GLOSS = [...byKey.entries()].map(([k, cs]) => {
+      const best = cs.reduce((a, b) => (b.rank > a.rank ? b : a));
+      const also = [...new Set(cs.filter((c) => c !== best && c.l !== best.l).map((c) => c.l))];
+      return { k, term: best.term, t: best.term.toLowerCase(), sq: squash(best.term), text: best.text, l: best.l, also };
+    }).sort((a, b) => a.k.replace(/^[^a-z0-9]+/, '').localeCompare(b.k.replace(/^[^a-z0-9]+/, '')));
     GLOSS.forEach((g, i) => { g.i = i; });
-    GLOSS_BY = byKey; TERM_RE = null;
+    GLOSS_BY = new Map(GLOSS.map((g) => [g.k, g])); TERM_RE = null;
     return GLOSS;
   }
   const glossEntry = (k) => { getGlossary(); return GLOSS_BY.get(k) || null; };
@@ -1312,7 +1325,7 @@
     }
     hits.sort((a, b) => b.s - a.s);
     const defs = idx.glossary
-      .filter((g) => P.has(g.k) || W.every((m) => m.has(g.k)))
+      .filter((g) => P.has(g.t) || W.every((m) => m.has(g.t)) || (squash(q).length > 3 && g.sq.includes(squash(q))))
       .sort((a, b) => (b.k.startsWith(q) - a.k.startsWith(q)) || a.k.length - b.k.length)
       .slice(0, 6);
     return { q, words, W, P, hits, defs };
@@ -1411,7 +1424,7 @@ Rules:
         <div class="bill-actions"><button class="btn primary" data-act="tutor-copy" data-q="${esc(q)}">${icon('copy')}Copy tutor prompt</button><a class="btn" href="https://chatgpt.com/?q=${tp}" target="_blank" rel="noopener">Open in ChatGPT${icon('ext')}</a><a class="btn" href="https://claude.ai/new?q=${tp}" target="_blank" rel="noopener">Open in Claude${icon('ext')}</a><a class="btn" href="#/import/${enc}">Paste a lesson</a></div></div>
       <div class="way"><h3>${icon('wishlist')}Save it for a proper lesson</h3>
         <p>Your wishlist keeps every topic you could not find. When you ask for new lessons, copy the list and hand it over, and they get written into the tracks with diagrams and flashcards.</p>
-        <div class="bill-actions">${wished ? `<a class="btn on" href="#/wishlist">${icon('check')}On your wishlist</a>` : `<button class="btn" data-act="wish-add" data-q="${esc(q)}">Add “${esc(q)}” to wishlist</button>`}</div></div>
+        <div class="bill-actions">${wished ? `<a class="btn on" href="#/wishlist">${icon('check')}On your wishlist</a>` : `<button class="btn" data-act="wish-add" data-q="${esc(q)}">${icon('wishlist')}Add to wishlist</button>`}</div></div>
       <div class="way"><h3>${icon('search')}Look it up</h3>
         <p>Good first reads while you wait: an encyclopedia overview, a video walkthrough, or the original papers.</p>
         <div class="bill-actions"><a class="btn" href="https://en.wikipedia.org/w/index.php?search=${enc}" target="_blank" rel="noopener">Wikipedia${icon('ext')}</a><a class="btn" href="https://www.youtube.com/results?search_query=${enc}+explained" target="_blank" rel="noopener">YouTube${icon('ext')}</a><a class="btn" href="https://arxiv.org/search/?query=${enc}&amp;searchtype=all" target="_blank" rel="noopener">arXiv${icon('ext')}</a></div></div>
@@ -1423,8 +1436,10 @@ Rules:
     if (!r.hits.length && !r.defs.length) {
       const sg = suggest(r.q);
       const chips = `<div class="sugg">${sg.map(([, s]) => `<button class="chipbtn" data-act="q-set" data-q="${esc(s)}">${esc(s)}</button>`).join('')}</div>`;
-      // A confident near-match is almost always a typo: lead with it and fold the other routes away.
-      if (sg.length && sg[0][0] >= 0.55) {
+      // A confident near-match of similar length is almost always a typo: lead with it and fold the other routes away.
+      // ("quantum annealing" vs "Annealing" shares a word but is a different, missing topic.)
+      const typo = sg.some(([s, c]) => s >= 0.55 && Math.abs(c.length - r.q.length) <= Math.max(3, 0.3 * r.q.length));
+      if (typo) {
         return `<section class="find-miss"><h2>No exact match for “${qd}”</h2><p class="find-sub">Did you mean:</p>${chips}
           <details class="find-more"><summary>Still not it? Learn it another way</summary>${helpWays(qRaw.trim(), true)}</details></section>`;
       }
@@ -1436,7 +1451,7 @@ Rules:
     return `<section class="find-res">
       <p class="find-sub"><span class="num">${r.hits.length}</span> ${r.hits.length === 1 ? 'lesson' : 'lessons'}${r.defs.length ? ` and <span class="num">${r.defs.length}</span> ${r.defs.length === 1 ? 'definition' : 'definitions'}` : ''} for “${qd}”${r.hits.length > 40 ? '. Showing the best 40; add a word to narrow it.' : ''}</p>
       ${r.defs.length ? `<div class="defs find-defs"><dl>${r.defs.map((g) => `<div class="def" style="--track:${TRACK[g.l.tid].fg}"><dt>${mdi(g.term)}</dt><dd>${defHtml(g.text)}<a class="def-src" href="${lessonHref(g.l, `/f=${encodeURIComponent(termBase(g.term))}`)}">${srcLabel(g.l)}${icon('right')}</a></dd></div>`).join('')}</dl></div>` : ''}
-      <ol class="find-list">${top.map(({ d }) => `<li style="--track:${TRACK[d.l.tid].fg}"><a href="${lessonHref(d.l, `/f=${encodeURIComponent(r.q)}`)}"><span class="fr-track">${esc(TRACK[d.l.tid].title)}</span><span class="fr-title">${esc(d.l.short)}</span><span class="fr-snip">${snippet(d, r)}</span><span class="fr-min muted"><span class="num">${d.l.mins}</span> min</span></a></li>`).join('')}</ol>
+      <ol class="find-list">${top.map(({ d }) => `<li style="--track:${TRACK[d.l.tid].fg}"><a href="${lessonHref(d.l, `/f=${encodeURIComponent(r.q)}`)}"><span class="fr-art">${poster(d.l.tid, d.l.idx, '', 'xMidYMin slice')}</span><span class="fr-title">${esc(d.l.short)}</span><span class="fr-snip">${snippet(d, r)}</span><span class="fr-meta"><span class="fr-track">${esc(TRACK[d.l.tid].title)}</span> · <span class="num">${d.l.mins}</span> min</span></a></li>`).join('')}</ol>
       <details class="find-more"><summary>Not what you needed?</summary>${helpWays(qRaw.trim(), true)}</details>
     </section>`;
   }
@@ -1540,8 +1555,10 @@ Rules:
     const r = btn.getBoundingClientRect();
     if (window.innerWidth > 900) {
       const w = termPop.offsetWidth; const h = termPop.offsetHeight;
-      termPop.style.left = `${Math.min(window.innerWidth - w - 12, Math.max(12, r.left + r.width / 2 - w / 2))}px`;
-      termPop.style.top = `${r.bottom + 10 + h > window.innerHeight ? r.top - h - 10 : r.bottom + 10}px`;
+      // Stay inside the main column; never spill over the rail.
+      const minL = view.getBoundingClientRect().left + 16;
+      termPop.style.left = `${Math.min(window.innerWidth - w - 16, Math.max(minL, r.left + r.width / 2 - w / 2))}px`;
+      termPop.style.top = `${r.bottom + 10 + h > window.innerHeight ? Math.max(12, r.top - h - 10) : r.bottom + 10}px`;
     } else termPop.classList.add('sheet');
     termPop.querySelector('[data-act="term-close"]').focus({ preventScroll: true });
   }
@@ -1574,8 +1591,10 @@ Rules:
     if (!res || !all) return;
     if (!q) { res.hidden = true; res.innerHTML = ''; all.hidden = false; return; }
     const gl = getGlossary();
-    const byTerm = gl.filter((g) => g.k.includes(q)).sort((a, b) => (b.k.startsWith(q) - a.k.startsWith(q)) || a.k.length - b.k.length);
-    const byText = byTerm.length < 60 ? gl.filter((g) => !g.k.includes(q) && g.text.toLowerCase().includes(q)) : [];
+    const sq = squash(q);
+    const byTerm = gl.filter((g) => g.t.includes(q) || (sq.length > 2 && g.sq.includes(sq))).sort((a, b) => (b.k.startsWith(q) - a.k.startsWith(q)) || a.k.length - b.k.length);
+    const inTerm = new Set(byTerm);
+    const byText = byTerm.length < 60 ? gl.filter((g) => !inTerm.has(g) && g.text.toLowerCase().includes(q)) : [];
     const list = [...byTerm, ...byText].slice(0, 120);
     all.hidden = true; res.hidden = false;
     res.innerHTML = list.length
@@ -1608,7 +1627,7 @@ Rules:
     return `<section class="page-head"><a class="back" href="#/learn">${icon('left')}Learn</a><h1>Wishlist</h1>
       <p class="bill-sub">Topics you searched for and did not find. Copy the list when you ask for new lessons, or learn one right now with the AI tutor prompt.</p>
       ${ws.length ? `<div class="bill-actions"><button class="btn primary" data-act="wish-copy">${icon('copy')}Copy the list</button></div>` : ''}</section>
-      ${ws.length ? `<ol class="lesson-list wish-list">${ws.map(([k, w]) => `<li><div class="wl-row"><span class="ll-title">${esc(w.q)}<span class="ll-sub">Added ${fmtDate(w.d)}</span></span><span class="wl-acts"><button class="btn sm" data-act="q-go" data-q="${esc(w.q)}">Search again</button><button class="btn sm" data-act="tutor-copy" data-q="${esc(w.q)}">Tutor prompt</button><a class="btn sm" href="#/import/${encodeURIComponent(w.q)}">Paste lesson</a><button class="btn sm danger" data-act="wish-del" data-k="${esc(k)}">Remove</button></span></div></li>`).join('')}</ol>`
+      ${ws.length ? `<ol class="wish-list">${ws.map(([k, w]) => `<li><div class="wl-row"><span class="ll-title">${esc(w.q)}<span class="ll-sub">Added ${fmtDate(w.d)}</span></span><span class="wl-acts"><button class="btn sm" data-act="q-go" data-q="${esc(w.q)}">Search again</button><button class="btn sm" data-act="tutor-copy" data-q="${esc(w.q)}">Tutor prompt</button><a class="btn sm" href="#/import/${encodeURIComponent(w.q)}">Paste lesson</a><button class="btn sm danger" data-act="wish-del" data-k="${esc(k)}">Remove</button></span></div></li>`).join('')}</ol>`
         : '<p class="empty gut">Nothing here yet. When a search finds nothing, add the topic from the results page.</p>'}`;
   };
   V.import = (qEnc) => {

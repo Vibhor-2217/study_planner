@@ -609,10 +609,8 @@ mark.hlt:hover { background: color-mix(in srgb, var(--track, #ffc857) 45%, trans
 .find-list a { display: grid; grid-template-columns: 1fr auto; gap: 4px 18px; padding: 14px 6px; border-top: 1px solid var(--line); text-decoration: none; color: var(--tx); }
 .find-list a:hover { background: var(--s1); }
 .find-list a:hover .fr-title { color: var(--acc); }
-.fr-track { grid-column: 1; font-size: 11px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--track, var(--tx2)); }
 .fr-title { grid-column: 1; font-size: 16.5px; font-weight: 600; line-height: 1.3; }
 .fr-snip { grid-column: 1; font-size: 14px; line-height: 1.55; color: var(--tx2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.fr-min { grid-column: 2; grid-row: 1 / span 3; align-self: center; font-size: 12.5px; white-space: nowrap; }
 mark.find { background: color-mix(in srgb, var(--track, #ffc857) 30%, transparent); color: var(--tx); border-radius: 3px; padding: 0 1px; }
 .find-more { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 12px; }
 .find-more > summary { cursor: pointer; color: var(--tx2); font-size: 14px; text-decoration: underline; text-decoration-color: var(--tx3); text-underline-offset: 3px; width: max-content; }
@@ -646,7 +644,7 @@ mark.find { background: color-mix(in srgb, var(--track, #ffc857) 30%, transparen
 .def-also { display: block; margin-top: 4px; font-size: 12.5px; color: var(--tx3); }
 .def-also a { color: var(--tx2); text-underline-offset: 3px; }
 .find-defs { margin: 0 0 22px; font-size: 15px; line-height: 1.6; }
-.prose .defs { font-size: .97em; line-height: 1.62; }
+.prose .defs { line-height: 1.62; }
 .term { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; cursor: help; text-decoration: underline dotted; text-decoration-color: color-mix(in srgb, var(--track, #a4a9b3) 75%, transparent); text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
 .term:hover { color: color-mix(in srgb, var(--track, #e6e6e8) 70%, #fff); }
 .term-pop { position: fixed; z-index: 70; width: min(380px, calc(100vw - 24px)); padding: 14px 16px 14px; border: 1px solid var(--s3); border-radius: 10px; background: var(--s1); box-shadow: 0 18px 40px -12px rgba(0, 0, 0, .85), 0 4px 12px -4px rgba(0, 0, 0, .5); font-size: 14.5px; line-height: 1.55; }
@@ -702,3 +700,24 @@ details.c-deep.flash { animation: deepflash 2.4s ease-out; }
 .def-card.on { color: var(--ok); cursor: default; }
 .def-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin-top: 8px; }
 .def-foot .def-src, .def-foot .def-card { margin: 0; }
+
+/* review fixes: search rows, sheet, chips, widths */
+.find-list a { grid-template-columns: 48px 1fr; gap: 3px 16px; align-items: start; }
+.fr-art { grid-column: 1; grid-row: 1 / span 3; width: 48px; height: 72px; border-radius: 4px; overflow: hidden; border: 1px solid var(--line); }
+.fr-art .poster { display: block; width: 100%; height: 100%; }
+.fr-title, .fr-snip, .fr-meta { grid-column: 2; }
+.fr-meta { font-size: 12.5px; color: var(--tx2); }
+.fr-meta .fr-track { font-size: inherit; font-weight: 600; letter-spacing: 0; text-transform: none; color: color-mix(in srgb, var(--track, #a4a9b3) 80%, #fff); }
+.term-pop.sheet { left: 0; right: 0; bottom: calc(63px + env(safe-area-inset-bottom)); border-radius: 12px 12px 0 0; border-bottom: 0; padding-bottom: 18px; box-shadow: 0 -18px 40px -12px rgba(0, 0, 0, .85); }
+.way .btn, .wl-acts .btn, .find-links .btn, .def-foot .def-card { white-space: nowrap; }
+.sugg .chipbtn { min-height: 34px; height: auto; padding: 7px 12px; line-height: 1.3; text-align: left; max-width: 100%; }
+.prose > .defs { font-size: 1.02em; }
+.prose .defs dl { font-size: .951em; }
+@media (max-width: 600px) {
+  .find-links { flex-wrap: nowrap; gap: 6px; width: 100%; }
+  .find-links .btn { flex: 1 1 auto; padding: 0 8px; gap: 6px; letter-spacing: .08em; }
+  .find-links .btn .ic { display: none; }
+}
+@media (max-width: 600px) { .find-links { overflow-x: auto; scrollbar-width: none; } }
+.wl-acts .btn, .way .bill-actions .btn { flex: none; }
+.wish-list { list-style: none; margin: 0 var(--gut) 40px; padding: 0; max-width: 900px; }

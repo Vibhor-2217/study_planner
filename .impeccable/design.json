@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-09T21:50:00+05:30",
+  "generatedAt": "2026-12-10T01:42:00+05:30",
   "title": "Design System: NIGHTSHIFT",
   "seededFrom": {
     "world": "pop-culture-shelf-streaming-title-card-wall",
@@ -526,7 +526,7 @@
         }
       ],
       "posterRecipe": "200x300 viewBox; track bg rect plus seeded motif in fg (0.06-0.95 opacity) kept in the upper zone (roughly y 18-170) below the number corner; no shade baked in. Variant index v = |n| % 4 (n = lesson index; hashed when non-numeric): moon, code, loop and target each have four compositions (moon: crescent / cratered full moon / moon setting behind a horizon / crescent with constellation; code: indented lines / terminal prompt with cursor / braces around a block / diff; loop: agent-environment / grid-world path / reward curve / action tree; target: rings with dart / staircase / offer letter with check / summit with flag); other motifs vary by seed only. Lesson and problem tiles render posters with preserveAspectRatio 'xMinYMin meet' on a tile ground of the same track bg (seamless when widened); block, task, card and billboard posters use the default 'xMidYMin slice'. The Playbook billboard collage uses three Playbook posters (n 40-42: rings, staircase, offer letter). Legibility comes from the tile's CSS scrim (.tile::before).",
-      "readerUse": "Inside .reader, .flash and .hl-track the track fg is set as --track; callouts, diagrams, highlight marks and the highlight group heading read it (fallbacks: #7fb2ff diagrams/callouts, #a4a9b3 Go deeper, #ffc857 marks)."
+      "readerUse": "The track fg is set as --track on .reader, .flash, .hl-track, each search result row (.find-list li), each definition (.def), the term popover and .deep-track; callouts, definitions, term underlines, diagrams, highlight/search marks and group headings read it. Text set in the hue is lifted toward white: color-mix(in srgb, var(--track) 70%, #fff) for definition terms, popover terms, term hover and deep-dive headings; 80% for the result meta track name. Mixed-track lists keep the panel neutral (.gl-sec .defs forces --track #a4a9b3; search .find-defs has no panel track). Fallbacks: #7fb2ff diagrams/callouts, #a4a9b3 Go deeper and definitions, #ffc857 marks."
     },
     "typographyMeta": {
       "display": {
@@ -539,7 +539,7 @@
       },
       "headline": {
         "displayName": "Shelf Headline",
-        "purpose": "Row headings above each poster shelf; panel and calendar day-panel headings at 26px; calendar month 30px; highlight group heading 28px in the track hue."
+        "purpose": "Row headings above each poster shelf; panel and calendar day-panel headings at 26px; calendar month 30px; highlight and deep-dive group headings 28px in the track hue; glossary letter headings 34px in tx2; missing-topic heading clamp(32px, 4vw, 44px)."
       },
       "title": {
         "displayName": "Poster Title",
@@ -551,11 +551,11 @@
       },
       "body": {
         "displayName": "Body",
-        "purpose": "App text and controls."
+        "purpose": "App text and controls; search input 16px; search result titles 600 16.5px over 14px/1.55 snippets; missing-topic route titles 600 18px; term popover 14.5px/1.55."
       },
       "prose": {
         "displayName": "Prose",
-        "purpose": "Lesson reading at 72ch (16px on phone) inside the 1000px reader; callout heads Inter 700 at the prose size."
+        "purpose": "Lesson reading at 72ch (16px on phone) inside the 1000px reader; callout heads Inter 700 at the prose size; lesson definition panels ~16px/1.62 with Inter 700 terms at 1.02em."
       },
       "prose-heading": {
         "displayName": "Prose Heading",
@@ -563,11 +563,11 @@
       },
       "label": {
         "displayName": "Label",
-        "purpose": "Uppercase buttons, nav, row subtitles, field labels, filter chips (11px .12em), calendar weekday heads and tags, the diagram Expand pill (11px .08em) and the Go deeper Show/Hide (11px 700 .12em); 10-13px, 600-700, .08-.16em. Brand subtitle 11px at 0.42em in tx2."
+        "purpose": "Uppercase buttons, nav, row subtitles, field labels, filter chips (11px .12em), calendar weekday heads and tags, the diagram Expand pill (11px .08em), the Go deeper 'Optional ? Show' (11px 700 .12em), definition footer links and Add-a-lesson labels (11.5px 600 .1em); 10-13px, 600-700, .08-.16em. Glossary letter buttons use Bebas 17px .04em. Brand subtitle 11px at 0.42em in tx2."
       },
       "figure": {
         "displayName": "Figure",
-        "purpose": "Every count, time, day number and fraction; tabular. In diagrams: cell values, indices, axis ticks, tensor tags, pointers and the step counter."
+        "purpose": "Every count, time, day number and fraction; tabular. In diagrams: cell values, indices, axis ticks, tensor tags, pointers and the step counter. Also the '/' key hint (11px) and the lesson-markdown textarea (13.5px/1.55)."
       },
       "diagram-title": {
         "displayName": "Diagram Title",
@@ -583,7 +583,7 @@
       {
         "name": "floating-toolbar",
         "value": "0 14px 30px -10px rgba(0, 0, 0, .8)",
-        "purpose": "The transient highlight action bar (.hl-bar) only."
+        "purpose": "The transient highlight action bar (.hl-bar) and the toast."
       },
       {
         "name": "tile-scrim",
@@ -614,6 +614,21 @@
         "name": "status-scrim",
         "value": "body::before { position: fixed; top: 0; height: env(safe-area-inset-top); background: #0b0e13; z-index: 35 }",
         "purpose": "Opaque Night Ground band under the phone status bar (phone breakpoint)."
+      },
+      {
+        "name": "popover",
+        "value": "0 18px 40px -12px rgba(0, 0, 0, .85), 0 4px 12px -4px rgba(0, 0, 0, .5)",
+        "purpose": "Term definition popover anchored to a term on desktop (z 70)."
+      },
+      {
+        "name": "sheet",
+        "value": "0 -18px 40px -12px rgba(0, 0, 0, .85)",
+        "purpose": "The term popover docked as a sheet on top of the phone tab bar."
+      },
+      {
+        "name": "deep-flash",
+        "value": "@keyframes deepflash { from { border-color: var(--track, var(--acc)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--track, #ffc857) 25%, transparent); } } 2.4s ease-out",
+        "purpose": "Go deeper panel opened from the Deep dives index."
       }
     ],
     "motion": [
@@ -655,14 +670,29 @@
       {
         "name": "reduced-motion",
         "value": "all transitions/animations .01ms",
-        "purpose": "prefers-reduced-motion: reduce."
+        "purpose": "prefers-reduced-motion: reduce; also sets find-hit and deep-flash animations to none."
+      },
+      {
+        "name": "find-hit-fade",
+        "value": "findfade 5s ease-out forwards; track 45% held to 55%, then 16%",
+        "purpose": "Marks the search match a result jumps to inside the lesson."
+      },
+      {
+        "name": "deep-flash",
+        "value": "deepflash 2.4s ease-out",
+        "purpose": "Track-hued border and 3px ring fading off a Go deeper panel opened from the index."
+      },
+      {
+        "name": "toast",
+        "value": "opacity .25s, transform .35s cubic-bezier(.16, 1, .3, 1); translate(-50%, 12px) -> (-50%, 0); visible 2.6s",
+        "purpose": "Confirmation toast rise and fade."
       }
     ],
     "breakpoints": [
       {
         "name": "phone",
         "value": "max-width: 900px",
-        "purpose": "Rail -> opaque bottom tab bar; status scrim; tiles 142x213; block tile 230x150; open problem tile 250x300; billboard art 80% at .45; diagram Expand pill shown; compare grid one column; calendar 3px gaps, 62px cells."
+        "purpose": "Rail -> opaque bottom tab bar; status scrim; tiles 142x213; block tile 230x150; open problem tile 250x300; billboard art 80% at .45; diagram Expand pill shown; compare grid one column; calendar 3px gaps, 62px cells. Term popover becomes a sheet on the tab bar; search field full row; toast lifts to 80px + safe inset."
       },
       {
         "name": "fine-pointer",
@@ -677,7 +707,17 @@
       {
         "name": "small-phone",
         "value": "max-width: 600px",
-        "purpose": "Playbook billboard CTA swaps to 'Read chapter NN'."
+        "purpose": "Playbook billboard CTA swaps to 'Read chapter NN'; Learn link buttons in one sideways-scrolling row, icons hidden."
+      },
+      {
+        "name": "wishlist-stack",
+        "value": "max-width: 700px",
+        "purpose": "Wishlist row actions drop below the topic."
+      },
+      {
+        "name": "touch-only",
+        "value": "(hover: none)",
+        "purpose": "Hides the search field's '/' key hint."
       }
     ],
     "diagramPalette": {
@@ -831,11 +871,43 @@
       "description": "Month grid cells (normal, today in gold, fully done in green, away hatched, interview tag) with the legend.",
       "html": "<div class=\"ds-cal\"><div class=\"ds-cal-head\"><span>Fri</span><span>Sat</span><span>Sun</span><span>Mon</span></div><div class=\"ds-cal-grid\"><a class=\"ds-cell ds-full\" href=\"#\"><span class=\"ds-d\">11</span><span class=\"ds-l\">Two pointers</span><span class=\"ds-bar\"><span style=\"width:100%\"></span></span></a><a class=\"ds-cell ds-today\" href=\"#\"><span class=\"ds-d\">12</span><span class=\"ds-l\">Sliding window</span><span class=\"ds-bar\"><span style=\"width:40%\"></span></span></a><a class=\"ds-cell\" href=\"#\"><span class=\"ds-d\">13</span><span class=\"ds-l\">Prefix sums &amp; stacks</span><span class=\"ds-tags\"><span class=\"ds-tag\">Colab warm-up</span></span><span class=\"ds-bar\"><span style=\"width:0\"></span></span></a><a class=\"ds-cell ds-away\" href=\"#\"><span class=\"ds-d\">14</span><span class=\"ds-l\">Away</span></a></div><p class=\"ds-legend\"><span><i class=\"lg today\"></i>Today</span><span><i class=\"lg full\"></i>All blocks done</span><span><i class=\"lg away\"></i>Away</span></p></div>",
       "css": ".ds-cal { width: 520px; font: 15px/1.5 var(--sans, Inter, system-ui, sans-serif); color: var(--tx, #e6e6e8); } .ds-cal-head, .ds-cal-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; } .ds-cal-head span { font-size: 11px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--tx3, #8a909c); padding: 0 4px 6px; } .ds-cell { display: flex; flex-direction: column; gap: 4px; min-height: 104px; padding: 8px; border: 1px solid var(--line, #262c38); border-radius: 8px; background: var(--s1, #151922); text-decoration: none; color: var(--tx, #e6e6e8); overflow: hidden; } .ds-cell:hover { border-color: var(--tx3, #8a909c); } .ds-cell:focus-visible { outline: 2px solid var(--acc, #ffc857); outline-offset: 2px; } .ds-d { font: 600 13px 'JetBrains Mono', ui-monospace, monospace; font-variant-numeric: tabular-nums; } .ds-l { font-size: 12.5px; line-height: 1.3; color: var(--tx2, #a4a9b3); } .ds-tags { display: flex; flex-wrap: wrap; gap: 4px; } .ds-tag { font-size: 10px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--tx2, #a4a9b3); border: 1px solid var(--s3, #2a3040); border-radius: 4px; padding: 1px 5px; } .ds-bar { margin-top: auto; height: 4px; border-radius: 4px; background: var(--s2, #1f2430); overflow: hidden; } .ds-bar span { display: block; height: 100%; background: var(--ok, #6fd08c); } .ds-today { border-color: var(--acc, #ffc857); box-shadow: inset 0 0 0 1px var(--acc, #ffc857); } .ds-full { background: color-mix(in srgb, #6fd08c 10%, #151922); border-color: rgba(111, 208, 140, .45); } .ds-away { background: repeating-linear-gradient(135deg, #151922 0 8px, #12161e 8px 16px); color: var(--tx3, #8a909c); } .ds-away .ds-l { color: var(--tx3, #8a909c); } .ds-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 12px; font-size: 14px; color: var(--tx2, #a4a9b3); } .ds-legend span { display: inline-flex; align-items: center; gap: 6px; } .ds-legend .lg { display: inline-block; width: 14px; height: 14px; border-radius: 3px; border: 1px solid var(--line, #262c38); background: var(--s1, #151922); } .ds-legend .lg.today { border-color: var(--acc, #ffc857); } .ds-legend .lg.full { background: color-mix(in srgb, #6fd08c 25%, #151922); } .ds-legend .lg.away { background: repeating-linear-gradient(135deg, #151922 0 3px, #12161e 3px 6px); }"
+    },
+    {
+      "name": "Learn Search",
+      "kind": "input",
+      "refersTo": "search-field",
+      "description": "Search field with the '/' hint, then a result row: 48x72 poster thumbnail, title, two-line snippet with track-tinted marks, meta line with the track name in hue and mono minutes.",
+      "html": "<div class=\"ds-find\"><label class=\"ds-search\"><svg class=\"ds-ic\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"10.5\" cy=\"10.5\" r=\"6.5\"/><path d=\"M15.5 15.5L20 20\"/></svg><input type=\"search\" value=\"kv cache\" aria-label=\"Search lessons\"><kbd>/</kbd></label><ol class=\"ds-find-list\"><li style=\"--track:#ff6fb1\"><a href=\"#\"><span class=\"ds-fr-art\"><svg viewBox=\"0 0 200 300\" preserveAspectRatio=\"xMidYMin slice\" aria-hidden=\"true\"><rect width=\"200\" height=\"300\" fill=\"#2a0f2e\"/><rect x=\"30\" y=\"18\" width=\"15\" height=\"15\" fill=\"#ff6fb1\" fill-opacity=\"0.95\"/><rect x=\"30\" y=\"35\" width=\"15\" height=\"15\" fill=\"#ff6fb1\" fill-opacity=\"0.3\"/><rect x=\"47\" y=\"35\" width=\"15\" height=\"15\" fill=\"#ff6fb1\" fill-opacity=\"0.95\"/><rect x=\"30\" y=\"52\" width=\"15\" height=\"15\" fill=\"#ff6fb1\" fill-opacity=\"0.3\"/><rect x=\"47\" y=\"52\" width=\"15\" height=\"15\" fill=\"#ff6fb1\" fill-opacity=\"0.3\"/><rect x=\"64\" y=\"52\" width=\"15\" height=\"15\" fill=\"#ff6fb1\" fill-opacity=\"0.95\"/><rect x=\"30\" y=\"69\" width=\"15\" height=\"15\" fill=\"#ff6fb1\" fill-opacity=\"0.3\"/><rect x=\"47\" y=\"69\" width=\"15\" height=\"15\" fill=\"#ff6fb1\" fill-opacity=\"0.3\"/><rect x=\"64\" y=\"69\" width=\"15\" height=\"15\" fill=\"#ff6fb1\" fill-opacity=\"0.3\"/><rect x=\"81\" y=\"69\" width=\"15\" height=\"15\" fill=\"#ff6fb1\" fill-opacity=\"0.95\"/><rect x=\"30\" y=\"86\" width=\"15\" height=\"15\" fill=\"#ff6fb1\" fill-opacity=\"0.3\"/><rect x=\"47\" y=\"86\" width=\"15\" height=\"15\" fill=\"#ff6fb1\" fill-opacity=\"0.3\"/><rect x=\"64\" y=\"86\" width=\"15\" height=\"15\" fill=\"#ff6fb1\" fill-opacity=\"0.3\"/><rect x=\"81\" y=\"86\" width=\"15\" height=\"15\" fill=\"#ff6fb1\" fill-opacity=\"0.3\"/><rect x=\"98\" y=\"86\" width=\"15\" height=\"15\" fill=\"#ff6fb1\" fill-opacity=\"0.95\"/><rect x=\"30\" y=\"103\" width=\"15\" height=\"15\" fill=\"#ff6fb1\" fill-opacity=\"0.3\"/><rect x=\"47\" y=\"103\" width=\"15\" height=\"15\" fill=\"#ff6fb1\" fill-opacity=\"0.3\"/><rect x=\"64\" y=\"103\" width=\"15\" height=\"15\" fill=\"#ff6fb1\" fill-opacity=\"0.3\"/><rect x=\"81\" y=\"103\" width=\"15\" height=\"15\" fill=\"#ff6fb1\" fill-opacity=\"0.3\"/><rect x=\"98\" y=\"103\" width=\"15\" height=\"15\" fill=\"#ff6fb1\" fill-opacity=\"0.3\"/><rect x=\"115\" y=\"103\" width=\"15\" height=\"15\" fill=\"#ff6fb1\" fill-opacity=\"0.95\"/></svg></span><span class=\"ds-fr-title\">KV cache, batching and serving</span><span class=\"ds-fr-snip\">?decode, one token at a time. The <mark>KV cache</mark> stores every past token's keys and values so decode never recomputes them?</span><span class=\"ds-fr-meta\"><span class=\"ds-fr-track\">GenAI &amp; LLMs</span> ? <span class=\"ds-num\">24</span> min</span></a></li></ol></div>",
+      "css": ".ds-find { width: 640px; font: 15px/1.5 var(--sans, Inter, system-ui, sans-serif); color: var(--tx, #e6e6e8); } .ds-search { display: flex; align-items: center; gap: 10px; max-width: 560px; min-height: 46px; padding: 0 12px; border: 1px solid #3a4150; border-radius: 6px; background: var(--s1, #151922); color: var(--tx2, #a4a9b3); cursor: text; transition: border-color .2s; } .ds-search:focus-within { border-color: var(--acc, #ffc857); } .ds-ic { width: 18px; height: 18px; flex: none; } .ds-search input { flex: 1; min-width: 0; height: 44px; border: 0; background: transparent; color: var(--tx, #e6e6e8); font: 16px var(--sans, Inter, system-ui, sans-serif); outline: none; caret-color: var(--acc, #ffc857); } .ds-search input::placeholder { color: var(--tx3, #8a909c); } .ds-search input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; } .ds-search kbd { flex: none; min-width: 22px; padding: 2px 6px; border: 1px solid var(--s3, #2a3040); border-radius: 4px; font: 11px/1.4 'JetBrains Mono', ui-monospace, monospace; color: var(--tx3, #8a909c); text-align: center; } .ds-find-list { list-style: none; margin: 18px 0 0; padding: 0; } .ds-find-list a { display: grid; grid-template-columns: 48px 1fr; gap: 3px 16px; align-items: start; padding: 14px 6px; border-top: 1px solid var(--line, #262c38); text-decoration: none; color: var(--tx, #e6e6e8); } .ds-find-list a:hover { background: var(--s1, #151922); } .ds-find-list a:hover .ds-fr-title { color: var(--acc, #ffc857); } .ds-find-list a:focus-visible { outline: 2px solid var(--acc, #ffc857); outline-offset: 2px; } .ds-fr-art { grid-column: 1; grid-row: 1 / span 3; width: 48px; height: 72px; border-radius: 4px; overflow: hidden; border: 1px solid var(--line, #262c38); } .ds-fr-art svg { display: block; width: 100%; height: 100%; } .ds-fr-title { grid-column: 2; font-size: 16.5px; font-weight: 600; line-height: 1.3; } .ds-fr-snip { grid-column: 2; font-size: 14px; line-height: 1.55; color: var(--tx2, #a4a9b3); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; } .ds-fr-snip mark { background: color-mix(in srgb, var(--track, #ffc857) 30%, transparent); color: var(--tx, #e6e6e8); border-radius: 3px; padding: 0 1px; } .ds-fr-meta { grid-column: 2; font-size: 12.5px; color: var(--tx2, #a4a9b3); } .ds-fr-track { font-weight: 600; color: color-mix(in srgb, var(--track, #a4a9b3) 80%, #fff); } .ds-num { font-family: 'JetBrains Mono', ui-monospace, monospace; font-variant-numeric: tabular-nums; font-size: .92em; }"
+    },
+    {
+      "name": "Definitions and Term Popover",
+      "kind": "custom",
+      "refersTo": "definition-panel",
+      "description": "Dictionary panel (term in lifted track hue, muted Example line, source and Add to my deck footer), a dotted-underline term button in prose, and the popover it opens.",
+      "html": "<div class=\"ds-reader\" style=\"--track:#5fd0e0\"><div class=\"ds-defs\"><dl><div class=\"ds-def\"><dt>Sigmoid function</dt><dd><p>The S-shaped function that squashes any real number into the range 0 to 1; it converts an unbounded score into a probability.</p><p><em>Example:</em> ?(2) ? 0.88, ?(?2) ? 0.12.</p><div class=\"ds-def-foot\"><a class=\"ds-def-src\" href=\"#\">Machine Learning ? Logistic regression<svg viewBox=\"0 0 24 24\" width=\"13\" height=\"13\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M9 5l7 7-7 7\"/></svg></a><button class=\"ds-def-card\"><svg viewBox=\"0 0 24 24\" width=\"14\" height=\"14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect x=\"6.5\" y=\"3.5\" width=\"12\" height=\"15\" rx=\"1.5\"/><path d=\"M4 7v12.5A1.5 1.5 0 0 0 5.5 21H15\"/><path d=\"M10 11h5\"/></svg>Add to my deck</button></div></dd></div></dl></div><p class=\"ds-prose\">The gradient has the same form as <button class=\"ds-term\">linear regression</button>, and softmax extends it to K classes.</p><div class=\"ds-pop\" role=\"dialog\"><div class=\"ds-tp-head\"><p class=\"ds-tp-term\">Linear regression</p><button class=\"ds-close\" aria-label=\"Close\"><svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M6 6l12 12M18 6L6 18\"/></svg></button></div><p class=\"ds-tp-def\">A supervised model that predicts a number as a weighted sum of the input features plus a constant.</p><div class=\"ds-def-foot\"><a class=\"ds-def-src\" href=\"#\">Taught in Machine Learning ? Linear regression<svg viewBox=\"0 0 24 24\" width=\"13\" height=\"13\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M9 5l7 7-7 7\"/></svg></a><span class=\"ds-def-card on\">In your deck</span></div></div></div>",
+      "css": ".ds-reader { width: 600px; font: 400 16.5px/1.72 var(--sans, Inter, system-ui, sans-serif); color: #d9dadd; } .ds-defs { border: 1px solid color-mix(in srgb, var(--track, #a4a9b3) 32%, #262c38); border-radius: 10px; background: color-mix(in srgb, var(--track, #a4a9b3) 5%, #151922); line-height: 1.62; } .ds-defs dl { margin: 0; font-size: .951em; } .ds-def { padding: 13px 18px 14px; } .ds-def + .ds-def { border-top: 1px solid var(--line, #262c38); } .ds-def dt { font-weight: 700; font-size: 1.02em; color: color-mix(in srgb, var(--track, #e6e6e8) 70%, #fff); margin: 0 0 3px; } .ds-def dd { margin: 0; color: var(--tx, #e6e6e8); } .ds-def dd p { margin: 0 0 .35em; } .ds-def dd p + p { color: var(--tx2, #a4a9b3); font-size: .94em; } .ds-def dd p + p em { font-style: normal; font-weight: 600; } .ds-def-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin-top: 8px; } .ds-def-src, .ds-def-card { display: inline-flex; align-items: center; gap: 5px; padding: 0; border: 0; background: none; font: 600 11.5px/1.3 var(--sans, Inter, system-ui, sans-serif); letter-spacing: .1em; text-transform: uppercase; color: var(--tx2, #a4a9b3); text-decoration: none; cursor: pointer; } .ds-def-src:hover, .ds-def-card:hover { color: var(--acc, #ffc857); } .ds-def-card.on { color: var(--ok, #6fd08c); cursor: default; } .ds-def-src:focus-visible, .ds-def-card:focus-visible, .ds-term:focus-visible, .ds-close:focus-visible { outline: 2px solid var(--acc, #ffc857); outline-offset: 2px; } .ds-prose { margin: 18px 0; } .ds-term { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: help; text-decoration: underline dotted; text-decoration-color: color-mix(in srgb, var(--track, #a4a9b3) 75%, transparent); text-decoration-thickness: 1.5px; text-underline-offset: 3px; } .ds-term:hover { color: color-mix(in srgb, var(--track, #e6e6e8) 70%, #fff); } .ds-pop { width: 380px; padding: 14px 16px; border: 1px solid var(--s3, #2a3040); border-radius: 10px; background: var(--s1, #151922); box-shadow: 0 18px 40px -12px rgba(0, 0, 0, .85), 0 4px 12px -4px rgba(0, 0, 0, .5); font-size: 14.5px; line-height: 1.55; color: var(--tx, #e6e6e8); } .ds-tp-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; } .ds-tp-term { margin: 4px 0 6px; font-weight: 700; font-size: 16px; color: color-mix(in srgb, var(--track, #e6e6e8) 70%, #fff); } .ds-tp-def { margin: 0; } .ds-close { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--s3, #2a3040); background: transparent; color: var(--tx2, #a4a9b3); cursor: pointer; } .ds-close:hover { color: var(--tx, #e6e6e8); border-color: var(--tx2, #a4a9b3); }"
+    },
+    {
+      "name": "Missing Topic",
+      "kind": "custom",
+      "refersTo": "suggestion-chip",
+      "description": "No-results page: display heading, sentence-case suggestion chips, hairline routes led by icons with a single gold primary.",
+      "html": "<section class=\"ds-miss\"><h2>Nothing on ?quantum annealing? yet</h2><p class=\"ds-sub\">Closest things your lessons do cover:</p><div class=\"ds-sugg\"><button class=\"ds-sg\">Annealing</button><button class=\"ds-sg\">Annealed Langevin dynamics</button><button class=\"ds-sg\">Quantile forecast</button></div><div class=\"ds-way\"><h3><svg viewBox=\"0 0 24 24\" width=\"20\" height=\"20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M6 3.5h8l4 4v13H6z\"/><path d=\"M14 3.5v4h4M9 13h6M9 16.5h4\"/></svg>Learn it now with an AI tutor</h3><p>Copy a prompt that has ChatGPT or Claude write a full lesson in this app's format, then paste the answer back.</p><div class=\"ds-acts\"><button class=\"ds-btn primary\"><svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect x=\"8.5\" y=\"8.5\" width=\"11\" height=\"11\" rx=\"1.5\"/><path d=\"M15.5 8.5v-3a1 1 0 0 0-1-1h-9a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h3\"/></svg>Copy tutor prompt</button><a class=\"ds-btn\" href=\"#\">Paste a lesson</a></div></div></section>",
+      "css": ".ds-miss { width: 680px; font: 15px/1.5 var(--sans, Inter, system-ui, sans-serif); color: var(--tx, #e6e6e8); } .ds-miss h2 { font: 400 clamp(32px, 4vw, 44px)/1 'Bebas Neue', Oswald, sans-serif; letter-spacing: .02em; margin: 6px 0 10px; text-wrap: balance; } .ds-sub { margin: 0 0 14px; color: var(--tx2, #a4a9b3); font-size: 14px; } .ds-sugg { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 22px; } .ds-sg { min-height: 34px; padding: 7px 12px; border: 1px solid var(--s3, #2a3040); border-radius: 6px; background: transparent; color: var(--tx, #e6e6e8); font: 500 13.5px/1.3 var(--sans, Inter, system-ui, sans-serif); text-align: left; cursor: pointer; } .ds-sg:hover { border-color: var(--tx3, #8a909c); } .ds-sg:focus-visible { outline: 2px solid var(--acc, #ffc857); outline-offset: 2px; } .ds-way { padding: 20px 0 22px; border-top: 1px solid var(--line, #262c38); } .ds-way h3 { display: flex; align-items: center; gap: 10px; margin: 0 0 6px; font: 600 18px/1.3 var(--sans, Inter, system-ui, sans-serif); } .ds-way h3 svg { color: var(--tx2, #a4a9b3); flex: none; } .ds-way p { margin: 0; color: var(--tx2, #a4a9b3); max-width: 68ch; font-size: 14.5px; line-height: 1.6; } .ds-acts { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; } .ds-btn { display: inline-flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 16px; border: 1px solid #3a4150; border-radius: 6px; background: transparent; font: 600 12px/1 var(--sans, Inter, system-ui, sans-serif); letter-spacing: .14em; text-transform: uppercase; color: var(--tx, #e6e6e8); cursor: pointer; transition: border-color .2s, background .2s; } .ds-btn:hover { border-color: var(--tx2, #a4a9b3); } .ds-btn.primary { border-color: var(--acc, #ffc857); color: var(--acc, #ffc857); } .ds-btn.primary:hover { background: rgba(255, 200, 87, .1); } .ds-btn:focus-visible { outline: 2px solid var(--acc, #ffc857); outline-offset: 2px; }"
+    },
+    {
+      "name": "Toast",
+      "kind": "custom",
+      "refersTo": "toast",
+      "description": "One-line status confirmation that rises and fades at the bottom centre.",
+      "html": "<div class=\"ds-toast-stage\"><div class=\"ds-toast on\" role=\"status\">Added to your review deck. It comes up with today's new cards.</div></div>",
+      "css": ".ds-toast-stage { position: relative; width: 520px; height: 90px; } .ds-toast { position: absolute; left: 50%; bottom: 20px; transform: translate(-50%, 12px); max-width: calc(100% - 24px); padding: 11px 16px; border: 1px solid var(--s3, #2a3040); border-radius: 8px; background: var(--s2, #1f2430); color: var(--tx, #e6e6e8); font: 14px/1.4 var(--sans, Inter, system-ui, sans-serif); box-shadow: 0 14px 30px -10px rgba(0, 0, 0, .8); opacity: 0; transition: opacity .25s, transform .35s cubic-bezier(.16, 1, .3, 1); white-space: nowrap; } .ds-toast.on { opacity: 1; transform: translate(-50%, 0); }"
     }
   ],
   "narrative": {
     "northStar": "The Late Show Catalogue",
-    "overview": "The study plan is a streaming service you open at 21:00. Every track is a horizontal shelf of poster tiles; tonight is the featured title in a billboard whose right side is a feathered collage of tonight's posters, with the Tonight row of block tiles directly beneath it. The room is dark, the posters carry all the colour, and a single marquee gold marks what you are touching, what to press next and where you are. Nothing looks like a tracker: progress is told through finished titles, carried-over shelves and a tick on the poster, not rings or dashboards.\n\nDensity is catalogue-dense on the wall (rows of 168 × 252 posters, 12px apart, scrolling sideways) and generous in the reader, where Inter at 16.5px on a 72ch measure takes over inside a 1000px column that lets diagrams, code and tables run full width. Condensed caps (Bebas Neue) are the voice of every title; Inter carries everything you read or operate; JetBrains Mono carries every figure so counts and times line up.\n\nEach poster is authored, not sourced: an SVG duotone drawn on the track's own ground with a subject motif (B-tree keys, a CPU Gantt, packet arcs, an attention heatmap, a NumPy bracket), seeded per lesson so a shelf reads as a series with variation; four motifs (Start Here's moon, ML Coding's code, RL's loop, Playbook's target) rotate through four distinct compositions so neighbouring posters never repeat. Motifs sit in the poster's upper zone, below the number corner, leaving the lower half to the title. The tile behind each poster takes the same track ground, so a widened tile reads as one continuous poster. Inside a lesson the track's motif hue follows you as a quiet thread (callout labels, diagram highlights, highlight marks), always on the neutral ground. Depth comes from the poster art, one shared scrim and the hover lift, never from shadowed cards at rest.",
+    "overview": "The study plan is a streaming service you open at 21:00. Every track is a horizontal shelf of poster tiles; tonight is the featured title in a billboard whose right side is a feathered collage of tonight's posters, with the Tonight row of block tiles directly beneath it. The room is dark, the posters carry all the colour, and a single marquee gold marks what you are touching, what to press next and where you are. Nothing looks like a tracker: progress is told through finished titles, carried-over shelves and a tick on the poster, not rings or dashboards.\n\nDensity is catalogue-dense on the wall (rows of 168 × 252 posters, 12px apart, scrolling sideways) and generous in the reader, where Inter at 16.5px on a 72ch measure takes over inside a 1000px column that lets diagrams, code and tables run full width. Condensed caps (Bebas Neue) are the voice of every title; Inter carries everything you read or operate; JetBrains Mono carries every figure so counts and times line up.\n\nEach poster is authored, not sourced: an SVG duotone drawn on the track's own ground with a subject motif (B-tree keys, a CPU Gantt, packet arcs, an attention heatmap, a NumPy bracket), seeded per lesson so a shelf reads as a series with variation; four motifs (Start Here's moon, ML Coding's code, RL's loop, Playbook's target) rotate through four distinct compositions so neighbouring posters never repeat. Motifs sit in the poster's upper zone, below the number corner, leaving the lower half to the title. The tile behind each poster takes the same track ground, so a widened tile reads as one continuous poster. Inside a lesson the track's motif hue follows you as a quiet thread (callout labels, definition terms, dotted term underlines, diagram highlights, highlight marks), always on the neutral ground. Depth comes from the poster art, one shared scrim and the hover lift, never from shadowed cards at rest.",
     "keyCharacteristics": [
       "Near-black blue ground with three stepped surfaces; posters are the only saturated colour on the wall.",
       "One gold accent (#ffc857 via `acc`) for focus and hover edges, the primary action, the active nav item and filter, and \"you are here\" markers; never on headlines, tags or grades.",
@@ -852,7 +924,7 @@
       },
       {
         "name": "The Posters Carry Colour Rule",
-        "body": "Chrome stays in the blue-black neutrals. On the wall, saturated colour belongs to track duotones inside posters, the poster tile's own ground (which takes the poster's track `bg` so the art sits seamless), the thin per-track progress bars on Progress, and the status hues on small marks. Inside a track-scoped reading surface (lesson, flashcard, highlight group) the track's motif hue may thread through as `--track`: callout labels and edges, diagram highlights, highlight marks and the highlight group heading, with panel tints kept faint (5–8% fill, 35–55% edge mix). Never tint a page, rail, row or shelf card with a track colour, and never use a track's dark `bg` outside a poster or its tile.",
+        "body": "Chrome stays in the blue-black neutrals. On the wall, saturated colour belongs to track duotones inside posters, the poster tile's own ground (which takes the poster's track `bg` so the art sits seamless), the thin per-track progress bars on Progress, and the status hues on small marks. Inside a track-scoped item (a lesson, flashcard or highlight group, or a single search result, definition or deep-dive group) the track's motif hue may thread through as `--track`: callout labels and edges, definition panels and terms, dotted term underlines, diagram highlights, highlight and search marks, the track name in a result's meta line, and the highlight and deep-dive group headings. Text set in the hue is lifted toward white (70–80% hue) for contrast, and panel tints stay faint (5–8% fill, 32–55% edge mix). Where a list mixes tracks (glossary, search definitions) the panel stays neutral and only each term carries its own hue. Never tint a page, rail, row or shelf card with a track colour, and never use a track's dark `bg` outside a poster or its tile.",
         "section": "colors"
       },
       {
@@ -886,14 +958,16 @@
       "Do keep reading surfaces in Inter at 16.5px / 1.72 on a 72ch measure, with Inter bold for in-lesson headings, inside the 1000px reader where diagrams, code, tables and code-bearing callouts take the full width.",
       "Do draw lesson figures through the JSON diagram engine: neutral structure on Diagram Well, the lesson's track hue only on what the reader should look at, mono for every value, a Bebas title row and a `tx2` caption.",
       "Do write asides as typed callouts with the inline \"Kind: Title\" head; keep track hue for teaching kinds, coral for Common mistake, green for Remember, and put optional depth behind Go deeper.",
-      "Do keep the phone shell opaque at both edges: the Night Ground status scrim above, the opaque tab bar below, light system-bar icons."
+      "Do keep the phone shell opaque at both edges: the Night Ground status scrim above, the opaque tab bar below, light system-bar icons.",
+      "Do define a term before a lesson leans on it, with a `[!DEF]` dictionary entry (term in the lifted track hue, an Example line in `tx2`), and let other lessons reach it through dotted term buttons and the popover rather than repeating it.",
+      "Do keep a page to one gold primary even when it offers many routes: the missing-topic page has three routes and one primary, \"Copy tutor prompt\"."
     ],
     "donts": [
       "Don't turn the plan into a white-card tracker with progress rings; progress is told by finished posters, done ticks, mono fractions and thin bars.",
       "Don't fill large surfaces with gold or use it on headlines, tags, grade words, the brand line or link text.",
       "Don't tint chrome (pages, rail, rows, shelf cards) with track colours, let track tints on reader panels exceed a faint wash, or add gradients outside posters, the tile scrim, the billboard and block-art masks and the away-day stripes.",
       "Don't bake shade rects into poster SVGs; one CSS scrim per tile does that job.",
-      "Don't put shadows on tiles or cards at rest; the only other shadow is the transient floating highlight bar.",
+      "Don't put shadows on tiles or cards at rest; the only other shadows belong to transient floating layers (the highlight bar, the term popover or sheet, the toast) and the fading deep-dive flash.",
       "Don't use stock photography, emoji or icon-font glyphs; icons are authored SVG on the 24px / 1.75-stroke grid.",
       "Don't add small uppercase kicker lines above headlines; headlines stand alone, and the day number belongs inside the billboard headline."
     ]

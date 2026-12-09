@@ -262,6 +262,79 @@ components:
     backgroundColor: "rgba(21, 25, 34, .97)"
     rounded: "{rounded.xl}"
     padding: "8px"
+  search-field:
+    backgroundColor: "{colors.s1}"
+    textColor: "{colors.tx}"
+    rounded: "{rounded.md}"
+    padding: "0 12px"
+    height: "46px"
+    width: "560px"
+  kbd-hint:
+    backgroundColor: "transparent"
+    textColor: "{colors.tx3}"
+    rounded: "{rounded.sm}"
+    padding: "2px 6px"
+  find-row:
+    textColor: "{colors.tx}"
+    padding: "14px 6px"
+  find-thumb:
+    rounded: "{rounded.sm}"
+    width: "48px"
+    height: "72px"
+  find-mark:
+    backgroundColor: "color-mix(in srgb, var(--track, #ffc857) 30%, transparent)"
+    textColor: "{colors.tx}"
+    rounded: "{rounded.xs}"
+    padding: "0 1px"
+  find-hit:
+    backgroundColor: "color-mix(in srgb, var(--track, #ffc857) 34%, transparent)"
+    textColor: "#fff"
+    rounded: "{rounded.xs}"
+    padding: "0 2px"
+  suggestion-chip:
+    backgroundColor: "transparent"
+    textColor: "{colors.tx}"
+    rounded: "{rounded.md}"
+    padding: "7px 12px"
+  definition-panel:
+    backgroundColor: "color-mix(in srgb, var(--track, #a4a9b3) 5%, #151922)"
+    textColor: "{colors.tx}"
+    rounded: "{rounded.xl}"
+  definition-entry:
+    padding: "13px 18px 14px"
+  term-popover:
+    backgroundColor: "{colors.s1}"
+    textColor: "{colors.tx}"
+    rounded: "{rounded.xl}"
+    padding: "14px 16px"
+    width: "380px"
+  term-sheet:
+    backgroundColor: "{colors.s1}"
+    textColor: "{colors.tx}"
+    padding: "14px 16px 18px"
+  az-button:
+    backgroundColor: "transparent"
+    textColor: "{colors.tx2}"
+    rounded: "{rounded.md}"
+    width: "32px"
+    height: "32px"
+  field-input:
+    backgroundColor: "{colors.s1}"
+    textColor: "{colors.tx}"
+    rounded: "{rounded.lg}"
+    padding: "0 12px"
+    height: "46px"
+  field-textarea:
+    backgroundColor: "{colors.s1}"
+    textColor: "{colors.tx}"
+    rounded: "{rounded.lg}"
+    padding: "12px 14px"
+    height: "280px"
+  toast:
+    backgroundColor: "{colors.s2}"
+    textColor: "{colors.tx}"
+    rounded: "{rounded.lg}"
+    padding: "11px 16px"
 ---
 
 # Design System: NIGHTSHIFT
@@ -274,7 +347,7 @@ The study plan is a streaming service you open at 21:00. Every track is a horizo
 
 Density is catalogue-dense on the wall (rows of 168 × 252 posters, 12px apart, scrolling sideways) and generous in the reader, where Inter at 16.5px on a 72ch measure takes over inside a 1000px column that lets diagrams, code and tables run full width. Condensed caps (Bebas Neue) are the voice of every title; Inter carries everything you read or operate; JetBrains Mono carries every figure so counts and times line up.
 
-Each poster is authored, not sourced: an SVG duotone drawn on the track's own ground with a subject motif (B-tree keys, a CPU Gantt, packet arcs, an attention heatmap, a NumPy bracket), seeded per lesson so a shelf reads as a series with variation; four motifs (Start Here's moon, ML Coding's code, RL's loop, Playbook's target) rotate through four distinct compositions so neighbouring posters never repeat. Motifs sit in the poster's upper zone, below the number corner, leaving the lower half to the title. The tile behind each poster takes the same track ground, so a widened tile reads as one continuous poster. Inside a lesson the track's motif hue follows you as a quiet thread (callout labels, diagram highlights, highlight marks), always on the neutral ground. Depth comes from the poster art, one shared scrim and the hover lift, never from shadowed cards at rest.
+Each poster is authored, not sourced: an SVG duotone drawn on the track's own ground with a subject motif (B-tree keys, a CPU Gantt, packet arcs, an attention heatmap, a NumPy bracket), seeded per lesson so a shelf reads as a series with variation; four motifs (Start Here's moon, ML Coding's code, RL's loop, Playbook's target) rotate through four distinct compositions so neighbouring posters never repeat. Motifs sit in the poster's upper zone, below the number corner, leaving the lower half to the title. The tile behind each poster takes the same track ground, so a widened tile reads as one continuous poster. Inside a lesson the track's motif hue follows you as a quiet thread (callout labels, definition terms, dotted term underlines, diagram highlights, highlight marks), always on the neutral ground. Depth comes from the poster art, one shared scrim and the hover lift, never from shadowed cards at rest.
 
 **Key Characteristics:**
 - Near-black blue ground with three stepped surfaces; posters are the only saturated colour on the wall.
@@ -289,7 +362,7 @@ Each poster is authored, not sourced: an SVG duotone drawn on the track's own gr
 A cold, blue-black projection room where per-track duotone posters supply the colour and gold is a single, rationed signal.
 
 ### Primary
-- **Marquee Gold** (`acc`): keyboard focus ring (2px outline, 2px offset); the hovered, focused or open tile's border and under-glow (60% on any hovered tile, full on an expanded one); the primary button's outline and label; the active rail/tab item; the active filter chip and the Deep-mode toggle when on (outline, label and 6% wash, same as the active rail item); the selected segment; the hover colour of text links, the back link, shelf-name links and highlight lesson links; and "you are here" markers (today's row in the timetable, today's calendar cell, the up-next block's 55% edge, today's and the ready-date square in the streak strip). Also `::selection`. It is not used for headlines (including the interview billboard), milestone tags, difficulty or grade words, the brand subtitle, or prose link text.
+- **Marquee Gold** (`acc`): keyboard focus ring (2px outline, 2px offset); the hovered, focused or open tile's border and under-glow (60% on any hovered tile, full on an expanded one); the primary button's outline and label; the active rail/tab item; the active filter chip and the Deep-mode toggle when on (outline, label and 6% wash, same as the active rail item); the selected segment; the hover colour of text links, the back link, shelf-name links, highlight lesson links, search result titles, deep-dive track headings, glossary letter buttons, "Taught in" source links and Add to my deck; the search field's and lesson form's focus edge and text caret; and "you are here" markers (today's row in the timetable, today's calendar cell, the up-next block's 55% edge, today's and the ready-date square in the streak strip). Also `::selection`. It is not used for headlines (including the interview billboard), milestone tags, difficulty or grade words, the brand subtitle, or prose link text.
 
 ### Neutral
 - **Night Ground** (`bg`): the page, the rail, input wells, and the ink on gold fills.
@@ -310,9 +383,9 @@ A cold, blue-black projection room where per-track duotone posters supply the co
 - **Away Stripe** (`away-stripe`): the darker band in the calendar's away-day hatching and its legend swatch.
 
 ### Status
-- **Solved Green** (`ok`): learned/done ticks on posters, done buttons, Easy difficulty, "Good" recall grade, synced state, filled streak squares, the fill and edge of fully done calendar days and their progress bar, the "Remember" callout, and "correct" nodes and cells in diagrams.
+- **Solved Green** (`ok`): learned/done ticks on posters, done buttons, Easy difficulty, "Good" recall grade, synced state, filled streak squares, the fill and edge of fully done calendar days and their progress bar, the "Remember" callout, "correct" nodes and cells in diagrams, and the "In your deck" state of a definition.
 - **Medium Amber** (`mid`): Medium difficulty, "Hard" recall grade, warnings, communication spans and the fourth series in diagrams.
-- **Hard Coral** (`bad`): Hard difficulty, "Again" recall grade, danger buttons, sync errors, the "Common mistake" (pitfall) callout, "wrong" nodes and cells in diagrams, and diagram render errors.
+- **Hard Coral** (`bad`): Hard difficulty, "Again" recall grade, danger buttons and danger text links (Remove), sync errors, the "Common mistake" (pitfall) callout, "wrong" nodes and cells in diagrams, and diagram render errors.
 - **Easy Blue** (`easy-blue`): the "Easy" recall grade word, so the top grade reads as distinct from Good without borrowing gold; also the fallback `--track` hue for diagrams and callouts rendered outside a track. Same hue as the AI Frontier motif.
 
 ### Track duotones
@@ -321,7 +394,7 @@ Each track owns a dark ground and a light motif colour, defined in `js/data.js` 
 ### Named Rules
 **The Rationed Gold Rule.** Gold means "you are touching this, press this, or you are here." It appears on focus and hover edges (with the tile glow), the primary action, the active nav item and active filter chip, the selected segment and position markers; it never colours a headline, tag, grade, brand line or link text, never fills a surface larger than a segmented button, and a screen at rest shows it on at most the primary action, the active nav item, one active filter and one position marker.
 
-**The Posters Carry Colour Rule.** Chrome stays in the blue-black neutrals. On the wall, saturated colour belongs to track duotones inside posters, the poster tile's own ground (which takes the poster's track `bg` so the art sits seamless), the thin per-track progress bars on Progress, and the status hues on small marks. Inside a track-scoped reading surface (lesson, flashcard, highlight group) the track's motif hue may thread through as `--track`: callout labels and edges, diagram highlights, highlight marks and the highlight group heading, with panel tints kept faint (5–8% fill, 35–55% edge mix). Never tint a page, rail, row or shelf card with a track colour, and never use a track's dark `bg` outside a poster or its tile.
+**The Posters Carry Colour Rule.** Chrome stays in the blue-black neutrals. On the wall, saturated colour belongs to track duotones inside posters, the poster tile's own ground (which takes the poster's track `bg` so the art sits seamless), the thin per-track progress bars on Progress, and the status hues on small marks. Inside a track-scoped item (a lesson, flashcard or highlight group, or a single search result, definition or deep-dive group) the track's motif hue may thread through as `--track`: callout labels and edges, definition panels and terms, dotted term underlines, diagram highlights, highlight and search marks, the track name in a result's meta line, and the highlight and deep-dive group headings. Text set in the hue is lifted toward white (70–80% hue) for contrast, and panel tints stay faint (5–8% fill, 32–55% edge mix). Where a list mixes tracks (glossary, search definitions) the panel stays neutral and only each term carries its own hue. Never tint a page, rail, row or shelf card with a track colour, and never use a track's dark `bg` outside a poster or its tile.
 
 ## Typography
 
@@ -333,14 +406,14 @@ Each track owns a dark ground and a light motif colour, defined in `js/data.js` 
 
 ### Hierarchy
 - **Display** (400, clamp(46px, 6.4vw, 96px), 0.9): the billboard headline, a single display line "Day NN — Topic" with the "Day NN" span in Dim Ink and the topic in Screen White; max 16ch, balanced wrap. Page heads step down to `display-page`; lesson titles to clamp(40px, 5vw, 68px). Phone billboard: clamp(40px, 12vw, 58px).
-- **Headline** (400, clamp(26px, 2.6vw, 34px), 1, 0.03em): shelf names above each row; card and panel headings at 26px (including the calendar day panel); the calendar month at 30px; highlight group headings at 28px in the track hue.
+- **Headline** (400, clamp(26px, 2.6vw, 34px), 1, 0.03em): shelf names above each row; card and panel headings at 26px (including the calendar day panel); the calendar month at 30px; highlight group headings at 28px in the track hue; deep-dive track headings at 28px in the lifted track hue; glossary letter headings at 34px (0.04em) in Dim Ink. The missing-topic heading on Learn steps up to clamp(32px, 4vw, 44px) at 0.02em with balanced wrap.
 - **Title** (400, 21px, 1.02, 0.03em, white): poster tile titles, clamped to 4 lines; grows to 26px (problem) or 28px (lesson) when the tile expands. 18px on phone. Block tiles 20px, task tiles 23px, resource tiles 25px.
 - **Diagram title** (400, 20px, 1.1, 0.03em): the caps title above every diagram, compare-column headings and the lightbox bar title.
 - **Tile number** (400, 44px): the big episode number or difficulty letter on a poster, white at 88% with a soft text shadow. 36px on phone.
 - **Body** (400, 15px, 1.5): app text. Hints cap at 70ch.
-- **Prose** (400, 16.5px, 1.72, `prose-ink`): lesson reading at a 72ch measure (16px on phone); prose headings switch to Inter 700 (23px / 18px / 16px), not the display face. Callout heads are Inter 700 at the prose size; diagram captions 13.5px `tx2`, step notes 14.5px `tx`.
-- **Label** (600–700, 10–13px, 0.08–0.16em, uppercase): buttons, rail nav, row subtitles, field labels, tab bar, filter chips (11px, 0.12em), calendar weekday heads and day tags, the diagram Expand pill (11px, 0.08em) and the Show/Hide affordance on "Go deeper". The brand subtitle under the NIGHTSHIFT wordmark is the widest-tracked use (11px, 0.42em, Dim Ink).
-- **Figure** (JetBrains Mono, 0.92em, tabular): every count, time, day number and fraction, inline with the surrounding text. Inside diagrams, mono carries every value: array and matrix cells, tensor shapes and tags, indices, axis ticks, pointer labels and the step counter; other diagram labels are Inter 500–700 at 10–13px.
+- **Prose** (400, 16.5px, 1.72, `prose-ink`): lesson reading at a 72ch measure (16px on phone); prose headings switch to Inter 700 (23px / 18px / 16px), not the display face. Callout heads are Inter 700 at the prose size; diagram captions 13.5px `tx2`, step notes 14.5px `tx`. Definition panels in a lesson read at about 16px / 1.62 with the term in Inter 700 at 1.02em; search result titles are Inter 600 at 16.5px over 14px / 1.55 `tx2` snippets; missing-topic route titles are Inter 600 at 18px (16px when folded); the term popover reads at 14.5px / 1.55 with a 16px bold term.
+- **Label** (600–700, 10–13px, 0.08–0.16em, uppercase): buttons, rail nav, row subtitles, field labels, tab bar, filter chips (11px, 0.12em), calendar weekday heads and day tags, the diagram Expand pill (11px, 0.08em), the Show/Hide affordance on "Go deeper", and the definition footer links and Add-a-lesson field labels (11.5px, 600, 0.1em). The glossary's letter buttons are the one label set in the display face (Bebas 17px, 0.04em). The brand subtitle under the NIGHTSHIFT wordmark is the widest-tracked use (11px, 0.42em, Dim Ink).
+- **Figure** (JetBrains Mono, 0.92em, tabular): every count, time, day number and fraction, inline with the surrounding text. Inside diagrams, mono carries every value: array and matrix cells, tensor shapes and tags, indices, axis ticks, pointer labels and the step counter; other diagram labels are Inter 500–700 at 10–13px. Mono also sets the `/` keyboard hint in the search field (11px) and the lesson-markdown textarea on Add a lesson (13.5px / 1.55).
 
 ### Named Rules
 **The Titles Are Caps Rule.** Anything that names a thing on the wall (billboard, shelf, poster, panel, diagram) is set in the condensed display face; anything you read for longer than a line is Inter.
@@ -359,7 +432,9 @@ The calendar is a seven-column month grid with 6px gaps (3px on phone) under a r
 
 On Android (Capacitor) and installed iOS the page runs edge to edge under the system bars (`viewport-fit=cover`). A fixed status scrim the height of the top safe-area inset, in opaque Night Ground, sits above everything but the lightbox (z 35, over the tab bar's 30), so poster shelves never scroll visibly under the clock; the status and navigation bars use light icons (`windowLightStatusBar` and `windowLightNavigationBar` false), theme-color and the native background are Night Ground, and the tab bar is opaque Night Ground with a hairline top. Billboard and page heads add the top inset to 28px of top padding on phone, the reader head to 24px.
 
-Breakpoints: 900px (rail → tab bar, phone tiles, Expand button appears, compare grids stack), 600px (Playbook CTA swaps to its short label), and `(hover: hover) and (pointer: fine)` for the focus-expand signature.
+Breakpoints: 900px (rail → tab bar, phone tiles, Expand button appears, compare grids stack, term popover becomes a sheet, search field takes the full row, toast rises above the tab bar), 700px (wishlist actions drop under the topic), 600px (Playbook CTA swaps to its short label; Learn's link buttons squeeze into one sideways-scrolling row without icons), `(hover: none)` (the `/` hint hides), and `(hover: hover) and (pointer: fine)` for the focus-expand signature.
+
+Learn's page head carries a find bar under its subline: the search field (up to 560px) beside a row of outlined link buttons (Glossary, Deep dives, Wishlist with a mono count when it has entries, Add a lesson), then the filter chips. Typing a query hides the chips and the whole wall and shows results in a 900px column beneath; clearing it brings the wall back. Glossary, Deep dives, Wishlist and Add a lesson are page-head pages with a back link to Learn; the glossary column caps at 860px, the others at 900px.
 
 ## Elevation & Depth
 
@@ -367,11 +442,14 @@ Flat by default. Surfaces separate by tonal step (`bg` → `s1` → `s2`) and 1p
 
 ### Shadow Vocabulary
 - **Tile focus glow** (`box-shadow: 0 18px 40px -14px rgba(255, 200, 87, .28), 0 10px 24px -10px rgba(0, 0, 0, .8)`): the hovered or keyboard-focused lesson or problem tile only.
-- **Floating toolbar** (`box-shadow: 0 14px 30px -10px rgba(0, 0, 0, .8)`): the highlight action bar, which appears only while text is selected or a mark is tapped and floats over the reader (bottom-centre above the tab bar on phone, 24px from the bottom on desktop, or beside the selection).
+- **Floating toolbar** (`box-shadow: 0 14px 30px -10px rgba(0, 0, 0, .8)`): the highlight action bar, which appears only while text is selected or a mark is tapped and floats over the reader (bottom-centre above the tab bar on phone, 24px from the bottom on desktop, or beside the selection); the toast uses the same shadow.
+- **Popover** (`box-shadow: 0 18px 40px -12px rgba(0, 0, 0, .85), 0 4px 12px -4px rgba(0, 0, 0, .5)`): the term definition popover anchored under (or above) a tapped term on desktop (z 70).
+- **Sheet** (`box-shadow: 0 -18px 40px -12px rgba(0, 0, 0, .85)`): the same popover on phone, docked flush on top of the tab bar and casting upward.
+- **Deep-dive flash** (`box-shadow: 0 0 0 3px` track at 25%, with a track-hued border): a 2.4s ring that fades off a Go deeper panel opened from the Deep dives index; disabled under reduced motion.
 - **Poster numeral lift** (`text-shadow: 0 2px 12px rgba(0, 0, 0, .5)`): the big tile number over poster art.
 - **Inset rings** (`box-shadow: inset 0 0 0 1px` gold on today's calendar cell, `inset 0 0 0 2px` Dim Ink on the interview-ready date): state rings drawn inside the cell edge, not elevation.
 
-The diagram lightbox is not a layer over the page but a full-screen takeover in opaque Night Ground (z 80) with hairline-ruled bar and footer; nothing behind it shows through.
+The diagram lightbox is not a layer over the page but a full-screen takeover in opaque Night Ground (z 80) with hairline-ruled bar and footer; nothing behind it shows through. The toast shares that top layer (z 80) so confirmations stay visible over it.
 
 ### Named Rules
 **The Spotlight Rule.** Only one thing is lifted at a time: the tile you are on and its row. Everything else dims rather than competing.
@@ -380,7 +458,7 @@ The diagram lightbox is not a layer over the page but a full-screen takeover in 
 
 ## Shapes
 
-Gently rounded, never pill-shaped except where a control is genuinely circular, with one exception: the diagram Expand button floating over a figure is a full pill (999px). Tiles, posters, cards, code blocks, calendar cells and flash panels use 8px; reader panels use 10px (callouts, diagram frames and compare columns, the lightbox SVG panel, highlight cards and the highlight bar, the calendar day panel, the learn bar and the settings form card); buttons, nav items, filter chips, inputs, segmented controls and lesson `details` use 6px; chips, milestone and calendar tags, inline code and streak squares 4px; highlight marks and calendar legend swatches 3px; the review flash card 12px; scroll arrows, icon buttons and the done tick are circles. Inside diagrams, group frames round at 12px, branch cards at 10px, array cells and spans at 4px, matrix cells and bars at 3px. Borders are 1px everywhere; focus is a 2px outline. Away days use a 135° stripe instead of a colour: a white hairline at 2.5% every 8px in timetable rows, 3px Raised Surface / Night Ground bands in streak squares, and 8px Booth Surface / Away Stripe bands in calendar cells.
+Gently rounded, never pill-shaped except where a control is genuinely circular, with one exception: the diagram Expand button floating over a figure is a full pill (999px). Tiles, posters, cards, code blocks, calendar cells, flash panels, the toast and the Add-a-lesson input and textarea use 8px; reader panels use 10px (callouts, definition panels, the term popover, diagram frames and compare columns, the lightbox SVG panel, highlight cards and the highlight bar, the calendar day panel, the learn bar and the settings form card); buttons, nav items, filter and suggestion chips, the search field, glossary letter buttons, settings inputs, segmented controls and lesson `details` use 6px; chips, milestone and calendar tags, the `/` key hint, search result thumbnails, inline code and streak squares 4px; highlight and search marks and calendar legend swatches 3px; the review flash card 12px, and the phone term sheet 12px on its top corners only (square at the bottom where it meets the tab bar); scroll arrows, icon buttons and the done tick are circles. Inside diagrams, group frames round at 12px, branch cards at 10px, array cells and spans at 4px, matrix cells and bars at 3px. Borders are 1px everywhere; focus is a 2px outline. Away days use a 135° stripe instead of a colour: a white hairline at 2.5% every 8px in timetable rows, 3px Raised Surface / Night Ground bands in streak squares, and 8px Booth Surface / Away Stripe bands in calendar cells.
 
 ## Components
 
@@ -414,6 +492,8 @@ Joined 6px group with `s3` dividers; options in `tx2`, hover on `s2`, selected o
 ### Inputs / Fields
 - **Style:** 44px tall, 6px corners, `s3` outline, `bg` well, Inter 15px. Labels above in the uppercase label style.
 - **Focus:** border turns gold; the explain-it-back textarea uses the same treatment on `s1`.
+- **Search field:** a label-wrapped field 46px tall, 6px corners, `btn-edge` outline on Booth Surface, a leading 18px search icon in `tx2`, Inter 16px input with a gold caret and `tx3` placeholder, the native clear button removed, and a trailing `/` key hint (mono 11px, `tx3`, 4px `s3`-outlined box) that hides on touch-only devices. The whole field's edge turns gold while the input has focus. `/` or Ctrl/⌘-K focuses it. The glossary reuses it as a "Filter terms" field without the hint.
+- **Add-a-lesson fields:** stacked label-over-input fields with 11.5px uppercase `tx2` labels; inputs 46px, textarea at least 280px in mono 13.5px / 1.55; both 8px corners, `s3` outline on Booth Surface, gold caret, gold edge on focus.
 
 ### Navigation
 Rail items are uppercase 13px/600 with 0.14em tracking and a 20px authored icon; resting `tx2`, hover `tx` on `s1`, active gold text with a 1px gold outline and a 6% gold wash. The rail carries eleven destinations (Today, Learn, Review, Timetable, Playbook, Calendar, Highlights, Problems, Resources, Progress, Settings). The phone tab bar is opaque Night Ground with a hairline top, five items with 10.5px uppercase labels in `tx3`, active in gold; More opens a bordered list of the remaining destinations (Playbook first). Icons are authored on a 24px grid with a 1.75 stroke, round caps and joins.
@@ -440,7 +520,7 @@ Lesson asides authored as `> [!KIND] Title` blockquotes and rendered as bordered
 - **Track-hued:** In 30 seconds (track-mixed edge at 55%, 8% track fill, track label, 1.02em text), Key idea (40% track edge, track label), Analogy and Why it matters (track label on a neutral panel), Go deeper (35% track edge, 5% track fill, track label).
 - **Neutral:** Worked example, The math, Interview angle, Try it, Read the code (Dim Ink label, neutral panel).
 - **Status:** Common mistake (coral edge at 45%, 5% coral fill, coral label); Remember (green edge at 45%, 5% green fill, green label).
-- **Go deeper:** a collapsible `details`; the title is underlined in `tx3`, and a right-aligned SHOW / HIDE affordance (11px, 700, 0.12em, uppercase, track hue) replaces the disclosure marker. Deep mode opens every one by default.
+- **Go deeper:** a collapsible `details`; the title is underlined in `tx3`, and a right-aligned "OPTIONAL · SHOW" / "HIDE" affordance (11px, 700, 0.12em, uppercase, track hue) replaces the disclosure marker. Deep mode opens every one by default. Opened from the Deep dives index, the panel scrolls to the top of the view and flashes (see Elevation).
 - **Width:** a callout that contains a code block, diagram or table widens to the full reader width like a bare code block, while its prose children stay at 72ch.
 
 ### Diagrams
@@ -458,6 +538,37 @@ Selected lesson text can be marked: a highlight is a `mark` in the lesson's trac
 ### Calendar
 Every plan day as a month grid of Booth Surface cells (min 104px tall, 8px padding, 8px corners, hairline edge; hover lifts the edge to `tx3`). Each cell stacks the date (13px/600; Dim Ink once past and not complete), up to three lines of the day's topic in 12.5px `tx2`, small outlined uppercase tags (10px/700, `s3` edge; the interview tag inverted to Night Ground on Screen White), and a 4px green progress bar on Raised Surface that fills as blocks finish. States: today gets a gold edge and a 1px inset gold ring; a fully done day takes a 10% green fill and 45% green edge; away days hatch in 8px Booth Surface / Away Stripe bands with `tx3` text; the interview-ready date gets a 2px inset Dim Ink ring; days outside the plan fade to 45%; the selected day takes a Dim Ink edge. A legend of 14px swatches (3px corners) names Today, All blocks done, Away and Interview-ready target. Tapping a day opens the day panel below the grid: a Booth Surface card (10px corners, 16px padding) with the date in Bebas 26px, a `tx2` hint line, hairline-ruled rows of mono time, block title and mono done fraction (done blocks dim to `tx2`), and a small primary "Open this day" button. A compact variant (54px cells, no topic lines or milestone tags) links each date straight to its day.
 
+### Learn search
+Search replaces the wall with an index of everything, without leaving Learn.
+- **Count line:** 14px `tx2` with mono numbers ("47 lessons and 1 definition for …"), capped at the best 40 lessons.
+- **Definitions first:** up to six matching definitions in one definition panel at 15px / 1.6, each with its "Track · Lesson" source link, before any lesson row.
+- **Result rows:** hairline-topped rows (14px 6px padding) in a 48px + fluid grid: a 48 × 72 poster thumbnail (the lesson's poster, 4px corners, hairline edge), then the lesson title (Inter 600, 16.5px), a two-line `tx2` snippet at 14px / 1.55 around the match, and a 12.5px `tx2` meta line with the track name in its lifted hue (600) and mono minutes. Matches in the snippet are marks in the track hue at 30% with Screen White text and 3px corners. Hover lays Booth Surface under the row and turns the title gold.
+- **Landing:** opening a result jumps into the lesson at the first match, opens any folded parent, and marks it with a find-hit: the track hue held at 45% for the first 55% of 5 seconds, then easing to 16%, with white text (static under reduced motion).
+- **Fallback:** results end with a folded "Not what you needed?" disclosure (14px `tx2`, `tx3` underline, gold on hover) holding the compact missing-topic routes.
+
+### Missing topic
+When nothing matches, the results column becomes a page of its own: a display heading ("Nothing on “…” yet"), a 14px `tx2` lead-in, a wrap of suggestion chips (the filter chip in sentence case: 13.5px / 500 Screen White, 7px 12px padding, wrapping to two lines when long), then three routes separated by hairlines (20px 0 22px). Each route is an Inter 600 18px title led by a 20px `tx2` icon, a 14.5px / 1.6 `tx2` paragraph held to 68ch, and a row of outlined buttons; across the three routes only "Copy tutor prompt" is primary, the rest are secondary with external-link icons. When a suggestion is a confident near-match (a typo), the heading reads "No exact match for “…”", the chips lead under "Did you mean:", and the routes fold into a "Still not it? Learn it another way" disclosure in their compact size (14px 0 16px, 16px titles).
+
+### Definitions
+Lesson terms are authored as `> [!DEF] Term` blocks and render as dictionary entries; consecutive blocks share one panel. In lessons the panel is written right after the TL;DR.
+- **Panel:** 10px corners, a 5% track-tinted Booth Surface fill and a 32% track-mixed edge (neutral Dim Ink mix outside a track); entries are 13px 18px 14px with hairlines between.
+- **Entry:** the term in Inter 700 at 1.02em, lifted track hue (70% hue toward white); the definition in Screen White; an "Example:" line beneath in `tx2` at 0.94em with the label upright and 600.
+- **Footer:** "Track · Lesson ›" source link and "Add to my deck" (a review-card icon) in the 11.5px uppercase label style, `tx2`, gold on hover; once added it becomes a green "In your deck" with a check. An optional 12.5px `tx3` "Also in …" line lists other lessons that define the term.
+- **Terms in prose:** up to 40 first mentions per lesson of terms defined elsewhere become inline buttons with no chrome: a 1.5px dotted underline in the track hue at 75%, 3px offset, help cursor, text lifting to the track hue on hover. Terms the lesson defines itself, code, math, headings, links and callout heads are skipped.
+- **Term popover:** tapping a term opens a Booth Surface card (min(380px, 100vw − 24px), 14px 16px padding, `s3` edge, 10px corners, popover shadow) with the term in 16px bold lifted hue, a circular close button, the definition at 14.5px / 1.55 and the footer reading "Taught in Track · Lesson". On desktop it anchors 10px under the term (above it when there is no room) and stays inside the main column; at 900px and below it docks as a full-width sheet flush on top of the tab bar.
+
+### Glossary
+Every definition in one A–Z page: a page head with back link, a mono term count, the search field as a "Filter terms" box, and a wrapping row of 32px square letter buttons (6px, `s3` edge, Bebas 17px `tx2`, gold text and edge on hover) that jump to their section. Each letter section opens with a 34px Dim Ink Bebas letter over one neutral definition panel whose entries each carry their own track hue; sections fill in only as they near the viewport, holding their height until then. Filtering swaps the sections for a count line and a single panel of matches (terms first, then definitions that mention the query, up to 120).
+
+### Deep dives index
+Every Go deeper aside gathered by track: a page head with ML & AI / Every track scope chips, then per-track groups with a 28px Bebas heading link in the lifted track hue (gold on hover) and a muted 14px mono count, over the standard hairline lesson list (mono number, the aside's title with its lesson in a 12.5px `tx2` sub-line, and a green "Lesson learned" chip when done).
+
+### Wishlist and Add a lesson
+The wishlist is a hairline-ruled list of topics: each row is the topic (500) over a 12.5px `tx2` added date, with small outlined actions on the right (Search again, Tutor prompt, Paste lesson, and a coral danger Remove) that drop below the topic under 700px; the page's one primary is "Copy the list". Add a lesson is a two-field form (title input, mono markdown textarea) with "Save lesson" as the primary and "Copy tutor prompt" beside it.
+
+### Toast
+A one-line confirmation: Raised Surface, `s3` edge, 8px corners, 11px 16px padding, 14px Screen White, the floating-toolbar shadow, centred 28px from the bottom (80px plus the safe inset on phone). It rises 12px and fades in (0.25s opacity, 0.35s transform on the house ease), holds 2.6 seconds and fades out; it is a status region, never interactive.
+
 ### Recall grades
 A four-across grid (two-across on phone) of outlined 8px buttons; the uppercase grade word carries its hue (Again coral, Hard amber, Good green, Easy blue), the interval sits below in faint mono.
 
@@ -474,12 +585,14 @@ A four-across grid (two-across on phone) of outlined 8px buttons; the uppercase 
 - **Do** draw lesson figures through the JSON diagram engine: neutral structure on Diagram Well, the lesson's track hue only on what the reader should look at, mono for every value, a Bebas title row and a `tx2` caption.
 - **Do** write asides as typed callouts with the inline "Kind: Title" head; keep track hue for teaching kinds, coral for Common mistake, green for Remember, and put optional depth behind Go deeper.
 - **Do** keep the phone shell opaque at both edges: the Night Ground status scrim above, the opaque tab bar below, light system-bar icons.
+- **Do** define a term before a lesson leans on it, with a `[!DEF]` dictionary entry (term in the lifted track hue, an Example line in `tx2`), and let other lessons reach it through dotted term buttons and the popover rather than repeating it.
+- **Do** keep a page to one gold primary even when it offers many routes: the missing-topic page has three routes and one primary, "Copy tutor prompt".
 
 ### Don't:
 - **Don't** turn the plan into a white-card tracker with progress rings; progress is told by finished posters, done ticks, mono fractions and thin bars.
 - **Don't** fill large surfaces with gold or use it on headlines, tags, grade words, the brand line or link text.
 - **Don't** tint chrome (pages, rail, rows, shelf cards) with track colours, let track tints on reader panels exceed a faint wash, or add gradients outside posters, the tile scrim, the billboard and block-art masks and the away-day stripes.
 - **Don't** bake shade rects into poster SVGs; one CSS scrim per tile does that job.
-- **Don't** put shadows on tiles or cards at rest; the only other shadow is the transient floating highlight bar.
+- **Don't** put shadows on tiles or cards at rest; the only other shadows belong to transient floating layers (the highlight bar, the term popover or sheet, the toast) and the fading deep-dive flash.
 - **Don't** use stock photography, emoji or icon-font glyphs; icons are authored SVG on the 24px / 1.75-stroke grid.
 - **Don't** add small uppercase kicker lines above headlines; headlines stand alone, and the day number belongs inside the billboard headline.
