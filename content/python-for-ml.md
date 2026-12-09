@@ -4,6 +4,18 @@
 > [!TLDR]
 > Python is a slow, convenient steering wheel over fast C/C++/CUDA engines. Every value is a heap object and every variable is a reference to one, like a `std::shared_ptr`: assignment copies the pointer, never the object. Mutation is visible through every alias; rebinding a name is not.
 
+> [!DEF] Dynamic typing
+> A language rule where types belong to values at run time rather than to variables at compile time, so one name can refer to an int now and a string later. Type errors surface only when the offending line runs.
+> *Example:* `x = 3` then `x = "three"` is legal Python; the equivalent with `int x` is a compile error in C++.
+
+> [!DEF] Name binding
+> In Python, a variable is a name attached to an object that lives elsewhere in memory, like a pointer; binding (with `=`, argument passing or `return`) points the name at an object without copying it. Rebinding moves the name; it never changes the object.
+> *Example:* after `b = a`, both names point at the same list.
+
+> [!DEF] Mutable object
+> An object whose contents can be changed in place after it is created, so every name pointing at it sees the change. An immutable object can never change; any "change" builds a new object instead.
+> *Example:* `list`, `dict` and `set` are mutable; `int`, `str` and `tuple` are immutable.
+
 ## Why this exists
 
 Almost all ML code is written in Python. Not because Python is fast (it is roughly 10–100x slower than C++ for plain loops), but because Python is a convenient *steering wheel* over fast engines written in C, C++ and CUDA: NumPy, PyTorch, scikit-learn.
@@ -13,6 +25,9 @@ So the job of Python in ML is orchestration: load data, call a library function 
 Your C++ knowledge transfers well. What changes is the *memory model*: how variables, objects and copying work. Get that right and most "weird" Python bugs disappear.
 
 ## Interpreted and dynamically typed
+
+> [!DEF] Bytecode
+> A compact, low-level instruction format that an interpreter's virtual machine executes, sitting between source code and machine code. CPython turns each `.py` file into bytecode (cached as `.pyc` files) and then interprets it one instruction at a time.
 
 CPython (the standard interpreter) compiles your `.py` file to bytecode and runs it in a virtual machine. There is no separate compile step and no linker. Errors such as a typo in a function name show up only when that line actually runs.
 
@@ -115,6 +130,9 @@ print(b)    # [1, 2, 3]
 
 ## How arguments are passed
 
+> [!DEF] Call by sharing
+> Python's argument-passing rule: the function receives a copy of the reference, so caller and callee point at the same object. Mutating that object is visible to the caller; rebinding the parameter name is not.
+
 Python passes *object references by value* (often called "call by sharing"). Think: the function receives a copy of the `shared_ptr`.
 
 - Mutating the object inside the function is visible to the caller.
@@ -134,6 +152,10 @@ print(data)          # [1, 99]
 > A helper that does `x -= x.mean()` on a NumPy array you passed in rewrites the caller's array. If that array was your raw training data, every later experiment silently runs on modified data. Either document "in place" loudly or start with `x = x.copy()`.
 
 ## Copying
+
+> [!DEF] Shallow copy
+> A copy that creates a new outer container but fills it with references to the same inner objects; a deep copy instead recursively copies every nested object too.
+> *Example:* `list(a)` on `[[1, 2], [3, 4]]` makes a new outer list whose two rows are still shared with `a`.
 
 Because assignment never copies, you copy explicitly:
 
@@ -222,6 +244,18 @@ grid = [[0] * 3 for _ in range(3)]  # correct: 3 separate inner lists
 
 > [!TLDR]
 > `list` is a growable array of pointers (`std::vector<PyObject*>`), `dict` and `set` are hash tables (`unordered_map`/`unordered_set`, but `dict` keeps insertion order), and `tuple` is an immutable, hashable sequence. Pick by the operation you do most: index → list, lookup/membership → dict/set, fixed record or dict key → tuple.
+
+> [!DEF] Hash table
+> A data structure that stores items in an array of buckets, using a hash function to turn each key into a bucket position, so lookup, insert and delete take constant time on average regardless of size. Python's `dict` and `set` are hash tables.
+> *Example:* `cfg["lr"]` hashes the string `"lr"` and jumps straight to its slot instead of scanning every key.
+
+> [!DEF] Amortised time complexity
+> The average cost per operation over a long sequence of operations, which can be low even when an occasional single operation is expensive.
+> *Example:* `list.append` sometimes copies the whole array (O(n)), but capacity doubles geometrically, so appends cost O(1) each on average.
+
+> [!DEF] Hashable
+> A property of an object that has a hash value which never changes during its lifetime and agrees with equality (equal objects have equal hashes). Only hashable objects can be dict keys or set members.
+> *Example:* `(2, 3)` and `"cat"` are hashable; a list is not, because mutating it would change its hash.
 
 ## Why this exists
 
@@ -431,6 +465,22 @@ print(people)                      # [('bo', 25), ('ana', 31), ('cy', 40)]
 > [!TLDR]
 > Five building blocks decode almost every dense line of ML code: comprehensions (a loop in one expression), half-open slicing `[start:stop:step]`, unpacking (`a, *rest = xs`), `enumerate`/`zip`, and f-strings. Learn to read them left to right and the one-liners stop being scary.
 
+> [!DEF] Comprehension
+> A Python expression that builds a list, dict or set by running a loop, optionally with a filter, inside the brackets themselves, replacing a create-empty-then-append loop.
+> *Example:* `[x * x for x in range(5) if x % 2 == 0]` gives `[0, 4, 16]`.
+
+> [!DEF] Slicing
+> Extracting a contiguous or regularly spaced sub-sequence with `seq[start:stop:step]`, where `start` is included, `stop` is excluded, and negative numbers count from the end.
+> *Example:* for `a = [0, 1, 2, 3, 4, 5]`, `a[1:4]` is `[1, 2, 3]` and `a[::-1]` is the reversed list.
+
+> [!DEF] Unpacking
+> Assigning the items of a sequence or other iterable to several names in one statement, matched by position; a starred name collects whatever is left over into a list.
+> *Example:* `first, *rest = [1, 2, 3]` sets `first = 1` and `rest = [2, 3]`.
+
+> [!DEF] f-string
+> A string literal prefixed with `f` in which expressions inside `{}` are evaluated and formatted in place, with optional format specs after a colon (decimals, padding, percentages).
+> *Example:* `f"loss={0.123456:.3f}"` gives `"loss=0.123"`.
+
 ## Why this exists
 
 AI-generated and research ML code is dense with Python idioms. A single line like `xs, ys = zip(*[(a[::2], b) for a, b in pairs if b])` is unreadable until you know the four or five building blocks. This lesson covers them.
@@ -459,6 +509,10 @@ for x in range(10):
     if x % 2 == 0:
         evens.append(x)
 ```
+
+> [!DEF] Generator expression
+> A comprehension written with round brackets that produces its values lazily, one at a time as they are requested, instead of building the whole collection in memory first.
+> *Example:* `sum(x * x for x in range(10**6))` never holds a million-element list.
 
 Use round brackets for a *generator expression*, which produces values lazily without building a list: `sum(x * x for x in range(10**6))`.
 
@@ -554,6 +608,10 @@ A typical training log line: `print(f"epoch {epoch:3d} | train {tr:.4f} | val {v
 
 ## Other everyday idioms
 
+> [!DEF] Context manager
+> An object used with Python's `with` statement that runs setup code on entry and guaranteed cleanup code on exit, even if an exception is raised; it plays the role of RAII (resource acquisition is initialisation) in C++.
+> *Example:* `with open("data.txt") as f:` closes the file automatically when the block ends.
+
 ```python
 any(x > 0 for x in [-1, 2])        # True: at least one
 all(x > 0 for x in [-1, 2])        # False
@@ -628,6 +686,17 @@ The `with` statement is Python's RAII: cleanup runs on exit even when an excepti
 
 > [!TLDR]
 > Python functions are objects: you can pass them, store them, and wrap them. Defaults are evaluated once (so never use a mutable default), `*args/**kwargs` collect and spread arguments, a decorator is just `f = deco(f)`, and a generator (`yield`) produces values lazily, which is how data loaders stream datasets that do not fit in memory.
+
+> [!DEF] First-class function
+> A function that the language treats as an ordinary value: it can be stored in a variable or container, passed as an argument and returned from another function. All Python functions are first-class.
+> *Example:* `sorted(words, key=len)` passes the built-in `len` function as an argument.
+
+> [!DEF] Decorator
+> A function that takes a function and returns a replacement, usually a wrapper that adds behaviour (timing, caching, disabling gradients) before or after calling the original. Writing `@deco` above `def f` means `f = deco(f)`.
+
+> [!DEF] Generator
+> A function containing `yield`; calling it returns an object that produces values one at a time, pausing after each `yield` and resuming where it left off on the next request, so only the current item needs to be in memory.
+> *Example:* a `batches(data, 4)` generator hands out one batch per `next()` call.
 
 ## Why this exists
 
@@ -713,6 +782,9 @@ square = lambda x: x * x
 pairs = [(1, "b"), (0, "a")]
 pairs.sort(key=lambda p: p[0])     # most common use: a key function
 ```
+
+> [!DEF] Closure
+> A function bundled with the variables it uses from the enclosing function where it was defined, so it can still read them after that outer function has returned. Python closures keep a live link to each variable, not a snapshot of its value.
 
 Closures capture variables by reference to the enclosing scope (like `[&]`), and they see the value at call time, not at creation time:
 
@@ -800,6 +872,9 @@ Why generators matter in ML: a dataset may not fit in memory. A generator reads 
 > [!KEY]
 > A generator is a paused function. Each `next()` resumes it until the next `yield`. Memory holds one item at a time, which is why streaming data pipelines are built from generators and iterators.
 
+> [!DEF] Iterator
+> An object that hands out the items of a sequence one at a time through `next()` and raises `StopIteration` when there are none left; an iterable is anything that can produce an iterator via `iter()`, such as a list, dict, file or generator.
+
 Under the hood, a `for` loop calls `iter(obj)` once, then `next()` repeatedly until a `StopIteration` exception. Any object implementing that protocol is iterable.
 
 A generator can be consumed only once. If you `list(gen)` it, it is exhausted.
@@ -874,6 +949,20 @@ Python looks up names Local, then Enclosing function, then Global, then Built-in
 
 > [!TLDR]
 > Python syntax is a set of protocols: `len(x)` calls `x.__len__()`, `x[i]` calls `__getitem__`, `x(...)` calls `__call__`. PyTorch is built on them: a Dataset is anything with `__len__` and `__getitem__`, and `model(x)` runs `nn.Module.__call__`, which then calls your `forward`. Type hints document intent but are not enforced; dataclasses give you configs for free.
+
+> [!DEF] Dunder method
+> A specially named method, written with double underscores on both sides (like `__len__`), that Python calls automatically when built-in syntax or functions are used on an object; it is Python's form of operator overloading.
+> *Example:* `len(ds)` calls `ds.__len__()` and `model(x)` calls `model.__call__(x)`.
+
+> [!DEF] Duck typing
+> A style of typing where an object is accepted wherever it supports the needed methods, regardless of which class it inherits from ("if it walks like a duck and quacks like a duck, it is a duck").
+> *Example:* any class with `__len__` and `__getitem__` works with PyTorch's `DataLoader`.
+
+> [!DEF] Type hint
+> An optional annotation on a variable, parameter or return value that states the intended type, such as `def f(x: int) -> float`. Python ignores it at run time; editors and checkers like mypy use it to catch mistakes.
+
+> [!DEF] Dataclass
+> A Python class marked with `@dataclass` whose constructor, printable representation and equality check are generated automatically from its annotated fields, making it a convenient typed record for things like training configs.
 
 ## Why this exists
 
@@ -1041,6 +1130,9 @@ Note `field(default_factory=...)`: dataclasses refuse a plain mutable default fo
 
 ## `@property`
 
+> [!DEF] Property
+> A method that is read like a plain attribute (no parentheses), created with the `@property` decorator; it is used to expose a value computed from other attributes.
+
 A property is a method accessed like an attribute, used for derived values:
 
 ```python
@@ -1124,6 +1216,21 @@ class Rect:
 > [!TLDR]
 > A NumPy array is one contiguous typed buffer plus metadata (`dtype`, `shape`, `strides`), so whole-array operations run as compiled C loops. Master three things: shapes (`(n,)` is not `(n, 1)`), views vs copies (basic slices share memory), and the axis rule: **the axis you reduce over disappears**.
 
+> [!DEF] NumPy array (ndarray)
+> NumPy's core data structure: an n-dimensional grid of numbers that all share one type, stored in a single contiguous block of memory, so whole-array operations run as compiled loops instead of Python loops.
+
+> [!DEF] Shape
+> The tuple giving an array's size along each axis; its length is the number of dimensions.
+> *Example:* a batch of 32 RGB images of 224×224 pixels has shape `(32, 3, 224, 224)`; a plain vector of 5 numbers has shape `(5,)`.
+
+> [!DEF] Data type (dtype)
+> The single element type shared by every value in an array, which fixes how many bytes each element uses and how those bytes are read.
+> *Example:* `float32` uses 4 bytes per number, `float64` uses 8, `uint8` (common for images) uses 1 and holds only 0 to 255.
+
+> [!DEF] Axis
+> One of the dimensions of an array, numbered from 0; axis 0 indexes the first entry of the shape. Reductions like `sum(axis=k)` combine values along axis k, removing it from the result.
+> *Example:* for shape `(n_samples, n_features)`, axis 0 runs over samples and axis 1 over features.
+
 ## Why this exists
 
 A Python list of a million floats is a million separate heap objects plus a million pointers. Adding two such lists in a loop costs a type check and a dynamic dispatch per element.
@@ -1131,6 +1238,10 @@ A Python list of a million floats is a million separate heap objects plus a mill
 NumPy's `ndarray` stores numbers the C++ way: **one contiguous typed buffer** plus a little metadata. Operations run as compiled C loops over that buffer. It is the foundation of pandas, scikit-learn, and the design model for PyTorch tensors (`torch.Tensor` copies almost every NumPy idea).
 
 ## Anatomy of an ndarray
+
+> [!DEF] Stride
+> The number of bytes to skip in memory to move one step along a given axis of an array. Changing strides lets one buffer be read as a different shape, a transpose or a slice without copying any data.
+> *Example:* a `(2, 3)` float64 array has strides `(24, 8)`: next row is 24 bytes on, next column 8.
 
 Think of it as a struct:
 
@@ -1187,7 +1298,7 @@ rng.integers(0, 10, size=4)   # random ints in [0, 10)
 Every element has the same type. Common ones: `float64` (NumPy's default float), `float32` (the deep learning default, half the memory), `int64`, `bool`.
 
 ```python
-x = np.array([1, 2, 3])            # dtype int64 (int32 on some Windows builds)
+x = np.array([1, 2, 3])            # dtype int64 (int32 on Windows before NumPy 2.0)
 y = x.astype(np.float32)           # explicit conversion, returns a new array
 print(np.array([1, 2.5]).dtype)    # float64: mixed values are upcast
 ```
@@ -1212,6 +1323,10 @@ a[::2, ::-1]   # rows 0 and 2, columns reversed
 ```
 
 ## Views vs copies (the big trap)
+
+> [!DEF] View
+> An array object that has its own shape and strides but reads and writes another array's memory, so changes through either are visible in both. A copy, by contrast, owns a separate buffer.
+> *Example:* `v = a[1:4]` is a view; `v[0] = 100` also changes `a[1]`.
 
 Basic slicing returns a **view**: a new header pointing into the same buffer. Writing through the view changes the original.
 
@@ -1238,6 +1353,10 @@ This is the opposite of Python list slicing, and a frequent source of silent dat
 > Basic slicing (`a[1:4]`, `a[:, 0]`, `a[::2]`) returns a view. Code like `x = data[:100]; x -= x.mean()` modifies `data`. Boolean masks and integer-array indexing return copies, so the same code with `data[mask]` does not. Check with `np.shares_memory(x, data)` when unsure.
 
 ## Boolean masks and fancy indexing
+
+> [!DEF] Boolean mask
+> An array of `True`/`False` values with the same shape as the data, used as an index to select (or assign to) exactly the elements where it is `True`.
+> *Example:* `x[x > 0]` keeps only the positive entries of `x`.
 
 ```python
 x = np.array([3, -1, 4, -1, 5])
@@ -1367,6 +1486,22 @@ For images in PyTorch, shape `(batch, channels, height, width)` is common, so `x
 > [!TLDR]
 > Broadcasting lets arrays of different shapes combine without copying: align shapes from the right, and each pair of sizes must be equal or contain a 1, which stretches. Vectorisation replaces Python loops with one call into compiled code, typically 100–1000x faster. `*` is elementwise; `@` is matrix multiplication with `(n, k) @ (k, m) -> (n, m)`.
 
+> [!DEF] Elementwise operation
+> An operation applied independently to each position of same-shaped arrays, so the output has the same shape and entry i depends only on entry i of each input.
+> *Example:* `np.array([1, 2, 3]) * np.array([10, 20, 30])` gives `[10, 40, 90]`.
+
+> [!DEF] Broadcasting
+> NumPy's rule for combining arrays of different shapes: shapes are compared from the right, and any axis of size 1 (or missing) is treated as if repeated to match the other array, without copying memory.
+> *Example:* adding a `(3,)` bias to a `(100, 3)` matrix adds it to every one of the 100 rows.
+
+> [!DEF] Vectorisation
+> Rewriting a computation as a few whole-array operations instead of an explicit Python loop over elements, so the work runs inside fast compiled code.
+> *Example:* `np.dot(x, x)` instead of `for v in x: s += v * v`.
+
+> [!DEF] Matrix multiplication (matmul)
+> The product of an \( n \times k \) matrix and a \( k \times m \) matrix: an \( n \times m \) matrix whose entry (i, j) is the dot product of row i of the first with column j of the second. Written `@` in Python.
+> *Example:* the \( 1 \times 2 \) matrix `[[1, 2]]` times the \( 2 \times 1 \) matrix `[[3], [4]]` is the \( 1 \times 1 \) matrix `[[1·3 + 2·4]] = [[11]]`.
+
 ## Why this exists
 
 ML maths is written as operations on whole arrays: "subtract the mean from every column", "add the bias to every row", "multiply inputs by weights". NumPy (and PyTorch) express these without loops through two ideas: **broadcasting** and **vectorisation**.
@@ -1487,6 +1622,12 @@ Typically the NumPy version is 100–1000x faster. One measured run on a laptop 
  "caption":"Looping over a NumPy array in Python is the worst option (each element is boxed into a new object); np.dot calls BLAS with SIMD and no temporary array."}
 ```
 
+> [!DEF] Single instruction, multiple data (SIMD)
+> A CPU feature where one machine instruction performs the same operation on several numbers packed side by side in a wide register (for example 8 float32 values with AVX), multiplying throughput for array work.
+
+> [!DEF] Basic Linear Algebra Subprograms (BLAS)
+> A standard interface for low-level vector and matrix routines such as dot products and matrix multiplication, implemented by heavily tuned, multi-threaded libraries like OpenBLAS and Intel MKL that NumPy calls under the hood.
+
 Reasons:
 
 - **No interpreter overhead per element**: one Python call, then a tight C loop.
@@ -1526,6 +1667,10 @@ With 3-D arrays, `@` treats leading axes as a batch: `(b, n, k) @ (b, k, m) -> (
 ```
 
 ## Common operations you will meet
+
+> [!DEF] Rectified linear unit (ReLU)
+> A function used inside neural networks that passes positive inputs through unchanged and replaces negative inputs with zero: \( \text{ReLU}(x) = \max(x, 0) \).
+> *Example:* ReLU of `[-2, 0.5, 3]` is `[0, 0.5, 3]`.
 
 ```python
 np.maximum(x, 0)                 # elementwise max: ReLU
@@ -1605,6 +1750,19 @@ np.linalg.solve(A, b)            # solve A x = b (better than inverting A)
 
 > [!TLDR]
 > pandas gives you a labelled, mixed-type table (a `DataFrame` = dict of named columns, each a NumPy-backed `Series`) for loading, inspecting, cleaning and joining data before it becomes a NumPy array for a model. The core verbs are select (`loc`/`iloc`), filter (boolean masks), transform columns, `groupby` (split-apply-combine) and `merge` (SQL joins).
+
+> [!DEF] DataFrame
+> pandas' two-dimensional table: a set of named columns that share one set of row labels, where each column has its own type, so numbers, text and dates can sit side by side like an in-memory SQL table.
+
+> [!DEF] Series
+> pandas' one-dimensional labelled array: a NumPy-backed column of values of a single type, paired with an index that names each row.
+
+> [!DEF] Index (pandas)
+> The row labels attached to a Series or DataFrame. Selection with `loc`, arithmetic between Series and joins match rows by these labels rather than by position.
+> *Example:* after filtering, the remaining rows may have labels 0, 2 and 4 even though they are now at positions 0, 1 and 2.
+
+> [!DEF] Split-apply-combine
+> The pattern behind `groupby`: split rows into groups that share a key, apply a calculation (such as a mean or count) to each group separately, then combine the results into one table indexed by the key. It is SQL's `GROUP BY`.
 
 ## Why this exists
 
@@ -1727,6 +1885,9 @@ Worked by hand: Pune rows have prices 50 and 65, mean 57.5. Delhi: 90 and 110, m
 
 ## merge: joins
 
+> [!DEF] Join
+> Combining two tables into one by matching rows that share a key value. An inner join keeps only keys found in both tables; a left join keeps every row of the left table and fills missing matches with NaN.
+
 ```python
 cities = pd.DataFrame({"city": ["Pune", "Delhi"], "state": ["MH", "DL"]})
 merged = df.merge(cities, on="city", how="left")   # SQL LEFT JOIN on city
@@ -1747,6 +1908,13 @@ df.dropna()                        # drop rows with any missing value
 df.dropna(subset=["rooms"])        # only consider some columns
 df["rooms"].fillna(df["rooms"].median())   # impute with the median
 ```
+
+> [!DEF] Imputation
+> Filling in missing values with estimates computed from the data, such as a column's median or most common value, so that models which cannot handle gaps can still use the row.
+
+> [!DEF] Data leakage
+> When information that would not be available at prediction time, most often from the data held back for final evaluation (the test set) or from the answer the model must predict (the target), slips into training or preprocessing, making evaluation scores look better than real-world performance will be.
+> *Example:* computing the imputation median over all rows lets test data influence the training features.
 
 Most scikit-learn models crash on `NaN`, so you must decide: drop, impute, or use a model that handles it. Important: compute imputation statistics (like the median) on the **training split only**, or you leak information from the test set.
 
@@ -1823,6 +1991,19 @@ y = df["price_k"].to_numpy()                     # 1-D target
 
 > [!TLDR]
 > You debug models with your eyes: loss curves show divergence and overfitting, scatters show separability, histograms show skew, `imshow` shows images and confusion matrices. Use the object-oriented API (`fig, ax = plt.subplots()`) and always label axes.
+
+> [!DEF] Loss curve
+> A line plot of a model's error measure (the loss) against training time, usually one point per epoch (one full pass over the training data), drawn for both the training data and held-out validation data so the two can be compared.
+
+> [!DEF] Overfitting
+> When a model fits the noise and quirks of its training data as well as the real pattern, so its training error keeps falling while its error on new data stops improving or rises.
+> *Example:* training loss goes 0.5 → 0.33 while validation loss goes 0.72 → 0.85.
+
+> [!DEF] Axes (matplotlib)
+> One plotting area inside a matplotlib Figure (the whole canvas), with its own x and y axis, title and legend; a Figure can hold many Axes as panels.
+
+> [!DEF] Histogram
+> A bar chart of how values of one variable are distributed: the range is cut into equal-width bins and each bar's height counts the values falling in that bin.
 
 ## Why this exists
 
@@ -1909,6 +2090,10 @@ fig, ax = plt.subplots()
 ax.hist(rng.lognormal(size=1000), bins=50)   # skewed: consider a log transform
 ```
 
+> [!DEF] Confusion matrix
+> A square table for a classifier in which the entry at row i, column j counts the examples whose true class is i and whose predicted class is j; correct predictions sit on the diagonal.
+> *Example:* `[[50, 3], [7, 40]]` means 7 actual positives were wrongly predicted as negative.
+
 **4. Image / matrix (imshow).** Images, confusion matrices, attention maps:
 
 ```python
@@ -1945,7 +2130,7 @@ fig.savefig("hists.png", dpi=150)                # write to a file
 > [!PITFALL] Channel order in imshow
 > `imshow` expects `(H, W)` or `(H, W, 3)` with floats in [0, 1] or ints in [0, 255]. A PyTorch image tensor is `(C, H, W)` and usually normalised (mean 0, std 1). Transpose with `img.permute(1, 2, 0)` (or `.transpose(1, 2, 0)` in NumPy) and undo the normalisation, or you get an error or a psychedelic mess.
 
-- `imshow` puts row 0 at the top and expects `(H, W)` or `(H, W, 3)`. PyTorch images are `(C, H, W)`; transpose with `img.transpose(1, 2, 0)` first.
+- `imshow` puts row 0 at the top and expects `(H, W)` or `(H, W, 3)`. PyTorch images are `(C, H, W)`; reorder first with `img.permute(1, 2, 0)` on a tensor or `arr.transpose(1, 2, 0)` on a NumPy array.
 - Plotting a million points freezes the notebook. Subsample first.
 - Forgetting labels and legends makes your own plots unreadable a week later.
 
@@ -2001,6 +2186,18 @@ fig.savefig("hists.png", dpi=150)                # write to a file
 > [!TLDR]
 > ML stacks mix Python packages with compiled C++/CUDA binaries that must match your hardware driver, so isolate every project in its own environment (venv or conda) and pin versions. Notebooks are great for exploration but carry hidden state; Colab gives you a free GPU on a disposable machine; models and tensors must live on the same device.
 
+> [!DEF] Virtual environment (venv)
+> A self-contained project folder holding its own Python interpreter link and its own installed packages, so each project can pin different library versions without affecting the system or other projects.
+
+> [!DEF] Jupyter notebook
+> An interactive document made of code and text cells that run inside a live Python process (the kernel); variables persist between cells and results such as plots appear directly under each cell.
+
+> [!DEF] Graphics processing unit (GPU)
+> A processor with thousands of simple cores built to run the same arithmetic on many numbers at once; this makes it far faster than a CPU for the large matrix multiplications inside neural networks.
+
+> [!DEF] CUDA
+> NVIDIA's platform for running general-purpose programs on its GPUs: a programming model plus the runtime and libraries (such as cuBLAS and cuDNN) that PyTorch calls to do maths on the GPU. It works only with a compatible NVIDIA driver.
+
 ## Why this exists
 
 "It works on my machine" is worse in ML than elsewhere, because ML stacks combine Python packages with compiled C++/CUDA binaries that must match your GPU driver. Knowing how environments work saves hours of broken installs.
@@ -2021,6 +2218,9 @@ fig.savefig("hists.png", dpi=150)                # write to a file
 > One isolated environment per project, with versions pinned in a file (`requirements.txt`, `environment.yml` or a lockfile). That file, not your memory, is what makes a result reproducible.
 
 ## Packages and pip
+
+> [!DEF] pip
+> Python's standard package installer: a command-line tool that downloads libraries and their dependencies from PyPI (the Python Package Index, the public online repository) and installs them into the active environment.
 
 `pip` installs packages from PyPI (the Python package index), like a package manager for libraries.
 
@@ -2098,6 +2298,9 @@ drive.mount("/content/drive")          # then save to /content/drive/MyDrive/...
 
 ## Using the GPU from PyTorch
 
+> [!DEF] Device (PyTorch)
+> The piece of hardware where a tensor (PyTorch's version of a NumPy array) is stored and where operations on it run, such as `"cpu"` or `"cuda"` (an NVIDIA GPU). Operations need all their inputs on the same device; `.to(device)` moves data or a model.
+
 ```python
 import torch
 device = "cuda" if torch.cuda.is_available() else "cpu"   # pick GPU if present
@@ -2112,6 +2315,10 @@ Rule: the model and every tensor it consumes must be on the same device, or you 
 Why GPUs: a GPU has thousands of simple cores ideal for the large matrix multiplications that dominate neural networks. Classic scikit-learn models run on CPU and gain nothing from a Colab GPU.
 
 ## Reproducibility
+
+> [!DEF] Random seed
+> The starting value given to a pseudo-random number generator; the same seed always produces the same sequence of "random" numbers, which makes shuffles, splits and weight initialisation repeatable.
+> *Example:* `np.random.default_rng(0).integers(0, 10, 3)` returns the same three numbers every run.
 
 Random number generators drive weight initialisation, shuffling, dropout and data splits. Seed them:
 
@@ -2184,11 +2391,27 @@ Even with seeds, some GPU operations are nondeterministic, so expect tiny run-to
 > [!TLDR]
 > Almost every training script has the same nine parts: imports, config, data, model, loss, optimizer, training loop, evaluation, save. Inside the loop five lines do all the learning: forward, loss, `zero_grad`, `backward`, `step`. Read unfamiliar code by locating those parts and annotating tensor shapes; most bugs hide in shapes, modes and devices.
 
+> [!DEF] Loss function
+> A function that scores how wrong a model's predictions are on some examples, returning one number that training tries to make as small as possible.
+> *Example:* mean squared error averages \( (\text{prediction} - \text{target})^2 \); predicting 3 when the answer is 5 costs 4.
+
+> [!DEF] Gradient
+> For a loss that depends on many parameters, the collection of slopes, one per parameter, saying how fast the loss would rise if that parameter were nudged up slightly. It points in the direction of steepest increase, so stepping against it lowers the loss.
+
+> [!DEF] Backpropagation
+> The algorithm that computes the gradient of the loss with respect to every parameter of a network in one backward sweep, applying the chain rule of calculus layer by layer from the output back to the input. In PyTorch it runs when you call `loss.backward()`.
+
+> [!DEF] Optimizer
+> The update rule that uses the gradients to change a model's parameters after each batch, for example plain gradient descent (subtract learning rate × gradient) or Adam, which adapts the step size per parameter.
+
 ## Why this exists
 
 Whether written by a researcher, a colleague or an AI assistant, almost every ML training script has the same skeleton. Once you can see the skeleton, a 500-line file reduces to "which data, which model, which loss, which optimiser, how evaluated". You can then spot bugs by checking each part against a short list.
 
 ## The nine parts
+
+> [!DEF] Hyperparameter
+> A setting chosen by the engineer before training rather than learnt from the data, such as the learning rate (how large each update step is), batch size or number of epochs.
 
 ```text
 1. imports        libraries
@@ -2225,6 +2448,13 @@ The analogy: training is a feedback loop. The model guesses, the loss scores the
 ## An annotated example (PyTorch)
 
 You have not learnt neural networks yet. Read this for structure; every concept returns in later tracks. It runs as-is on Colab (CPU or GPU).
+
+> [!DEF] Mini-batch
+> A small random subset of the training examples (often 32 to 256) processed together in one training step; the gradient is averaged over the batch, which is cheaper than using the whole dataset and less noisy than using one example.
+
+> [!DEF] Logit
+> A raw, unnormalised score a classification model outputs for each class before any conversion to probabilities; higher means more likely, and softmax turns a row of logits into probabilities that sum to 1.
+> *Example:* logits `[2.0, 0.5]` become probabilities of about `[0.82, 0.18]`.
 
 ```python
 # ---- 1. imports ----

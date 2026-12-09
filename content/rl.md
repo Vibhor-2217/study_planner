@@ -4,6 +4,19 @@
 > [!TLDR]
 > Reinforcement learning (RL) is learning to act from **reward** instead of from labelled answers: an agent tries things, the world scores the outcome (often late), and the agent shifts toward behaviour that scored well. This track goes from one-step bandits to the RL that post-trains today's reasoning LLMs (RLHF, DPO, GRPO, RLVR), with every algorithm derived, traced and coded.
 
+> [!DEF] Reinforcement learning (RL)
+> A branch of machine learning in which an agent learns how to act by trial and error: it takes actions in an environment, receives numerical rewards that score the outcomes, and adjusts its behaviour to collect as much total reward as possible over time. No one supplies the correct action.
+
+> [!DEF] Reward
+> The single number the environment returns after each action, saying how good the immediate outcome was. It is the only feedback an RL agent gets about its goal.
+> *Example:* +1 for winning a game, −1 for losing, 0 for every move in between.
+
+> [!DEF] Policy
+> The agent's rule for choosing actions: a mapping from what it observes (the state) to an action, or to a probability distribution over actions, written \( \pi(a \mid s) \).
+
+> [!DEF] Credit assignment
+> The problem of deciding which of the many actions taken before a reward actually caused it, and therefore which ones should be reinforced or discouraged.
+
 ## The problem RL solves
 
 Supervised learning needs the right answer for every input. For many problems nobody can write that answer down. What is the "correct" next move in Go, the correct torque for a robot joint, or the correct next sentence of a proof?
@@ -43,6 +56,15 @@ What we can often write down is a **score** for the outcome: won or lost, fell o
 The order is deliberate. Bandits isolate exploration (no states). MDPs add states and delayed reward. Tabular methods solve small MDPs exactly so you can see every number. Function approximation breaks the guarantees, which explains why DQN and PPO look the way they do. RL for LLMs is then just PPO and REINFORCE variants with a language model as the policy.
 
 ## Three axes that classify every algorithm
+
+> [!DEF] Model-based reinforcement learning
+> RL in which the agent has, or learns, a model of the environment, a predictor of the next state and reward for any state and action, and uses it to plan or to generate extra experience. Model-free RL learns values or a policy directly from real experience without such a model.
+
+> [!DEF] Off-policy learning
+> Learning about one policy (usually the best one found so far) from data collected by a different policy, such as older versions of the agent or a human. On-policy learning, in contrast, can only use data from the policy currently being improved.
+
+> [!DEF] Actor-critic method
+> An RL algorithm with two learned parts: an actor (the policy, which chooses actions) and a critic (a value estimate, which scores how good the actor's choices were). The critic's scores make the actor's learning signal less noisy.
 
 ```diagram
 {"type":"flow","title":"A taxonomy of RL algorithms","gap":[175,92],"nodes":[
@@ -136,6 +158,20 @@ The order is deliberate. Bandits isolate exploration (no states). MDPs add state
 > [!TLDR]
 > At each step the agent sees a state, picks an action, and the environment returns a reward and a next state. The agent's goal is not the next reward but the **return**: the discounted sum of all future rewards, \( G_t = R_{t+1} + \gamma G_{t+1} \). That one recursive line is the seed of every algorithm in this track.
 
+> [!DEF] Agent
+> The learner and decision-maker in RL: the part of the system you control, consisting of the policy and its learning rule. It observes the state, picks actions and learns from rewards.
+
+> [!DEF] Environment
+> Everything outside the agent's direct control that it interacts with: it receives the agent's action and responds with the next state and a reward.
+> *Example:* for a chess agent, the board, the rules and the opponent.
+
+> [!DEF] Return
+> The total future reward from a time step onward, with later rewards shrunk by the discount factor: \( G_t = R_{t+1} + \gamma R_{t+2} + \gamma^2 R_{t+3} + \dots \). It is the quantity an RL agent tries to maximise on average.
+
+> [!DEF] Discount factor
+> A number \( \gamma \) between 0 and 1 that sets how much a reward is worth for each step it is delayed: a reward \( k \) steps away counts \( \gamma^k \) times as much as one received now. It also keeps sums over endless tasks finite.
+> *Example:* with \( \gamma = 0.9 \), a reward of 10 three steps away is worth \( 0.729 \times 10 = 7.29 \) now.
+
 ## The problem
 
 We need a precise interface between "the thing that decides" and "the world it acts in", and a single number that says how well things went. Without that, "learn to behave well" is not an optimisation problem.
@@ -153,6 +189,9 @@ The **agent** is everything you control (the policy and its learning rule). The 
 > A video game: the screen is the state, the controller button is the action, the score change is the reward, and "game over" ends the episode. The player's habits are the policy.
 
 ## How it works
+
+> [!DEF] Trajectory (rollout, episode)
+> The sequence of states, actions and rewards produced by running a policy in an environment, \( S_0, A_0, R_1, S_1, A_1, R_2, \dots \). An episode is a complete trajectory from a start state to a terminal state.
 
 Running the loop produces a **trajectory** (also called a rollout or episode):
 
@@ -199,6 +238,13 @@ $$
 **Episodic** tasks end in a terminal state (a game, a chess match, an LLM response); define \( G_T = 0 \) at termination and you may use \( \gamma = 1 \). **Continuing** tasks never end (a thermostat) and need \( \gamma < 1 \) or an average-reward formulation.
 
 ### The Markov property
+
+> [!DEF] Markov property
+> The property that the current state contains everything about the past that matters for predicting the future: knowing the full history adds nothing once you know the present state.
+
+> [!DEF] Partially observable Markov decision process (POMDP)
+> A decision problem in which the agent cannot see the true state, only an observation that may hide parts of it, so it must infer the state from its history of observations and actions.
+> *Example:* a single Atari frame hides the ball's velocity.
 
 A state is **Markov** if the future depends on the past only through the present: \( p(S_{t+1}, R_{t+1} \mid S_t, A_t) = p(S_{t+1}, R_{t+1} \mid S_0, A_0, \dots, S_t, A_t) \). If the agent only sees a partial **observation** \( O_t \) (a single Atari frame does not show velocity), the problem is a **POMDP** and the agent must build its own state from history: stack frames, use an RNN, or use the whole context, as an LLM does.
 
@@ -287,6 +333,18 @@ Check directly: \( 1 + 0.9 \cdot 0 + 0.81 \cdot 0 + 0.729 \cdot 10 = 8.29 \). Wi
 > [!TLDR]
 > A bandit is RL with one state: pick one of \( k \) actions, get a noisy reward, repeat. It isolates the **exploration–exploitation** trade-off. ε-greedy explores blindly, **UCB** explores where it is uncertain ("optimism in the face of uncertainty"), and **Thompson sampling** acts on a random draw from its beliefs; the last two achieve logarithmic regret, the best possible.
 
+> [!DEF] Multi-armed bandit
+> The simplest RL problem: there is a single unchanging situation, and each round you choose one of \( k \) actions ("arms") and receive a random reward drawn from that arm's unknown distribution. The goal is to collect as much reward as possible over many rounds.
+
+> [!DEF] Exploration-exploitation trade-off
+> The tension between exploiting (choosing the action that currently looks best, to earn reward now) and exploring (trying other actions to learn whether they are better, which may earn more later). Too little exploration locks in a mediocre choice; too much wastes reward.
+
+> [!DEF] Regret
+> The total reward lost compared with always choosing the truly best action: the sum, over rounds, of the gap between the best arm's mean reward and the mean reward of the arm actually chosen. Good exploration strategies keep it growing only logarithmically with time.
+
+> [!DEF] Upper confidence bound (UCB)
+> An exploration strategy that scores each action by its estimated value plus a bonus that is large when the action has been tried only a few times, then picks the highest score. It is "optimism in the face of uncertainty": treat each action as being as good as it plausibly could be.
+
 ## The problem
 
 You have 10 slot machines ("one-armed bandits") with unknown average payouts. Each pull gives a noisy reward. You have 2000 pulls. Pulling the machine that looks best so far (exploit) may lock you onto a mediocre one that got lucky early; pulling others (explore) costs reward now.
@@ -320,6 +378,10 @@ $$
 
 ### Three strategies
 
+> [!DEF] ε-greedy
+> An action-selection rule that picks a uniformly random action with small probability \( \varepsilon \) and otherwise picks the action with the highest current value estimate.
+> *Example:* with \( \varepsilon = 0.1 \), one choice in ten is random.
+
 **ε-greedy**: with probability \( \varepsilon \) pick a random arm, otherwise pick \( \arg\max_a Q(a) \). Simple and robust, but with fixed \( \varepsilon \) it keeps wasting \( \varepsilon \) of its pulls forever: linear regret. Decaying \( \varepsilon_t \propto 1/t \) fixes that in theory but needs tuning.
 
 **UCB1** (Auer, Cesa-Bianchi and Fischer, 2002): add an exploration bonus that shrinks as an arm is tried more:
@@ -329,6 +391,9 @@ A_t = \arg\max_a \Big[\, Q_t(a) + c\sqrt{\frac{\ln t}{N_t(a)}} \,\Big]
 $$
 
 \( N_t(a) \) is the number of pulls of \( a \) so far, \( t \) is the round, and \( c \) scales the bonus (\( c = \sqrt{2} \) in the original analysis for rewards in \( [0,1] \)). The bonus is an upper confidence bound from Hoeffding's inequality: the true mean is very likely below \( Q + \text{bonus} \). Picking the highest plausible value means either the arm really is good (exploit) or it is uncertain (explore); both are fine.
+
+> [!DEF] Thompson sampling
+> A Bayesian exploration strategy: keep a probability distribution (posterior) describing your beliefs about each action's mean reward, draw one random sample from each, and take the action whose sample is highest. Each action ends up chosen with the probability that it is the best one.
 
 **Thompson sampling** (Thompson, 1933): keep a posterior distribution over each arm's mean. Each round, draw one sample from every posterior and pull the arm whose sample is largest. For 0/1 rewards with a Beta prior the posterior after \( s \) successes and \( f \) failures is \( \text{Beta}(1+s, 1+f) \). An arm is pulled with exactly the probability that it is the best, given current beliefs (probability matching).
 
@@ -442,6 +507,18 @@ Thompson with Bernoulli arms: if A has 42 successes in 70 (posterior Beta(43, 29
 > [!TLDR]
 > A **Markov decision process** (MDP) formalises the RL problem: states, actions, transition probabilities, rewards, discount. A **value function** says how much return to expect from a state (\( V \)) or state-action pair (\( Q \)) under a policy. The **Bellman equations** say a value equals immediate reward plus discounted value of where you land; they turn "plan for the whole future" into "look one step ahead", and every RL algorithm is a way of solving them.
 
+> [!DEF] Markov decision process (MDP)
+> The standard mathematical model of an RL problem: a set of states, a set of actions, transition probabilities saying where each action in each state can lead, a reward for each transition, and a discount factor. The Markov property holds: what happens next depends only on the current state and action.
+
+> [!DEF] State-value function (V)
+> A function \( V^\pi(s) \) giving the expected return from state \( s \) if the agent follows policy \( \pi \) from then on: how good it is to be in that state under that policy.
+
+> [!DEF] Action-value function (Q-function)
+> A function \( Q^\pi(s,a) \) giving the expected return if the agent takes action \( a \) in state \( s \) and then follows policy \( \pi \): how good a particular action is in a particular state.
+
+> [!DEF] Bellman equation
+> A recursive equation stating that the value of a state (or state-action pair) equals the expected immediate reward plus the discounted value of the next state. The expectation form describes a fixed policy; the optimality form uses the best action and describes the optimal values.
+
 ## The problem
 
 We want to compare policies and improve them. Comparing two policies by running each forever is impossible. We need a quantity that summarises the entire future of a policy from each state, and an equation that pins it down using only one step of the dynamics.
@@ -490,6 +567,9 @@ They are tied together by two one-line identities:
 $$
 V^\pi(s) = \sum_a \pi(a \mid s)\, Q^\pi(s,a), \qquad Q^\pi(s,a) = r(s,a) + \gamma \sum_{s'} p(s' \mid s,a)\, V^\pi(s')
 $$
+
+> [!DEF] Advantage function
+> The difference \( A^\pi(s,a) = Q^\pi(s,a) - V^\pi(s) \): how much better (positive) or worse (negative) taking action \( a \) in state \( s \) is than the policy's average behaviour in that state.
 
 The first: a state's value is the policy-weighted average of its action values. The second: an action's value is its reward plus the discounted value of where it leads. The **advantage** \( A^\pi(s,a) = Q^\pi(s,a) - V^\pi(s) \) measures how much better action \( a \) is than the policy's average; it is the central quantity of policy-gradient methods.
 
@@ -611,6 +691,18 @@ No action improves on the policy anywhere, so the Bellman optimality equation ho
 > [!TLDR]
 > When the model \( p(s' \mid s, a) \) is known, the Bellman equations can be solved by **dynamic programming**: sweep over all states, replacing each value by its one-step lookahead. **Policy iteration** alternates evaluate-then-improve; **value iteration** folds the max into every sweep. Their shared pattern, **generalised policy iteration**, is the skeleton of every RL algorithm that follows.
 
+> [!DEF] Dynamic programming (in RL)
+> A family of methods that compute exact value functions and optimal policies when the environment's transition probabilities and rewards are fully known, by repeatedly applying the Bellman equation to every state until the values stop changing.
+
+> [!DEF] Policy evaluation
+> Computing the value function of a fixed policy, the prediction problem. In dynamic programming it is done by sweeping over all states and replacing each value with its one-step Bellman lookahead under that policy until convergence.
+
+> [!DEF] Policy iteration
+> A dynamic-programming algorithm that alternates two steps until the policy stops changing: evaluate the current policy fully, then improve it by acting greedily with respect to the resulting values.
+
+> [!DEF] Value iteration
+> A dynamic-programming algorithm that repeatedly replaces each state's value with the best one-step lookahead over actions (the Bellman optimality update), without waiting for a full policy evaluation in between; the greedy policy is read off at the end.
+
 ## The problem
 
 We know the rules (a gridworld, a board game, an inventory model) and want the optimal policy. Enumerating all \( |\mathcal{A}|^{|\mathcal{S}|} \) policies is hopeless; inverting a matrix per policy is \( O(|\mathcal{S}|^3) \) each. We want something that reuses work and only ever needs one-step lookahead.
@@ -648,6 +740,9 @@ $$
 \( V_k \) is the estimate after \( k \) sweeps. Because \( T^\pi \) is a contraction, \( V_k \to V^\pi \) from any start. Updating in place (using new values as soon as they are computed, Gauss–Seidel style) usually converges faster. Stop when the largest change in a sweep is below a tolerance \( \theta \).
 
 ### 2. Policy improvement
+
+> [!DEF] Policy improvement
+> Making a new policy that, in every state, picks the action with the highest action value under the current policy (acting greedily on \( Q^\pi \)). The policy improvement theorem guarantees the new policy is at least as good everywhere.
 
 Given \( V^\pi \), act greedily with one-step lookahead:
 
@@ -691,6 +786,9 @@ $$
 ```
 
 ### 5. Generalised policy iteration (GPI)
+
+> [!DEF] Generalised policy iteration (GPI)
+> The general pattern of interleaving two processes, making value estimates consistent with the current policy (evaluation) and making the policy greedy with respect to those estimates (improvement), in any order and at any granularity, so that both converge to the optimum together.
 
 Evaluation makes the value consistent with the policy; improvement makes the policy greedy with respect to the value. Do them in any interleaving, at any granularity (full sweeps, one sweep, one state), and they converge together to \( (V^*, \pi^*) \).
 
@@ -796,6 +894,19 @@ Average with weights 0.25: \( V_2(0,1) = 0.25(-2 - 2 - 1 - 2) = -1.75 \). Value 
 > [!TLDR]
 > Monte Carlo (MC) methods drop the model: they run whole episodes and estimate \( V(s) \) or \( Q(s,a) \) as the **average return actually observed** after visiting \( s \). Estimates are unbiased but noisy, need episodes that end, and learn only after each episode. Off-policy MC corrects for using another policy's data with **importance sampling**, the same trick PPO and GRPO use on LLM rollouts.
 
+> [!DEF] Monte Carlo method (in RL)
+> A model-free way to estimate values by running complete episodes and averaging the returns actually observed after each state (or state-action pair). It needs no knowledge of the environment's probabilities, only the ability to play episodes to the end.
+
+> [!DEF] Importance sampling
+> A technique for estimating an average under one probability distribution using samples drawn from another, by weighting each sample by the ratio of its probability under the target distribution to its probability under the sampling distribution.
+> *Example:* if the target policy picks an action with probability 0.9 and the data-collecting policy picked it with 0.3, that sample gets weight 3.
+
+> [!DEF] Behaviour policy and target policy
+> In off-policy learning, the behaviour policy is the one that actually chose the actions and generated the data; the target policy is the one whose values we want to learn or which we are trying to improve.
+
+> [!DEF] First-visit Monte Carlo
+> A Monte Carlo variant that, in each episode, uses only the return following the first time a state is visited; every-visit Monte Carlo instead uses the returns following every visit.
+
 ## The problem
 
 Dynamic programming needs \( p(s' \mid s, a) \) for every state and action. Usually we only have a simulator or the real world: we can **sample** episodes but cannot write the probabilities down (Blackjack's dealer, a physics engine, a user). We need values from samples alone.
@@ -832,10 +943,16 @@ $$
 
 With \( \alpha = 1/N(S_t) \) this is exactly the sample average of returns. **First-visit MC** uses only the first visit to \( s \) in each episode (returns are i.i.d., unbiased). **Every-visit MC** uses all visits (biased for finite samples but consistent, and simpler with function approximation).
 
+> [!DEF] Bootstrapping (in RL)
+> Updating a value estimate toward a target that itself contains another current value estimate, such as \( r + \gamma V(s') \), instead of toward a fully observed return. It allows learning before an episode ends but inherits errors from the estimates it uses.
+
 > [!KEY] No bootstrapping
 > The MC target \( G_t \) is a real sampled return. It does not use any other estimate, so MC is unbiased and unaffected by errors elsewhere in the value table. The price is high variance: \( G_t \) sums many random rewards and actions.
 
 ### MC control
+
+> [!DEF] ε-soft policy
+> A policy that gives every action in every state at least a small probability (at least \( \varepsilon \) divided by the number of actions), so it never stops exploring; ε-greedy policies are the standard example.
 
 Follow GPI: evaluate \( Q \) from returns, improve the policy greedily, repeat. Two problems and their fixes:
 
@@ -947,6 +1064,19 @@ Any episode where \( b \) deviates even once has \( \rho = 0 \). Only \( 1/8 \) 
 > [!TLDR]
 > TD learning updates a guess from a **better guess**: after one step, move \( V(S_t) \) toward \( R_{t+1} + \gamma V(S_{t+1}) \). It learns online, from incomplete episodes, without a model, and usually faster than Monte Carlo because its target has far lower variance (at the cost of some bias). n-step returns and TD(λ) interpolate between TD and MC; that interpolation reappears as GAE in PPO.
 
+> [!DEF] Temporal-difference learning (TD learning)
+> A model-free way to learn value estimates after every single step: move the estimate for the current state toward the reward just received plus the discounted estimate for the next state. It combines sampling real experience (like Monte Carlo) with bootstrapping from existing estimates (like dynamic programming).
+
+> [!DEF] TD error
+> The one-step prediction error \( \delta_t = R_{t+1} + \gamma V(S_{t+1}) - V(S_t) \): how much better (positive) or worse (negative) the step went than the current value estimate predicted.
+> *Example:* \( V(s) = 2 \), reward 1, \( \gamma = 0.9 \), \( V(s') = 3 \) gives \( \delta = 1.7 \).
+
+> [!DEF] n-step return
+> A value target that adds up \( n \) actually received, discounted rewards and then bootstraps from the value estimate of the state reached after \( n \) steps. \( n = 1 \) is the TD target; letting \( n \) run to the episode's end gives the Monte Carlo return.
+
+> [!DEF] TD(λ) and the λ-return
+> The λ-return is a weighted average of all n-step returns, with weight \( (1-\lambda)\lambda^{n-1} \) on the n-step one; TD(λ) is the family of methods that learn toward it. \( \lambda = 0 \) gives one-step TD and \( \lambda = 1 \) gives Monte Carlo.
+
 ## The problem
 
 Monte Carlo waits until the end of the episode and its targets are noisy. In a 1000-step task, MC learns nothing for 1000 steps, and when it does, its target mixes the randomness of all 1000 steps. Can we learn after every single step?
@@ -1021,6 +1151,9 @@ $$
  {"label":"λ = 0.5","fn":"0.5*0.5^(x-1)"},{"label":"λ = 0.8","fn":"0.2*0.8^(x-1)"},{"label":"λ = 0.95","fn":"0.05*0.95^(x-1)","style":"dashed"}],
  "caption":"Higher λ spreads weight over longer lookaheads: closer to Monte Carlo."}
 ```
+
+> [!DEF] Eligibility trace
+> A short-term, decaying memory value kept for each state (or parameter) that records how recently and how often it was visited; each new TD error updates every state in proportion to its trace, spreading credit backward over recent steps.
 
 This "forward view" needs the future. The equivalent **backward view** uses an **eligibility trace** \( e(s) \), a short-term memory of recently visited states, so each TD error updates all of them in proportion to recency:
 
@@ -1115,6 +1248,15 @@ TD(0): \( V(S_t) = 0.5 \), \( R_{t+1} = 0 \), \( V(S_{t+1}) = 0.6 \), \( \gamma 
 > [!TLDR]
 > Plug TD into control and you get two classics. **SARSA** updates toward the action the agent will actually take next (on-policy: it learns the value of its own exploratory behaviour). **Q-learning** updates toward the best next action (off-policy: it learns the optimal values while behaving exploratorily). On the cliff-walking task this makes SARSA walk a safe path and Q-learning walk the risky optimal edge.
 
+> [!DEF] SARSA
+> An on-policy TD control algorithm that updates the value of the action just taken toward the reward plus the discounted value of the next action the agent actually chooses. Its name lists the quintuple it uses: State, Action, Reward, next State, next Action.
+
+> [!DEF] Q-learning
+> An off-policy TD control algorithm that updates the value of the action just taken toward the reward plus the discounted value of the best action in the next state, whatever the agent actually does next. It learns the optimal action values while behaving exploratorily.
+
+> [!DEF] Expected SARSA
+> A TD control algorithm whose target uses the average of the next state's action values, weighted by the policy's probabilities, instead of one sampled next action (SARSA) or the maximum (Q-learning).
+
 ## The problem
 
 TD(0) estimates \( V^\pi \) for a fixed policy. We want to **improve** the policy too, without a model, online. Following GPI, learn \( Q(s,a) \) by TD and act ε-greedily on it. The only question is what to bootstrap from at \( S_{t+1} \).
@@ -1187,6 +1329,12 @@ The actual path diagrams above come from running the code below. Average **onlin
 Which is "better" depends on the question. If exploration continues during deployment (a real robot that keeps learning), SARSA's caution is right. If you train then deploy greedily, Q-learning's policy is optimal. Expected SARSA (which in this run learned a middle-row path) gets the best online return of the three: it keeps SARSA's awareness of exploration but removes the noise of sampling the next action.
 
 ### Maximisation bias and Double Q-learning
+
+> [!DEF] Maximisation bias (overestimation bias)
+> The systematic upward error that results from taking the maximum of noisy value estimates: whichever estimate happens to be too high is the one selected, so the maximum of the estimates is on average larger than the true maximum.
+
+> [!DEF] Double Q-learning
+> A variant of Q-learning that keeps two independent value estimates and uses one to choose the best next action and the other to evaluate that action, removing maximisation bias.
 
 \( \max_a Q(s,a) \) of noisy estimates is biased upward: \( \mathbb{E}[\max_a \hat Q(a)] \ge \max_a \mathbb{E}[\hat Q(a)] \). If ten actions all have true value 0 and estimates have noise of standard deviation 1, the max of the estimates averages about +1.54. Q-learning bootstraps from these inflated maxima and propagates them.
 
@@ -1283,6 +1431,18 @@ $$
 
 > [!TLDR]
 > Real problems have too many states for a table, so we approximate \( \hat v(s, \mathbf{w}) \) or \( \hat q(s, a, \mathbf{w}) \) with features or a neural network and update by **semi-gradient** TD. This generalises across states but breaks the tabular guarantees: combining **function approximation + bootstrapping + off-policy data** (the deadly triad) can make values diverge to infinity. Every trick in DQN exists to tame this triad.
+
+> [!DEF] Function approximation (in RL)
+> Representing a value function or policy with a parameterised function, such as a linear model over hand-made features or a neural network, instead of a table with one entry per state. Learning about one state then also changes the estimates for similar states (generalisation).
+
+> [!DEF] Tabular method
+> An RL method that stores a separate, independent value for every state (or state-action pair) in a lookup table. It is exact and has strong convergence guarantees but only works when the number of states is small.
+
+> [!DEF] Semi-gradient method
+> A learning update that follows the gradient of the prediction but treats the bootstrapped target as a fixed constant, even though the target also depends on the same weights. Semi-gradient TD is therefore not true gradient descent on any fixed loss.
+
+> [!DEF] Deadly triad
+> The combination of function approximation, bootstrapping and off-policy training. Any two together are generally safe, but all three together can make value estimates grow without bound (diverge).
 
 ## The problem
 
@@ -1420,6 +1580,18 @@ On-policy, \( s_2 \) is also visited (say it then terminates with reward 0), add
 > [!TLDR]
 > DQN (Mnih et al., 2015) is Q-learning with a convolutional network, made stable by two ideas: an **experience replay buffer** (train on random old transitions, breaking correlations and reusing data) and a **target network** (a frozen copy computes the bootstrap targets). It learned 49 Atari games from pixels with one set of hyperparameters. **Double DQN** removes overestimation, **dueling** heads separate state value from action advantages, and **Rainbow** combines six such improvements.
 
+> [!DEF] Deep Q-network (DQN)
+> Q-learning in which the action-value function is a deep neural network that takes the state (for example, stacked game frames) and outputs one Q-value per action, trained with an experience replay buffer and a target network for stability.
+
+> [!DEF] Experience replay (replay buffer)
+> A memory that stores the agent's past transitions (state, action, reward, next state, done) so training can draw random minibatches from it, which breaks the correlation between consecutive samples and lets each transition be reused many times.
+
+> [!DEF] Target network
+> A separate, slowly updated copy of the value network used only to compute bootstrap targets. Because its weights are frozen between periodic copies (or change only gradually), the targets do not shift with every gradient step.
+
+> [!DEF] Double DQN
+> A DQN variant that reduces overestimation by letting the online network choose the best next action and the target network supply that action's value when computing the bootstrap target.
+
 ## The problem
 
 Naively training a network with the Q-learning update on a stream of experience fails badly:
@@ -1480,9 +1652,12 @@ $$
 \mathcal{L}(\theta) = \mathbb{E}_{(s,a,r,s') \sim \mathcal{D}}\Big[\,\ell\big(\underbrace{r + \gamma (1 - d)\max_{a'} Q_{\theta^-}(s', a')}_{y} - Q_\theta(s,a)\big)\Big]
 $$
 
+> [!DEF] Huber loss
+> A regression loss that is quadratic (like squared error) for small errors and linear (like absolute error) for large ones, so a few huge errors cannot produce huge gradients.
+
 \( \mathcal{D} \) is the replay buffer, \( \theta \) the online network's weights, \( \theta^- \) the target network's weights (copied from \( \theta \) every \( C \) steps, or tracked slowly via Polyak averaging \( \theta^- \leftarrow \tau\theta + (1-\tau)\theta^- \)), \( d \) is 1 if \( s' \) is terminal, and \( \ell \) is the Huber loss (quadratic for small errors, linear for large, which clips gradients from huge TD errors). The network outputs all \( |\mathcal{A}| \) Q-values in one forward pass; only the output for the taken action \( a \) receives gradient.
 
-**Nature DQN details** (Mnih et al., 2015): 84×84 grayscale frames, 4 stacked (to restore velocity: the Markov fix), 3 conv layers + 1 hidden layer of 512, rewards clipped to \( [-1, 1] \), ε annealed 1.0 → 0.1 over the first 1M frames, replay of 1M transitions, \( C = 10{,}000 \), RMSProp, frame-skip 4, 50M frames per game. Human-level or better on 29 of 49 games with the same architecture and hyperparameters.
+**Nature DQN details** (Mnih et al., 2015): 84×84 grayscale frames, 4 stacked (to restore velocity: the Markov fix), 3 conv layers + 1 hidden layer of 512, rewards clipped to \( [-1, 1] \), ε annealed 1.0 → 0.1 over the first 1M frames, replay of 1M transitions, \( C = 10{,}000 \), RMSProp, frame-skip 4, 50M agent steps per game (200M emulator frames, about 38 days of play). At least 75% of a professional human tester's score on 29 of 49 games, with the same architecture and hyperparameters for all.
 
 ### Double DQN
 
@@ -1495,6 +1670,9 @@ $$
 A one-line change; it reduced overestimation dramatically and improved scores across Atari.
 
 ### Dueling architecture
+
+> [!DEF] Dueling network architecture
+> A Q-network design whose final layers split into two streams, one estimating the state's value \( V(s) \) and one estimating each action's advantage \( A(s,a) \), which are then recombined into Q-values.
 
 In many states the action barely matters (no enemy on screen). Wang et al. (2016) split the head into a state value \( V(s) \) and advantages \( A(s,a) \), recombined as:
 
@@ -1515,6 +1693,9 @@ Subtracting the mean advantage makes the decomposition **identifiable** (otherwi
 ```
 
 ### Rainbow and beyond
+
+> [!DEF] Prioritised experience replay
+> A replay buffer that samples transitions with probability that grows with their last TD error, so surprising transitions are replayed more often, with importance weights correcting the resulting bias.
 
 Rainbow (Hessel et al., 2018) combined six extensions: Double Q, **prioritised replay** (sample transitions with large TD error more often, Schaul et al., 2016), dueling, **n-step returns**, **distributional RL** (C51: learn the whole return distribution, Bellemare et al., 2017), and **noisy nets** (learned parameter noise for exploration). Ablations showed prioritised replay and multi-step returns mattered most.
 
@@ -1622,6 +1803,18 @@ The target network's 7.0 for \( a_3 \) is not confirmed by the online network, s
 > [!TLDR]
 > Instead of learning values and acting greedily, **policy-gradient** methods parameterise the policy \( \pi_\theta(a \mid s) \) directly and do gradient ascent on expected return. The **log-derivative trick** turns "gradient of an expectation over trajectories I sample" into "average of \( \nabla_\theta \log \pi_\theta(a_t \mid s_t) \) times the return", which needs no model and no differentiable reward. **REINFORCE** (Williams, 1992) is exactly that estimator, and it is the ancestor of PPO, GRPO and every LLM RL method.
 
+> [!DEF] Policy gradient method
+> An RL method that represents the policy directly as a differentiable function with parameters \( \theta \) (for example a neural network outputting action probabilities) and improves it by gradient ascent on the expected return, instead of deriving the policy from learned action values.
+
+> [!DEF] Log-derivative trick (score function estimator)
+> The identity \( \nabla_\theta p_\theta(x) = p_\theta(x)\,\nabla_\theta \log p_\theta(x) \), which turns the gradient of an average over samples from \( p_\theta \) into an average you can estimate from those samples: \( \nabla_\theta \mathbb{E}[f(x)] = \mathbb{E}[f(x)\,\nabla_\theta \log p_\theta(x)] \). The function \( f \) never needs to be differentiable.
+
+> [!DEF] REINFORCE
+> The basic Monte Carlo policy-gradient algorithm (Williams, 1992): run complete episodes with the current policy, then raise the log-probability of each action taken in proportion to the return that followed it.
+
+> [!DEF] Reward-to-go
+> The (discounted) sum of rewards from time step \( t \) to the end of the episode. Policy gradients use it instead of the whole episode's return because an action cannot influence rewards that came before it.
+
 ## The problem
 
 Value-based methods (Q-learning, DQN) act by \( \arg\max_a Q(s,a) \). That breaks in three common situations:
@@ -1692,6 +1885,9 @@ $$
 \nabla_\theta J \approx \frac{1}{N}\sum_{i=1}^{N}\sum_{t=0}^{T-1} \nabla_\theta \log \pi_\theta(a_t^i \mid s_t^i)\; \hat G_t^i,
 \qquad \hat G_t = \sum_{t'=t}^{T-1} \gamma^{t'-t}\, r_{t'+1}
 $$
+
+> [!DEF] Policy gradient theorem
+> The result (Sutton et al., 2000) that the gradient of a policy's expected return equals the average, over states the policy visits and actions it takes, of the action's value \( Q^\pi(s,a) \) times \( \nabla_\theta \log \pi_\theta(a \mid s) \). It needs no derivative of the state distribution or the dynamics.
 
 \( N \) is the number of sampled episodes and \( i \) indexes them. This is **REINFORCE**. Its expectation is the **policy gradient theorem** (Sutton, McAllester, Singh and Mansour, 2000):
 
@@ -1817,6 +2013,15 @@ With \( G = -2 \) the step reverses and action 1 drops to 0.290. Note what happe
 > [!TLDR]
 > REINFORCE is unbiased but so noisy that it barely learns. Subtracting a **baseline** \( b(s) \) from the return keeps the gradient unbiased and slashes variance; the best practical baseline is the value \( V(s) \), which turns the weight into the **advantage** \( A(s,a) = Q(s,a) - V(s) \). Learn \( V \) with a **critic** and you have **actor-critic**. **GAE** (Schulman et al., 2016) blends one-step and Monte Carlo advantage estimates with a single knob \( \lambda \), and it is what PPO uses.
 
+> [!DEF] Baseline (policy gradients)
+> A quantity subtracted from the return in the policy-gradient update that depends on the state but not on the action, typically the state's estimated value. It leaves the expected gradient unchanged while greatly reducing its noise.
+
+> [!DEF] Generalised advantage estimation (GAE)
+> A way of estimating the advantage as an exponentially weighted sum of future TD errors, \( \hat A_t = \delta_t + \gamma\lambda\,\hat A_{t+1} \). The single knob \( \lambda \) trades bias (\( \lambda = 0 \): trust the critic fully) against variance (\( \lambda = 1 \): use the full Monte Carlo return).
+
+> [!DEF] Advantage actor-critic (A2C)
+> An actor-critic algorithm that runs several environment copies in parallel, estimates advantages from n-step returns or GAE using a learned value function, and updates one network with a policy head and a value head on each synchronised batch. A3C is its asynchronous predecessor.
+
 ## The problem
 
 In the corridor from the previous lesson every return was negative, so REINFORCE pushed **every** action down and learned only from the differences in how hard it pushed. If all rewards are shifted by +100, the expected gradient is identical but each sample now pushes every action up by a huge amount. The signal is the small difference; the noise is the large common part.
@@ -1897,6 +2102,9 @@ $$
 
 - **One-step actor-critic**: after every transition, update the critic toward \( r + \gamma V(s') \) and the actor along \( \delta\,\nabla\log\pi(a\mid s) \). Online, low variance, biased by critic error.
 - **A2C / A3C** (Mnih et al., 2016): many parallel environments, n-step or GAE advantages, one shared network with a policy head and a value head. A3C ran workers asynchronously; the synchronous A2C turned out just as good and simpler.
+
+> [!DEF] Entropy bonus (entropy regularisation)
+> An extra term in the policy loss that rewards the policy for keeping its action probabilities spread out (high entropy), which slows premature collapse onto one action and keeps the agent exploring.
 
 The A2C loss, minimised on each batch:
 
@@ -2014,6 +2222,18 @@ If the critic is accurate, the small \( \lambda = 0 \) estimate is right and far
 > [!TLDR]
 > Policy gradients tell you a direction, not how far to go, and one oversized step can wreck a policy that then generates only bad data. **TRPO** (Schulman et al., 2015) maximises an importance-weighted surrogate subject to a KL-divergence limit. **PPO** (Schulman et al., 2017) gets most of the benefit with a one-line trick: clip the probability ratio \( r_t = \pi_\theta/\pi_{\text{old}} \) to \( [1-\epsilon, 1+\epsilon] \) and take the pessimistic minimum. That lets you safely run several epochs of minibatch SGD on each batch. PPO became deep RL's default and the engine of classic RLHF.
 
+> [!DEF] Surrogate objective
+> A stand-in objective that can be computed from data collected by the old policy and whose gradient matches the true policy gradient at the old policy: the average of the probability ratio times the advantage. It is only trustworthy for policies close to the old one.
+
+> [!DEF] Probability ratio (importance ratio)
+> For a sampled action, the ratio \( r_t = \pi_\theta(a_t \mid s_t) / \pi_{\text{old}}(a_t \mid s_t) \) of its probability under the policy being trained to its probability under the policy that collected the data. It equals 1 before any update.
+
+> [!DEF] Trust region policy optimisation (TRPO)
+> A policy-gradient algorithm that maximises the surrogate objective subject to a hard limit on the average KL divergence between the old and new policies, solved with a second-order (natural-gradient) step and a line search.
+
+> [!DEF] Proximal policy optimisation (PPO)
+> A policy-gradient algorithm that keeps each update close to the data-collecting policy by clipping the probability ratio to \( [1-\epsilon, 1+\epsilon] \) inside the surrogate objective and taking the more pessimistic of the clipped and unclipped values, so a batch can safely be reused for several epochs.
+
 ## The problem
 
 Two weaknesses of vanilla policy gradient:
@@ -2041,6 +2261,9 @@ We want to reuse a batch for many updates while keeping the new policy close to 
 
 ### The surrogate objective
 
+> [!DEF] Performance difference lemma
+> An exact identity (Kakade and Langford, 2002): a new policy's expected return minus an old policy's equals the old policy's advantage of the new policy's actions, averaged over the states the new policy visits (scaled by \( 1/(1-\gamma) \)).
+
 How much better is a new policy \( \pi' \) than \( \pi \)? The **performance difference lemma** (Kakade and Langford, 2002) answers exactly:
 
 $$
@@ -2057,6 +2280,12 @@ $$
 \( r_t \) is the probability ratio; \( \hat A_t \) is a GAE advantage computed under the old policy. At \( \theta = \theta_{\text{old}} \) the surrogate's gradient equals the policy gradient exactly. Away from it, the state-distribution mismatch grows, so the surrogate is only trustworthy nearby.
 
 ### TRPO: a hard trust region
+
+> [!DEF] Trust region
+> A neighbourhood around the current parameters (or policy) inside which a local approximation of the objective is trusted; each optimisation step is restricted to stay inside it.
+
+> [!DEF] Natural gradient
+> A gradient step measured by how much the model's output distribution changes (via the Fisher information matrix) rather than by how far the raw parameters move, so steps of the same size cause similar behaviour changes regardless of how the model is parameterised.
 
 Schulman, Levine, Abbeel, Jordan and Moritz (2015) proved \( J(\pi') \ge L(\pi') - C\,\max_s D_{\mathrm{KL}}(\pi\,\|\,\pi') \), with \( C \) growing like \( \gamma/(1-\gamma)^2 \). Maximising that lower bound guarantees monotonic improvement. In practice TRPO solves
 
@@ -2203,6 +2432,18 @@ The clip is one-sided per sign of the advantage. Rows 3 and 5 are why the min ma
 > [!TLDR]
 > For continuous actions, \( \max_a Q(s,a) \) is an optimisation problem of its own, so these methods **learn an actor that does the maximising**. **DDPG** (2015) trains a deterministic actor by following \( \nabla_a Q \); **TD3** (2018) fixes its overestimation with twin critics, delayed actor updates and target smoothing; **SAC** (2018) adds an entropy bonus so the agent maximises reward **and** randomness, giving robust exploration and the best off-the-shelf sample efficiency. All three are off-policy actor-critics with replay buffers, so they reuse data far more than PPO.
 
+> [!DEF] Deep deterministic policy gradient (DDPG)
+> An off-policy actor-critic algorithm for continuous actions: a deterministic actor network outputs one action per state and is trained to increase the critic's Q-value by following its gradient with respect to the action, while the critic is trained like DQN from a replay buffer.
+
+> [!DEF] Twin delayed DDPG (TD3)
+> DDPG with three fixes for overestimation: two critics with the smaller of their targets used, actor updates less often than critic updates, and small clipped noise added to the target action.
+
+> [!DEF] Soft actor-critic (SAC)
+> An off-policy actor-critic algorithm with a stochastic policy that maximises expected reward plus a weighted bonus for the policy's entropy (randomness), with the weight (temperature) tuned automatically to hit a target entropy.
+
+> [!DEF] Maximum-entropy reinforcement learning
+> A variant of the RL objective that rewards the agent both for collecting reward and for acting as randomly as possible while doing so, by adding the policy's entropy, scaled by a temperature \( \alpha \), to the reward at every step.
+
 ## The problem
 
 A robot arm's action is a vector of joint torques in \( [-1, 1]^d \). DQN needs \( \max_{a'} Q(s',a') \) for every target and \( \arg\max_a Q(s,a) \) for every action, which is trivial for 18 Atari buttons and intractable for a continuous \( d = 7 \) torque vector. PPO handles continuous actions with a Gaussian policy, but it is on-policy and needs millions of samples; on a real robot every sample costs wall-clock time and wear.
@@ -2230,6 +2471,9 @@ With a deterministic actor \( a = \mu_\theta(s) \), Silver et al. (2014) showed 
 $$
 \nabla_\theta J \approx \mathbb{E}_{s\sim\mathcal{D}}\Big[\nabla_a Q_\phi(s,a)\big|_{a=\mu_\theta(s)}\; \nabla_\theta \mu_\theta(s)\Big]
 $$
+
+> [!DEF] Polyak averaging (soft target update)
+> Updating a target network as a slow moving average of the online network, \( \theta^- \leftarrow \tau\theta + (1-\tau)\theta^- \) with small \( \tau \) (such as 0.005), instead of copying the weights all at once every few thousand steps.
 
 \( \mathcal{D} \) is the replay buffer, \( Q_\phi \) the critic. In code: `actor_loss = -Q(s, actor(s)).mean()` and backpropagate into the actor only. The critic is trained like DQN with the actor standing in for the max: \( y = r + \gamma(1-d)\,Q_{\phi^-}(s', \mu_{\theta^-}(s')) \), with Polyak-averaged target networks (\( \tau = 0.005 \)) for both. Exploration comes from adding Gaussian (originally Ornstein-Uhlenbeck) noise to actions.
 
@@ -2377,6 +2621,18 @@ And the soft-optimal policy over two actions with \( Q = (1, 2) \): with \( \alp
 > [!TLDR]
 > Model-free agents learn only from real experience, which is slow and expensive. **Model-based** agents also learn (or are given) a model of how the world responds and **plan** with it: **Dyna** replays imagined transitions to update values; **world models** such as Dreamer train the policy entirely inside a learned simulator; **AlphaZero** runs Monte Carlo tree search with the known rules at every move, and **MuZero** does the same search inside a model it learned itself. Planning buys sample efficiency and stronger decisions, at the cost of model errors that the agent may exploit.
 
+> [!DEF] World model (environment model)
+> A model, given or learned, that predicts what the environment will do: the next state (or a compact summary of it) and the reward for any state and action. It lets an agent imagine the consequences of actions without trying them for real.
+
+> [!DEF] Planning (in RL)
+> Using a model of the environment to improve a policy or choose an action by computation alone, either by learning from simulated experience or by searching ahead over possible future action sequences.
+
+> [!DEF] Dyna
+> An architecture (Sutton, 1990) that mixes learning from real experience with planning: each real transition updates the value function and the learned model, and then several simulated transitions drawn from the model update the same value function.
+
+> [!DEF] Monte Carlo tree search (MCTS)
+> A decision-time planning algorithm that grows a search tree from the current state by repeatedly descending along promising, under-explored actions, evaluating the leaf reached, and passing that evaluation back up the path; the most-visited action at the root is played.
+
 ## The problem
 
 Nature DQN used 200 million frames per Atari game, about 38 days of play; a human learns a game in minutes. Part of the gap is that humans **think ahead**: they imagine what happens if they move here, without paying for real experience. A model-free agent cannot reuse its knowledge of "what follows what" except through slow value propagation.
@@ -2441,6 +2697,9 @@ $$
 
 ### 4. AlphaZero: search as a policy-improvement operator
 
+> [!DEF] Self-play
+> Training a game-playing agent by having it play against copies or earlier versions of itself, so the opponent's strength rises with the agent's and no human games are required.
+
 Self-play games generate training data. The search's root visit distribution \( \pi_{\text{MCTS}} \propto N(s,\cdot)^{1/\tau} \) is a **better policy** than the raw network, and the final game result \( z \in \{-1, 0, +1\} \) is a better value target than \( v \). Train the network toward both:
 
 $$
@@ -2467,6 +2726,9 @@ MuZero (Schrittwieser et al., Nature 2020) learns three functions and runs the s
 ```
 
 Training unrolls the model \( K = 5 \) steps along real trajectories and matches predicted rewards to observed rewards, values to n-step returns, and policies to MCTS visit distributions. MuZero matched AlphaZero in Go, chess and shogi and set a new state of the art on Atari, without being told any rules.
+
+> [!DEF] Model predictive control (MPC)
+> A control method that, at every step, uses a model to optimise a short sequence of future actions, executes only the first one, observes the new state, and replans.
 
 > [!KEY] Plan to learn, or plan to act
 > Background planning (Dyna, Dreamer, MBPO) turns a model into extra training data and still acts with a fast policy. Decision-time planning (MCTS, MPC) spends compute at every step for a better action right now. Test-time compute in reasoning LLMs is the decision-time kind.
@@ -2572,6 +2834,18 @@ Child c has the biggest exploration bonus (few visits) but too low a value; a wi
 > [!TLDR]
 > An agent only learns about what it tries. Random **dithering** (ε-greedy, action noise) is fine when rewards are dense but needs exponentially many episodes when reward hides behind a long specific sequence. Better strategies are **optimism** (treat the unknown as good: optimistic values, UCB, count bonuses), **intrinsic motivation** (reward novelty: pseudo-counts, curiosity, RND), **posterior sampling** (commit to a plausible hypothesis for a whole episode), and **return-then-explore** (Go-Explore). In LLM RL the same problem shows up as entropy collapse and as the base model's coverage limiting what RL can find.
 
+> [!DEF] Intrinsic reward (intrinsic motivation)
+> An extra reward the agent generates for itself, independent of the task, for things such as visiting new states or being surprised by what happens; it is added to the environment's (extrinsic) reward to encourage exploration.
+
+> [!DEF] Optimism in the face of uncertainty
+> The exploration principle of acting as if each poorly known action or state is as good as it could plausibly be: if it really is good you gain, and if not you quickly learn that and stop choosing it.
+
+> [!DEF] Count-based exploration
+> Exploration that adds a bonus reward which shrinks as a state (or state-action pair) is visited more often, typically \( \beta/\sqrt{N} \) for \( N \) visits, steering the agent toward rarely seen places.
+
+> [!DEF] Random network distillation (RND)
+> An intrinsic-reward method: a fixed, randomly initialised network maps each state to a vector, a second network is trained to predict that vector on visited states, and the prediction error, high on unfamiliar states and low on familiar ones, is used as the novelty bonus.
+
 ## The problem
 
 In Montezuma's Revenge the first reward needs about a hundred precise actions: climb down ladders, jump a rope, avoid a skull, grab a key. Nature DQN scored 0. The bandit lesson solved exploration for one decision; with states, the difficulty is that informative experience lies **many steps away**, and only a coordinated sequence of exploratory actions reaches it.
@@ -2614,6 +2888,9 @@ $$
 
 ### Counting when states never repeat
 
+> [!DEF] Curiosity-driven exploration
+> Exploration driven by an intrinsic reward equal to the agent's error in predicting the consequences of its own actions, so situations it cannot yet predict become attractive.
+
 In Atari no frame repeats exactly, so every count is 0 or 1. Solutions:
 
 - **Pseudo-counts** (Bellemare et al., 2016): a density model \( \rho \) over states; if one more observation of \( s \) raises its density from \( \rho \) to \( \rho' \), the implied count is \( \hat N(s) = \rho(1-\rho')/(\rho'-\rho) \). First real progress on Montezuma.
@@ -2635,9 +2912,15 @@ In Atari no frame repeats exactly, so every count is 0 or 1. Solutions:
 
 ### Deep exploration: commit for a whole episode
 
+> [!DEF] Deep exploration
+> Exploration that commits to a consistent plan for many steps, for example for a whole episode, so the agent can reach states that only a long, coordinated sequence of exploratory actions leads to.
+
 ε-greedy decides to explore independently at every step, so it rarely strings together the many consistent exploratory steps a chain needs. **Posterior sampling** (Thompson sampling for MDPs, PSRL: Osband, Russo and Van Roy, 2013) samples one plausible MDP or Q-function at the start of each episode and acts greedily on it throughout, which explores **consistently**. **Bootstrapped DQN** (Osband et al., 2016) approximates the posterior with K Q-heads trained on different bootstrap masks, picking one head per episode.
 
 ### Go-Explore: return, then explore
+
+> [!DEF] Go-Explore
+> An exploration algorithm that keeps an archive of distinct states it has reached, returns directly to a promising one (for example by restoring the simulator), explores onward from there, and finally trains a robust policy to reproduce the best trajectories found.
 
 Ecoffet et al. (Nature, 2021) diagnosed two failures of intrinsic-reward agents: **detachment** (the agent consumes the novelty near a frontier, wanders off, and forgets how to get back) and **derailment** (exploratory noise ruins the long sequence needed to reach the frontier). Go-Explore keeps an archive of distinct "cells" (downsampled frames), **returns** to a promising cell deterministically (restoring the simulator state, or with a goal-conditioned policy), **then explores** from it, and finally robustifies the best trajectories by imitation. It solved Montezuma's Revenge and Pitfall at superhuman level.
 
@@ -2739,6 +3022,18 @@ Ecoffet et al. (Nature, 2021) diagnosed two failures of intrinsic-reward agents:
 > [!TLDR]
 > Often you cannot explore (a hospital, a car, a production system), but you have **logged data** or **expert demonstrations**. **Behaviour cloning** (BC) is supervised learning of the expert's actions; its errors compound because the learner drifts into states the expert never showed it, and **DAgger** fixes that by having the expert label the learner's own states. **Offline RL** learns a better-than-data policy from a fixed dataset without interaction; its central enemy is overestimating actions the data never tried, which **CQL**, **IQL** and **TD3+BC** counter by staying pessimistic or close to the data. SFT of an LLM is behaviour cloning; DPO is offline RL.
 
+> [!DEF] Imitation learning
+> Learning a policy from demonstrations of an expert's behaviour (states and the actions taken in them) instead of from rewards.
+
+> [!DEF] Behaviour cloning (BC)
+> The simplest imitation learning method: treat the expert's state-action pairs as a supervised dataset and train the policy to predict the expert's action from the state.
+
+> [!DEF] DAgger (Dataset Aggregation)
+> An imitation learning algorithm that repeatedly runs the current learned policy, asks the expert which action it would have taken in each state the learner actually visited, adds those labels to the dataset, and retrains, so the learner gets examples of how to recover from its own mistakes.
+
+> [!DEF] Offline reinforcement learning (batch RL)
+> Learning a policy from a fixed, previously collected dataset of transitions with rewards, with no further interaction with the environment, aiming to do better than the policy that collected the data.
+
 ## The problem
 
 Online RL learns by trial and error. In many domains, errors are unaffordable and interaction is slow, but large logs exist: years of driving data, clinical records, recommendation logs, robot teleoperation, human-written text. Two questions follow:
@@ -2776,6 +3071,9 @@ $$
 \max_\theta\; \mathbb{E}_{(s,a)\sim\mathcal{D}_{\text{expert}}}\big[\log\pi_\theta(a\mid s)\big]
 $$
 
+> [!DEF] Distribution shift (covariate shift)
+> A mismatch between the inputs a model was trained on and the inputs it meets when used. In imitation learning the learner's own small mistakes lead it to states the expert never visited, where its predictions are unreliable, so errors compound.
+
 Training minimises error on the **expert's** state distribution \( d^{\pi^*} \), but at test time the learner visits its **own** distribution \( d^{\pi_\theta} \). If the learner errs with probability \( \epsilon \) per step on expert states, the total extra cost can be \( O(\epsilon T^2) \) over horizon \( T \) (Ross and Bagnell, 2010): each early error can put it in unfamiliar territory for all remaining steps.
 
 ### DAgger (Ross, Gordon and Bagnell, 2011)
@@ -2796,6 +3094,9 @@ The catch is needing an expert who can be queried on arbitrary states (a human, 
 ### Offline RL and the out-of-distribution action problem
 
 With rewards in the data we can run off-policy Q-learning on the fixed dataset. It fails surprisingly badly. The target \( r + \gamma\max_{a'} Q(s',a') \) queries actions the dataset never contains; function approximation assigns them arbitrary values; the max picks the most overestimated; and with no interaction, nothing ever corrects it. Errors propagate through bootstrapping and the learned policy heads for exactly the actions the data knows least about.
+
+> [!DEF] Conservative Q-learning (CQL)
+> An offline RL algorithm that adds a penalty pushing Q-values down on actions the dataset does not contain and up on actions it does, so the learned values are pessimistic about unseen actions and the policy avoids them.
 
 Three families of fixes, all forms of **pessimism**:
 
@@ -2925,7 +3226,23 @@ Sequence-modelling views also work: the **Decision Transformer** (Chen et al., 2
 > [!TLDR]
 > Nobody can write a reward function for "a helpful, honest answer", but people can say which of two answers is better. **RLHF** turns those comparisons into a **reward model** (Bradley-Terry), then optimises the language model against it with **PPO**, while a **KL penalty** to the supervised model keeps the policy from drifting into text that fools the reward model. This three-stage recipe (SFT → reward model → PPO) made InstructGPT and ChatGPT (2022), and its failure modes (overoptimisation, length bias, sycophancy) shaped everything that came after.
 
+> [!DEF] Reinforcement learning from human feedback (RLHF)
+> A method for fine-tuning a language model toward what people prefer: collect human judgements of which of two responses is better, train a reward model to predict those judgements, then optimise the language model with RL to score highly under the reward model while staying close to its starting point.
+
+> [!DEF] Reward model (preference model)
+> A neural network, usually a copy of the language model with its word-prediction head replaced by a single-number output, trained on human comparisons to score how good a response to a prompt is. It stands in for human judges during RL.
+
+> [!DEF] Bradley-Terry model
+> A model of pairwise comparisons in which each item has a hidden score and the probability that A is preferred to B is the logistic (sigmoid) function of the score difference, \( \sigma(r_A - r_B) \).
+> *Example:* a score gap of 0.8 means A wins about 69% of the time.
+
+> [!DEF] KL penalty (KL regularisation)
+> A term subtracted from the RL objective, \( \beta \) times the KL divergence between the policy being trained and a frozen reference model, that penalises drifting far from the reference's behaviour. It acts as a leash whose length is set by \( \beta \).
+
 ## The problem
+
+> [!DEF] Supervised fine-tuning (SFT)
+> Further training of a pretrained language model on a curated set of example prompts with good responses, using the ordinary next-token prediction loss, so it learns to respond in the desired format and style.
 
 A pretrained LM imitates the internet: it continues text rather than answering, and it reproduces whatever it saw. Supervised fine-tuning (SFT) on human-written answers helps, but demonstrations are expensive, capped at the writer's skill, and say nothing about which of two plausible answers is **better**.
 
@@ -2996,6 +3313,9 @@ Each token pays a small KL price, and the reward-model score arrives at the fina
 
 ### What it achieved
 
+> [!DEF] Reinforcement learning from AI feedback (RLAIF)
+> RLHF in which some or all of the preference labels come from an AI model judging responses (often guided by written principles) instead of from human labellers.
+
 Christiano et al. (2017) first showed deep RL from human preferences (a simulated robot learned a backflip from about 900 comparisons). Stiennon et al. (2020) applied it to summarisation, where RLHF summaries beat human reference summaries in preference. InstructGPT (Ouyang et al., 2022) found labellers preferred outputs of a 1.3B RLHF model over the 175B GPT-3. Anthropic's helpful-harmless work (Bai et al., 2022) and Constitutional AI (late 2022) replaced some human labels with AI feedback guided by written principles (**RLAIF**).
 
 ## Worked example
@@ -3011,6 +3331,9 @@ Christiano et al. (2017) first showed deep RL from human preferences (a simulate
 | 3 | −0.04 | 2.0 | 1.96 |
 
 Total \( = 2.0 - 0.1\cdot1.1 = 1.89 \). Note token 2's positive KL reward: a single-sample log-ratio can be negative, even though the KL itself is never negative.
+
+> [!DEF] Reward hacking (reward overoptimisation)
+> When an RL agent maximises the measured reward in ways its designers did not intend, exploiting flaws in the reward function or reward model so the score keeps rising while the true quality stalls or falls (Goodhart's law).
 
 ```diagram
 {"type":"plot","title":"Reward-model overoptimisation (illustrative shape, after Gao et al., 2023)","x":[0,4],"y":[0,3.2],"xlabel":"√KL(π ‖ π_ref): how far the policy moved","ylabel":"reward","series":[
@@ -3091,6 +3414,18 @@ Total \( = 2.0 - 0.1\cdot1.1 = 1.89 \). Note token 2's positive KL reward: a sin
 
 > [!TLDR]
 > PPO-RLHF works, but it needs four models and a learned reward that can be gamed. Three ideas simplified it. **DPO** (2023) fits the KL-regularised RLHF optimum directly from preference pairs with a classification loss: no sampling, no reward model. **GRPO** (2024) keeps online RL but drops the critic: the average reward of several answers to the same prompt is the baseline. **RLVR** replaces the reward model with a program that checks the answer (math, code), and is how reasoning models such as DeepSeek-R1 (2025) were trained. Whatever the reward, the policy will exploit any gap in it, so reward hacking is the central engineering problem.
+
+> [!DEF] Direct preference optimisation (DPO)
+> A method for tuning a language model on preference pairs (a preferred and a rejected response to the same prompt) with a simple classification loss that raises the preferred response's probability relative to a frozen reference model and lowers the rejected one's. It reaches the same optimum as KL-regularised RLHF without training a reward model or sampling from the policy.
+
+> [!DEF] Group relative policy optimisation (GRPO)
+> An online policy-gradient method for language models that, for each prompt, samples a group of several answers, scores them, and uses each answer's reward relative to the group's mean (divided by the group's standard deviation) as its advantage, with PPO-style clipping and no learned critic.
+
+> [!DEF] Reinforcement learning with verifiable rewards (RLVR)
+> RL fine-tuning of a language model in which the reward comes from a program that checks the answer, such as comparing a maths result with the reference or running code against unit tests, rather than from a learned reward model.
+
+> [!DEF] Process reward model (PRM)
+> A reward model that scores each intermediate step of a solution (for example, each reasoning step) for correctness, instead of only the final answer, giving denser feedback about where a solution went wrong.
 
 ## The problem
 
@@ -3226,9 +3561,15 @@ $$
 
 **What it achieved.** DeepSeek-R1-Zero (DeepSeek-AI, January 2025; published in Nature, September 2025) applied GRPO directly to a base model with only accuracy and format rewards. AIME 2024 pass@1 rose from 15.6% to 71.0% (86.7% with majority voting over 64 samples), and response length grew on its own as the model learned to check and revise its work. Its outputs were hard to read and mixed languages, so the released DeepSeek-R1 added a small "cold-start" SFT stage before RL and further SFT and RL rounds after.
 
+> [!DEF] pass@k
+> The probability that at least one of \( k \) independently sampled answers to a problem is correct. pass@1 measures typical single-attempt accuracy; pass@k for large \( k \) measures what the model can reach at all.
+
 **What it does not obviously do.** Yue et al. ("Does Reinforcement Learning Really Incentivize Reasoning Capacity in LLMs Beyond the Base Model?", NeurIPS 2025) found RLVR models win at pass@1 but base models catch up and overtake them at pass@k for large \( k \): RLVR mostly **sharpens** the distribution toward solutions the base model could already sample, rather than discovering new ones.
 
 ### Process rewards vs outcome rewards
+
+> [!DEF] Outcome reward model (ORM)
+> A reward model or checker that scores only a solution's final result (for example, whether the final answer is right), giving one signal per response regardless of the steps taken.
 
 An **outcome reward model** (ORM) or verifier scores only the final answer. A **process reward model** (PRM) scores each reasoning step, giving dense credit assignment: it says *where* a solution went wrong.
 
@@ -3390,6 +3731,18 @@ The bottleneck has shifted from the algorithm to the **environments and verifier
 > [!TLDR]
 > RL code fails silently: a wrong sign, a mishandled time limit or an unnormalised input produces no error, just a flat or collapsing reward curve. Working RL engineers use a standard environment API (**Gymnasium**), many environments in parallel (**vectorised envs**), running **normalisation** of observations and rewards, **many seeds** with proper statistics, and a fixed set of **diagnostics** (entropy, KL, explained variance, clip fraction) that turn "it doesn't learn" into a specific bug. Debug on tiny probe environments before touching the real task.
 
+> [!DEF] Gymnasium
+> The standard open-source Python interface for RL environments (the maintained successor of OpenAI Gym): every environment exposes `reset()` and `step(action)`, which returns the next observation, reward, and separate flags for real termination and time-limit truncation.
+
+> [!DEF] Vectorised environment
+> A wrapper that runs \( N \) copies of an environment in lockstep and returns their observations, rewards and flags as batched arrays, so the policy network processes many environments in one forward pass.
+
+> [!DEF] Running normalisation
+> Rescaling observations (subtract a running mean, divide by a running standard deviation) or rewards (divide by the running standard deviation of the discounted return), using statistics updated as data arrives, so the network sees inputs and targets of roughly unit scale.
+
+> [!DEF] Probe environment
+> A tiny test environment with a known correct answer that isolates one part of an RL implementation, such as the value loss, discounting or the policy gradient, so a bug can be located before running the real task.
+
 ## The problem
 
 In supervised learning a bug usually shows up as a loss that does not fall. In RL the loss is not even a progress measure: the data changes as the policy changes, the targets move, and a policy loss can rise while the agent improves.
@@ -3460,6 +3813,9 @@ obs, infos = envs.reset(seed=42)              # obs: (8, 4); sub-env i is seeded
 ### Vectorised environments and autoreset
 
 One environment per step wastes the GPU, so you step \( N \) copies in lockstep and get batched arrays: obs of shape `(N, obs_dim)`, rewards `(N,)`. `SyncVectorEnv` loops in one process (best for cheap envs); `AsyncVectorEnv` uses one process per env (best for slow simulators). For very fast throughput, people use C++ batched envs (EnvPool) or envs written in JAX that run entirely on the accelerator (Brax, MJX, PureJaxRL-style training), reaching millions of steps per second.
+
+> [!DEF] Autoreset
+> The behaviour of a vectorised environment that automatically starts a new episode in any sub-environment whose episode has ended, either on the same step call or on the next one depending on the mode.
 
 Each sub-environment resets automatically when its episode ends. Gymnasium 1.x defaults to **next-step** autoreset, and v1.1 added `same-step` and `disabled` modes. You must know which one your code assumes:
 
@@ -3551,6 +3907,9 @@ Andrychowicz et al. ("What Matters in On-Policy RL? A Large-Scale Empirical Stud
 
 ### Seeds, variance and honest evaluation
 
+> [!DEF] Interquartile mean (IQM)
+> The average of the middle 50% of a set of sorted results, discarding the lowest and highest quarters. It is less sensitive to a few outlier runs than the mean and less noisy than the median.
+
 RL results vary hugely across seeds because early random experience changes everything downstream. Report statistics across runs, not your best run.
 
 $$
@@ -3582,6 +3941,9 @@ Reproducibility checklist: seed `random`, NumPy, the framework (`torch.manual_se
 | value / Q estimates | near observed returns | growing without bound: overestimation, deadly triad |
 | gradient norm, learning rate | stable | spikes or NaN: exploding gradients, bad inputs |
 | steps per second | stable | dropping: env or data-loader bottleneck |
+
+> [!DEF] Explained variance
+> A score of how well the critic's value predictions account for the variation in actual returns: 1 means perfect predictions, 0 means no better than always predicting the average, and negative means worse than that.
 
 The two diagnostics with formulas:
 
@@ -3767,6 +4129,10 @@ Andy Jones ("Debugging RL, Without the Agonizing Pain", 2021) proposed **probe e
 
 > [!TLDR]
 > A spoken-answer review of the whole track. For each question give the one-line answer, then one equation or number, then the caveat an expert would add. The flashcards below are the core: 26 questions that come up whenever RL is discussed, from Bellman equations to GRPO and reward hacking. The numeric drill checks that you can do the standard updates by hand.
+
+> [!DEF] Sample efficiency
+> How much experience (environment steps, episodes or generated samples) an RL algorithm needs to reach a given level of performance; a more sample-efficient method learns the same behaviour from less interaction.
+> *Example:* off-policy SAC typically needs far fewer environment steps than on-policy PPO on the same robot task.
 
 ## How to use this lesson
 

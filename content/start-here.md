@@ -4,6 +4,13 @@
 > [!TLDR]
 > NIGHTSHIFT runs one loop every day: **due cards in the morning, one lesson on the go, focused blocks at night, a recall at 01:00**. Lessons feed flashcards, honest ratings decide when things come back, and the plan re-flows when you miss a day, so you never "fall behind".
 
+> [!DEF] Spaced repetition
+> A study method in which each item is reviewed at gradually lengthening intervals (for example 1 day, 3 days, a week, a month), timed for just before you would forget it; a scheduler sets each next date from how well you recalled the item last time.
+
+> [!DEF] Retrieval practice
+> Learning by pulling information out of memory, such as answering a question with the page hidden, rather than putting it in again by re-reading. Each successful recall makes the memory stronger and slower to fade.
+> *Example:* answering a flashcard before flipping it, or re-solving a problem from a blank editor.
+
 NIGHTSHIFT is one place for four things: **the timetable** (what to do tonight), **the lessons** (what to learn), **the review deck** (so you don't forget it), and **your progress** (so you can see it working).
 
 ## The daily loop
@@ -53,6 +60,9 @@ You will miss days. The plan expects it.
 
 When an interview is scheduled, open **Settings → Interview mode** and enter the company and date. Today switches to a countdown checklist for that interview; the regular plan pauses underneath. Clear the date afterwards and the plan resumes where you left off.
 
+> [!DEF] STAR method
+> A structure for answering behavioural interview questions with a true story in four parts: Situation (the context), Task (what you were responsible for), Action (what you personally did) and Result (the outcome, ideally measured).
+
 > [!INTERVIEW] The week before a real interview
 > Turn on Interview mode as soon as a date is confirmed. Keep doing the morning cards during the countdown: they keep CS fundamentals and STAR stories warm while the checklist focuses your evenings on that company.
 
@@ -81,6 +91,13 @@ Your progress is stored on the device. To use the same progress on laptop and ph
 
 > [!TLDR]
 > Every lesson moves from **problem → picture → mechanism → worked example → code → pitfalls → expert depth → recall**. Diagrams and steppers carry the structure; callouts tell you what kind of paragraph you are reading. Turn on **Deep mode** in Settings to expand the expert sections everywhere.
+
+> [!DEF] Dual coding
+> Storing an idea in memory in two forms at once, words and a picture, so there are two separate routes for recalling it later (from Allan Paivio's dual-coding theory).
+> *Example:* reading how a hash map works while looking at a diagram of keys landing in buckets.
+
+> [!DEF] Stepper
+> In this app, a diagram you advance one frame at a time with Next and Back, used to show a process changing over time, such as an algorithm trace or a network handshake. Predict each frame before revealing it.
 
 ## Why lessons look like this
 
@@ -182,6 +199,20 @@ Select any text in a lesson and press **Highlight**. Everything you highlight is
 > [!TLDR]
 > Memory fades fast unless you **pull it back out** at spaced intervals. Retrieval, spacing, interleaving, explaining in your own words, pictures, and sleep are the six levers that decades of research agree on. Re-reading feels productive but barely moves retention.
 
+> [!DEF] Forgetting curve
+> The pattern, first measured by Hermann Ebbinghaus in 1885, in which memory of newly learned material drops steeply in the first hours and days and then levels off; each well-timed review makes the following decline slower.
+
+> [!DEF] Spacing effect
+> The finding that the same total study time produces longer-lasting memory when it is spread over separate sessions with gaps between them than when it is crammed into one session.
+
+> [!DEF] Interleaving
+> Mixing different kinds of problems or topics within one practice session instead of finishing all problems of one kind before moving on (blocking). It feels harder but trains you to recognise which method a new problem needs.
+> *Example:* a set that alternates a graph problem, a DP problem and a sliding-window problem.
+
+> [!DEF] Desirable difficulty
+> A study condition that makes learning feel slower or harder in the moment but improves long-term memory, a term coined by psychologist Robert Bjork.
+> *Example:* recalling from memory, spacing reviews, interleaving topics, attempting a problem before seeing the solution.
+
 You asked for understanding that lasts, not cramming. Here is what decades of cognitive-science research say actually works. Every feature in this app maps to one of these.
 
 ## 1. The forgetting curve
@@ -224,6 +255,9 @@ Mixing different types of problems (graphs, DP, sliding window) in one session f
 
 ## 5. Elaboration and the Feynman technique
 
+> [!DEF] Feynman technique
+> A self-test for understanding, named after physicist Richard Feynman: explain a concept in plain words as if teaching a beginner, note where you get stuck or fall back on jargon, then return to the material to fill exactly those gaps.
+
 Explaining *why* and *how* things connect builds a web of memory hooks. Richard Feynman's method: explain the idea in plain words to an imaginary beginner; where you get stuck or reach for jargon is exactly what you don't understand yet.
 
 **In the app:** every lesson has an "Explain it back" box. Use it, especially for lessons you rated Shaky.
@@ -236,10 +270,16 @@ Abstract ideas stick when tied to specific examples and pictures: words plus a p
 
 Things that make learning feel harder in the moment (retrieval, spacing, interleaving, struggling with a problem before seeing the solution) are what make it last (Robert Bjork's "desirable difficulties", 1994). If studying feels smooth and easy, you are probably not learning much. Feeling of fluency is not knowledge.
 
+> [!DEF] Illusion of fluency
+> The mistaken sense of knowing something that comes from material feeling familiar or easy to read. It reflects recognition (knowing it when you see it), which is much easier than recall (producing it from memory with no cues).
+
 > [!PITFALL] Mistaking fluency for mastery
 > A lesson that reads smoothly feels learned. That feeling comes from recognition ("I've seen this"), which is far easier than recall ("I can produce this"). Only a closed-book test tells you which one you have.
 
 ## 8. Sleep consolidates memory
+
+> [!DEF] Memory consolidation
+> The process by which a fresh, fragile memory is stabilised and integrated into long-term storage over the hours after learning, much of it during sleep.
 
 Memory is consolidated during sleep, especially deep sleep and REM. Cutting sleep to study more is a bad trade. Your 2am bedtime is fine; keep it **consistent** and protect 7+ hours.
 
@@ -288,6 +328,12 @@ Memory is consolidated during sleep, especially deep sleep and REM. Cutting slee
 
 > [!TLDR]
 > Read a lesson in three moves: **prime** (read the recall questions first), **read for the why** (and predict each worked step), then **retrieve and rate** with the page hidden. The same seven minutes either build durable memory or evaporate, depending on this order.
+
+> [!DEF] Pretesting effect
+> The finding that attempting questions on material before studying it improves later memory of that material, even when the first attempts are wrong, because the questions direct attention to what matters.
+
+> [!DEF] Recognition and recall
+> Two ways of retrieving a memory: recognition is knowing an answer when it is shown to you, while recall is producing it yourself with no cues. Interviews test recall, which is much harder.
 
 A 7-minute lesson can be worth 7 minutes or worth nothing. The difference is how you read it.
 
@@ -357,6 +403,17 @@ Phone lessons are for CS fundamentals because they are explanation-heavy and cod
 > [!TLDR]
 > Interviews test whether you can crack an **unseen** problem, so practise recognising patterns, not memorising solutions. Use a fixed routine per problem (constraints → brute force → pattern → struggle → one hint), log what you missed, and re-solve Shaky problems from a blank editor after 1, 3 and 7 days.
 
+> [!DEF] Problem-solving pattern
+> A reusable algorithmic technique that solves a whole family of interview problems sharing the same underlying structure, recognised by cues in the problem statement.
+> *Example:* "longest contiguous subarray with a property" usually signals the sliding-window pattern.
+
+> [!DEF] Deliberate practice
+> Practice aimed at a specific weakness, done at the edge of your current ability with immediate feedback and correction, as opposed to repeating what you can already do comfortably.
+
+> [!DEF] Error log
+> A running list, one line per problem, recording the specific insight or mistake that stopped you, so later review targets your actual weak points rather than problems in general.
+> *Example:* "Missed that the window can shrink from the left."
+
 The goal is not to have seen every problem. It is to look at an unseen problem and know which tools apply. That skill comes from **patterns + deliberate practice + spaced re-solving**.
 
 ## The per-problem routine
@@ -421,8 +478,12 @@ Once a week, solve two problems timed (40 minutes each), talking out loud, witho
 > [!INTERVIEW] What the interviewer hears
 > Narrate the routine: restate the problem, give an example, state the brute force and its cost, then say "the constraint n ≤ 10⁵ suggests O(n log n), and the contiguous-subarray shape suggests a sliding window". Even before you code, that earns most of the problem-solving signal.
 
+> [!DEF] Loop invariant
+> A statement about the program's variables that is true before a loop starts and stays true after every iteration; it captures why the algorithm is correct.
+> *Example:* in binary search, "if the target exists, it lies between `lo` and `hi`."
+
 > [!DEEP] Why patterns transfer (and when they don't)
-> Research on expertise (e.g. chess and physics studies by Chi, Feltovich and Glaser, 1981) shows experts classify problems by **deep structure** (the principle that solves them) while novices classify by surface features (the story: "it's about trains"). Interleaved practice plus the one-sentence summary forces deep-structure labelling. Transfer fails when you memorise a solution's code without its invariant (what stays true each loop iteration); write the invariant in your error log entry and re-solves become derivations instead of recall.
+> Research on expertise (e.g. Chase and Simon's chess studies, 1973, and the physics study by Chi, Feltovich and Glaser, 1981) shows experts classify problems by **deep structure** (the principle that solves them) while novices classify by surface features (the story: "it's about trains"). Interleaved practice plus the one-sentence summary forces deep-structure labelling. Transfer fails when you memorise a solution's code without its invariant (what stays true each loop iteration); write the invariant in your error log entry and re-solves become derivations instead of recall.
 
 > [!REMEMBER]
 > - Constraints first: they tell you the target complexity.
@@ -447,6 +508,17 @@ Once a week, solve two problems timed (40 minutes each), talking out loud, witho
 
 > [!TLDR]
 > System design interviews grade **reasoning about trade-offs under ambiguity**, not memorised architectures. Learn each building block by what it solves, what it costs and when not to use it; practise case studies by attempting them on a timer *before* reading the reference; and say every decision as "choice, because, cost".
+
+> [!DEF] System design interview
+> An open-ended interview, usually 45 to 60 minutes, in which you design a large software system (such as a chat app or URL shortener) from vague requirements, and are graded on how you clarify needs, choose components and justify trade-offs.
+
+> [!DEF] Trade-off
+> A design choice in which gaining one property means giving up some of another, so the right option depends on which requirement matters most.
+> *Example:* caching makes reads faster but means some users may briefly see stale data.
+
+> [!DEF] Capacity estimation
+> Quick, rough arithmetic (often called back-of-the-envelope maths) to size a system: requests per second, storage per year, bandwidth, so component choices fit the real scale.
+> *Example:* 10 million daily users × 10 requests each ÷ 86,400 seconds ≈ 1,200 requests per second on average.
 
 System design interviews don't test whether you've memorised Twitter's architecture. They test whether you can **reason about trade-offs** under ambiguity and communicate a clear design.
 
@@ -480,6 +552,13 @@ Comparing your attempt with a reference is far more effective than reading the r
 
 ## The trade-off habit
 
+> [!DEF] Eventual consistency
+> A guarantee in a replicated data store that, once writes stop, all copies will converge to the same value, though reads made in the meantime may return slightly out-of-date data.
+
+> [!DEF] Idempotent operation
+> An operation that has the same effect whether it is performed once or several times, so a retried or duplicated request does no extra harm.
+> *Example:* "set order 42 to paid" is idempotent; "add ₹100 to the balance" is not.
+
 Every decision you say out loud should come with its cost: "I'll use Cassandra for the message store **because** writes dominate and we can accept eventual consistency; **the cost is** no cross-partition transactions, which we don't need here."
 
 ```diagram
@@ -495,6 +574,9 @@ Every decision you say out loud should come with its cost: "I'll use Cassandra f
 > Drawing load balancers in minute two, before agreeing what the system must do and at what scale, is the most common way to fail. Requirements and rough numbers decide every later choice.
 
 ## Level expectations
+
+> [!DEF] SDE level (SDE-1, SDE-2)
+> The seniority bands many tech companies use for software development engineers: SDE-1 is entry level (roughly 0 to 2 years), SDE-2 is mid level (roughly 2 to 5 years) and expected to own features with little guidance. Interview bars rise with the level.
 
 For SDE-1/SDE-2, interviewers want a working end-to-end design, sensible component choices, basic capacity estimation, and depth on one or two areas when prompted. You don't need to design a consensus algorithm, but you should know when you'd need one.
 
@@ -521,6 +603,22 @@ For SDE-1/SDE-2, interviewers want a working end-to-end design, sensible compone
 
 > [!TLDR]
 > Learn ML **code-first with just-in-time maths**: Python → maths → classic ML → deep learning → LLMs → the frontier, typing every snippet and annotating tensor shapes. Build one small project per phase, and learn to review AI-written ML code for the classic bugs (leakage, wrong eval mode, shape errors).
+
+> [!DEF] Just-in-time learning
+> Learning a piece of theory at the moment a concrete task needs it, rather than studying all the theory up front; the task supplies the context that makes it stick.
+> *Example:* learning the chain rule while writing backpropagation code.
+
+> [!DEF] Tensor
+> A multi-dimensional array of numbers of one type, the basic data object in PyTorch and other deep-learning libraries; its shape lists the size of each dimension.
+> *Example:* a batch of 32 colour images of 224×224 pixels is a tensor of shape (32, 3, 224, 224).
+
+> [!DEF] Data leakage
+> When information that will not be available at prediction time, usually from the evaluation data, slips into training or preprocessing, making scores look better than real-world performance will be.
+> *Example:* fitting a feature scaler on the whole dataset before splitting it into training and test sets.
+
+> [!DEF] Large language model (LLM)
+> A neural network with billions of learned numbers (parameters), trained on huge amounts of text to predict the next word-piece, which can then answer questions, write code and follow instructions.
+> *Example:* GPT-4, Claude and Llama are LLMs.
 
 You want to read, write, and judge ML code, not only use APIs. The fastest path for an engineer is **code-first with just-in-time math**.
 
@@ -565,6 +663,9 @@ When an assistant writes ML code for you, read it like a reviewer: Where is the 
 
 ## In code: the evaluation loop a reviewer expects
 
+> [!DEF] Dropout
+> A training technique for neural networks that randomly switches off a fraction of units on each training step so the network cannot rely on any single one; it must be turned off (with `model.eval()`) when evaluating.
+
 ```python
 import torch
 
@@ -608,6 +709,15 @@ def evaluate(model, loader, loss_fn):
 > [!TLDR]
 > With a full-time job, the limit is **energy, not hours**. Put the hardest work (DSA) first, work in 50/10 blocks, stop screens at 01:15, and keep the same sleep schedule every day, because sleep is when the night's learning is consolidated. Missed a day? Ten minutes of cards and carry on.
 
+> [!DEF] Energy management
+> Planning work around when your attention and willpower are highest, rather than only around how many hours are free, so the most demanding tasks get your freshest time.
+
+> [!DEF] Focus block
+> A fixed stretch of single-task work with distractions removed, followed by a short real break; this app uses 50 minutes on and 10 minutes off, a longer cousin of the 25/5 Pomodoro technique.
+
+> [!DEF] Weekly review
+> A short, scheduled look back at the past week: what worked, what was skipped and why, and what to change, so the plan adapts instead of being abandoned.
+
 You're working full-time, prepping for interviews, learning ML, and running side projects. The constraint is not time; it's energy. Manage it like a resource.
 
 ## Structure the night
@@ -650,6 +760,9 @@ You're working full-time, prepping for interviews, learning ML, and running side
 
 ## When life happens
 
+> [!DEF] Burnout
+> A state of chronic exhaustion, cynicism and falling effectiveness caused by prolonged overload without enough recovery; once it sets in, output drops far more than the extra hours added.
+
 Missed a day? Do 10 minutes of cards and move on. The plan reflows. Never try to "catch up" by doubling the next day; that's how burnout starts.
 
 > [!PITFALL] The catch-up spiral
@@ -678,6 +791,15 @@ Missed a day? Do 10 minutes of cards and move on. The plan reflows. Never try to
 
 > [!TLDR]
 > Three phases from 9 December: **rebuild the base** (core DSA patterns, design fundamentals, CS, Python and maths), a short break, an **interview sprint** to the 17 January readiness checkpoint, then **go deep on AI** while DSA and design drop to maintenance. DSA runs every day because pattern recognition decays fastest and takes longest to build.
+
+> [!DEF] Mock interview
+> A practice interview run under real conditions: timed, spoken aloud, often with another person playing the interviewer, and followed by feedback.
+
+> [!DEF] Interview loop
+> The final round of a hiring process: a set of back-to-back interviews, typically four to six, covering coding, system design and behavioural questions, held on one day or across a few days.
+
+> [!DEF] Maintenance practice
+> A low, steady dose of practice that keeps an already-built skill from decaying, such as a few re-solves and one mixed problem a day, while most study time goes elsewhere.
 
 ```diagram
 {"type":"timeline","title":"The roadmap (0 = 9 Dec)","width":420,"lanes":["DSA","Sys design","CS (phone)","ML / AI","Behavioral"],"unit":"days from 9 Dec","max":64,"tick":7,"spans":[

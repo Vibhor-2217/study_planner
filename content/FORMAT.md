@@ -16,6 +16,10 @@ Validate everything with: `node tools/validate.js content/<file>.md` (0 errors r
   > [!TLDR]
   > Two or three sentences: what this is and why it matters. A reader who stops here still learned something.
 
+  > [!DEF] Core term
+  > Plain-words definition of the lesson's main concept (see 3a). 1–4 DEF callouts here, each
+  > separated by a blank line, BEFORE the first `##` section: define before you explain.
+
   ## The problem            (why this exists; what breaks without it)
   ## The intuition          (analogy or picture FIRST; a diagram almost always belongs here)
   ## How it works           (precise mechanism, math, step-by-step; a stepper diagram for processes)
@@ -60,7 +64,7 @@ Validate everything with: `node tools/validate.js content/<file>.md` (0 errors r
   > [!KEY] Optional short title
   > Body text, can be several lines, lists, code, math.
 
-Tags: TLDR, KEY, WHY, ANALOGY, EXAMPLE, PITFALL, REMEMBER, DEEP, MATH, INTERVIEW, TRY, CODE.
+Tags: TLDR, DEF, KEY, WHY, ANALOGY, EXAMPLE, PITFALL, REMEMBER, DEEP, MATH, INTERVIEW, TRY, CODE.
 - TLDR: first thing in every lesson.  REMEMBER: last thing before Check yourself.
 - KEY: the one idea of a section.  ANALOGY: everyday picture.  PITFALL: common mistake / misconception.
 - DEEP: expert-level depth (derivations, edge cases, research nuance, "what experts know"). Collapsed
@@ -68,6 +72,28 @@ Tags: TLDR, KEY, WHY, ANALOGY, EXAMPLE, PITFALL, REMEMBER, DEEP, MATH, INTERVIEW
   self-contained, not a teaser.
 - TRY: a runnable exercise.  MATH: a derivation block.  CODE: annotated reading of a code snippet.
 - Do not nest callouts. Keep each callout focused (≤ ~12 lines; DEEP may be longer).
+- Separate consecutive callouts with a blank line, otherwise markdown merges them into one.
+
+3a. DEFINITIONS (> [!DEF] Term)
+  > [!DEF] Overfitting
+  > When a model fits the noise in its training data as well as the signal, so its training error is
+  > low but its error on new data is high.
+  > *Example:* a degree-15 polynomial that passes through all 10 training points but swings wildly between them.
+
+- The first line names the TERM exactly as a reader would search for it (singular, normal case; add the
+  abbreviation in parentheses when one is common: `> [!DEF] Key-value cache (KV cache)`).
+- The body is 1–3 sentences, under 700 characters: say what KIND of thing it is (a loss, a data structure,
+  a protocol, a training method…), then what distinguishes it. Plain words first; precise enough that an
+  expert would not object. Never use the term to define itself. Any jargon in the definition must be a
+  word a beginner already knows or a term defined earlier in the track.
+- An optional `*Example:*` line with one concrete instance makes definitions stick; use it when it helps.
+- Math is allowed (`\( \)`), but the words must carry the meaning on their own.
+- Placement: a block of 1–4 DEFs right after the TLDR for the concepts the lesson is ABOUT. When a new
+  technical term first appears later in the lesson, put one DEF directly before the paragraph that first
+  uses it (at most 3 inline DEFs per lesson). Do not re-define a term already defined in an earlier
+  lesson of the same track.
+- The app builds the Glossary and Learn search from DEFs, and underlines defined terms inside lessons so a
+  tap shows the definition.
 
 ====================================================================
 4. DIAGRAMS (```diagram fenced blocks containing STRICT JSON)

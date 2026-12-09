@@ -4,6 +4,20 @@
 > [!TLDR]
 > Probabilistic ML treats every unknown (parameters, hidden causes, future data) as a random variable and answers questions with probability distributions instead of single numbers. Almost every method in this track is one of three ways to compute or approximate one object: the posterior \( p(z \mid x) \).
 
+> [!DEF] Probabilistic machine learning
+> An approach to machine learning that treats every unknown quantity (model parameters, hidden causes, future data) as a random variable with a probability distribution, and answers questions by computing distributions instead of single best guesses.
+> *Example:* instead of "the coin's heads rate is 0.7", say "the heads rate is probably between 0.5 and 0.9".
+
+> [!DEF] Generative model
+> A probabilistic story of how the data could have been produced, written as a joint distribution \( p(x, z) \) over the observed variables \( x \) and the hidden (latent) variables \( z \).
+> *Example:* "pick one of 3 clusters at random, then draw a point from that cluster's bell curve".
+
+> [!DEF] Posterior distribution
+> The probability distribution over the unknowns after seeing the data, \( p(z \mid x) \). Bayes' rule gives it: multiply your belief before the data (the prior) by how well each value explains the data (the likelihood), then rescale so it sums to 1.
+
+> [!DEF] Probabilistic inference
+> The computation that runs a generative model backwards: given observed data, work out the posterior over the hidden variables, or quantities derived from it such as predictions and averages.
+
 ## The problem
 
 A standard neural network says "cat, 0.97". It cannot tell you whether that 0.97 is trustworthy, whether the input looks like anything it has seen, or how its answer would change with more data.
@@ -29,6 +43,9 @@ Write down a story of how the data was generated (a **generative model**). Then 
 $$
 p(z \mid x) = \frac{p(x \mid z)\, p(z)}{p(x)}, \qquad p(x) = \int p(x \mid z)\, p(z)\, dz
 $$
+
+> [!DEF] Evidence (marginal likelihood)
+> The probability a model assigns to the observed data once every possible value of the unknowns has been averaged out, weighted by the prior: \( p(x) = \int p(x \mid z)\,p(z)\,dz \). It is the normalizing constant of the posterior and a score for comparing models.
 
 Here \( x \) is what you observe, \( z \) is everything you do not observe (parameters, cluster labels, hidden states), \( p(z) \) is the **prior**, \( p(x \mid z) \) the **likelihood**, \( p(z \mid x) \) the **posterior**, and \( p(x) \) the **evidence** (marginal likelihood).
 
@@ -107,6 +124,20 @@ Each row is "write the generative story, then invert it". Once you see this, new
 > [!TLDR]
 > MLE picks the parameter that makes the data most likely; MAP adds a prior and picks the posterior's peak; full Bayes keeps the whole posterior and averages predictions over it. With little data they disagree sharply, and full Bayes is the one that stays honest.
 
+> [!DEF] Prior distribution
+> The probability distribution that encodes what you believe about an unknown parameter before seeing the data, written \( p(\theta) \).
+> *Example:* Beta(2,2) for a coin's heads rate says "probably near 0.5, but anything in (0,1) is possible".
+
+> [!DEF] Likelihood
+> A function of the parameters that scores how probable the observed data would be under each parameter value, \( p(\mathcal{D} \mid \theta) \). It is not a probability distribution over \( \theta \): it need not integrate to 1.
+> *Example:* after 3 heads in 3 flips the likelihood is \( \theta^3 \).
+
+> [!DEF] Maximum likelihood estimation (MLE)
+> A way to fit parameters by choosing the single value that makes the observed data most probable, ignoring any prior belief.
+
+> [!DEF] Maximum a posteriori estimation (MAP)
+> A way to fit parameters by choosing the single value with the highest posterior probability (likelihood times prior). It equals MLE plus a penalty term coming from the prior.
+
 ## The problem
 
 You flip a new coin 3 times and get 3 heads. MLE says the coin lands heads with probability 1, so it predicts tails is impossible. Nobody believes that. Something is missing: what you knew about coins before flipping.
@@ -144,6 +175,9 @@ $$
 $$
 p(x_* \mid \mathcal{D}) = \int p(x_* \mid \theta)\, p(\theta \mid \mathcal{D})\, d\theta
 $$
+
+> [!DEF] Posterior predictive distribution
+> The distribution of a new, not-yet-seen data point given the data so far, computed by averaging the model's prediction over all parameter values weighted by their posterior probability.
 
 The last line is the **posterior predictive**: the probability of a new point \( x_* \), averaged over every parameter value weighted by how plausible it is. MLE and MAP instead plug in one \( \hat\theta \) ("plug-in prediction").
 
@@ -236,6 +270,17 @@ Full Bayes is more cautious because it remembers that \( \theta \) might be 0.5 
 > [!TLDR]
 > A prior is conjugate to a likelihood when the posterior has the same family as the prior, so updating is just adding counts or precisions. Beta-Binomial and Normal-Normal are the two you must know cold; they power A/B testing, bandits, smoothing and the Kalman filter.
 
+> [!DEF] Conjugate prior
+> A prior distribution chosen so that, for a given likelihood, the posterior belongs to the same family of distributions as the prior. Updating then reduces to simple arithmetic on the prior's parameters instead of an integral.
+> *Example:* a Beta prior on a coin's heads rate stays a Beta after any number of flips.
+
+> [!DEF] Beta distribution
+> A probability distribution over a number between 0 and 1, with two positive shape parameters \( a \) and \( b \) and density proportional to \( \theta^{a-1}(1-\theta)^{b-1} \). It is the standard way to express belief about an unknown probability or rate.
+> *Example:* Beta(1,1) is flat on [0,1]; Beta(20,20) is sharply peaked at 0.5.
+
+> [!DEF] Precision
+> The reciprocal of a variance, \( 1/\sigma^2 \). High precision means a tight, confident distribution; for Gaussians, precisions of independent pieces of evidence add.
+
 ## The problem
 
 The posterior integral is usually intractable. But for some prior-likelihood pairs, the algebra closes: the posterior is a known distribution with updated parameters. No integrals, no sampling, just arithmetic. That is what makes online updating cheap.
@@ -289,6 +334,10 @@ A sensor reads temperature with noise sd \( \sigma = 5 \). Prior on the true val
 1. Prior precision \( 1/100 = 0.01 \); data precision \( 3/25 = 0.12 \); posterior precision \( 0.13 \), so \( \tau_n^2 = 7.69 \), \( \tau_n = 2.77 \).
 2. \( \mu_n = 7.69 \times (70/100 + 245/25) = 7.69 \times (0.7 + 9.8) = 80.77 \).
 3. The data carries 12/13 of the weight, the prior 1/13. Result: \( \mathcal{N}(80.77, 2.77^2) \).
+
+> [!DEF] Thompson sampling
+> A strategy for the multi-armed bandit problem (repeatedly choosing among options with unknown payoff rates while learning from the results): keep a posterior for each option's rate, draw one random sample from each posterior, and pick the option whose sample is highest.
+> *Example:* in an A/B test, variant B gets more traffic as its Beta posterior moves above A's.
 
 > [!TRY]
 > Sequential updating equals batch updating; and Thompson sampling uses the Beta posterior to run an A/B test.
@@ -358,6 +407,16 @@ A sensor reads temperature with noise sd \( \sigma = 5 \). Prior on the true val
 
 > [!TLDR]
 > Put a Gaussian prior on the weights of a linear model and the posterior over weights is Gaussian in closed form. Its predictions come with error bars that are narrow near the data and widen away from it: the cleanest example of a model knowing what it does not know.
+
+> [!DEF] Bayesian linear regression
+> Linear regression in which the weights get a prior distribution (usually Gaussian) instead of being fitted to a single value. The result is a full posterior over weights and, from it, a predictive distribution with error bars for every input.
+
+> [!DEF] Aleatoric uncertainty
+> Uncertainty caused by randomness in the data itself, such as sensor noise or genuinely unpredictable outcomes. More data does not reduce it.
+
+> [!DEF] Epistemic uncertainty
+> Uncertainty caused by the model's lack of knowledge, for example about its parameters or about inputs unlike anything in training. It shrinks as relevant data is collected.
+> *Example:* predicting far outside the training range of \( x \).
 
 ## The problem
 
@@ -476,6 +535,21 @@ Five points \( x = [-1.5, -0.5, 0.3, 1.2, 2.0] \), \( y = [-0.64, 0.03, 1.06, 1.
 > [!TLDR]
 > Bernoulli, Gaussian, Poisson, categorical, Gamma, Beta and Dirichlet are all one formula: \( p(x \mid \eta) = h(x)\exp(\eta^\top T(x) - A(\eta)) \). From that one shape you get sufficient statistics, conjugate priors, MLE by moment matching, and why sigmoid and softmax appear everywhere.
 
+> [!DEF] Exponential family
+> A broad class of probability distributions whose density can be written as \( h(x)\exp(\eta^\top T(x) - A(\eta)) \): the log-density is linear in a fixed summary \( T(x) \) of the data, up to normalizing terms. Most textbook distributions belong to it.
+> *Example:* Bernoulli, Gaussian, Poisson, categorical, Gamma, Beta and Dirichlet.
+
+> [!DEF] Sufficient statistic
+> A summary of the data, \( T(x) \), that keeps every bit of information the data carries about the parameter: once you know the summary, the raw data tells you nothing more about the parameter.
+> *Example:* for coin flips, the number of heads and the number of flips.
+
+> [!DEF] Natural parameter
+> The parameter \( \eta \) of an exponential family written in its standard form, the one that multiplies the sufficient statistic inside the exponent. It is often a transformed version of the familiar parameter.
+> *Example:* for a Bernoulli with heads rate \( p \), \( \eta = \log\frac{p}{1-p} \) (the log-odds).
+
+> [!DEF] Log-partition function
+> The term \( A(\eta) \) in an exponential family: the logarithm of the normalizing constant that makes the density integrate to 1. Its derivatives give the mean and covariance of the sufficient statistics.
+
 ## The problem
 
 Every distribution seems to come with its own derivations: its own MLE, its own conjugate prior, its own gradient. That is a lot to memorize, and it hides the pattern that explains why logistic regression's gradient looks exactly like linear regression's.
@@ -544,6 +618,10 @@ Counts of server errors per minute: \( [2, 0, 3, 1, 4] \). Poisson: \( T(x) = x 
 2. Any other dataset of 5 minutes with total 10 errors (for example \( [10,0,0,0,0] \)) gives exactly the same likelihood function of \( \lambda \), up to a constant. That is sufficiency.
 3. Variance of \( T \) at the optimum \( = A''(\hat\eta) = e^{\hat\eta} = 2 \), and the Fisher information for \( n \) points is \( n A'' = 10 \), so the standard error of \( \hat\eta \) is \( 1/\sqrt{10} \approx 0.32 \).
 
+> [!DEF] Generalized linear model (GLM)
+> A regression model that predicts the mean of an exponential-family distribution from a linear score \( w^\top x \) passed through a fixed function. With the canonical link, the linear score is the natural parameter itself.
+> *Example:* logistic regression is the Bernoulli GLM: \( p(y=1 \mid x) = \text{sigmoid}(w^\top x) \).
+
 > [!KEY] Why every GLM gradient looks the same
 > For a GLM with canonical link, \( \eta = w^\top x \), the negative log-likelihood gradient is \( \sum_i (\nabla A(\eta_i) - T(y_i))\, x_i \) = (prediction minus target) times input. Linear regression (Gaussian), logistic regression (Bernoulli), softmax regression (categorical) and Poisson regression all share it.
 
@@ -607,6 +685,19 @@ Counts of server errors per minute: \( [2, 0, 3, 1, 4] \). Poisson: \( T(x) = x 
 
 > [!TLDR]
 > A latent variable model explains data with hidden causes \( z \) that you never observe. A Gaussian mixture says each point came from one of \( K \) Gaussian "clusters"; inferring which one gives soft cluster assignments called responsibilities. The price of the hidden variable is a log of a sum, which has no closed-form maximizer.
+
+> [!DEF] Latent variable
+> A random variable in a model that is never observed directly but is assumed to influence what is observed; its value must be inferred from the data.
+> *Example:* which cluster a customer belongs to, or a speaker's identity behind an audio clip.
+
+> [!DEF] Latent variable model
+> A probabilistic model that explains the observed data \( x \) through hidden variables \( z \), defining \( p(x) \) by summing or integrating \( p(x \mid z)\,p(z) \) over all values of \( z \).
+
+> [!DEF] Gaussian mixture model (GMM)
+> A latent variable model in which each data point is generated by first picking one of \( K \) clusters at random with probabilities \( \pi_k \), then drawing the point from that cluster's own Gaussian (bell-shaped) distribution.
+
+> [!DEF] Responsibility
+> In a mixture model, the posterior probability that a particular component generated a particular data point, \( r_{nk} = p(z_n = k \mid x_n) \). The responsibilities of one point sum to 1 and act as soft cluster assignments.
 
 ## The problem
 
@@ -737,6 +828,18 @@ Mixture above, point \( x = 0 \).
 
 > [!TLDR]
 > EM maximizes a likelihood with hidden variables by alternating two easy steps: guess a distribution over the hidden variables (E-step), then refit the parameters as if those guesses were data (M-step). Jensen's inequality turns the log-likelihood into a lower bound (the ELBO) that each step pushes up, so the likelihood never decreases.
+
+> [!DEF] Expectation-maximization (EM)
+> An iterative algorithm for maximum-likelihood fitting of models with hidden variables. It alternates an E-step (compute the posterior over the hidden variables under the current parameters) and an M-step (refit the parameters as if those soft guesses were observed data).
+
+> [!DEF] Kullback-Leibler divergence (KL divergence)
+> A measure of how different one probability distribution \( q \) is from another \( p \): \( \mathrm{KL}(q \Vert p) = \mathbb{E}_q[\log q(z) - \log p(z)] \). It is never negative, is zero only when the two are equal, and is not symmetric, so it is not a true distance.
+
+> [!DEF] Jensen's inequality
+> A rule about averages and curved functions: for a concave function such as \( \log \), the function of an average is at least the average of the function, \( \log \mathbb{E}[Y] \ge \mathbb{E}[\log Y] \). For a convex function the inequality flips.
+
+> [!DEF] Evidence lower bound (ELBO)
+> A quantity that is always less than or equal to the log-evidence \( \log p(x) \), built from any chosen distribution \( q(z) \) over the hidden variables: \( \mathbb{E}_q[\log p(x,z) - \log q(z)] \). The gap to \( \log p(x) \) is the KL divergence from \( q \) to the true posterior.
 
 ## The problem
 
@@ -875,6 +978,19 @@ Data \( x = [0, 1, 5, 6] \), two 1-D components with fixed \( \sigma = 1 \), \( 
 > [!TLDR]
 > Variational inference replaces "compute the posterior" with "find the closest simple distribution to it" by maximizing the ELBO. Minimizing \( \mathrm{KL}(q\Vert p) \) makes \( q \) mode-seeking and overconfident; the reparameterization trick makes the optimization a normal SGD problem, which is exactly how VAEs are trained.
 
+> [!DEF] Variational inference (VI)
+> A family of approximate inference methods that turn computing a posterior into an optimization problem: choose a set of simple distributions, then find the member that is closest to the true posterior by maximizing the ELBO.
+
+> [!DEF] Variational family
+> The restricted set of easy-to-handle distributions \( q_\phi(z) \), indexed by adjustable parameters \( \phi \), from which variational inference picks its approximation.
+> *Example:* all Gaussians with diagonal covariance, indexed by their means and variances.
+
+> [!DEF] Mean-field approximation
+> A variational family that assumes the hidden variables are independent under \( q \), so \( q(z) = \prod_j q_j(z_j) \). It is cheap but cannot represent correlations between variables.
+
+> [!DEF] Reparameterization trick
+> A way to get low-variance gradients through random sampling: write a sample as a deterministic, differentiable function of the parameters and some fixed noise, for example \( z = \mu + \sigma \varepsilon \) with \( \varepsilon \sim \mathcal{N}(0,1) \), so backpropagation can flow into \( \mu \) and \( \sigma \).
+
 ## The problem
 
 EM needs the exact posterior in its E-step. For most interesting models (Bayesian neural nets, deep latent variable models, large hierarchical models) the posterior has no closed form, and MCMC is too slow for millions of data points.
@@ -929,6 +1045,9 @@ and backprop flows through the sample. The alternative score-function (REINFORCE
  "edges":[{"from":"x","to":"enc"},{"from":"enc","to":"z"},{"from":"eps","to":"z","style":"dashed","label":"noise"},{"from":"z","to":"dec"}],
  "caption":"Noise enters from the side, so gradients reach mu and sigma. Loss = -E[log p(x|z)] + KL(q(z|x) || N(0, I))."}
 ```
+
+> [!DEF] Variational autoencoder (VAE)
+> A deep generative model trained with amortized variational inference: an encoder network maps each input to a distribution over a latent code, a decoder network maps latent codes back to data, and both are trained together by maximizing the ELBO with the reparameterization trick.
 
 The VAE (Kingma and Welling 2013; Rezende, Mohamed and Wierstra 2014) maximizes, per data point,
 
@@ -1019,6 +1138,19 @@ True posterior: 2-D Gaussian, zero mean, unit variances, correlation \( \rho = 0
 > [!TLDR]
 > If you can draw samples, you can approximate any expectation by an average, with error shrinking as \( 1/\sqrt{S} \) regardless of dimension. Importance sampling reweights samples from an easier distribution; rejection sampling filters them. Both break down in high dimensions, which motivates MCMC.
 
+> [!DEF] Monte Carlo method
+> A way to approximate an expectation (an average over a probability distribution) by drawing random samples from the distribution and averaging a function over them. Its error shrinks like \( 1/\sqrt{S} \) in the number of samples \( S \), whatever the dimension.
+> *Example:* estimate \( \pi \) by throwing random points into a square and counting how many land inside the inscribed circle.
+
+> [!DEF] Importance sampling (IS)
+> A Monte Carlo method that draws samples from an easier proposal distribution \( q \) instead of the target \( p \), then corrects for the mismatch by weighting each sample by \( p(z)/q(z) \).
+
+> [!DEF] Rejection sampling
+> A method for drawing exact samples from a target distribution: propose points from an easier distribution that, scaled by a constant, lies above the target everywhere, then keep each point with probability equal to the target's height divided by the scaled proposal's height.
+
+> [!DEF] Effective sample size (ESS)
+> The number of independent, exact samples that would give an estimate as precise as the correlated or weighted samples you actually have. It falls toward 1 when a single importance weight dominates.
+
 ## The problem
 
 Predictions, decisions and gradients under a posterior are all expectations \( \mathbb{E}_p[f(z)] = \int f(z)p(z)\,dz \). Grids die in high dimension. But expectations do not need the whole density, only representative samples.
@@ -1060,6 +1192,9 @@ $$
 If one weight dominates, ESS \( \approx 1 \) and the estimate is noise. The proposal must have **heavier tails** than \( p \), or the variance can be infinite.
 
 **Rejection sampling.** Find \( q \) and \( M \) with \( \tilde p(x) \le M q(x) \) everywhere. Draw \( x \sim q \), \( u \sim \text{U}(0, 1) \); accept if \( u < \tilde p(x)/(M q(x)) \). Accepted points are exact samples from \( p \). Acceptance rate \( = Z_p / M \) (just \( 1/M \) when \( \tilde p \) is normalized).
+
+> [!DEF] Curse of dimensionality
+> The collection of problems that appear as the number of dimensions grows: volume grows exponentially, so grids, random guesses and global proposals cover a vanishing fraction of the space that matters.
 
 > [!KEY] The curse of dimensionality strikes both
 > For a \( d \)-dimensional Gaussian target and a proposal only 10% wider per axis, the rejection constant \( M \) and the IS weight variance grow exponentially in \( d \). That is why high-dimensional inference uses MCMC, which proposes locally instead of globally.
@@ -1137,6 +1272,19 @@ Estimate \( P(X > 3) \) for \( X \sim \mathcal{N}(0, 1) \); the truth is 0.00135
 > [!TLDR]
 > MCMC builds a random walk whose long-run visiting frequencies equal the posterior, using only an unnormalized density. Metropolis-Hastings proposes and accepts or rejects; Gibbs updates one variable at a time from its conditional; Hamiltonian Monte Carlo uses gradients to glide far across the posterior. It is the gold standard for scientific Bayesian inference, and its diagnostics are what separates users from experts.
 
+> [!DEF] Markov chain
+> A random process that moves from state to state where the next state depends only on the current one, not on how the process got there.
+> *Example:* tomorrow's weather drawn from a table that looks only at today's weather.
+
+> [!DEF] Markov chain Monte Carlo (MCMC)
+> A family of sampling methods that build a Markov chain whose long-run distribution of visited states equals the target distribution (usually a posterior), so the chain's states can be used as approximate samples. It needs the target only up to a constant factor.
+
+> [!DEF] Metropolis-Hastings algorithm (MH)
+> An MCMC method that, at each step, proposes a new state from a proposal distribution and accepts it with a probability based on the ratio of target densities (corrected for proposal asymmetry); if rejected, the chain stays and records the current state again.
+
+> [!DEF] Hamiltonian Monte Carlo (HMC)
+> An MCMC method that uses the gradient of the log-density to simulate a frictionless particle sliding over the negative log-density surface for several steps, producing distant proposals that are still accepted with high probability.
+
 ## The problem
 
 Importance and rejection sampling need a global proposal close to the posterior, which is hopeless in 50 dimensions. We can evaluate \( \tilde p(z) = p(x, z) \) (the posterior up to its unknown normalizer) at any point we like. Can we turn local evaluations into samples?
@@ -1157,6 +1305,9 @@ A hiker explores a mountain range at night with an altimeter. At each step she p
 
 ## How it works
 
+> [!DEF] Detailed balance
+> A condition on a Markov chain's transition rule: for every pair of states, the long-run probability flow from the first to the second equals the flow back. It guarantees the target distribution is the chain's stationary (unchanging) distribution.
+
 **The guarantee.** A Markov chain with transition kernel \( T(z' \mid z) \) leaves \( p \) invariant if it satisfies **detailed balance**:
 
 $$
@@ -1172,6 +1323,9 @@ $$
 $$
 
 otherwise stay at \( z \) (and record \( z \) again). The unknown normalizer cancels in the ratio. For a symmetric proposal (random walk) the \( q \) terms cancel too.
+
+> [!DEF] Gibbs sampling
+> An MCMC method for multi-variable targets that updates one variable (or block) at a time by drawing it from its distribution conditioned on the current values of all the others; every draw is accepted.
 
 **Gibbs sampling** (Geman and Geman 1984). Cycle through coordinates and draw each from its full conditional \( p(z_j \mid z_{-j}, x) \). It is MH with acceptance probability exactly 1. It shines when conditionals are conjugate (LDA, hierarchical models) and struggles when variables are strongly correlated: it can only move along the axes.
 
@@ -1243,6 +1397,9 @@ Target \( \mathcal{N}(0,1) \), so \( \log\tilde p(z) = -z^2/2 \). Random-walk pr
 > # Typical: RWM accept ~0.23, ESS ~50-100; HMC accept ~0.98, ESS ~1500+: same number of draws, 15-30x more information (HMC pays 10 gradient evaluations per draw).
 > ```
 
+> [!DEF] R-hat (potential scale reduction factor)
+> A convergence diagnostic for MCMC that compares the spread of samples between several independent chains with the spread within each chain. Values near 1 mean the chains agree; values clearly above 1 mean they have not yet converged to the same distribution.
+
 > [!PITFALL] Diagnostics are not optional
 > Run at least 4 chains from dispersed starts. Discard warmup. Check the rank-normalized split \( \hat R < 1.01 \) and bulk/tail ESS above about 400 (Vehtari et al. 2021). In HMC, **any** divergent transitions mean the sampler could not follow the geometry; the results are biased even if the traces look fine.
 
@@ -1287,6 +1444,20 @@ Target \( \mathcal{N}(0,1) \), so \( \log\tilde p(z) = -z^2/2 \). Random-walk pr
 
 > [!TLDR]
 > A Gaussian process is a prior directly over functions: any finite set of function values is jointly Gaussian, with covariance given by a kernel that encodes smoothness. Conditioning on data is exact linear algebra, giving a posterior mean and calibrated error bars; the marginal likelihood picks the kernel's hyperparameters.
+
+> [!DEF] Gaussian process (GP)
+> A probability distribution over functions in which the function's values at any finite set of inputs are jointly Gaussian, with a mean function and a covariance given by a kernel. It lets you put a prior directly on "what the function looks like" instead of on weights.
+
+> [!DEF] Kernel (covariance function)
+> A function \( k(x, x') \) that says how strongly the outputs at two inputs are correlated, usually high for nearby inputs and low for distant ones. It must produce a valid (positive semidefinite) covariance matrix for any set of inputs.
+> *Example:* the RBF kernel \( e^{-(x-x')^2/2\ell^2} \).
+
+> [!DEF] Length scale
+> A kernel hyperparameter \( \ell \) that sets how far apart two inputs must be before their function values become nearly uncorrelated. Small values give wiggly functions; large values give smooth, slowly varying ones.
+
+> [!DEF] Hyperparameter
+> A setting that controls the model or the prior rather than being one of the quantities the model directly fits to individual data points.
+> *Example:* a GP's length scale and noise level, or a prior's variance.
 
 ## The problem
 
@@ -1439,6 +1610,19 @@ One observation \( (x, y) = (0, 1) \); predict at \( x_* = 1 \); RBF with \( s =
 > [!TLDR]
 > Graphical models draw a joint distribution as a graph: nodes are variables, missing edges are independence assumptions. Directed graphs (Bayesian networks) factor into local conditionals; undirected graphs (Markov random fields) into potentials. d-separation reads every conditional independence straight off the picture, including the counterintuitive "explaining away".
 
+> [!DEF] Probabilistic graphical model
+> A way to describe a joint probability distribution over many variables with a graph: each node is a variable, and edges show direct dependencies, so a missing edge states an independence assumption.
+
+> [!DEF] Conditional independence
+> Two variables \( A \) and \( C \) are conditionally independent given \( B \) when, once \( B \) is known, learning \( A \) tells you nothing more about \( C \): \( p(A, C \mid B) = p(A \mid B)\,p(C \mid B) \).
+> *Example:* given that the grass is wet, whether it rained says nothing extra about whether the grass is slippery.
+
+> [!DEF] Bayesian network (BN)
+> A graphical model drawn as a directed acyclic graph (DAG: arrows with no loops) in which each variable has a probability table conditioned on its parents, and the joint distribution is the product of those tables.
+
+> [!DEF] Markov random field (MRF)
+> A graphical model drawn as an undirected graph in which the joint distribution is a normalized product of non-negative "compatibility" functions (potentials), one per group of mutually connected nodes. It suits symmetric relations such as neighbouring pixels.
+
 ## The problem
 
 A joint distribution over 30 binary variables has \( 2^{30} - 1 \approx 10^9 \) free numbers. You cannot store it, estimate it, or reason with it. Real systems are sparse: each variable directly depends on only a few others. We need a language that makes those sparse dependencies explicit and exploitable.
@@ -1470,6 +1654,9 @@ $$
 
 Each factor is a small conditional probability table. With at most \( k \) binary parents, storage is \( O(n 2^k) \) instead of \( O(2^n) \).
 
+> [!DEF] Collider
+> On a path in a directed graph, a node that both neighbouring arrows point into (\( A \to B \leftarrow C \)): a common effect of two variables. Unlike other nodes, it blocks the path when unobserved and opens it when observed.
+
 **Three building blocks.** Every path is a sequence of these triples, with middle node \( B \):
 
 | Structure | Shape | \( A \perp C \)? | \( A \perp C \mid B \)? |
@@ -1477,6 +1664,9 @@ Each factor is a small conditional probability table. With at most \( k \) binar
 | Chain | \( A \to B \to C \) | no | **yes** (B blocks) |
 | Fork (common cause) | \( A \leftarrow B \to C \) | no | **yes** (B blocks) |
 | Collider (common effect) | \( A \to B \leftarrow C \) | **yes** | no (B or its descendants open it) |
+
+> [!DEF] d-separation
+> A graphical test on a Bayesian network that decides whether two sets of variables are conditionally independent given a third set, by checking whether every path between them is blocked.
 
 **d-separation.** Sets \( A \) and \( C \) are independent given \( Z \) if every path between them is blocked, i.e. contains a chain or fork whose middle node is in \( Z \), or a collider whose middle node and all its descendants are **not** in \( Z \).
 
@@ -1497,6 +1687,9 @@ $$
 ```
 
 ## Worked example: explaining away
+
+> [!DEF] Explaining away
+> A reasoning pattern in which two independent causes of an observed effect become dependent once the effect is observed: confirming one cause makes the other less likely.
 
 \( P(R) = 0.2 \), \( P(S) = 0.3 \), independent. \( P(W \mid R, S) \): 0.01 if neither, 0.8 rain only, 0.9 sprinkler only, 0.99 both.
 
@@ -1572,6 +1765,19 @@ $$
 > [!TLDR]
 > An HMM is a hidden discrete state that hops according to a Markov chain and emits a noisy observation at each step. Dynamic programming over the "trellis" answers every question in \( O(TK^2) \) instead of \( O(K^T) \): the forward algorithm gives the likelihood and filtered beliefs, forward-backward gives smoothed beliefs, Viterbi gives the single best path, and Baum-Welch (EM) learns the parameters.
 
+> [!DEF] Hidden Markov model (HMM)
+> A probabilistic model of a sequence in which an unobserved discrete state changes over time according to a Markov chain, and at each step the current state randomly produces an observation.
+> *Example:* hidden weather (Rain or Dry) each day, observed only through whether a colleague carries an umbrella.
+
+> [!DEF] Forward algorithm
+> A dynamic-programming method for an HMM that computes, step by step, the probability of the observations so far together with each possible current state, by summing over all predecessor states. It yields the sequence likelihood in \( O(TK^2) \) time.
+
+> [!DEF] Forward-backward algorithm
+> An HMM method that combines a forward pass (evidence from the past) with a backward pass (evidence from the future) to get the posterior probability of every hidden state at every time step given the whole sequence.
+
+> [!DEF] Viterbi algorithm
+> A dynamic-programming method that finds the single most probable sequence of hidden states in an HMM, by keeping, for each state at each step, only the best path that reaches it and a pointer to where that path came from.
+
 ## The problem
 
 You see a sequence of noisy symbols (audio frames, DNA bases, a colleague carrying an umbrella or not) and want the hidden sequence that produced them (phonemes, gene regions, weather).
@@ -1611,6 +1817,9 @@ $$
 
 Read it as: pick a start state, stamp an observation, then repeatedly hop and stamp. Emissions can be any distribution: a table for symbols, a Gaussian or GMM for continuous features.
 
+> [!DEF] Filtering
+> In a sequence model, estimating the current hidden state using only the observations up to now, \( p(z_t \mid x_{1:t}) \). It can run online as each new observation arrives.
+
 **Forward pass (filtering and likelihood).** Define \( \alpha_t(j) = p(x_{1:t}, z_t = j) \), the probability of the observations so far and ending in state \( j \):
 
 $$
@@ -1624,6 +1833,9 @@ The sum merges every route into \( j \); the emission stamps the new observation
 $$
 \beta_t(i) = \sum_{j=1}^K A_{ij}\, B_j(x_{t+1})\, \beta_{t+1}(j)
 $$
+
+> [!DEF] Smoothing
+> In a sequence model, estimating a past hidden state using all observations, including those that came after it, \( p(z_t \mid x_{1:T}) \). It is more accurate than filtering but needs the full sequence.
 
 **Smoothing.** Combine past and future evidence at each time step:
 
@@ -1641,6 +1853,9 @@ $$
 $$
 
 Pick \( \arg\max_j \delta_T(j) \) and follow the backpointers \( \psi \) from right to left.
+
+> [!DEF] Baum-Welch algorithm
+> The expectation-maximization algorithm for learning HMM parameters from unlabelled sequences: forward-backward supplies expected state and transition counts (E-step), which are normalized into new probabilities (M-step).
 
 **Learning (Baum-Welch = EM).** The E-step runs forward-backward to get \( \gamma, \xi \). The M-step re-estimates by expected counts:
 
@@ -1738,7 +1953,7 @@ Umbrella world: states Rain (R) and Dry (D), \( \pi = (0.5, 0.5) \), stay probab
 >
 > **History and descendants.** Rabiner's 1989 tutorial framed the three problems (evaluation, decoding, learning). GMM-HMMs ran speech recognition for two decades; hybrid DNN-HMMs (Hinton et al. 2012) swapped the GMM emission for a neural net and cut error rates sharply. CTC (Graves et al. 2006) is forward-backward over monotonic alignments with a blank symbol, and the RNN-T loss uses a 2-D trellis. Profile HMMs (HMMER, Pfam) still align protein families. Conditional random fields are the discriminative cousin: same trellis, but they model \( p(z \mid x) \) with arbitrary overlapping features of \( x \).
 >
-> **HMM vs RNN memory.** An HMM's belief is a distribution over \( K \) discrete states, so it carries at most \( \log_2 K \) bits about the past. A vector-state RNN or SSM can carry far more, which is one reason neural sequence models displaced HMMs once data was plentiful.
+> **HMM vs RNN memory.** In an HMM the future depends on the past only through the current hidden state, one of \( K \) values, so at most \( \log_2 K \) bits of information about the past can influence what comes next. A vector-state RNN or SSM can carry far more, which is one reason neural sequence models displaced HMMs once data was plentiful.
 
 > [!REMEMBER]
 > - HMM = Markov chain over hidden states + per-step emissions; parameters \( \pi, A, B \).
@@ -1766,6 +1981,16 @@ Umbrella world: states Rain (R) and Dry (D), \( \pi = (0.5, 0.5) \), stay probab
 
 > [!TLDR]
 > A linear-Gaussian state-space model is an HMM whose hidden state is a continuous vector. Because Gaussians stay Gaussian under linear maps and conditioning, the exact posterior is a mean and a covariance, updated in two moves per step: **predict** (push the belief through the dynamics, uncertainty grows) and **update** (blend in the measurement with the Kalman gain, uncertainty shrinks). Deep SSM layers such as S4 and Mamba reuse the same linear recurrence, but as learned deterministic feature extractors rather than Bayesian filters.
+
+> [!DEF] State-space model (SSM)
+> A model of a sequence in which a hidden state vector evolves over time by a dynamics rule and each observation is a (noisy) function of the current state. In deep learning the term also names layers built on the same linear recurrence.
+
+> [!DEF] Kalman filter
+> An algorithm that computes the exact posterior (a mean and a covariance) of the hidden state of a linear state-space model with Gaussian noise, updating it recursively at every time step with a predict step and an update step.
+> *Example:* fusing noisy GPS fixes with a motion model to track a car's position and speed.
+
+> [!DEF] Kalman gain
+> The matrix in a Kalman filter that decides how far to move the state estimate toward a new measurement: large when the prediction is uncertain and the sensor is precise, small in the opposite case.
 
 ## The problem
 
@@ -1801,6 +2026,9 @@ $$
 $$
 
 The mean moves with the dynamics; the covariance is transformed and then inflated by \( Q \).
+
+> [!DEF] Innovation
+> In a Kalman filter, the difference between the measurement that actually arrived and the measurement the filter predicted from its current belief; the "surprise" that drives the update.
 
 **Update.** With innovation (surprise) \( r_t = x_t - C\mu_t^- \) and its covariance \( S_t = C P_t^- C^\top + R \):
 
@@ -1870,6 +2098,9 @@ Random walk: \( A = C = 1 \), \( Q = 1 \), \( R = 4 \), start belief \( \mathcal
 
 ## From Kalman to S4 and Mamba
 
+> [!DEF] Mamba
+> A neural sequence-model layer (Gu and Dao, 2023) built on a learned linear state-space recurrence whose parameters depend on the current input ("selection"), letting it decide what to keep in its fixed-size state. It processes sequences in time linear in their length, unlike attention.
+
 Deep-learning state-space layers start from a continuous-time linear system \( h'(t) = A h(t) + B x(t) \), \( y(t) = C h(t) \), discretize it with step \( \Delta \) (zero-order hold gives \( \bar A = e^{\Delta A} \), \( \bar B = (\Delta A)^{-1}(e^{\Delta A} - I)\,\Delta B \)), and run
 
 $$
@@ -1927,6 +2158,18 @@ This is the Kalman predict equation without noise and without a covariance. S4 (
 > [!TLDR]
 > A network's softmax score is not a trustworthy probability: modern nets are overconfident and say nothing about inputs unlike their training data. Bayesian deep learning averages predictions over plausible weights to capture **epistemic** uncertainty (what the model does not know), on top of **aleatoric** noise (what cannot be known). In practice: deep ensembles are the strong baseline, MC dropout and Laplace are cheap approximations, temperature scaling fixes calibration, and conformal prediction gives guaranteed coverage.
 
+> [!DEF] Bayesian neural network (BNN)
+> A neural network whose weights are treated as random variables with a prior, so training yields a posterior over weights and predictions are averaged over many plausible weight settings instead of coming from one.
+
+> [!DEF] Calibration
+> The property that a model's stated confidence matches how often it is right: among all predictions made with 80% confidence, about 80% should be correct.
+
+> [!DEF] Deep ensemble
+> A set of neural networks with the same architecture trained independently from different random initializations (and data orderings), whose predictions are averaged; their disagreement measures epistemic uncertainty.
+
+> [!DEF] Monte Carlo dropout (MC dropout)
+> A cheap uncertainty method that keeps dropout (randomly zeroing units) switched on at test time and averages many stochastic forward passes, treating the spread of their outputs as uncertainty.
+
 ## The problem
 
 A skin-lesion classifier says "benign, 0.98" on a photo taken with a new camera. Should a doctor trust it? Guo et al. (2017) showed that deep nets like ResNets are systematically overconfident: among predictions made with 0.95 confidence, far fewer than 95% are correct. Worse, a single network trained by SGD reports high confidence even far from its training data, because nothing in maximum likelihood penalizes it for that.
@@ -1967,6 +2210,9 @@ $$
 
 \( \mathbb{H} \) is entropy and \( \bar p \) the averaged predictive. Aleatoric is the average uncertainty each member admits; epistemic is the mutual information between the label and the weights, i.e. how much members disagree. Epistemic shrinks with more data; aleatoric does not.
 
+> [!DEF] Laplace approximation
+> A way to approximate a posterior by a Gaussian centred at its peak (the MAP estimate), with covariance equal to the inverse of the curvature (Hessian) of the negative log posterior there.
+
 **The methods.**
 
 - **Deep ensembles** (Lakshminarayanan, Pritzel and Blundell 2017): train \( M \approx 5 \) nets from different random inits. Each lands in a different basin, giving genuinely different functions.
@@ -1974,11 +2220,17 @@ $$
 - **Laplace approximation** (MacKay 1992; "Laplace Redux", Daxberger et al. 2021): fit a Gaussian at the trained weights, \( q(w) = \mathcal{N}(w_{\text{MAP}}, H^{-1}) \), where \( H \) is the Hessian of the negative log posterior (usually a Kronecker-factored or last-layer approximation). Post hoc: no retraining.
 - **Variational BNNs** (Bayes by Backprop, Blundell et al. 2015) and **SWAG** (Maddox et al. 2019, a Gaussian fitted to the SGD trajectory).
 
+> [!DEF] Expected calibration error (ECE)
+> A summary number for miscalibration: group predictions into bins by confidence, take the gap between average confidence and accuracy in each bin, and average those gaps weighted by bin size.
+
 **Calibration.** A model is calibrated if, among predictions with confidence \( c \), a fraction \( c \) are correct. Bin predictions by confidence and measure the gap:
 
 $$
 \text{ECE} = \sum_{b=1}^{B} \frac{n_b}{n}\, \big|\text{acc}(b) - \text{conf}(b)\big|
 $$
+
+> [!DEF] Temperature scaling
+> A post-training calibration fix for classifiers: divide all output logits by one scalar \( T \) fitted on validation data, which softens (\( T > 1 \)) or sharpens (\( T < 1 \)) the probabilities without changing which class is predicted.
 
 \( n_b \) is the number of predictions in bin \( b \), \( \text{acc}(b) \) their accuracy and \( \text{conf}(b) \) their mean confidence. **Temperature scaling** (Guo et al. 2017) fixes most of it: divide logits by a single scalar \( T > 0 \), \( \operatorname{softmax}(z/T) \), and fit \( T \) by minimizing NLL on a validation set. Accuracy is unchanged because the argmax is unchanged.
 
@@ -2097,6 +2349,20 @@ If instead all three said 0.5, total would still be 0.693, but aleatoric would b
 > [!TLDR]
 > A probabilistic programming language (PPL) lets you write the generative story as ordinary code and get inference for free: NUTS for accurate posteriors, variational inference for speed. Your job shifts from deriving updates to building and criticizing models: priors, parameterization (centered vs non-centered), and diagnostics (R-hat, effective sample size, divergences, posterior predictive checks).
 
+> [!DEF] Probabilistic programming language (PPL)
+> A programming language or library in which you write a probabilistic model as ordinary code (draw these hidden values, then observe this data), and a general-purpose engine performs inference on it automatically.
+> *Example:* PyMC, NumPyro, Pyro and Stan.
+
+> [!DEF] Hierarchical model
+> A Bayesian model with several levels in which group-specific parameters are themselves drawn from a shared population distribution whose parameters are also learned, so groups inform one another.
+> *Example:* each school's true coaching effect drawn from a common distribution across schools.
+
+> [!DEF] Partial pooling (shrinkage)
+> The effect of a hierarchical model in which each group's estimate is a compromise between its own data and the population average, with noisier or smaller groups pulled more strongly toward the average.
+
+> [!DEF] Non-centered parameterization
+> A rewrite of a hierarchical model that samples standardized effects \( \eta_j \sim \mathcal{N}(0,1) \) and computes \( \theta_j = \mu + \tau\eta_j \), instead of sampling \( \theta_j \sim \mathcal{N}(\mu, \tau^2) \) directly. It defines the same model but gives samplers a much easier shape to explore.
+
 ## The problem
 
 Every lesson so far derived inference by hand: conjugate updates, EM steps, Kalman equations. Change the model slightly (a Student-t likelihood, one more level of hierarchy, a missing-data mechanism) and the derivation breaks. Scientists, analysts and ML engineers need to iterate on models in minutes, not re-derive math for days.
@@ -2146,6 +2412,9 @@ $$
 
 Noisy schools (large \( \sigma_j \)) are pulled hardest towards \( \mu \). This is partial pooling, and it is why hierarchical models beat both extremes.
 
+> [!DEF] Divergent transition (divergence)
+> A warning from Hamiltonian Monte Carlo that a simulated trajectory's energy error blew up, meaning the sampler met curvature too sharp for its step size and failed to explore that region; results may be biased.
+
 **The funnel.** When \( \tau \) is small, all \( \theta_j \) must sit in a narrow band around \( \mu \); when \( \tau \) is large, they spread widely. The posterior over \( (\log\tau, \theta_j) \) is a funnel: a step size that suits the mouth is far too big for the neck. HMC reports **divergences** when its simulated trajectory blows up in the neck, and its samples are then biased.
 
 **Non-centered fix.** Sample a standardized effect and scale it:
@@ -2162,6 +2431,9 @@ Same model, but the sampler now explores independent unit Gaussians, and the fun
  "marks":[{"at":[-2.5,0],"label":"neck: tiny steps needed"},{"at":[1.8,0],"label":"mouth"}],
  "caption":"theta_j lives within about 2 tau of mu, so the plausible width shrinks exponentially as log tau decreases."}
 ```
+
+> [!DEF] Effect handler
+> A program wrapper that intercepts the random-choice statements of a model (such as `sample`) and decides what they do on a given run: record them, fix them to given values, rescore them or rewrite them. PPLs like Pyro and NumPyro build all inference from such handlers.
 
 **The two leading Python PPLs.**
 
@@ -2278,6 +2550,9 @@ print(az.summary(idata, var_names=["mu", "tau", "theta"]))
 > print("E[theta_A] =", round((post * shrunk_A).sum(), 2), " (raw estimate was 28)")
 > ```
 
+> [!DEF] Posterior predictive check (PPC)
+> A model check that simulates new datasets from the fitted model, using parameters drawn from the posterior, and compares them with the real data; systematic differences reveal what the model gets wrong.
+
 > [!PITFALL] Trusting a run that "finished"
 > NUTS almost always returns numbers. Before reading them, check: R-hat below 1.01 for every parameter (Vehtari et al. 2021), bulk and tail ESS in the hundreds at least, zero (or a handful of explained) divergences, and a posterior predictive check showing simulated data that look like the real data. Also run a prior predictive check: priors like \( \mathcal{N}(0, 100^2) \) on a logistic-regression coefficient imply absurd data.
 
@@ -2322,6 +2597,19 @@ print(az.summary(idata, var_names=["mu", "tau", "theta"]))
 > [!TLDR]
 > Probabilistic models answer "what do I expect to see if I observe X?"; decisions need "what happens if I **do** X?". The two differ whenever something causes both treatment and outcome (a confounder). Causal DAGs plus Pearl's do-operator say exactly when and how observational data can answer the interventional question (backdoor adjustment, do-calculus); randomized A/B tests answer it by design.
 
+> [!DEF] Causal inference
+> The study of how to estimate what would happen if we intervened on a system (changed a treatment, launched a feature), as opposed to what we merely expect to observe alongside it, using data plus explicit assumptions about cause and effect.
+
+> [!DEF] Confounder
+> A variable that causes both the treatment and the outcome, creating an association between them that is not due to the treatment's effect.
+> *Example:* disease severity influences both which treatment a doctor picks and whether the patient recovers.
+
+> [!DEF] do-operator (intervention)
+> Pearl's notation \( \text{do}(T = t) \) for setting a variable to a value by outside action, rather than observing it at that value. In a causal graph it means deleting every arrow into \( T \) and fixing \( T = t \).
+
+> [!DEF] A/B test (randomized controlled trial)
+> An experiment that assigns units (users, patients) to treatment or control by chance, so treatment is independent of every other cause of the outcome and a simple difference in average outcomes estimates the causal effect.
+
 ## The problem
 
 Patients who received treatment A recovered 78% of the time; patients who received B recovered 83%. Should hospitals switch to B? A recommender's clicks went up after a launch; did the launch cause it? Users who enable a feature churn less; should we force-enable it?
@@ -2353,6 +2641,9 @@ $$
 \text{ATE} = \mathbb{E}[Y \mid \text{do}(T=1)] - \mathbb{E}[Y \mid \text{do}(T=0)]
 $$
 
+> [!DEF] Backdoor criterion
+> A graphical rule for choosing which variables to adjust for: a set of variables is valid if none of them is caused by the treatment and together they block every non-causal path that enters the treatment through an arrow pointing into it.
+
 **Backdoor criterion.** A set \( Z \) is a valid adjustment set for \( T \to Y \) if (1) no node in \( Z \) is a descendant of \( T \), and (2) \( Z \) blocks every path between \( T \) and \( Y \) that starts with an arrow into \( T \). Then
 
 $$
@@ -2360,6 +2651,9 @@ p(y \mid \text{do}(t)) = \sum_{z} p(y \mid t, z)\, p(z)
 $$
 
 Compare with plain conditioning, \( p(y \mid t) = \sum_z p(y \mid t, z)\, p(z \mid t) \). The only difference is \( p(z) \) versus \( p(z \mid t) \): adjustment averages the stratum-specific effects over the **whole** population instead of over the people who happened to choose \( t \).
+
+> [!DEF] Propensity score
+> The probability that a unit receives the treatment given its pre-treatment characteristics, \( e(z) = p(T = 1 \mid z) \). Weighting or matching on it balances the treated and untreated groups on those characteristics.
 
 **Inverse propensity weighting (IPW).** With propensity \( e(z) = p(T = 1 \mid z) \), the same quantity is
 
@@ -2379,6 +2673,9 @@ Each treated unit is up-weighted by how unlikely its treatment was, recreating a
 ```
 
 ## Worked example: Simpson's paradox in kidney stones
+
+> [!DEF] Simpson's paradox
+> A pattern in data where a trend that holds within every subgroup reverses or disappears when the subgroups are combined, usually because a confounder is distributed unevenly across the groups being compared.
 
 Charig et al. (1986), the 700 patients who received open surgery or percutaneous nephrolithotomy:
 
@@ -2479,6 +2776,9 @@ The adjustment is valid only because stone size is a pre-treatment cause of both
 
 > [!TLDR]
 > A spoken-answer review of the whole track. For each question give the one-line answer first, then one equation or number, then the caveat. If you can do that for every item below, you can hold your own with a Bayesian statistician, a robotics engineer and an ML researcher in the same meeting.
+
+> [!DEF] Stationary distribution
+> A probability distribution over a Markov chain's states that the chain's transition rule leaves unchanged: if the current state is drawn from it, the next state is too. MCMC is designed so that this distribution is the target posterior.
 
 ## How to use this lesson
 

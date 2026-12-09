@@ -4,6 +4,17 @@
 > [!TLDR]
 > Real-world ML is a **system**: data pipelines, features, a model, a serving path, experiments and monitoring, all wrapped around a business goal. This track teaches the recurring designs (recommenders, ranking, ads, search, forecasting, fraud, LLM features) and the plumbing (feature stores, serving, A/B tests, drift, MLOps), then rehearses full interview answers on four classic prompts.
 
+> [!DEF] Machine learning system (ML system)
+> The complete software system that turns data into predictions people act on: data logging and labelling, feature computation, one or more trained models, the serving path that answers requests, experiments and monitoring. The trained model is only one component of it.
+> *Example:* Gmail spam filtering is an ML system: logged emails, user "report spam" labels, a classifier, a low-latency scoring service and dashboards that watch its error rate.
+
+> [!DEF] ML system design
+> The practice (and interview format) of deciding how the parts of an ML system fit together for a product goal: what to predict, which data and labels to use, which model, how to serve it within latency and cost limits, and how to measure and maintain it after launch.
+
+> [!DEF] Multi-stage ranking funnel
+> A serving design for choosing a few items from a huge catalogue in stages: a cheap retrieval stage narrows millions of candidates to hundreds, an expensive ranking model scores those, and a re-ranking stage applies business rules such as diversity. Each stage sees fewer items and can afford a heavier model.
+> *Example:* 10 million videos → 1,000 retrieved → 500 ranked → 20 shown after re-ranking.
+
 ## Why this track exists
 
 You already know how models learn. What separates a strong ML engineer in an interview, or in a design review, is knowing what happens **around** the model: where labels come from, why offline gains vanish online, how a recommender serves a billion users in 200 ms, and how you would prove a change made money.
@@ -95,6 +106,16 @@ Sculley et al., "Hidden Technical Debt in Machine Learning Systems" (NeurIPS 201
 > [!TLDR]
 > Answer every ML design question with the same eight steps: **clarify and frame → metrics (offline and online) → data and labels → features → model → serving → evaluation and A/B testing → monitoring and iteration**. The framework keeps you from skipping the boxes interviewers care about and lets you spend your depth where the problem is hardest.
 
+> [!DEF] Offline metric
+> A measure of model quality computed on held-out historical data before the model reaches users, such as log loss, AUC or recall@k. It is cheap and fast to compute but only approximates how real users will respond.
+
+> [!DEF] Online metric
+> A measure of product outcome computed from live user behaviour after a model is deployed, such as click-through rate, watch time per user or revenue. It is what the business actually cares about and is usually measured in an A/B test.
+
+> [!DEF] Guardrail metric
+> A metric that must not get worse beyond an agreed tolerance while you try to improve the primary metric. It catches "wins" that come with hidden damage.
+> *Example:* a ranker may raise click-through rate, but ships only if p99 latency and the report rate do not rise.
+
 ## The problem
 
 An open prompt like "design a feed ranker" has a hundred possible answers. Without structure, candidates jump straight to "I'd use a transformer", forget to define success, and run out of time before serving or monitoring. Interviewers read that as a junior signal.
@@ -175,6 +196,15 @@ Always start with a baseline (popularity, logistic regression, GBDT) then the pr
 Batch vs online inference, the latency budget per stage, ANN indexes, caching, model size and hardware, and what happens when the model times out.
 
 ### 7. Evaluation and experiments
+
+> [!DEF] A/B test (online controlled experiment)
+> An experiment that randomly splits live users into a control group (current system) and a treatment group (the change), then compares a metric between them. Because assignment is random, a large enough difference can be attributed to the change rather than to chance or other causes.
+
+> [!DEF] Shadow deployment
+> Running a new model on a copy of real production traffic and logging its outputs without showing them to users. It tests latency, errors and prediction quality at full scale with zero user risk.
+
+> [!DEF] Canary release
+> Rolling a new model out to a small slice of real traffic (for example 1%) first, watching health metrics, and only then widening the rollout. It limits the damage if something breaks.
 
 Offline replay on a later time window, then shadow traffic, canary, and an A/B test with a primary metric, guardrails, a pre-computed sample size and a fixed duration.
 
@@ -264,6 +294,21 @@ Prompt: rank posts for 500M daily active users who open the feed 10 times a day.
 > [!TLDR]
 > Framing turns a business wish ("more engagement", "less fraud") into a precise ML task: **the prediction target, the label source, the objective, the decision rule, and the metrics** that prove it worked. Most failed ML projects optimise a proxy that drifts away from the goal, or create a feedback loop that poisons their own training data.
 
+> [!DEF] Problem framing
+> The step that translates a business goal into a precise ML task: what is predicted, from which inputs, which label and loss train it, which decision rule turns predictions into actions, and which metrics prove it worked.
+> *Example:* "reduce fraud" becomes "predict P(chargeback within 60 days) for each card payment, trained with cross-entropy, block above a cost-based threshold, measure fraud losses and false-block rate".
+
+> [!DEF] North-star metric
+> The one long-term metric a product team treats as its main measure of success, such as weekly active days or retained subscribers. It usually moves too slowly and too rarely to be used directly as a training label.
+
+> [!DEF] Proxy metric
+> A quantity you can measure quickly and often, optimised in place of a goal that is too slow, rare or vague to train on. It is only useful while it stays causally tied to that goal.
+> *Example:* P(watch longer than 30 s) as a stand-in for long-term retention.
+
+> [!DEF] Feedback loop (in ML systems)
+> A cycle in which a deployed model's own decisions determine which data gets collected next, so future training data reflects past model choices rather than the world. Left alone, it locks in the model's biases.
+> *Example:* a recommender only learns about items it chose to show, so never-shown items never earn the clicks needed to be shown.
+
 ## The problem
 
 "Increase user engagement" is not an ML problem. A model needs an input, a target, and a loss. The choices you make here decide everything downstream, and they are where Goodhart's law bites: **when a measure becomes a target, it ceases to be a good measure**.
@@ -307,6 +352,9 @@ A recurring framing trick: **turn ranking into pointwise classification** (predi
 
 ### Step 3: choose the objective, usually multi-objective
 
+> [!DEF] Value model
+> A ranking score built as a weighted sum of several predicted event probabilities (like, comment, share, hide), where the weights are set by the product team and tuned with A/B tests rather than learned by gradient descent. Bad events get negative weights.
+
 Real products care about several outcomes. A common pattern (used in Meta feed ranking and many others) is a **value model**: predict several probabilities with one multi-task network, then combine them with business weights.
 
 $$
@@ -326,6 +374,9 @@ Always state the **label window**: "a conversion counts if it happens within 7 d
 
 ### Step 5: the decision rule
 
+> [!DEF] Calibration (of predicted probabilities)
+> The property that a model's predicted probabilities match observed frequencies: among all cases scored 0.2, about 20% really are positive. A model can rank well (high AUC) yet be badly calibrated, which breaks thresholds, bids and value models that use the numbers directly.
+
 Many models produce a probability, but the business needs an action. With costs, the optimal threshold for a calibrated probability \( p \) is:
 
 $$
@@ -341,6 +392,9 @@ When the model's outputs decide what data you collect, you get a **feedback loop
 - A recommender only gets labels on items it chose to show, so unseen items never get a chance (**exposure / selection bias**, rich-get-richer popularity).
 - A fraud model's blocked transactions never get a true label (**selective labels**).
 - A loan model never learns whether rejected applicants would have repaid.
+
+> [!DEF] Propensity (exposure probability)
+> The probability that the logging system chose to show or take a particular action (item, ad, decision) in a given context. Logging it lets you later reweight observed outcomes by \( 1/\text{propensity} \) to estimate what would have happened under a different policy.
 
 Mitigations: reserve a small **exploration** slice (random or bandit-chosen items, about 1–5% of traffic), log the **propensity** (probability the item was shown) to reweight later, and keep a **holdout** that the model does not act on.
 
@@ -430,11 +484,27 @@ Fraud: blocking a good transaction costs about \$5 (lost margin, angry customer)
 > [!TLDR]
 > Data decides model quality more than architecture does. Production training data comes from **logs joined with delayed labels**, from **human or weak labels**, and is shaped by **sampling** (negative downsampling, stratification) and **imbalance handling** (reweighting, resampling, threshold moving). Every shortcut here must be corrected later, for example re-calibrating after downsampling.
 
+> [!DEF] Impression
+> One logged instance of an item (post, ad, video, search result) being shown to a user, with its context, position and the model's score. Impressions the user ignored are the negative examples; impressions they engaged with become positives once the outcome arrives.
+
+> [!DEF] Class imbalance
+> A dataset property where one class is far rarer than another, for example 1 fraud per 1,000 payments. A model can then score high accuracy by always predicting the common class, so it needs suitable metrics, loss weights or sampling to learn the rare one.
+
+> [!DEF] Negative downsampling
+> Keeping every positive example but only a random fraction \( w \) of the negatives when building a training set. It cuts training cost and shows the model more positives per batch, but inflates predicted probabilities, which must then be corrected.
+
+> [!DEF] Weak supervision
+> A way to create training labels without hand-labelling each example: write many cheap, noisy rules (labelling functions), then use a statistical label model to estimate how reliable each rule is and combine their votes into probabilistic labels.
+
 ## The problem
 
 Your model can only learn what the data shows it. Three things routinely go wrong: the features in training differ from those at serving (logging bugs), labels are noisy, delayed or missing, and the class you care about is 0.1% of examples so the model learns to ignore it.
 
 ## The intuition
+
+> [!DEF] Data leakage
+> A bug where training examples contain information that would not be available at the moment of a real prediction, typically something from the future or derived from the label itself. It makes offline metrics look great and production results disappoint.
+> *Example:* using "account closed" as a feature in a model that predicts which accounts will be closed.
 
 Think of a training row as a photograph of the moment a prediction was made, with the outcome written on the back later. If you take the photo afterwards, it includes things that had not happened yet (leakage). If you forget to write the outcome, the row is useless.
 
@@ -454,6 +524,9 @@ Think of a training row as a photograph of the moment a prediction was made, wit
 
 ### Logging
 
+> [!DEF] Position bias
+> The tendency of users to engage with items shown higher on a page regardless of how relevant they are. Raw clicks therefore mix relevance with placement, and models trained on them must correct for position.
+
 - Log every **impression** (what was shown, where, with which model version and score), not only clicks; negatives are the items shown but not engaged.
 - Give each request a **request_id** and log the **feature vector actually used**. Training on these logs ("log and wait") removes a whole class of skew bugs.
 - Log **position** and **propensity** (the probability that item was shown) so you can correct position bias and run off-policy evaluation later.
@@ -469,6 +542,9 @@ Think of a training row as a photograph of the moment a prediction was made, wit
 | Semi-supervised / self-training | Model labels confident unlabelled examples | Lots of unlabelled data |
 | Active learning | Send the most informative examples (uncertain, diverse) to humans | Label budget is tight |
 | LLM labeling | Prompted LLM labels, audited against humans | Text tasks, 2023 onward |
+
+> [!DEF] Inter-annotator agreement
+> A measure of how often independent human labellers give the same label to the same item. Low agreement means the task or guideline is ambiguous, and it caps how accurate any model trained on those labels can appear.
 
 **Inter-annotator agreement** tells you whether the task is well defined. Cohen's kappa corrects raw agreement for chance:
 
@@ -597,6 +673,16 @@ Two raters label 100 posts. Both say "violating" on 40, both "fine" on 45, and t
 > [!TLDR]
 > Production features come in three freshness tiers (**batch**, **streaming**, **request-time**) and must be computed **identically** for training and serving. A **feature store** gives one definition per feature, an offline store with **point-in-time correct** history for training, and an online store with millisecond lookups for serving. Most silent quality losses in production are **training-serving skew**.
 
+> [!DEF] Feature store
+> A shared data system that holds one definition per model input feature and serves it two ways: an offline store with timestamped history for building training sets, and an online store with each entity's latest values for millisecond lookups at serving time.
+> *Example:* "user_orders_30d" is defined once, backfilled for training and read from Redis when a request arrives.
+
+> [!DEF] Training-serving skew
+> A mismatch between the feature values or preprocessing a model saw during training and those it receives in production, so the deployed model behaves worse than offline tests predicted. It usually comes from two implementations of the same logic or different data freshness.
+
+> [!DEF] Point-in-time correctness
+> The rule that every feature in a training row must have the value it had at that row's prediction time, never a later one. It is implemented with an as-of join: take the most recent feature value whose timestamp is at or before the row's timestamp.
+
 ## The problem
 
 A model trained on features computed one way and served features computed another way is effectively a different model in production. Typical story: the data scientist computes "orders in the last 30 days" in SQL over a warehouse; an engineer reimplements it in Java for the online service with a timezone bug. Offline AUC 0.80, online it behaves like 0.72, and nobody notices for months.
@@ -650,6 +736,13 @@ A feature store is a shared kitchen with one recipe book. The training team and 
 Fresher features usually help (recent intent matters most in recs, fraud and ETA) but cost more to build and operate.
 
 ### Feature engineering patterns at scale
+
+> [!DEF] Embedding
+> A learned list of numbers (a dense vector, typically 16 to 512 values) that represents a discrete thing such as a user, item, word or category, trained so that similar things end up with nearby vectors.
+> *Example:* two thriller films get vectors with a high dot product; a thriller and a cooking show get a low one.
+
+> [!DEF] Hashing trick
+> Handling a categorical feature with millions of possible values by passing each value through a hash function into a fixed number \( m \) of buckets and learning one weight or embedding per bucket. Memory is bounded at the cost of occasional collisions between unrelated values.
 
 - **Counts and rates over windows**: clicks in 1 h / 1 d / 7 d / 30 d; CTR with smoothing \( \frac{\text{clicks} + \alpha}{\text{impressions} + \alpha + \beta} \) so a 1-for-1 item does not get CTR 1.0.
 - **High-cardinality categoricals** (user ID, item ID, query): learned **embeddings**, or the **hashing trick** (hash into \( m \) buckets, accept collisions). Uber's DeepETA (2022) used multiple independent hashes per location cell to undo collisions.
@@ -764,9 +857,25 @@ User u1 has daily snapshots of `orders_30d`: 3 on 28 Feb, 4 on 2 Mar, 9 on 6 Mar
 > [!TLDR]
 > Collaborative filtering recommends what **similar users liked**, using only the interaction matrix. Matrix factorization learns a short vector for every user and every item so that their **dot product predicts the interaction**. For implicit feedback (clicks, views) you treat every cell as a weighted preference with confidence growing with engagement, solved with **ALS**. This dot-product idea is the ancestor of modern two-tower retrieval.
 
+> [!DEF] Recommender system
+> A system that predicts which items (videos, products, songs, posts) a particular user is most likely to value and shows them a ranked list, usually learned from past user-item interactions.
+
+> [!DEF] Collaborative filtering (CF)
+> A recommender approach that uses only the record of which users interacted with which items, not item content: users who behaved alike in the past are assumed to like similar things in the future.
+> *Example:* "people who watched A and B also watched C", so a new viewer of A and B is shown C.
+
+> [!DEF] Matrix factorization (MF)
+> A model that approximates the large, mostly empty user-item interaction matrix as the product of two thin matrices: one short latent vector per user and one per item, learned so that a user-item dot product predicts their interaction.
+
+> [!DEF] Implicit feedback
+> User behaviour that signals preference indirectly, such as clicks, views, play counts or purchases, as opposed to explicit ratings. It is plentiful but has no true negatives: a missing interaction may mean "disliked" or simply "never saw".
+
 ## The problem
 
 You have 100M users and 10M items, and each user has touched maybe 200 items. The user-item matrix is 99.9998% empty. You must guess the missing cells: which unseen items would each user like?
+
+> [!DEF] Cold-start problem
+> The difficulty of making predictions for a new user or new item that has little or no interaction history, which behaviour-only methods need. It is solved with content features, onboarding questions or popularity fallbacks.
 
 Content-based methods use item attributes (genre, text). They are good for cold start but miss surprising, taste-based patterns. **Collaborative filtering (CF)** uses only behaviour: people who watched A and B also watched C.
 
@@ -818,6 +927,9 @@ This is the method popularised by Koren, Bell and Volinsky, "Matrix Factorizatio
 
 ### Alternating least squares (ALS)
 
+> [!DEF] Alternating least squares (ALS)
+> An optimisation method for matrix factorization that holds the item vectors fixed and solves every user vector exactly (each is a small regularised linear regression), then holds users fixed and solves the items, alternating until the error stops falling.
+
 Fix \( Q \): each user's vector is then a small ridge regression with a closed-form solution. Fix \( P \): same for items. Alternate. Each step is embarrassingly parallel across users or items, which is why ALS runs well on Spark (MLlib) for billions of interactions.
 
 ### Implicit feedback
@@ -833,6 +945,9 @@ $$
 $$
 
 \( r_{ui} \) is the raw engagement (play count, minutes), \( p_{ui} \) the binary preference, \( c_{ui} \) the confidence (the paper used \( \alpha \approx 40 \)). The sum runs over **all** cells, including zeros, but each zero has low confidence 1. A clever algebraic trick makes ALS cost proportional to the non-zeros, not the full matrix.
+
+> [!DEF] Bayesian personalized ranking (BPR)
+> A pairwise training loss for implicit feedback: for a user, an item they interacted with should score higher than a randomly sampled item they did not, and the loss penalises the model by how far the score gap falls short.
 
 The alternative family is **sampled negatives**: treat a few random unobserved items per positive as negatives and optimise a ranking loss such as **BPR** (Rendle et al., "BPR: Bayesian Personalized Ranking from Implicit Feedback", UAI 2009): \( -\ln \sigma(\hat{x}_{ui} - \hat{x}_{uj}) \) for an observed item \( i \) and unobserved item \( j \).
 
@@ -924,6 +1039,19 @@ That is collaborative filtering in one line: taste similarity transfers ratings 
 > [!TLDR]
 > Large recommenders are a **funnel**: several cheap **candidate generators** pull a few thousand items from billions, a heavier **ranker** scores a few hundred with rich features, and a **re-ranker** applies diversity, freshness and business rules. The workhorse retriever is the **two-tower model**: a user tower and an item tower produce embeddings whose dot product approximates relevance, so item vectors can be pre-indexed in an **approximate nearest neighbour (ANN)** index.
 
+> [!DEF] Candidate generation (retrieval stage)
+> The first stage of a recommender funnel: fast methods that pull a few hundred to a few thousand plausible items out of a catalogue of millions or billions. It is judged by recall (did the good items make it in?), not by exact ordering.
+
+> [!DEF] Two-tower model
+> A retrieval model made of two separate neural networks: one turns user features into a vector, the other turns item features into a vector of the same length, and relevance is their dot product. Because the towers never mix inputs, all item vectors can be computed ahead of time.
+
+> [!DEF] Approximate nearest neighbour search (ANN)
+> A family of index structures and algorithms that find vectors close to a query vector (by dot product or distance) much faster than comparing against every stored vector, at the price of occasionally missing a few true nearest neighbours.
+> *Example:* an HNSW index returns the top 1,000 of a billion item vectors in milliseconds with about 95% of the exact top 1,000.
+
+> [!DEF] Re-ranking
+> The final stage of a ranking funnel that reorders or filters the top-scored items to enforce properties of the whole list, such as diversity, freshness, deduplication and policy rules, which per-item scores cannot express.
+
 ## The problem
 
 YouTube has billions of videos. Scoring each one with a deep model for every request (hundreds of thousands per second) is impossible: \( 10^9 \) items × 1 µs = 1,000 seconds per request. Yet the best recommendations need expensive features that cross user and item ("has this user watched this creator before?").
@@ -990,6 +1118,9 @@ Because the two towers never see each other's inputs until the final dot product
 
 ### Training with in-batch softmax
 
+> [!DEF] In-batch negatives
+> A training shortcut for retrieval models: in a batch of (user, engaged item) pairs, each user's positive item serves as a negative example for every other user in the same batch, so no separate negative sampling is needed.
+
 Treat retrieval as extreme classification: given user \( u \), which item did they engage with? For a batch of \( B \) (user, positive item) pairs, use the other items in the batch as negatives:
 
 $$
@@ -999,6 +1130,10 @@ $$
 \( \tau \) is a temperature. In-batch negatives are free, but popular items appear as negatives far more often than uniformly random items, so the model over-penalises popular items. Yi et al., "Sampling-Bias-Corrected Neural Modeling for Large Corpus Item Recommendations" (Google, RecSys 2019), fixed this with the **logQ correction**: subtract \( \log q_j \) from each logit, where \( q_j \) is the probability item \( j \) appears in a batch (estimated by streaming frequency counts). At serving time you use the uncorrected score.
 
 ### ANN indexes
+
+> [!DEF] Recall@k
+> A ranking metric: the fraction of all relevant items that appear in the top \( k \) results. For an ANN index it means the fraction of the exact top \( k \) that the approximate search also returns.
+> *Example:* if a user later watched 4 videos and 3 were in the retrieved top 1,000, recall@1000 = 0.75.
 
 Exact top-k over 1B vectors of dimension 128 is 128B multiply-adds per request. ANN trades a little recall for 100–1000× speed:
 
@@ -1016,6 +1151,9 @@ Libraries: FAISS (Meta, 2017), ScaNN, hnswlib; vector databases wrap these with 
 No single retriever covers everything. Typical sources: two-tower personalised, item-to-item co-visitation ("watched next"), social or follow graph, fresh uploads (cannot have collaborative signal yet), trending in region, and re-engagement (creators the user follows). Each contributes a quota; a merge step dedupes.
 
 ### Ranking and re-ranking
+
+> [!DEF] Maximal marginal relevance (MMR)
+> A greedy re-ranking rule that builds a list one item at a time, each time picking the candidate with the best balance between its own relevance and its dissimilarity to items already chosen, so the list is both relevant and varied.
 
 The ranker can afford **cross features** (user × item history, creator affinity) and large multi-task networks (next lesson and the ads lesson). The re-ranker enforces list-level properties that pointwise scores cannot: no three videos from the same creator in a row, a minimum share of fresh content, policy filters, and diversity via **maximal marginal relevance (MMR)**:
 
@@ -1119,6 +1257,16 @@ Row 0: softmax of \( (1.8, 0.4, 1.2) \) gives the positive probability \( e^{1.8
 > [!TLDR]
 > Learning to rank (LTR) trains a scoring function so that **sorting by score** puts the best items first. **Pointwise** methods predict each item's relevance alone, **pairwise** methods learn which of two items should rank higher (RankNet), and **listwise** methods optimise the whole list's quality (LambdaMART, ListNet). Ranking quality is measured with position-aware metrics: **NDCG**, **MRR**, **MAP**, recall@k.
 
+> [!DEF] Learning to rank (LTR)
+> A family of supervised methods that train a scoring function whose purpose is ordering: sorting items by score should put the most relevant first. Losses are pointwise (judge each item alone), pairwise (judge which of two items should be higher) or listwise (judge the whole ordered list).
+
+> [!DEF] Normalized discounted cumulative gain (NDCG)
+> A ranking metric between 0 and 1 that adds up each result's graded relevance, discounted by how far down the list it sits, and divides by the same score for the perfect ordering. Getting the top positions right counts the most.
+
+> [!DEF] Mean reciprocal rank (MRR)
+> A ranking metric: for each query take 1 divided by the position of the first relevant result (0 if none), then average over queries. It suits tasks where one good answer is enough.
+> *Example:* first relevant hits at ranks 1 and 4 give MRR = (1 + 0.25)/2 = 0.625.
+
 ## The problem
 
 Accuracy and AUC do not care **where** in the list a mistake happens. A user sees the top 3 results; a relevant item at position 50 is almost worthless. We need losses and metrics that reward getting the **top** of the list right.
@@ -1156,6 +1304,9 @@ The numerator is the **gain** (exponential so highly relevant items dominate), t
 
 ### Three families of losses
 
+> [!DEF] Gradient-boosted decision trees (GBDT)
+> A model that is a sum of many small decision trees built one after another, each new tree trained to correct the remaining errors of the trees before it. It is the strongest default for tabular data; common libraries are XGBoost, LightGBM and CatBoost.
+
 | Family | Loss | Examples | Pros / cons |
 |---|---|---|---|
 | Pointwise | Regression or classification per item | Logistic regression on clicks, GBDT on grades | Simple, calibrated scores reusable downstream; ignores relative order |
@@ -1163,6 +1314,9 @@ The numerator is the **gain** (exponential so highly relevant items dominate), t
 | Listwise | Optimise a list metric or list distribution | LambdaRank / LambdaMART, ListNet, softmax CE | Best on NDCG; harder to calibrate |
 
 **RankNet** (Burges et al., 2005) models the probability that item \( i \) should rank above \( j \) as \( P_{ij} = \sigma(s_i - s_j) \) and minimises cross-entropy, i.e. \( -\log \sigma(s_i - s_j) \) when \( i \) is truly better.
+
+> [!DEF] LambdaMART
+> A learning-to-rank algorithm that trains gradient-boosted decision trees on "lambda" gradients: for each pair of items, the pairwise push to reorder them is scaled by how much swapping them would change NDCG, so errors near the top of the list get fixed first.
 
 **LambdaRank / LambdaMART** (Burges, "From RankNet to LambdaRank to LambdaMART: An Overview", Microsoft Research 2010): NDCG is not differentiable, but you only need **gradients**. Scale each pair's RankNet gradient by how much NDCG would change if the pair were swapped:
 
@@ -1175,6 +1329,10 @@ $$
 **Softmax (listwise) cross-entropy**: treat the list as a classification over items, \( -\sum_i y_i \log \frac{e^{s_i}}{\sum_j e^{s_j}} \). Simple, strong, used widely in neural rankers and in two-tower training.
 
 ### Position bias and unbiased LTR
+
+> [!DEF] Inverse propensity weighting (IPW)
+> A bias-correction technique that weights each observed example by 1 divided by the probability it had of being observed, so rarely observed cases count more and the weighted data behaves like an unbiased sample.
+> *Example:* if users examine position 5 only 20% of the time, each click there is weighted 5.
 
 Click logs are biased: users click higher positions more often regardless of relevance. Training naively on clicks learns "whatever was ranked high is good". The **examination hypothesis**: \( P(\text{click}) = P(\text{examined} \mid \text{pos}) \times P(\text{relevant}) \). Fixes:
 
@@ -1267,6 +1425,19 @@ The ideal order is \( [3, 2, 2, 1, 0] \): IDCG \( = 7 + 1.893 + 3/2 + 1/2.322 + 
 > [!TLDR]
 > Ads ranking orders candidates by **expected value**, roughly bid × predicted CTR (× predicted conversion rate), so the model's **probabilities themselves**, not just their order, decide who wins and what they pay. The model lineage went logistic regression with hashed crosses → GBDT + LR → factorization machines → Wide & Deep / DeepFM / DCN → **DLRM**-style networks with huge embedding tables. The hard parts are **calibration**, **freshness**, **scale** and **delayed conversion labels**.
 
+> [!DEF] Click-through rate (CTR)
+> The fraction of impressions that receive a click: clicks divided by times shown. A CTR model predicts this probability (pCTR) for one specific user, ad and context.
+> *Example:* 30 clicks on 2,000 impressions is a CTR of 1.5%.
+
+> [!DEF] Effective cost per mille (eCPM)
+> The expected revenue an ad would earn per thousand impressions, used to compare ads that bid in different ways on one scale. For a cost-per-click bid it is 1000 × bid × predicted CTR.
+
+> [!DEF] Deep Learning Recommendation Model (DLRM)
+> Meta's 2019 neural architecture for click and engagement prediction: sparse ID features go through large embedding tables, dense numeric features through a small fully connected network (MLP), all resulting vectors are combined by pairwise dot products, and a final MLP outputs the probability.
+
+> [!DEF] Delayed feedback
+> The situation where a label arrives long after the prediction, for example a purchase days after an ad click. Training on recent data then wrongly treats not-yet-converted examples as negatives unless the delay is modelled or corrected.
+
 ## The problem
 
 An ad platform runs an auction on every page view. If the model says ad A has 2% CTR when the truth is 1%, A wins auctions it should lose, the platform earns less, advertisers overpay for poor clicks, and users see worse ads. Ranking quality (AUC) is necessary but not enough: the numbers must be **right**.
@@ -1303,6 +1474,9 @@ For conversion-optimised campaigns, multiply by \( \hat{p}(\text{conversion} \mi
 
 ### The model lineage
 
+> [!DEF] Feature cross
+> A new feature formed by combining two or more features, such as country × device, so a model can learn effects that exist only for the combination. Linear models need crosses written by hand; deep ranking models learn them.
+
 | Era | Model | Key idea |
 |---|---|---|
 | ~2010–2013 | **Logistic regression** on hashed sparse features and manual crosses, trained online with **FTRL-Proximal** (McMahan et al., Google, KDD 2013) | Billions of sparse weights, L1 for sparsity, per-coordinate learning rates |
@@ -1314,6 +1488,9 @@ For conversion-optimised campaigns, multiply by \( \hat{p}(\text{conversion} \mi
 | 2019 | **DLRM** (Naumov et al., Meta) | Embedding tables for sparse features, MLP for dense, dot-product interactions, top MLP |
 | 2021 | **DCN-V2** (Google) | Full-rank / low-rank cross matrices, production at Google scale |
 | 2023+ | Sequence transformers, scaling (Meta Wukong 2024, HSTU 2024) | Recommendation models with scaling laws, long user histories |
+
+> [!DEF] Factorization machine (FM)
+> A prediction model for sparse data that adds to a linear model one weight for every pair of features, where each pair's weight is the dot product of two learned per-feature vectors. Pairs never seen together in training still get sensible weights.
 
 **Factorization machine** prediction for feature vector \( \mathbf{x} \):
 
@@ -1343,6 +1520,9 @@ $$
 ```
 
 ### Metrics for CTR models
+
+> [!DEF] Normalized entropy (NE)
+> A CTR model metric: the model's average log loss divided by the log loss of a trivial model that predicts the overall click rate for every impression. Below 1 means the model beats that baseline; lower is better.
 
 - **Log loss** and **normalised entropy (NE)** (He et al., 2014): log loss divided by the log loss of always predicting the background CTR \( \bar{p} \):
 
@@ -1466,6 +1646,19 @@ Now suppose the model is overconfident on A's campaign type and the true CTR is 
 > [!TLDR]
 > A search engine turns a short, ambiguous query into a ranked list in about 100–300 ms. It **understands the query** (spelling, intent, entities, rewrites), **retrieves** candidates from an inverted index with **BM25** and from a vector index with **dense embeddings**, **fuses** them (for example with reciprocal rank fusion), **ranks** with a learning-to-rank model over hundreds of features, and **re-ranks** the top with expensive models such as cross-encoders.
 
+> [!DEF] Query understanding
+> The first stage of a search engine, which turns the raw query text into a structured request before any retrieval: fixing spelling, detecting intent, tagging entities and attributes, and rewriting or expanding terms.
+> *Example:* "red nike shoes sz 10" becomes brand = Nike, colour = red, category = shoes, size = 10.
+
+> [!DEF] Inverted index
+> A data structure for text search that maps each word to the list of documents (and often positions) that contain it, like the index at the back of a book. A query only has to read the lists for its own words.
+
+> [!DEF] BM25 (Okapi BM25)
+> A classic keyword relevance score for a document given a query: for each query word, it rewards documents that contain the word, more so for rare words, with extra occurrences giving diminishing returns and long documents penalised. It is the standard lexical retrieval baseline.
+
+> [!DEF] Dense retrieval
+> Search by meaning instead of exact words: a neural encoder maps queries and documents to embeddings, and the documents whose embeddings are nearest to the query's are returned, typically via an ANN index. It matches paraphrases but can miss exact identifiers.
+
 ## The problem
 
 Queries are short (2–3 words), misspelled, ambiguous ("jaguar"), and follow a long tail: a large share of queries on big engines are rare or never seen before. Keyword matching misses synonyms ("cheap" vs "budget"), embedding matching misses exact identifiers ("iPhone 15 Pro Max 256GB", error codes, SKUs). Users judge you on the first three results.
@@ -1532,9 +1725,15 @@ $$
 
 ### Dense retrieval
 
+> [!DEF] Cross-encoder
+> A relevance model, usually a transformer, that reads the query and one document together as a single input and outputs a relevance score. Seeing both at once makes it far more accurate than comparing separate embeddings, but it must run once per pair, so it is only used to re-rank a short list.
+
 A **bi-encoder** embeds query and document separately (two-tower, as in recommenders) and retrieves by ANN; DPR (Karpukhin et al., 2020) showed this beats BM25 on open-domain QA. **Cross-encoders** feed query and document together into a transformer and output a relevance score: much more accurate, much slower, so they only re-rank the top 50–200. **ColBERT** (Khattab and Zaharia, 2020) keeps per-token vectors and scores by late interaction (MaxSim), a middle ground. **SPLADE** (2021) learns sparse term weights that work in an inverted index.
 
 ### Hybrid retrieval and fusion
+
+> [!DEF] Reciprocal rank fusion (RRF)
+> A method for merging several ranked lists into one: each document gets the sum, over lists, of 1 / (k + its rank in that list), with k usually 60. It uses only ranks, so scores on different scales never need to be compared.
 
 BM25 wins on exact identifiers and rare terms; dense wins on paraphrase and semantics. Use both. **Reciprocal rank fusion** (Cormack, Clarke and Büttcher, SIGIR 2009):
 
@@ -1659,6 +1858,19 @@ Five tiny documents; query "cheap flights paris"; \( N = 5 \), avgdl = 3.8, \( k
 > [!TLDR]
 > An A/B test randomly splits users into control and treatment and asks whether the metric difference is larger than noise. You must fix the **primary metric, minimum detectable effect, significance level and power** before starting, which gives the **sample size**. Then avoid the classic traps: **peeking**, **multiple comparisons**, **sample ratio mismatch**, **novelty effects**, **interference**, and wrong variance for ratio metrics. **CUPED** cuts variance using pre-experiment data.
 
+> [!DEF] p-value
+> The probability, computed assuming the change truly has no effect, of seeing a difference at least as large as the one observed. A small p-value means the data would be surprising under "no effect"; it is not the probability that there is no effect.
+
+> [!DEF] Significance level (alpha)
+> The false-positive rate you agree to accept before a test starts, usually 0.05: you declare a winner only if the p-value falls below it, so about 5% of tests of useless changes will still "win" by chance.
+
+> [!DEF] Statistical power
+> The probability that a test detects an effect of a given size if that effect is real, usually set to 80%. Power rises with sample size and effect size and falls with metric noise.
+
+> [!DEF] Minimum detectable effect (MDE)
+> The smallest true change in the metric that an experiment is designed to detect with the chosen significance level and power. Together with metric variance it determines the sample size; halving it needs four times as many users.
+> *Example:* a 2% relative lift on a 5% conversion rate, i.e. 5.0% → 5.1%.
+
 ## The problem
 
 Offline metrics cannot tell you whether users are better off. Online, metrics bounce around by several percent day to day, while the improvements you ship are often 0.1–2%. Without statistics you will ship noise and kill real wins. Kohavi, Tang and Xu (2020) report that at large companies a minority of carefully designed ideas actually improve the key metric, so a trustworthy test is the filter for most of your work.
@@ -1678,6 +1890,9 @@ Flip two coins 100 times each and one will show more heads, even if both are fai
 ## How it works
 
 ### The test
+
+> [!DEF] Confidence interval
+> A range computed from sample data by a procedure that, over many repeated experiments, contains the true value a stated fraction of the time (for example 95%). Narrow intervals mean precise estimates; an interval for a difference that excludes 0 corresponds to a significant result.
 
 For a conversion-type metric with rates \( \hat{p}_A, \hat{p}_B \) on \( n_A, n_B \) users:
 
@@ -1699,6 +1914,9 @@ $$
 
 ### Pitfalls with names
 
+> [!DEF] Sample ratio mismatch (SRM)
+> A statistically significant gap between the planned and the observed split of users across experiment groups, such as 50.6/49.4 instead of 50/50 over millions of users. It signals a bug in assignment or logging, so the experiment's results cannot be trusted.
+
 - **Peeking**: checking the p-value daily and stopping at the first p < 0.05 inflates false positives far above 5% (simulation below: about 23% with 20 looks). Fixes: fixed horizon, or **sequential tests** with always-valid p-values (mSPRT; Johari et al., "Peeking at A/B Tests", KDD 2017) or alpha-spending boundaries (O'Brien-Fleming).
 - **Multiple testing**: 20 metrics at \( \alpha = 0.05 \) produce about one false win by chance. Pre-register one primary metric; correct the rest with **Bonferroni** (\( \alpha/m \), conservative) or **Benjamini-Hochberg** (controls false discovery rate). Same for many variants or slicing by many segments.
 - **Sample ratio mismatch (SRM)**: you designed 50/50 but got 50.6/49.4 with millions of users. A chi-square test flags it; it means a bug in assignment or logging (e.g. treatment crashes more and loses events). Results with SRM are untrustworthy.
@@ -1708,6 +1926,9 @@ $$
 - **Twyman's law**: any figure that looks interesting or different is usually wrong. A +20% result on a mature product means check for a bug first.
 
 ### CUPED: variance reduction with pre-experiment data
+
+> [!DEF] CUPED (Controlled-experiment Using Pre-Experiment Data)
+> A variance-reduction technique for A/B tests that subtracts from each user's metric the part predictable from that user's behaviour before the experiment. The estimated treatment effect stays unbiased, but noise shrinks, so the same test detects smaller effects.
 
 Deng, Xu, Kohavi and Walker, "Improving the Sensitivity of Online Controlled Experiments by Utilizing Pre-Experiment Data" (Microsoft, WSDM 2013):
 
@@ -1820,6 +2041,19 @@ $$
 > [!TLDR]
 > Prediction asks "who will buy?"; causal questions ask "who will buy **because** of what we did?". When you can randomise, A/B tests answer average effects and **uplift models** estimate **who** responds (heterogeneous treatment effects) so you can target treatments. When you cannot randomise, quasi-experiments such as **difference-in-differences**, **synthetic control** and **propensity weighting** estimate effects under explicit assumptions.
 
+> [!DEF] Causal inference
+> The set of methods for estimating what an action actually causes, meaning how an outcome differs with versus without that action, as opposed to merely predicting the outcome from correlations in data.
+
+> [!DEF] Average treatment effect (ATE)
+> The average, over a population, of the difference between each unit's outcome if treated and its outcome if not treated. Its conditional version (CATE) is the same average restricted to units with particular features.
+> *Example:* if a coupon raises purchase probability from 5% to 7% on average, ATE = +2 percentage points.
+
+> [!DEF] Uplift modeling
+> Predicting, for each individual, how much a treatment (coupon, message, discount) changes their outcome, rather than the outcome itself, so the treatment can be targeted at the people it actually moves. It is trained on randomised experiment data.
+
+> [!DEF] Difference-in-differences (DiD)
+> A method for estimating an effect without randomisation: take the before-to-after change in the treated group and subtract the before-to-after change in an untreated comparison group over the same period, which removes trends that affect both. It assumes the two groups would otherwise have moved in parallel.
+
 ## The problem
 
 A marketing team sends coupons to users a model predicts are most likely to purchase. Purchases among recipients are high, and the campaign looks great. But those users would have bought anyway: the coupon only gave away margin. The model predicted the outcome, not the **effect** of the coupon.
@@ -1840,6 +2074,9 @@ Every user has two potential futures: one with the coupon and one without. You o
 
 ### Potential outcomes
 
+> [!DEF] Potential outcomes
+> A framework for causal questions in which every unit has one outcome for each possible treatment (for example "buys if given a coupon" and "buys if not"), of which only one is ever observed. Causal effects are defined as differences between these outcomes.
+
 For unit \( i \): \( Y_i(1) \) outcome if treated, \( Y_i(0) \) if not. The individual effect \( Y_i(1) - Y_i(0) \) is never observed. We estimate averages:
 
 $$
@@ -1851,6 +2088,10 @@ ATE is the average treatment effect over everyone; CATE is the conditional avera
 ### Uplift modelling (heterogeneous effects from randomised data)
 
 Run a randomised campaign on a sample, then learn \( \tau(x) \):
+
+> [!DEF] Confounder
+> A variable that influences both whether a unit gets the treatment and its outcome, creating a correlation between treatment and outcome that is not caused by the treatment. Randomisation removes confounding; observational methods must measure and adjust for it.
+> *Example:* highly engaged users both opt in to a new feature and spend more, whatever the feature does.
 
 - **S-learner**: one model \( \hat{\mu}(x, t) \) with treatment as a feature; \( \hat{\tau}(x) = \hat{\mu}(x,1) - \hat{\mu}(x,0) \). Simple, but regularisation can shrink the treatment effect to zero.
 - **T-learner**: separate models on treated and control: \( \hat{\tau}(x) = \hat{\mu}_1(x) - \hat{\mu}_0(x) \). Noisy when groups are imbalanced.
@@ -1871,6 +2112,9 @@ $$
 The control group's change estimates what would have happened to the treated group anyway (seasonality, macro trends). The key assumption is **parallel trends**: absent treatment, both groups would have moved in parallel. Check it on several pre-periods. In regression form: \( Y = \beta_0 + \beta_1 T + \beta_2 \text{Post} + \beta_3 (T \times \text{Post}) + \varepsilon \), and \( \beta_3 \) is the DiD estimate.
 
 ### Other quasi-experimental tools
+
+> [!DEF] Synthetic control
+> A method for estimating the effect of a change on one treated unit, such as a city, by building a weighted blend of untreated units whose past trajectory closely matches the treated unit's; the blend's path after the change serves as the "what would have happened" comparison.
 
 - **Synthetic control** (Abadie and colleagues, 2003/2010): build a weighted combination of untreated units (cities) whose pre-period trajectory matches the treated unit; its post-period path is the counterfactual. Common for city-level launches.
 - **Propensity score methods**: estimate \( e(x) = P(T = 1 \mid x) \) and weight units by \( 1/e(x) \) (treated) or \( 1/(1 - e(x)) \) (control), so the reweighted groups look alike. Only adjusts for **observed** confounders.
@@ -1969,6 +2213,18 @@ The control group's change estimates what would have happened to the treated gro
 > [!TLDR]
 > Forecasting predicts future values of a series (demand, rides, server load) from its past and from known future drivers (price, holidays). Time order changes everything: **never split randomly**, evaluate by **rolling-origin backtests**, always beat a **seasonal-naive baseline**, report scale-free errors such as **MASE** or **WAPE**, and forecast **quantiles** when over- and under-prediction cost different amounts.
 
+> [!DEF] Time series forecasting
+> Predicting future values of a quantity measured repeatedly over time (daily sales, hourly rides) from its own past values and from drivers known in advance, such as planned prices or holidays. Unlike ordinary supervised learning, the rows are ordered and dependent, so time order must be respected in training and testing.
+
+> [!DEF] Seasonality
+> A pattern in a time series that repeats over a fixed period, such as higher sales every weekend (weekly), every December (yearly) or every evening (daily). The period length is usually written \( m \).
+
+> [!DEF] Seasonal-naive forecast
+> The baseline forecast that predicts each future value as the observed value exactly one season earlier, for example "next Monday will equal last Monday". Any serious forecasting model must beat it.
+
+> [!DEF] Rolling-origin backtest
+> An evaluation method for forecasts that repeatedly picks a cut-off date, trains only on data before it, forecasts the following window, then moves the cut-off forward and repeats, averaging the errors. It mimics how the model will actually be used and never lets future data into training.
+
 ## The problem
 
 A grocery chain orders milk for 2,000 stores every night. Order too little and shelves are empty (lost sales, angry customers); order too much and milk is thrown away. A ride-hailing app must decide how many drivers to nudge toward the airport for the next hour. A cloud team buys GPUs a quarter ahead.
@@ -2010,6 +2266,9 @@ If a complex model cannot beat seasonal naive in a backtest, it is not ready, no
 | Deep global models | DeepAR (Salinas et al., Amazon, 2020), N-BEATS (Oreshkin et al., ICLR 2020), Temporal Fusion Transformer (Lim et al., 2021) | Very many series, rich covariates, probabilistic outputs |
 | Pretrained foundation models | TimesFM (Das et al., Google, ICML 2024), Chronos (Ansari et al., Amazon, 2024) | Zero-shot baselines, cold-start series |
 
+> [!DEF] Global forecasting model
+> A single model trained on many related time series at once (each row is one series at one time, with series attributes as features), instead of one model per series. Short or new series borrow patterns learned from the others.
+
 A **global** model is trained on many series at once (each row = one series at one time), so a new store with three weeks of history borrows patterns from the other 1,999. This is the main reason GBDTs and deep models beat per-series ARIMA at retail scale.
 
 ### Turning a series into a supervised table
@@ -2025,6 +2284,9 @@ Multi-step horizons need a strategy. **Recursive**: predict one step, feed it ba
 
 ### Metrics
 
+> [!DEF] Mean absolute scaled error (MASE)
+> A forecast error measure: the forecast's mean absolute error divided by the mean absolute error the seasonal-naive forecast achieves on the training data. Because it is a ratio it has no units, so it compares across series; below 1 means the forecast beats seasonal naive.
+
 $$
 \text{WAPE} = \frac{\sum_t |y_t - \hat{y}_t|}{\sum_t |y_t|}, \qquad
 \text{MASE} = \frac{\frac{1}{H}\sum_{t} |y_t - \hat{y}_t|}{\frac{1}{n-m}\sum_{t=m+1}^{n} |y_t - y_{t-m}|}
@@ -2033,6 +2295,10 @@ $$
 WAPE is total absolute error divided by total volume, so it is robust to zero days and weights big sellers more. MASE (Hyndman and Koehler, 2006) divides the forecast's mean absolute error over the \( H \) test points by the in-sample error of the seasonal-naive forecast with period \( m \) on the \( n \) training points: **MASE < 1 means you beat seasonal naive**. Avoid plain MAPE: it explodes when \( y_t \) is near zero and punishes over-forecasts more than under-forecasts.
 
 ### Probabilistic forecasts and the newsvendor
+
+> [!DEF] Quantile forecast
+> A forecast of a value that the outcome will fall below with a stated probability \( \tau \), rather than of the average. It is trained with the pinball loss, which charges under-prediction and over-prediction at different rates.
+> *Example:* a 0.9-quantile forecast of 130 croissants means demand should exceed 130 only about 10% of days.
 
 Decisions usually need a quantile, not a mean. Train with the **pinball (quantile) loss** for level \( \tau \):
 
@@ -2159,6 +2425,16 @@ Forecasts are needed at several levels: SKU × store, category × region, total.
 > [!TLDR]
 > Fraud and abuse detection is classification under four hostile conditions: **extreme imbalance** (often 0.1% positives), **delayed labels** (chargebacks arrive weeks later), **adversaries who adapt**, and **asymmetric costs**. Unsupervised anomaly detection finds the strange; supervised models trained on confirmed fraud find the harmful. Production systems combine both with rules, real-time velocity features, cost-based thresholds and a human review queue.
 
+> [!DEF] Anomaly detection
+> Finding data points that differ markedly from the bulk of the data, usually without labels, by modelling what "normal" looks like and scoring how far each point departs from it. Unusual is not the same as harmful: anomalies need a second check.
+
+> [!DEF] Chargeback
+> A forced reversal of a card payment, initiated by the cardholder's bank when the cardholder disputes it (for example as unauthorised). The merchant loses the money plus a fee, and chargebacks are the main, weeks-delayed label for payment fraud.
+
+> [!DEF] Adversarial drift
+> Change in the data distribution caused by opponents who deliberately alter their behaviour to evade a deployed detector, so a fraud or abuse model decays faster than models facing natural change.
+> *Example:* after a rule blocks large first purchases, fraudsters switch to many small ones.
+
 ## The problem
 
 A payments company processes 100,000 transactions a minute. About 0.2% are fraudulent. Each missed fraud costs the full amount plus a chargeback fee; each wrongly declined good customer costs the sale and maybe the customer. The fraud ring that was stopped yesterday will try a new pattern today.
@@ -2188,9 +2464,15 @@ Production systems use both: anomaly scores become features or alerts, and the s
 
 **Robust z-score**: \( z = (x - \text{median}) / (1.4826 \cdot \text{MAD}) \), where MAD is the median absolute deviation and 1.4826 makes it match the standard deviation for normal data. Medians are not dragged by the outliers you are hunting, unlike the mean.
 
+> [!DEF] Isolation forest
+> An unsupervised anomaly detector made of many random trees, each splitting the data on randomly chosen features at random thresholds. Points that get separated from all others after only a few splits are scored as anomalous.
+
 **Isolation forest** (Liu, Ting and Zhou, ICDM 2008) builds random trees that split on random features at random thresholds. Anomalies are few and different, so they get isolated in few splits. The score is \( s(x) = 2^{-\mathbb{E}[h(x)]/c(n)} \), where \( h(x) \) is the path length to isolate \( x \) and \( c(n) \) is the average path length for \( n \) points; scores near 1 are anomalous.
 
 ### Features that catch fraud
+
+> [!DEF] Velocity feature
+> A count or sum of recent events for one entity over a short sliding window, such as payments per card in the last hour or sign-ups per IP address in the last minute. Sudden bursts are a classic fraud signal.
 
 - **Velocity**: transactions per card, device, IP or email in the last 1 minute, 1 hour, 24 hours (computed with streaming aggregates).
 - **Deviation from the user's own behaviour**: amount divided by the user's median amount, new device, new shipping address, unusual hour.
@@ -2199,6 +2481,9 @@ Production systems use both: anomaly scores become features or alerts, and the s
 - **Network-level history**: has this card been seen failing at other merchants? This is the moat of large processors such as Stripe Radar.
 
 ### Metrics that match the business
+
+> [!DEF] Precision-recall AUC (PR-AUC)
+> The area under the curve of precision (share of flagged cases that are truly positive) against recall (share of all positives that get flagged) as the decision threshold varies. Unlike ROC-AUC it is sensitive to how rare positives are, so it is preferred for imbalanced problems.
 
 - **PR-AUC** and **precision at k** (k = how many cases analysts can review per day), not ROC-AUC alone.
 - **Recall at a fixed false-positive rate** (for example, at 0.5% declines of good users).
@@ -2322,6 +2607,18 @@ Chargebacks arrive 30 to 90 days late, so the freshest weeks have incomplete lab
 > [!TLDR]
 > An LLM is the fastest way to ship a language feature and often the most expensive way to run it. Decide per task: a **classic model** for high-volume narrow predictions, a **fine-tuned small model** when you have labels and need low cost or latency, and a **large hosted LLM** for open-ended generation, low volume, or a quick first version. Then engineer cost and latency with **routing and cascades, caching, batching and distillation**, and gate every change with **evals**.
 
+> [!DEF] Large language model (LLM)
+> A neural network, usually a transformer with billions of parameters, trained on huge amounts of text to predict the next token, and then tuned to follow instructions. One model can classify, extract, summarise and generate text when given a suitable prompt.
+
+> [!DEF] Token
+> The unit of text an LLM reads and writes: a word, part of a word or a punctuation mark, as defined by the model's tokenizer. LLM prices and latencies are quoted per token; one English word is about 1.3 tokens on average.
+
+> [!DEF] Model cascade
+> A serving pattern in which a cheap, fast model handles each request first and only passes it to a more expensive, more capable model when its own confidence is low. Most traffic stays cheap while hard cases still get the strong model.
+
+> [!DEF] Knowledge distillation
+> Training a small "student" model to reproduce the outputs of a large "teacher" model, often on data the teacher labelled. The student is far cheaper and faster to run and keeps much of the teacher's quality on the target task.
+
 ## The problem
 
 A product manager asks for three features: tag incoming support tickets by intent, draft replies for agents, and summarise long ticket threads. The prototype with a frontier model took one afternoon and looks magical. Then someone multiplies: 2 million tickets a day, 1,500 input tokens each, several seconds per answer, a monthly bill in the hundreds of thousands, and no way to tell if version 2 of the prompt is better than version 1.
@@ -2362,6 +2659,9 @@ $$
 
 ### Levers that cut cost and latency
 
+> [!DEF] Prefix caching (prompt caching)
+> Reusing the attention computations (the key-value cache) already done for a prompt's opening text when a later request starts with exactly the same text, such as a shared system prompt or document. The repeated part is not recomputed, which lowers input cost and time to first token.
+
 - **Shorter prompts**: trim instructions and few-shot examples; retrieve only the top chunks.
 - **Prompt (prefix) caching**: providers and engines such as vLLM reuse the computed KV cache for a repeated prefix (system prompt, document), cutting input cost and TTFT.
 - **Semantic caching**: return a stored answer when a new query's embedding is very close to a past one. Only safe for non-personal, slowly changing answers.
@@ -2374,6 +2674,9 @@ $$
 ```
 
 ### Evaluation: the part teams skip
+
+> [!DEF] LLM-as-a-judge
+> Using a language model, given a rubric or a reference answer, to grade or compare outputs of another model at scale. It is cheap and fast, but its known biases (longer answers, its own style, the first option shown) mean it must be checked against human ratings.
 
 - **Golden set**: 200–1,000 real inputs with reference outputs or rubrics, refreshed from production logs and failures.
 - **Task metrics** where possible: accuracy or F1 for labels, exact match for extraction, pass rate for code.
@@ -2477,6 +2780,18 @@ Latency: TTFT 400 ms plus 200 tokens at 20 ms each ≈ 4.4 s. Fine for an async 
 > [!TLDR]
 > Serving turns a trained model into predictions users actually receive. Choose **batch** (precompute and look up), **online** (compute per request) or a **hybrid**; give every stage a **latency budget** measured at p99, not the average; make models cheaper with **quantisation, distillation and compilation**; raise throughput with **dynamic batching**; cut repeated work with **caches**; and always have a **timeout and fallback**. Roll out with shadow, canary and A/B.
 
+> [!DEF] Model serving
+> The part of an ML system that delivers a trained model's predictions to the product: loading the model, receiving inputs, computing outputs within latency and cost limits, and returning them, plus versioning and safe rollout of new models.
+
+> [!DEF] Batch prediction
+> Computing predictions for many inputs on a schedule (for example nightly for every user) and storing them for later lookup, instead of computing them when a request arrives. Lookups are instant, but predictions are stale and cannot use request-time context.
+
+> [!DEF] Online prediction
+> Computing a prediction at the moment a request arrives, using fresh context such as the search query or current session. It is always up to date but must fit inside the request's latency budget.
+
+> [!DEF] Tail latency (p99)
+> The response time of the slowest requests, usually reported as a high percentile: p99 is the time within which 99% of requests finish, so 1 in 100 is slower. At scale and with fan-out, the tail rather than the average decides what users experience.
+
 ## The problem
 
 A ranking model scores 2 ms per item in a notebook. In production it must score 500 items per request, at 20,000 requests per second, within 80 ms at the 99th percentile, on a hardware budget, while being replaced every day by a new version without downtime. None of that is about accuracy, and all of it decides whether the model ships.
@@ -2517,9 +2832,16 @@ Defences: give each stage a p99 budget; set **timeouts** with **fallbacks** (cac
 
 **Little's law**: \( L = \lambda W \). In-flight requests \( L \) equal arrival rate \( \lambda \) times time in system \( W \). At 20,000 QPS and 30 ms, about 600 requests are in flight at any moment; size worker pools and connection limits accordingly.
 
+> [!DEF] Dynamic batching
+> A serving technique in which the server briefly holds incoming requests (a few milliseconds) and runs them through the model together as one batch. A GPU often processes a batch of 32 inputs in little more time than a single one, so throughput rises at the cost of a small added wait.
+
 **Dynamic batching** (TF Serving, NVIDIA Triton, TorchServe): the server waits a few milliseconds to group requests into one GPU batch. GPUs are inefficient at batch size 1, so a 2–5 ms wait can multiply throughput; the cost is added latency, so cap the wait.
 
 ### Making the model cheaper
+
+> [!DEF] Quantization
+> Storing a model's weights (and sometimes its intermediate activations) with fewer bits, such as 8-bit integers instead of 32-bit floats, using a scale factor to map between them. The model becomes smaller and faster at the price of a small, usually measurable, accuracy loss.
+> *Example:* a 1,024 × 1,024 float32 weight matrix (4 MB) becomes 1 MB in int8.
 
 | Technique | What it does | Typical gain |
 |---|---|---|
@@ -2641,6 +2963,16 @@ Latency check: at 20,000 QPS and 60 ms ranking time, Little's law says 1,200 req
 > [!TLDR]
 > Models fail silently: no exception, just slowly worse predictions. Monitor in layers: **service health**, **data quality** (schemas, nulls, ranges), **feature and prediction drift** (PSI, KL, JS, KS), **model performance** once delayed labels arrive, and **business KPIs**. Most "drift" alerts turn out to be upstream data bugs. Retrain on a schedule set by measured staleness cost, plus triggers for real distribution shift, and promote new models through the same gates every time.
 
+> [!DEF] Distribution shift (data drift)
+> A change, after a model is deployed, in the statistical distribution of the data it sees compared with the data it was trained on. The model may still run without errors while its predictions quietly become less accurate.
+
+> [!DEF] Concept drift
+> A kind of distribution shift in which the relationship between inputs and the correct output changes, so the same input now deserves a different prediction. Because inputs can look unchanged, it is reliably detected only with fresh labels.
+> *Example:* a phrase that used to be harmless becomes a common scam opener.
+
+> [!DEF] Population stability index (PSI)
+> A drift score that compares a feature's binned distribution in a recent window with a reference window: sum over bins of (current share − reference share) × ln(current share / reference share). Common rules of thumb: below 0.1 stable, above 0.25 a significant shift.
+
 ## The problem
 
 A credit model trained in January is excellent in February. By June, approvals have quietly crept up, default rates follow three months later, and nobody noticed because the service returned HTTP 200 with a probability every time. Unlike normal software, an ML system can be completely up and completely wrong.
@@ -2667,6 +2999,9 @@ Monitor a model the way a doctor checks a patient: vital signs first (is it aliv
 
 ### Kinds of shift
 
+> [!DEF] Covariate shift
+> A distribution shift in which the mix of inputs changes but the correct output for any given input does not, for example a campaign bringing in many younger users. The model stays right where it has seen similar data and may be wrong in newly crowded regions.
+
 With inputs \( x \) and label \( y \), the joint distribution factorises as \( P(x, y) = P(y \mid x)\,P(x) \):
 
 - **Covariate shift**: \( P(x) \) changes, \( P(y \mid x) \) stays. New traffic from a marketing campaign; the model may still be right where it has data.
@@ -2675,6 +3010,9 @@ With inputs \( x \) and label \( y \), the joint distribution factorises as \( P
 - **Pipeline bugs**: not shift at all, but the most frequent cause of alerts in practice (Chip Huyen, *Designing Machine Learning Systems*, 2022, makes the same point).
 
 ### Drift statistics
+
+> [!DEF] Kullback-Leibler divergence (KL divergence)
+> A non-negative number measuring how much one probability distribution differs from a reference distribution: the expected extra surprise, in log units, of using the reference when the data really follow the other. It is 0 only when they match and it is not symmetric.
 
 Bin a feature (deciles of the reference window), with reference proportions \( p_i \) and current proportions \( q_i \):
 
@@ -2812,6 +3150,15 @@ Investigation runbook: check the pipeline first (did a source table change, did 
 > [!TLDR]
 > An ML platform turns "a data scientist's notebook" into a repeatable factory: **versioned data and features → orchestrated training pipelines → experiment tracking → model registry → automated gates → deployment → monitoring → retraining**. The goal is reproducibility, speed from idea to production, and safety at the scale of hundreds of models. Uber's Michelangelo, Google's TFX and Meta's FBLearner Flow set the pattern; open-source stacks (MLflow, Kubeflow, Feast, Metaflow, Ray) rebuild it.
 
+> [!DEF] MLOps
+> The engineering practice of building, deploying, monitoring and retraining ML models reliably and repeatedly, by applying software-operations ideas (automation, versioning, testing, continuous delivery) to the extra moving parts ML has: data, features and trained models.
+
+> [!DEF] Model registry
+> A versioned catalogue of trained models that records, for each version, its metrics, its stage (for example staging or production) and its lineage, meaning the exact code, data and configuration that produced it. It is the hand-off point between training and deployment.
+
+> [!DEF] Continuous training (CT)
+> Automatic retraining of a deployed model by a production pipeline, on a schedule or when monitoring triggers it, with each new model passing validation gates before it replaces the current one.
+
 ## The problem
 
 Without a platform, each model is a craft project. Features are computed one way in a notebook and another way in the serving code. Nobody can say which data trained the model in production. Retraining means finding the one engineer who knows the steps. Uber described exactly this before building Michelangelo (2017): teams could build models, but there was no standard way to train at scale, deploy, or monitor them, so time to production was measured in months.
@@ -2828,6 +3175,9 @@ Without a platform, each model is a craft project. Features are computed one way
 ## How it works
 
 ### The components and common tools
+
+> [!DEF] Pipeline orchestration
+> Running a multi-step workflow, such as extract data → build features → train → evaluate → register, as a directed acyclic graph (DAG) of tasks that a scheduler executes in dependency order, retries on failure and logs, on a timetable or a trigger.
 
 | Component | Job | Examples |
 |---|---|---|
@@ -2853,11 +3203,17 @@ A model is a function of **code, data, configuration, environment and randomness
 
 ### CI, CD and CT
 
+> [!DEF] Continuous integration and continuous delivery (CI/CD)
+> The software practice of automatically building and testing every code change as it is merged (CI) and automatically packaging and deploying changes that pass through staged environments to production (CD), so releases are small, frequent and repeatable.
+
 - **CI**: unit tests for feature code, schema tests on data, a small end-to-end training run on sample data.
 - **CD**: package the model with its preprocessing, deploy to staging, run load and latency tests.
 - **CT** (continuous training): scheduled or triggered retraining with automatic validation, then promotion through the same gates.
 
 ### Governance
+
+> [!DEF] Model card
+> A short standard document published with a trained model that states its intended use and out-of-scope uses, training data, evaluation results broken down by relevant groups, and known limitations (Mitchell et al., 2019).
 
 Model cards (Mitchell et al., FAT* 2019) and datasheets for datasets (Gebru et al., CACM 2021) document intended use, training data, evaluation slices and limitations. Regulated domains (credit, health, hiring) add approval workflows and audit trails in the registry.
 
@@ -2951,6 +3307,15 @@ Because routing is a deterministic hash, a user stays in the same arm on every s
 > [!TLDR]
 > Design a home-feed video recommender for hundreds of millions of users and a corpus of hundreds of millions of videos. The answer is a **funnel**: several cheap **candidate sources** (two-tower ANN, co-watch graph, subscriptions, fresh content) → a **light ranker** → a **multi-task heavy ranker** whose predicted outcomes are fused into one value score → **re-ranking** for diversity and policy. Optimise **satisfied watch time and retention**, not clicks, handle **cold start** with content embeddings and exploration, and keep the model **fresh** (TikTok-style real-time training).
 
+> [!DEF] Multi-task learning
+> Training one model to predict several related targets at once (for example click, watch time, like and share), usually with a shared body and a separate output head per target. Sparse tasks borrow signal from dense ones, and one model is cheaper to serve than several.
+
+> [!DEF] Exposure bias (in recommenders)
+> The distortion in logged feedback caused by the fact that users can only react to items the previous system chose to show. A model trained on those logs learns the old system's choices as much as users' tastes.
+
+> [!DEF] Real-time training (online training)
+> Updating a production model's parameters continuously from a stream of fresh interactions, with updated weights pushed to serving within minutes, instead of retraining from scratch daily. It lets fast-changing interests and new items show up almost immediately.
+
 ## The problem
 
 The prompt: "Design the recommendation system for YouTube's home page" (or TikTok's For You feed). Users open the app with no query; the system must choose about 20 videos out of hundreds of millions, in about 200 ms, so that people watch, enjoy, and come back tomorrow. Optimising the obvious metric (clicks) produces clickbait; optimising raw watch time can reward addictive, low-quality content. Choosing the objective is half the design.
@@ -2960,7 +3325,7 @@ The prompt: "Design the recommendation system for YouTube's home page" (or TikTo
 A great video shop assistant does three things: quickly pulls a few hundred plausible tapes from a huge warehouse using simple cues (what you watched, what similar people watched, what is new), carefully weighs the shortlist for **you, right now**, and finally makes sure the shelf is not 20 copies of the same thing. The funnel is that assistant, built from models of increasing cost.
 
 ```diagram
-{"type":"flow","title":"Video recommendation funnel","gap":[175,88],"nodes":[{"id":"tt","label":"Two-tower ANN","sub":"~800","col":0,"row":0},{"id":"gr","label":"Co-watch graph","sub":"~500","col":1,"row":0},{"id":"sb","label":"Subs, fresh, trends","sub":"~700","col":2,"row":0},{"id":"mg","label":"Merge + filter","sub":"~2,000","col":1,"row":1},{"id":"lr","label":"Light ranker","sub":"2,000 ? 400","col":0,"row":2},{"id":"hr","label":"Multi-task ranker","sub":"400 heads scored","col":1,"row":2},{"id":"rr","label":"Re-rank","sub":"diversity, policy","col":2,"row":2},{"id":"lg","label":"Logs","sub":"impressions, watches","kind":"store","col":1,"row":3},{"id":"fd","label":"Feed","sub":"~20 shown","kind":"actor","col":2,"row":3}],"edges":[{"from":"tt","to":"mg"},{"from":"gr","to":"mg"},{"from":"sb","to":"mg"},{"from":"mg","to":"lr"},{"from":"lr","to":"hr"},{"from":"hr","to":"rr"},{"from":"rr","to":"fd"},{"from":"fd","to":"lg","style":"dashed","label":"feedback"}],"steps":[{"nodes":[{"id":"tt","label":"Two-tower ANN","sub":"~800","col":0,"row":0,"hl":true},{"id":"gr","label":"Co-watch graph","sub":"~500","col":1,"row":0,"hl":true},{"id":"sb","label":"Subs, fresh, trends","sub":"~700","col":2,"row":0,"hl":true},{"id":"mg","label":"Merge + filter","sub":"~2,000","col":1,"row":1},{"id":"lr","label":"Light ranker","sub":"2,000 ? 400","col":0,"row":2},{"id":"hr","label":"Multi-task ranker","sub":"400 heads scored","col":1,"row":2},{"id":"rr","label":"Re-rank","sub":"diversity, policy","col":2,"row":2},{"id":"lg","label":"Logs","sub":"impressions, watches","kind":"store","col":1,"row":3},{"id":"fd","label":"Feed","sub":"~20 shown","kind":"actor","col":2,"row":3}],"note":"Several cheap retrieval sources run in parallel, each good at a different kind of relevance; together they return a few thousand candidates in tens of ms."},{"nodes":[{"id":"tt","label":"Two-tower ANN","sub":"~800","col":0,"row":0},{"id":"gr","label":"Co-watch graph","sub":"~500","col":1,"row":0},{"id":"sb","label":"Subs, fresh, trends","sub":"~700","col":2,"row":0},{"id":"mg","label":"Merge + filter","sub":"~2,000","col":1,"row":1,"hl":true},{"id":"lr","label":"Light ranker","sub":"2,000 ? 400","col":0,"row":2},{"id":"hr","label":"Multi-task ranker","sub":"400 heads scored","col":1,"row":2},{"id":"rr","label":"Re-rank","sub":"diversity, policy","col":2,"row":2},{"id":"lg","label":"Logs","sub":"impressions, watches","kind":"store","col":1,"row":3},{"id":"fd","label":"Feed","sub":"~20 shown","kind":"actor","col":2,"row":3}],"note":"Merge, deduplicate and drop ineligible items: already watched, blocked creators, policy-removed, region-restricted."},{"nodes":[{"id":"tt","label":"Two-tower ANN","sub":"~800","col":0,"row":0},{"id":"gr","label":"Co-watch graph","sub":"~500","col":1,"row":0},{"id":"sb","label":"Subs, fresh, trends","sub":"~700","col":2,"row":0},{"id":"mg","label":"Merge + filter","sub":"~2,000","col":1,"row":1},{"id":"lr","label":"Light ranker","sub":"2,000 ? 400","col":0,"row":2,"hl":true},{"id":"hr","label":"Multi-task ranker","sub":"400 heads scored","col":1,"row":2},{"id":"rr","label":"Re-rank","sub":"diversity, policy","col":2,"row":2},{"id":"lg","label":"Logs","sub":"impressions, watches","kind":"store","col":1,"row":3},{"id":"fd","label":"Feed","sub":"~20 shown","kind":"actor","col":2,"row":3}],"note":"A small distilled model trims the set so the expensive model only sees a few hundred items."},{"nodes":[{"id":"tt","label":"Two-tower ANN","sub":"~800","col":0,"row":0},{"id":"gr","label":"Co-watch graph","sub":"~500","col":1,"row":0},{"id":"sb","label":"Subs, fresh, trends","sub":"~700","col":2,"row":0},{"id":"mg","label":"Merge + filter","sub":"~2,000","col":1,"row":1},{"id":"lr","label":"Light ranker","sub":"2,000 ? 400","col":0,"row":2},{"id":"hr","label":"Multi-task ranker","sub":"400 heads scored","col":1,"row":2,"hl":true},{"id":"rr","label":"Re-rank","sub":"diversity, policy","col":2,"row":2},{"id":"lg","label":"Logs","sub":"impressions, watches","kind":"store","col":1,"row":3},{"id":"fd","label":"Feed","sub":"~20 shown","kind":"actor","col":2,"row":3}],"note":"The heavy ranker predicts many outcomes per video (click, watch time, like, share, skip, 'not interested') and fuses them into one value score."},{"nodes":[{"id":"tt","label":"Two-tower ANN","sub":"~800","col":0,"row":0},{"id":"gr","label":"Co-watch graph","sub":"~500","col":1,"row":0},{"id":"sb","label":"Subs, fresh, trends","sub":"~700","col":2,"row":0},{"id":"mg","label":"Merge + filter","sub":"~2,000","col":1,"row":1},{"id":"lr","label":"Light ranker","sub":"2,000 ? 400","col":0,"row":2},{"id":"hr","label":"Multi-task ranker","sub":"400 heads scored","col":1,"row":2},{"id":"rr","label":"Re-rank","sub":"diversity, policy","col":2,"row":2,"hl":true},{"id":"lg","label":"Logs","sub":"impressions, watches","kind":"store","col":1,"row":3},{"id":"fd","label":"Feed","sub":"~20 shown","kind":"actor","col":2,"row":3}],"note":"Re-ranking enforces diversity, freshness and creator limits, and applies integrity demotions."},{"nodes":[{"id":"tt","label":"Two-tower ANN","sub":"~800","col":0,"row":0},{"id":"gr","label":"Co-watch graph","sub":"~500","col":1,"row":0},{"id":"sb","label":"Subs, fresh, trends","sub":"~700","col":2,"row":0},{"id":"mg","label":"Merge + filter","sub":"~2,000","col":1,"row":1},{"id":"lr","label":"Light ranker","sub":"2,000 ? 400","col":0,"row":2},{"id":"hr","label":"Multi-task ranker","sub":"400 heads scored","col":1,"row":2},{"id":"rr","label":"Re-rank","sub":"diversity, policy","col":2,"row":2},{"id":"lg","label":"Logs","sub":"impressions, watches","kind":"store","col":1,"row":3,"hl":true},{"id":"fd","label":"Feed","sub":"~20 shown","kind":"actor","col":2,"row":3,"hl":true}],"note":"Every impression and reaction is logged; joined with features as they were at serve time, it becomes tomorrow's training data."}],"caption":"Retrieval maximises recall cheaply; each later stage spends more compute on fewer items."}
+{"type":"flow","title":"Video recommendation funnel","gap":[175,88],"nodes":[{"id":"tt","label":"Two-tower ANN","sub":"~800","col":0,"row":0},{"id":"gr","label":"Co-watch graph","sub":"~500","col":1,"row":0},{"id":"sb","label":"Subs, fresh, trends","sub":"~700","col":2,"row":0},{"id":"mg","label":"Merge + filter","sub":"~2,000","col":1,"row":1},{"id":"lr","label":"Light ranker","sub":"2,000 → 400","col":0,"row":2},{"id":"hr","label":"Multi-task ranker","sub":"400 heads scored","col":1,"row":2},{"id":"rr","label":"Re-rank","sub":"diversity, policy","col":2,"row":2},{"id":"lg","label":"Logs","sub":"impressions, watches","kind":"store","col":1,"row":3},{"id":"fd","label":"Feed","sub":"~20 shown","kind":"actor","col":2,"row":3}],"edges":[{"from":"tt","to":"mg"},{"from":"gr","to":"mg"},{"from":"sb","to":"mg"},{"from":"mg","to":"lr"},{"from":"lr","to":"hr"},{"from":"hr","to":"rr"},{"from":"rr","to":"fd"},{"from":"fd","to":"lg","style":"dashed","label":"feedback"}],"steps":[{"nodes":[{"id":"tt","label":"Two-tower ANN","sub":"~800","col":0,"row":0,"hl":true},{"id":"gr","label":"Co-watch graph","sub":"~500","col":1,"row":0,"hl":true},{"id":"sb","label":"Subs, fresh, trends","sub":"~700","col":2,"row":0,"hl":true},{"id":"mg","label":"Merge + filter","sub":"~2,000","col":1,"row":1},{"id":"lr","label":"Light ranker","sub":"2,000 → 400","col":0,"row":2},{"id":"hr","label":"Multi-task ranker","sub":"400 heads scored","col":1,"row":2},{"id":"rr","label":"Re-rank","sub":"diversity, policy","col":2,"row":2},{"id":"lg","label":"Logs","sub":"impressions, watches","kind":"store","col":1,"row":3},{"id":"fd","label":"Feed","sub":"~20 shown","kind":"actor","col":2,"row":3}],"note":"Several cheap retrieval sources run in parallel, each good at a different kind of relevance; together they return a few thousand candidates in tens of ms."},{"nodes":[{"id":"tt","label":"Two-tower ANN","sub":"~800","col":0,"row":0},{"id":"gr","label":"Co-watch graph","sub":"~500","col":1,"row":0},{"id":"sb","label":"Subs, fresh, trends","sub":"~700","col":2,"row":0},{"id":"mg","label":"Merge + filter","sub":"~2,000","col":1,"row":1,"hl":true},{"id":"lr","label":"Light ranker","sub":"2,000 → 400","col":0,"row":2},{"id":"hr","label":"Multi-task ranker","sub":"400 heads scored","col":1,"row":2},{"id":"rr","label":"Re-rank","sub":"diversity, policy","col":2,"row":2},{"id":"lg","label":"Logs","sub":"impressions, watches","kind":"store","col":1,"row":3},{"id":"fd","label":"Feed","sub":"~20 shown","kind":"actor","col":2,"row":3}],"note":"Merge, deduplicate and drop ineligible items: already watched, blocked creators, policy-removed, region-restricted."},{"nodes":[{"id":"tt","label":"Two-tower ANN","sub":"~800","col":0,"row":0},{"id":"gr","label":"Co-watch graph","sub":"~500","col":1,"row":0},{"id":"sb","label":"Subs, fresh, trends","sub":"~700","col":2,"row":0},{"id":"mg","label":"Merge + filter","sub":"~2,000","col":1,"row":1},{"id":"lr","label":"Light ranker","sub":"2,000 → 400","col":0,"row":2,"hl":true},{"id":"hr","label":"Multi-task ranker","sub":"400 heads scored","col":1,"row":2},{"id":"rr","label":"Re-rank","sub":"diversity, policy","col":2,"row":2},{"id":"lg","label":"Logs","sub":"impressions, watches","kind":"store","col":1,"row":3},{"id":"fd","label":"Feed","sub":"~20 shown","kind":"actor","col":2,"row":3}],"note":"A small distilled model trims the set so the expensive model only sees a few hundred items."},{"nodes":[{"id":"tt","label":"Two-tower ANN","sub":"~800","col":0,"row":0},{"id":"gr","label":"Co-watch graph","sub":"~500","col":1,"row":0},{"id":"sb","label":"Subs, fresh, trends","sub":"~700","col":2,"row":0},{"id":"mg","label":"Merge + filter","sub":"~2,000","col":1,"row":1},{"id":"lr","label":"Light ranker","sub":"2,000 → 400","col":0,"row":2},{"id":"hr","label":"Multi-task ranker","sub":"400 heads scored","col":1,"row":2,"hl":true},{"id":"rr","label":"Re-rank","sub":"diversity, policy","col":2,"row":2},{"id":"lg","label":"Logs","sub":"impressions, watches","kind":"store","col":1,"row":3},{"id":"fd","label":"Feed","sub":"~20 shown","kind":"actor","col":2,"row":3}],"note":"The heavy ranker predicts many outcomes per video (click, watch time, like, share, skip, 'not interested') and fuses them into one value score."},{"nodes":[{"id":"tt","label":"Two-tower ANN","sub":"~800","col":0,"row":0},{"id":"gr","label":"Co-watch graph","sub":"~500","col":1,"row":0},{"id":"sb","label":"Subs, fresh, trends","sub":"~700","col":2,"row":0},{"id":"mg","label":"Merge + filter","sub":"~2,000","col":1,"row":1},{"id":"lr","label":"Light ranker","sub":"2,000 → 400","col":0,"row":2},{"id":"hr","label":"Multi-task ranker","sub":"400 heads scored","col":1,"row":2},{"id":"rr","label":"Re-rank","sub":"diversity, policy","col":2,"row":2,"hl":true},{"id":"lg","label":"Logs","sub":"impressions, watches","kind":"store","col":1,"row":3},{"id":"fd","label":"Feed","sub":"~20 shown","kind":"actor","col":2,"row":3}],"note":"Re-ranking enforces diversity, freshness and creator limits, and applies integrity demotions."},{"nodes":[{"id":"tt","label":"Two-tower ANN","sub":"~800","col":0,"row":0},{"id":"gr","label":"Co-watch graph","sub":"~500","col":1,"row":0},{"id":"sb","label":"Subs, fresh, trends","sub":"~700","col":2,"row":0},{"id":"mg","label":"Merge + filter","sub":"~2,000","col":1,"row":1},{"id":"lr","label":"Light ranker","sub":"2,000 → 400","col":0,"row":2},{"id":"hr","label":"Multi-task ranker","sub":"400 heads scored","col":1,"row":2},{"id":"rr","label":"Re-rank","sub":"diversity, policy","col":2,"row":2},{"id":"lg","label":"Logs","sub":"impressions, watches","kind":"store","col":1,"row":3,"hl":true},{"id":"fd","label":"Feed","sub":"~20 shown","kind":"actor","col":2,"row":3,"hl":true}],"note":"Every impression and reaction is logged; joined with features as they were at serve time, it becomes tomorrow's training data."}],"caption":"Retrieval maximises recall cheaply; each later stage spends more compute on fewer items."}
 ```
 
 ## How it works
@@ -2998,6 +3363,9 @@ $$
 
 Each \( \hat{y}_k \) is a predicted outcome (P(click), expected watch time, P(like), P(share), P(dismiss)), \( f_k \) is a transform such as identity or a power, and the weights \( w_k \) are tuned by online experiments to move the north-star metric while respecting guardrails. Negative outcomes get negative weights.
 
+> [!DEF] Multi-gate mixture-of-experts (MMoE)
+> A multi-task network design in which several shared sub-networks ("experts") process the input and each task has its own small gating network that decides how much to use each expert. Tasks can share what helps and avoid what conflicts.
+
 - **Zhao et al., "Recommending What Video to Watch Next: A Multitask Ranking System" (YouTube, RecSys 2019)** used **multi-gate mixture-of-experts (MMoE)** so engagement and satisfaction tasks share experts without fighting, and a **shallow tower** that takes position and device to absorb position bias during training; at serving the position input is set to missing.
 - Covington et al. (2016) ranked by expected watch time with **weighted logistic regression**: positives weighted by watch time, so the learned odds approximate expected watch time per impression.
 
@@ -3025,6 +3393,9 @@ Hybrid serving: video embeddings and ANN indexes refreshed continuously; user em
 | C, tutorial | 0.15 | 200 s | 0.10 | 30 + 20 = **50** |
 
 Ranking by click probability puts B first; ranking by value gives C, A, B. This is exactly the shift YouTube made around 2012 from clicks to watch time, and later toward satisfaction.
+
+> [!DEF] Product quantization (PQ)
+> A vector compression method that splits each vector into short pieces and replaces each piece with the ID of its nearest entry in a small learned codebook. Vectors typically shrink 16–32×, and distances can still be estimated quickly from lookup tables.
 
 **Index size.** 500M videos × 128-dim embeddings: float32 is 256 GB; product quantisation to 32 bytes per vector is 16 GB, small enough to replicate a sharded index across a few dozen machines per region.
 
@@ -3109,6 +3480,18 @@ Ranking by click probability puts B first; ranking by value gives C, A, B. This 
 > [!TLDR]
 > Detect and act on harmful posts (hate speech, violence, nudity, spam, scams) across text, images and video, in many languages, at billions of posts a day. The design: **hash matching** for known bad content, **multimodal multi-task classifiers** for the rest, **action policies** with different thresholds for remove, downrank and human review, a **review queue prioritised by expected harm** (probability × predicted reach), and measurement by **prevalence** (share of views that were violating), estimated by stratified human-labelled samples. Labels, policy changes and adversaries are the hard part, not the model.
 
+> [!DEF] Content moderation
+> The process of finding user-posted content that breaks a platform's written policies (hate speech, nudity, scams and so on) and taking an action on it, such as removal, reduced distribution, a warning label or human review, using a mix of automated classifiers and human reviewers.
+
+> [!DEF] Prevalence (of violating content)
+> The share of all content views on a platform that were views of policy-violating content, for example 4 violating views per 10,000. It measures what users were actually exposed to, so it weights viral posts by their reach, and it is estimated from human-labelled samples of views.
+
+> [!DEF] Perceptual hashing
+> Computing a compact fingerprint of an image or video that stays nearly the same under small edits such as resizing, re-compression or slight cropping, so re-uploads of known violating media can be matched against a database even when they are not byte-identical.
+
+> [!DEF] Multimodal model
+> A model that takes in more than one type of data, such as text, images, video and audio, and combines them into one prediction. It can catch meaning that exists only in the combination, like a harmless photo with a hateful caption.
+
 ## The problem
 
 The prompt: "Design a system to detect harmful content on a social network." Billions of posts per day, hundreds of languages, images and videos, constantly changing policies, and adversaries who misspell slurs or overlay text on images to evade filters. Errors in both directions hurt: missed harmful content causes real-world harm and regulatory risk; wrongful removal silences users and erodes trust.
@@ -3139,6 +3522,9 @@ Think of airport security. Known threats are on a list and caught instantly (has
 - **Offline**: PR-AUC and recall at fixed high precision, per policy, per language, per modality.
 
 ### 3. Data and labels
+
+> [!DEF] Active learning
+> A labelling strategy in which the model chooses which unlabelled examples humans should label next, usually those it is most uncertain about or that look new, so each label teaches the model as much as possible for a fixed budget.
 
 - **Human reviewers** trained on detailed policy guidelines produce the best labels, but they are expensive, slow and must be protected from exposure harm.
 - **User reports** are plentiful but noisy and biased (mass reporting, disagreement with opinions rather than violations).
@@ -3184,6 +3570,9 @@ Track prevalence per policy and language, proactive rate, appeal overturn rate, 
 ```
 
 B is reviewed first even though it is the least likely to violate. Meanwhile, it can be downranked to slow its spread until a decision.
+
+> [!DEF] Stratified sampling
+> Dividing a population into groups (strata), such as bands of classifier score, sampling separately within each group, and combining the group estimates weighted by each group's share of the population. Spending more samples where outcomes vary most gives a more precise estimate for the same budget.
 
 **Measuring prevalence.** Violating content is rare (say 0.4% of views), so a simple random sample of 2,000 views contains only about 8 positives and gives a noisy estimate. Stratify the sample by classifier score and label more from high-score bands, then weight each band by its share of views. In the simulation below this halves the variance for the same labelling budget.
 
@@ -3275,6 +3664,19 @@ B is reviewed first even though it is the least likely to violate. Meanwhile, it
 > [!TLDR]
 > Predict how long a trip or delivery will take, at very high QPS and within milliseconds. The proven design is a **hybrid**: a **routing engine** computes a physics-style ETA from the road graph and live traffic, and an **ML model predicts the residual** (actual minus routed) from trip, time, place and live features (Uber's DeepETA, 2022). Graph neural networks over road segments push further (Google Maps, 2021). Choose the **loss to match the decision**: being late hurts more than being early, so use an **asymmetric** loss or predict quantiles, and evaluate by error tails and segments, not just MAE.
 
+> [!DEF] Estimated time of arrival (ETA) prediction
+> A regression task: predicting how long a trip, pickup or delivery will take, given the route, time, place and live conditions known at request time. Its outputs drive what users are promised, which driver is dispatched and how trips are priced.
+
+> [!DEF] Residual modelling
+> Training an ML model to predict the error of an existing estimate (actual minus estimate) rather than the target itself, then adding that correction to the estimate. The model only has to learn what the base method gets systematically wrong.
+> *Example:* routing engine says 18 min, the model predicts +3 min, final ETA 21 min.
+
+> [!DEF] Asymmetric loss
+> A training loss that charges errors in one direction more than errors in the other, so the model's predictions shift toward the cheaper side. It encodes a business cost, such as lateness being worse than earliness, directly into training.
+
+> [!DEF] Graph neural network (GNN)
+> A neural network that operates on a graph (nodes joined by edges) by repeatedly updating each node's vector using messages from its neighbours. After a few rounds, each node's prediction reflects its surroundings, like road segments sharing traffic information.
+
 ## The problem
 
 The prompt: "Design ETA prediction for a ride-hailing or food-delivery app." ETAs appear on the request screen (affecting conversion), drive dispatch (which driver gets which trip), pricing, and customer trust. Underestimates cause cancellations and complaints; overestimates lose orders to competitors. Every request computes many ETAs (several candidate drivers, several routes), so the model is called extremely often under tight latency.
@@ -3308,6 +3710,9 @@ Completed trips give the label (actual duration) for free and in large volumes. 
 
 ### 4. Features
 
+> [!DEF] Geospatial cell index (geohash, H3)
+> A scheme that divides the Earth's surface into a hierarchy of numbered cells (rectangles for geohash, hexagons for Uber's H3), so a latitude-longitude point becomes a discrete cell ID at a chosen resolution that can be counted, joined or embedded like any categorical feature.
+
 - **Route**: routed ETA, distance, number of segments, turns, traffic lights, highway share, real-time and historical speeds on the route's segments.
 - **Time**: hour, day of week, holidays, minutes since rush-hour start.
 - **Place**: origin and destination embeddings over geospatial cells (geohash or H3), airport and venue flags.
@@ -3320,6 +3725,9 @@ Completed trips give the label (actual duration) for free and in large volumes. 
 - **Graph neural networks (Google Maps with DeepMind; Derrow-Pinion et al., CIKM 2021)**: road segments grouped into "supersegments" form a graph; a GNN propagates traffic information between neighbouring segments to predict travel times. Deployed, it cut negative ETA outcomes substantially, by more than 40% in cities such as Sydney, relative to the previous production model.
 
 ### 6. Loss: match it to the decision
+
+> [!DEF] Huber loss
+> A regression loss that is squared for small errors and grows only linearly for errors beyond a threshold \( \delta \). It behaves like squared error near the target but is far less dominated by rare huge outliers.
 
 DeepETA used an **asymmetric Huber loss** with two parameters. With residual \( r = y - \hat{y} \) (positive means the trip took longer than predicted):
 
@@ -3434,6 +3842,18 @@ Monitor bias and bad-ETA rate per city and hour daily; alert on sudden bias (a r
 > [!TLDR]
 > Build an assistant that answers employees' questions from internal documents with citations. The design: **ingestion** (connectors that sync content **and permissions**, parsing, contextual chunking, embeddings) → **hybrid retrieval** (BM25 + dense, fused with RRF, filtered by access control) → **cross-encoder reranking** → **grounded generation with citations and abstention** → checks and feedback logging. The make-or-break piece is **evaluation**: a golden set with retrieval metrics (recall@k, MRR) and generation metrics (faithfulness, correctness) scored by humans and calibrated LLM judges, run on every change.
 
+> [!DEF] Retrieval-augmented generation (RAG)
+> A way of answering questions with an LLM in which the system first searches a document collection for passages relevant to the question, then puts those passages in the prompt and asks the model to answer from them, ideally with citations. It grounds answers in sources the model was never trained on.
+
+> [!DEF] Chunking
+> Splitting documents into smaller passages (typically a few hundred tokens, along headings and paragraphs) before indexing, so retrieval can return just the relevant part of a long document and it fits in the LLM's prompt.
+
+> [!DEF] Access-control list (ACL)
+> The list attached to a resource that says which users or groups may read or change it. In enterprise search, each indexed chunk carries its source document's ACL so results can be filtered to what the asking user is allowed to see.
+
+> [!DEF] Faithfulness (groundedness)
+> The property of a generated answer that every claim it makes is supported by the source passages it was given. An answer can be faithful yet wrong (if the sources are wrong) or correct yet unfaithful (if the model used outside knowledge).
+
 ## The problem
 
 The prompt: "Design an internal assistant that answers questions over our company's documents." 200,000 documents across a wiki, shared drives, ticketing and chat; 10,000 employees; content changes daily; many documents are restricted to certain teams. Wrong answers stated confidently are worse than "I don't know", and showing someone a document they are not allowed to see is a security incident.
@@ -3445,7 +3865,7 @@ An LLM alone cannot help: it has never seen your documents, and it will invent p
 RAG is an open-book exam. The librarian (retrieval) must find the right pages fast, from only the shelves this student is allowed to read; the student (LLM) must answer from those pages, quote them, and admit when the pages do not say. Most failures are the librarian's, which is why most engineering effort, and most evaluation, goes into retrieval.
 
 ```diagram
-{"type":"flow","title":"Enterprise RAG assistant","gap":[175,90],"nodes":[{"id":"s","label":"Sources","sub":"wiki, drive, tickets","kind":"external","col":0,"row":0},{"id":"c","label":"Parse + chunk","sub":"add context","col":1,"row":0},{"id":"i","label":"Hybrid index","sub":"BM25 + vectors + ACLs","kind":"store","col":2,"row":0},{"id":"q","label":"Employee question","kind":"actor","col":0,"row":1},{"id":"w","label":"Rewrite + ACL filter","sub":"who can see what","col":1,"row":1},{"id":"r","label":"Retrieve + fuse","sub":"BM25 ? dense ? RRF","col":2,"row":1},{"id":"k","label":"Rerank","sub":"cross-encoder ? top 8","col":2,"row":2},{"id":"g","label":"LLM answer","sub":"grounded, cited","col":1,"row":2},{"id":"x","label":"Checks","sub":"citations, PII, refuse","col":0,"row":2},{"id":"l","label":"Feedback + evals","sub":"thumbs, golden set","kind":"store","col":1,"row":3}],"edges":[{"from":"s","to":"c"},{"from":"c","to":"i"},{"from":"q","to":"w"},{"from":"w","to":"r"},{"from":"i","to":"r","label":"search"},{"from":"r","to":"k","label":"~50"},{"from":"k","to":"g"},{"from":"g","to":"x"},{"from":"x","to":"l","style":"dashed","label":"log"}],"groups":[{"label":"Offline ingestion","nodes":["s","c","i"]}],"steps":[{"nodes":[{"id":"s","label":"Sources","sub":"wiki, drive, tickets","kind":"external","col":0,"row":0,"hl":true},{"id":"c","label":"Parse + chunk","sub":"add context","col":1,"row":0,"hl":true},{"id":"i","label":"Hybrid index","sub":"BM25 + vectors + ACLs","kind":"store","col":2,"row":0,"hl":true},{"id":"q","label":"Employee question","kind":"actor","col":0,"row":1},{"id":"w","label":"Rewrite + ACL filter","sub":"who can see what","col":1,"row":1},{"id":"r","label":"Retrieve + fuse","sub":"BM25 ? dense ? RRF","col":2,"row":1},{"id":"k","label":"Rerank","sub":"cross-encoder ? top 8","col":2,"row":2},{"id":"g","label":"LLM answer","sub":"grounded, cited","col":1,"row":2},{"id":"x","label":"Checks","sub":"citations, PII, refuse","col":0,"row":2},{"id":"l","label":"Feedback + evals","sub":"thumbs, golden set","kind":"store","col":1,"row":3}],"note":"Offline: connectors sync documents with their permissions; parsers chunk them, prepend document context, embed, and index for both keyword and vector search."},{"nodes":[{"id":"s","label":"Sources","sub":"wiki, drive, tickets","kind":"external","col":0,"row":0},{"id":"c","label":"Parse + chunk","sub":"add context","col":1,"row":0},{"id":"i","label":"Hybrid index","sub":"BM25 + vectors + ACLs","kind":"store","col":2,"row":0},{"id":"q","label":"Employee question","kind":"actor","col":0,"row":1,"hl":true},{"id":"w","label":"Rewrite + ACL filter","sub":"who can see what","col":1,"row":1,"hl":true},{"id":"r","label":"Retrieve + fuse","sub":"BM25 ? dense ? RRF","col":2,"row":1},{"id":"k","label":"Rerank","sub":"cross-encoder ? top 8","col":2,"row":2},{"id":"g","label":"LLM answer","sub":"grounded, cited","col":1,"row":2},{"id":"x","label":"Checks","sub":"citations, PII, refuse","col":0,"row":2},{"id":"l","label":"Feedback + evals","sub":"thumbs, golden set","kind":"store","col":1,"row":3}],"note":"Online: the question is rewritten into standalone search queries, and the user's identity becomes an access-control filter."},{"nodes":[{"id":"s","label":"Sources","sub":"wiki, drive, tickets","kind":"external","col":0,"row":0},{"id":"c","label":"Parse + chunk","sub":"add context","col":1,"row":0},{"id":"i","label":"Hybrid index","sub":"BM25 + vectors + ACLs","kind":"store","col":2,"row":0},{"id":"q","label":"Employee question","kind":"actor","col":0,"row":1},{"id":"w","label":"Rewrite + ACL filter","sub":"who can see what","col":1,"row":1},{"id":"r","label":"Retrieve + fuse","sub":"BM25 ? dense ? RRF","col":2,"row":1,"hl":true},{"id":"k","label":"Rerank","sub":"cross-encoder ? top 8","col":2,"row":2},{"id":"g","label":"LLM answer","sub":"grounded, cited","col":1,"row":2},{"id":"x","label":"Checks","sub":"citations, PII, refuse","col":0,"row":2},{"id":"l","label":"Feedback + evals","sub":"thumbs, golden set","kind":"store","col":1,"row":3}],"note":"Keyword and dense retrieval run in parallel over permitted chunks only; reciprocal rank fusion merges the lists."},{"nodes":[{"id":"s","label":"Sources","sub":"wiki, drive, tickets","kind":"external","col":0,"row":0},{"id":"c","label":"Parse + chunk","sub":"add context","col":1,"row":0},{"id":"i","label":"Hybrid index","sub":"BM25 + vectors + ACLs","kind":"store","col":2,"row":0},{"id":"q","label":"Employee question","kind":"actor","col":0,"row":1},{"id":"w","label":"Rewrite + ACL filter","sub":"who can see what","col":1,"row":1},{"id":"r","label":"Retrieve + fuse","sub":"BM25 ? dense ? RRF","col":2,"row":1},{"id":"k","label":"Rerank","sub":"cross-encoder ? top 8","col":2,"row":2,"hl":true},{"id":"g","label":"LLM answer","sub":"grounded, cited","col":1,"row":2},{"id":"x","label":"Checks","sub":"citations, PII, refuse","col":0,"row":2},{"id":"l","label":"Feedback + evals","sub":"thumbs, golden set","kind":"store","col":1,"row":3}],"note":"A cross-encoder reranks about 50 candidates and keeps the best few, so the LLM reads less and better text."},{"nodes":[{"id":"s","label":"Sources","sub":"wiki, drive, tickets","kind":"external","col":0,"row":0},{"id":"c","label":"Parse + chunk","sub":"add context","col":1,"row":0},{"id":"i","label":"Hybrid index","sub":"BM25 + vectors + ACLs","kind":"store","col":2,"row":0},{"id":"q","label":"Employee question","kind":"actor","col":0,"row":1},{"id":"w","label":"Rewrite + ACL filter","sub":"who can see what","col":1,"row":1},{"id":"r","label":"Retrieve + fuse","sub":"BM25 ? dense ? RRF","col":2,"row":1},{"id":"k","label":"Rerank","sub":"cross-encoder ? top 8","col":2,"row":2},{"id":"g","label":"LLM answer","sub":"grounded, cited","col":1,"row":2,"hl":true},{"id":"x","label":"Checks","sub":"citations, PII, refuse","col":0,"row":2},{"id":"l","label":"Feedback + evals","sub":"thumbs, golden set","kind":"store","col":1,"row":3}],"note":"The LLM answers only from the provided chunks, cites them, and says it does not know when they do not contain the answer."},{"nodes":[{"id":"s","label":"Sources","sub":"wiki, drive, tickets","kind":"external","col":0,"row":0},{"id":"c","label":"Parse + chunk","sub":"add context","col":1,"row":0},{"id":"i","label":"Hybrid index","sub":"BM25 + vectors + ACLs","kind":"store","col":2,"row":0},{"id":"q","label":"Employee question","kind":"actor","col":0,"row":1},{"id":"w","label":"Rewrite + ACL filter","sub":"who can see what","col":1,"row":1},{"id":"r","label":"Retrieve + fuse","sub":"BM25 ? dense ? RRF","col":2,"row":1},{"id":"k","label":"Rerank","sub":"cross-encoder ? top 8","col":2,"row":2},{"id":"g","label":"LLM answer","sub":"grounded, cited","col":1,"row":2},{"id":"x","label":"Checks","sub":"citations, PII, refuse","col":0,"row":2,"hl":true},{"id":"l","label":"Feedback + evals","sub":"thumbs, golden set","kind":"store","col":1,"row":3,"hl":true}],"note":"Post-checks verify citations and redact sensitive data; questions, sources, answers and feedback are logged to grow the eval set."}],"caption":"Retrieval quality and permissions decide most outcomes; the LLM is the last, not the only, component."}
+{"type":"flow","title":"Enterprise RAG assistant","gap":[175,90],"nodes":[{"id":"s","label":"Sources","sub":"wiki, drive, tickets","kind":"external","col":0,"row":0},{"id":"c","label":"Parse + chunk","sub":"add context","col":1,"row":0},{"id":"i","label":"Hybrid index","sub":"BM25 + vectors + ACLs","kind":"store","col":2,"row":0},{"id":"q","label":"Employee question","kind":"actor","col":0,"row":1},{"id":"w","label":"Rewrite + ACL filter","sub":"who can see what","col":1,"row":1},{"id":"r","label":"Retrieve + fuse","sub":"BM25 + dense → RRF","col":2,"row":1},{"id":"k","label":"Rerank","sub":"cross-encoder → top 8","col":2,"row":2},{"id":"g","label":"LLM answer","sub":"grounded, cited","col":1,"row":2},{"id":"x","label":"Checks","sub":"citations, PII, refuse","col":0,"row":2},{"id":"l","label":"Feedback + evals","sub":"thumbs, golden set","kind":"store","col":1,"row":3}],"edges":[{"from":"s","to":"c"},{"from":"c","to":"i"},{"from":"q","to":"w"},{"from":"w","to":"r"},{"from":"i","to":"r","label":"search"},{"from":"r","to":"k","label":"~50"},{"from":"k","to":"g"},{"from":"g","to":"x"},{"from":"x","to":"l","style":"dashed","label":"log"}],"groups":[{"label":"Offline ingestion","nodes":["s","c","i"]}],"steps":[{"nodes":[{"id":"s","label":"Sources","sub":"wiki, drive, tickets","kind":"external","col":0,"row":0,"hl":true},{"id":"c","label":"Parse + chunk","sub":"add context","col":1,"row":0,"hl":true},{"id":"i","label":"Hybrid index","sub":"BM25 + vectors + ACLs","kind":"store","col":2,"row":0,"hl":true},{"id":"q","label":"Employee question","kind":"actor","col":0,"row":1},{"id":"w","label":"Rewrite + ACL filter","sub":"who can see what","col":1,"row":1},{"id":"r","label":"Retrieve + fuse","sub":"BM25 + dense → RRF","col":2,"row":1},{"id":"k","label":"Rerank","sub":"cross-encoder → top 8","col":2,"row":2},{"id":"g","label":"LLM answer","sub":"grounded, cited","col":1,"row":2},{"id":"x","label":"Checks","sub":"citations, PII, refuse","col":0,"row":2},{"id":"l","label":"Feedback + evals","sub":"thumbs, golden set","kind":"store","col":1,"row":3}],"note":"Offline: connectors sync documents with their permissions; parsers chunk them, prepend document context, embed, and index for both keyword and vector search."},{"nodes":[{"id":"s","label":"Sources","sub":"wiki, drive, tickets","kind":"external","col":0,"row":0},{"id":"c","label":"Parse + chunk","sub":"add context","col":1,"row":0},{"id":"i","label":"Hybrid index","sub":"BM25 + vectors + ACLs","kind":"store","col":2,"row":0},{"id":"q","label":"Employee question","kind":"actor","col":0,"row":1,"hl":true},{"id":"w","label":"Rewrite + ACL filter","sub":"who can see what","col":1,"row":1,"hl":true},{"id":"r","label":"Retrieve + fuse","sub":"BM25 + dense → RRF","col":2,"row":1},{"id":"k","label":"Rerank","sub":"cross-encoder → top 8","col":2,"row":2},{"id":"g","label":"LLM answer","sub":"grounded, cited","col":1,"row":2},{"id":"x","label":"Checks","sub":"citations, PII, refuse","col":0,"row":2},{"id":"l","label":"Feedback + evals","sub":"thumbs, golden set","kind":"store","col":1,"row":3}],"note":"Online: the question is rewritten into standalone search queries, and the user's identity becomes an access-control filter."},{"nodes":[{"id":"s","label":"Sources","sub":"wiki, drive, tickets","kind":"external","col":0,"row":0},{"id":"c","label":"Parse + chunk","sub":"add context","col":1,"row":0},{"id":"i","label":"Hybrid index","sub":"BM25 + vectors + ACLs","kind":"store","col":2,"row":0},{"id":"q","label":"Employee question","kind":"actor","col":0,"row":1},{"id":"w","label":"Rewrite + ACL filter","sub":"who can see what","col":1,"row":1},{"id":"r","label":"Retrieve + fuse","sub":"BM25 + dense → RRF","col":2,"row":1,"hl":true},{"id":"k","label":"Rerank","sub":"cross-encoder → top 8","col":2,"row":2},{"id":"g","label":"LLM answer","sub":"grounded, cited","col":1,"row":2},{"id":"x","label":"Checks","sub":"citations, PII, refuse","col":0,"row":2},{"id":"l","label":"Feedback + evals","sub":"thumbs, golden set","kind":"store","col":1,"row":3}],"note":"Keyword and dense retrieval run in parallel over permitted chunks only; reciprocal rank fusion merges the lists."},{"nodes":[{"id":"s","label":"Sources","sub":"wiki, drive, tickets","kind":"external","col":0,"row":0},{"id":"c","label":"Parse + chunk","sub":"add context","col":1,"row":0},{"id":"i","label":"Hybrid index","sub":"BM25 + vectors + ACLs","kind":"store","col":2,"row":0},{"id":"q","label":"Employee question","kind":"actor","col":0,"row":1},{"id":"w","label":"Rewrite + ACL filter","sub":"who can see what","col":1,"row":1},{"id":"r","label":"Retrieve + fuse","sub":"BM25 + dense → RRF","col":2,"row":1},{"id":"k","label":"Rerank","sub":"cross-encoder → top 8","col":2,"row":2,"hl":true},{"id":"g","label":"LLM answer","sub":"grounded, cited","col":1,"row":2},{"id":"x","label":"Checks","sub":"citations, PII, refuse","col":0,"row":2},{"id":"l","label":"Feedback + evals","sub":"thumbs, golden set","kind":"store","col":1,"row":3}],"note":"A cross-encoder reranks about 50 candidates and keeps the best few, so the LLM reads less and better text."},{"nodes":[{"id":"s","label":"Sources","sub":"wiki, drive, tickets","kind":"external","col":0,"row":0},{"id":"c","label":"Parse + chunk","sub":"add context","col":1,"row":0},{"id":"i","label":"Hybrid index","sub":"BM25 + vectors + ACLs","kind":"store","col":2,"row":0},{"id":"q","label":"Employee question","kind":"actor","col":0,"row":1},{"id":"w","label":"Rewrite + ACL filter","sub":"who can see what","col":1,"row":1},{"id":"r","label":"Retrieve + fuse","sub":"BM25 + dense → RRF","col":2,"row":1},{"id":"k","label":"Rerank","sub":"cross-encoder → top 8","col":2,"row":2},{"id":"g","label":"LLM answer","sub":"grounded, cited","col":1,"row":2,"hl":true},{"id":"x","label":"Checks","sub":"citations, PII, refuse","col":0,"row":2},{"id":"l","label":"Feedback + evals","sub":"thumbs, golden set","kind":"store","col":1,"row":3}],"note":"The LLM answers only from the provided chunks, cites them, and says it does not know when they do not contain the answer."},{"nodes":[{"id":"s","label":"Sources","sub":"wiki, drive, tickets","kind":"external","col":0,"row":0},{"id":"c","label":"Parse + chunk","sub":"add context","col":1,"row":0},{"id":"i","label":"Hybrid index","sub":"BM25 + vectors + ACLs","kind":"store","col":2,"row":0},{"id":"q","label":"Employee question","kind":"actor","col":0,"row":1},{"id":"w","label":"Rewrite + ACL filter","sub":"who can see what","col":1,"row":1},{"id":"r","label":"Retrieve + fuse","sub":"BM25 + dense → RRF","col":2,"row":1},{"id":"k","label":"Rerank","sub":"cross-encoder → top 8","col":2,"row":2},{"id":"g","label":"LLM answer","sub":"grounded, cited","col":1,"row":2},{"id":"x","label":"Checks","sub":"citations, PII, refuse","col":0,"row":2,"hl":true},{"id":"l","label":"Feedback + evals","sub":"thumbs, golden set","kind":"store","col":1,"row":3,"hl":true}],"note":"Post-checks verify citations and redact sensitive data; questions, sources, answers and feedback are logged to grow the eval set."}],"caption":"Retrieval quality and permissions decide most outcomes; the LLM is the last, not the only, component."}
 ```
 
 ## How it works
@@ -3499,6 +3919,12 @@ The system prompt instructs: answer only from the provided passages, cite passag
  {"label":"Assertions: citations valid, ACL tests, format","sub":"every build","tag":"many"}],
  "caption":"Run the cheap layers on every commit; calibrate the judge against the human layer."}
 ```
+
+> [!DEF] Golden set (evaluation set)
+> A fixed, curated collection of representative inputs with known good outputs or grading rubrics (and, for RAG, the gold passages), used to score every version of a system the same way so that changes can be compared and regressions caught.
+
+> [!DEF] Prompt injection
+> An attack in which text supplied to an LLM, by a user or hidden in a retrieved document, web page or tool result, contains instructions that the model follows instead of its developer's instructions, for example to leak data or misuse a tool.
 
 - **Golden set**: 300–1,000 questions with gold passages and reference answers. Sources: real user questions (logged), subject-matter experts, and synthetic questions generated from documents by an LLM and filtered by humans. Include unanswerable questions and permission-restricted ones.
 - **Retrieval evals** need only gold passage IDs and are fast and deterministic; run them on every change to chunking, embeddings or ranking.

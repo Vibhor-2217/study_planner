@@ -4,6 +4,18 @@
 > [!TLDR]
 > Computer vision turns millions of raw pixel values into a compact vector (a **representation**) that a small head can read off: a class, a box, a mask, a caption match. This track covers the backbones that compute representations (CNNs, ViTs), the heads that use them (detection, segmentation), the training signals that shape them (labels, metric losses, self-supervision, language), how to evaluate them, and the same ideas applied to graphs, audio, video and 3D.
 
+> [!DEF] Representation
+> A vector of numbers (features) that a model computes from raw input, chosen or learned so that inputs with similar meaning land close together and the facts you care about are easy to read off, often with a single linear layer.
+> *Example:* a ResNet-50 turns a 150,528-number image into a 2048-number vector where two photos of dogs are near each other.
+
+> [!DEF] Backbone
+> The large, reusable part of a vision model that converts the input image into features (a vector or a grid of feature vectors); it holds most of the parameters and compute and is shared across tasks.
+> *Example:* ResNet-50 or ViT-B used as the feature extractor under a classifier or a detector.
+
+> [!DEF] Head
+> A small, task-specific network placed on top of a backbone that turns its features into the final output, such as class scores, box coordinates or a per-pixel mask.
+> *Example:* one linear layer plus softmax mapping a 2048-dim feature to 1000 ImageNet class probabilities.
+
 ## The problem
 
 A 224×224 colour image is \( 224 \times 224 \times 3 = 150{,}528 \) numbers. Move the camera one pixel and nearly every number changes, yet the answer ("dog") does not. Dim the lights and every number drops, yet the answer stays the same.
@@ -39,6 +51,14 @@ $$
 
 Here \( x \) is the image with 3 colour channels, height \( H \) and width \( W \); \( d \) is the feature dimension (2048 for ResNet-50, 768 for ViT-B); \( W \) and \( b \) are a linear head's weights and bias; \( \hat{y} \) is the vector of class probabilities.
 
+> [!DEF] Invariance
+> A property of a feature function: applying some transformation to the input (for example a small crop or a colour change) leaves the output (almost) unchanged.
+> *Example:* a "dog" classifier whose score stays the same when the photo is brightened.
+
+> [!DEF] Equivariance
+> A property of a feature function: transforming the input causes a matching, predictable transformation of the output, rather than no change.
+> *Example:* shift an image 5 pixels right and a convolution's feature map also shifts 5 positions right.
+
 Two properties make a representation good. **Invariance**: for a nuisance transformation \( g \) (crop, colour jitter), \( f(g \cdot x) \approx f(x) \). **Equivariance**: for transformations you care about, the features move predictably, \( f(g \cdot x) = g' \cdot f(x) \). A convolution is translation-equivariant: shift the input and the feature map shifts by the same amount.
 
 The track follows the history of how we got good \( f_\theta \):
@@ -62,6 +82,10 @@ The track follows the history of how we got good \( f_\theta \):
 ## Worked example: why structure matters
 
 Suppose you feed the raw image into a fully connected layer with 1000 hidden units. That one layer has \( 150{,}528 \times 1000 \approx 150 \) million weights, and it has to learn separately that a cat in the top-left and a cat in the bottom-right are the same thing.
+
+> [!DEF] Inductive bias
+> An assumption built into a model's architecture or training (not learned from the data) that makes some solutions easier to find than others, so the model needs less data when the assumption is true.
+> *Example:* convolution assumes nearby pixels matter together and that the same pattern detector is useful at every position.
 
 A 3×3 convolution from 3 to 64 channels has \( 3 \cdot 3 \cdot 3 \cdot 64 + 64 = 1{,}792 \) parameters, reused at every position. That is about 84,000 times fewer, and translation equivariance comes for free. This built-in assumption is called an **inductive bias**. Much of this track is a negotiation between inductive bias (needs less data) and flexibility (wins with more data).
 
@@ -132,6 +156,22 @@ A 3×3 convolution from 3 to 64 channels has \( 3 \cdot 3 \cdot 3 \cdot 64 + 64 
 > [!TLDR]
 > Ten years of ImageNet CNNs can be told as five ideas: train big nets on GPUs with ReLU (AlexNet 2012), stack small 3×3 filters (VGG 2014), use cheap 1×1 bottlenecks and parallel branches (Inception 2014), add identity shortcuts so depth stops hurting (ResNet 2015), and scale depth, width and resolution together (EfficientNet 2019). ConvNeXt (2022) then showed a plain ResNet, modernised with Transformer-era design choices, matches Vision Transformers.
 
+> [!DEF] Convolutional neural network (CNN)
+> A neural network built mainly from convolution layers, which slide small learned filters across the image, so the same weights are reused at every position and each output depends only on a local neighbourhood.
+> *Example:* ResNet-50, which stacks about 50 such layers to map an image to a 2048-number feature vector.
+
+> [!DEF] Convolution layer
+> A layer that slides a small grid of learned weights (the kernel, e.g. 3×3) over the input; at each position it multiplies the kernel with the patch under it across all input channels and sums, producing one output number per output channel. Stride is the step between positions; padding adds a border of zeros so edges can be covered.
+> *Example:* a 3×3, stride-1, padding-1 convolution keeps a 56×56 feature map at 56×56.
+
+> [!DEF] Residual connection (skip connection)
+> A shortcut that adds a block's input directly to its output, \( y = x + F(x) \), so the layers inside the block only have to learn a correction \( F(x) \) to their input rather than a whole new mapping.
+> *Example:* every block in ResNet-50; if \( F \) outputs zeros, the block simply passes its input through.
+
+> [!DEF] Bottleneck block
+> A residual block that first shrinks the number of channels with a 1×1 convolution, does the expensive 3×3 convolution on the reduced channels, then expands back with another 1×1 convolution, cutting parameters and compute.
+> *Example:* ResNet-50's 256 → 64 → 64 → 256 block uses about 70k weights instead of about 1.2M.
+
 ## The problem
 
 Deeper networks should be at least as good as shallow ones: the extra layers could just learn the identity. In practice, before 2015, a 56-layer plain CNN had **higher training error** than a 20-layer one (He et al., 2015). That is not overfitting; it is an optimisation failure. Each architecture in this lesson removed one obstacle to making CNNs bigger and better.
@@ -163,7 +203,15 @@ $$
 
 A conv layer with \( C_{\text{in}} \) input and \( C_{\text{out}} \) output channels has \( k^2 C_{\text{in}} C_{\text{out}} \) weights (plus \( C_{\text{out}} \) biases).
 
+> [!DEF] ImageNet
+> A labelled image dataset; the standard "ImageNet-1k" version used in the ILSVRC competition (2010–2017) has about 1.28 million training images and 50,000 validation images across 1000 classes, and was the main benchmark for vision backbones.
+> *Example:* "top-1 accuracy 76.1%" means the model's single best guess was right on 76.1% of the validation images.
+
 **AlexNet** (Krizhevsky, Sutskever, Hinton, "ImageNet Classification with Deep Convolutional Neural Networks", 2012): 8 layers, ~60M parameters, ReLU instead of tanh (several times faster training), dropout, data augmentation, trained on two GPUs. Top-5 error 15.3% vs 26.2% for the runner-up.
+
+> [!DEF] Receptive field
+> The region of the input image that can influence one particular unit (one number) in a feature map; it grows as layers are stacked and with each stride.
+> *Example:* after two stacked 3×3 stride-1 convolutions, each output number depends on a 5×5 patch of the input.
 
 **VGG** (Simonyan and Zisserman, "Very Deep Convolutional Networks for Large-Scale Image Recognition", 2014): only 3×3 convs, 16–19 layers. Two stacked 3×3 layers see a 5×5 region with \( 2 \cdot 9C^2 = 18C^2 \) weights instead of \( 25C^2 \), and with an extra non-linearity. VGG-16 has ~138M parameters, most of them in the fully connected layers.
 
@@ -194,6 +242,10 @@ d = \alpha^{\phi},\quad w = \beta^{\phi},\quad r = \gamma^{\phi},\qquad \alpha \
 $$
 
 FLOPs grow linearly in depth but quadratically in width and resolution, so the constraint means each step of \( \phi \) roughly doubles FLOPs. Grid search on the small base model gave \( \alpha = 1.2, \beta = 1.1, \gamma = 1.15 \). The base network (B0) was found by neural architecture search and uses MBConv blocks (MobileNetV2 inverted residuals plus squeeze-and-excitation).
+
+> [!DEF] Depthwise convolution
+> A convolution in which each input channel is filtered by its own single kernel, with no mixing between channels; channel mixing is left to a separate 1×1 convolution. This cuts the cost of a \( k \times k \) layer by roughly a factor of the channel count.
+> *Example:* a 3×3 depthwise layer on 256 channels has \( 9 \cdot 256 = 2{,}304 \) weights instead of \( 9 \cdot 256 \cdot 256 \approx 590{,}000 \).
 
 **ConvNeXt** (Liu et al., "A ConvNet for the 2020s", 2022) started from ResNet-50 and applied Swin-Transformer-era choices one at a time: AdamW and a modern augmentation recipe, stage ratio 3:3:9:3, a 4×4 stride-4 "patchify" stem, depthwise convs, inverted bottleneck, 7×7 kernels, GELU, fewer norms and activations, LayerNorm instead of BatchNorm, separate downsampling layers.
 
@@ -318,6 +370,22 @@ print(blk(x).shape, sum(p.numel() for p in blk.parameters()))  # (2, 256, 56, 56
 > [!TLDR]
 > The same ResNet-50 scores 76% or 80% on ImageNet depending only on how it is trained. A modern recipe = strong data augmentation (random resized crop, RandAugment), label-mixing regularisers (mixup, CutMix), label smoothing, AdamW or LAMB with warmup and cosine decay, stochastic depth, and EMA weights. Each one encodes a prior: what should not change the label, and how confident the model is allowed to be.
 
+> [!DEF] Data augmentation
+> A training technique that creates new training examples by applying label-preserving random changes (crops, flips, colour shifts) to existing ones, so the model sees more variety and learns to ignore those changes.
+> *Example:* each epoch, the same dog photo is randomly cropped, flipped and brightened differently.
+
+> [!DEF] Label smoothing
+> A regulariser that replaces the hard one-hot target with a softened one: the true class gets \( 1-\varepsilon+\varepsilon/K \) and every class gets at least \( \varepsilon/K \), where \( K \) is the number of classes, so the model is never pushed to be 100% confident.
+> *Example:* with 10 classes and \( \varepsilon = 0.1 \), the target is 0.91 for the true class and 0.01 for each other class.
+
+> [!DEF] Mixup
+> A regulariser that trains on weighted blends of two random training images, with the labels blended by the same weight \( \lambda \).
+> *Example:* 0.7 × a cat photo + 0.3 × a dog photo, with target "70% cat, 30% dog".
+
+> [!DEF] CutMix
+> A regulariser that pastes a random rectangle cut from one training image onto another and sets the label to the two classes weighted by the area each image occupies.
+> *Example:* a dog photo with a cat patch covering 25% of it gets target "75% dog, 25% cat".
+
 ## The problem
 
 ImageNet has 1.28M training images. A ResNet-50 has 25.6M parameters and can memorise the training set. Without regularisation it becomes overconfident on training images and brittle on new ones. A good recipe gives it more effective data (augmentation) and softer, more honest targets (smoothing, mixing).
@@ -362,6 +430,18 @@ $$
 \( x_i, x_j \) are two images, \( y_i, y_j \) their one-hot labels, and \( \alpha \) (0.2–0.8 on ImageNet) controls how often \( \lambda \) is near 0 or 1.
 
 **CutMix** (Yun et al., 2019) pastes a rectangle from \( x_j \) into \( x_i \) instead of blending. The box has width \( W\sqrt{1-\lambda} \) and height \( H\sqrt{1-\lambda} \), so its area fraction is \( 1-\lambda \), and the label is mixed by the actual pasted area. Unlike mixup, every pixel stays a real pixel, which helps localisation.
+
+> [!DEF] Learning-rate warmup
+> A learning-rate schedule phase in which the step size starts near zero and rises (usually linearly) to its maximum over the first few epochs or steps, avoiding unstable large updates while the weights and optimiser statistics are still random.
+> *Example:* the learning rate climbs from 0 to its peak over 5 epochs, then follows cosine decay.
+
+> [!DEF] Stochastic depth
+> A regulariser for residual networks that, during training only, randomly skips whole residual blocks (keeping just the shortcut) for each example, with a drop probability that usually grows with depth; at test time all blocks are used.
+> *Example:* with drop rate 0.1, a given block's \( F(x) \) is skipped for about 1 in 10 training examples.
+
+> [!DEF] Exponential moving average of weights (EMA)
+> A second copy of the model's weights that is updated after each step as a running average, \( \bar{\theta} \leftarrow m\bar{\theta} + (1-m)\theta \) with \( m \) close to 1, so it smooths out training noise; the averaged copy is used for evaluation.
+> *Example:* with \( m = 0.9999 \), each new step contributes only 0.01% to the averaged weights.
 
 **Optimisation**: linear warmup for a few epochs (large batches are unstable at first), then cosine decay \( \eta_t = \tfrac{1}{2}\eta_{\max}\left(1 + \cos(\pi t / T)\right) \), weight decay ~0.05 with AdamW, **stochastic depth** (drop residual blocks at random), and an **exponential moving average** (EMA) of weights used for evaluation.
 
@@ -492,6 +572,22 @@ criterion = nn.CrossEntropyLoss(label_smoothing=0.1)  # also accepts soft (B, K)
 > [!TLDR]
 > A detector outputs a **variable-size set** of (box, class, score) triples. Three tools sit under every detector: **IoU** measures how much two boxes overlap, **NMS** deletes duplicate boxes for the same object, and **mAP** scores the whole ranked list against ground truth. Learn them precisely; every detection paper and interview uses them.
 
+> [!DEF] Object detection
+> A vision task whose output is a variable-length list of objects, each given as a bounding box (an axis-aligned rectangle around the object), a class label and a confidence score.
+> *Example:* for a street photo, [(car, box (40, 80, 210, 190), 0.97), (person, box (300, 60, 340, 200), 0.88)].
+
+> [!DEF] Intersection over union (IoU)
+> A score from 0 to 1 for how well two regions (usually boxes) overlap: the area they share divided by the total area they cover together. Also called the Jaccard index.
+> *Example:* two 4×4 boxes offset by 1 pixel horizontally share 12 of 20 covered units, so IoU = 0.6.
+
+> [!DEF] Non-maximum suppression (NMS)
+> A greedy post-processing step that removes duplicate detections: repeatedly keep the highest-scoring remaining box and discard every other box of the same class whose IoU with it exceeds a threshold.
+> *Example:* three boxes on one dog with scores 0.95, 0.90, 0.70 and mutual IoU 0.8 collapse to the single 0.95 box.
+
+> [!DEF] Mean average precision (mAP)
+> The standard detection accuracy metric: for each class, rank all detections by score and compute average precision (AP), the area under the precision–recall curve; then average AP over classes (and, in COCO, over several IoU thresholds).
+> *Example:* "COCO AP 53" means mAP averaged over 80 classes and IoU thresholds 0.50 to 0.95 is 0.53.
+
 ## The problem
 
 Classification answers "what is in the image?" with one label. Detection must answer "what is where?" for an unknown number of objects. That raises three questions with no counterpart in classification:
@@ -557,6 +653,14 @@ NMS is run **per class** (a dog box should not suppress an overlapping person bo
    "marks":[{"at":[3,5],"label":"A"},{"at":[6,7],"label":"C"}],
    "note":"Output {A, C}: one box per object. Note A and C overlap a little (IoU 0.07) and both survive."}]}
 ```
+
+> [!DEF] Precision
+> Of everything a model flagged as positive, the fraction that really is positive: true positives ÷ (true positives + false positives).
+> *Example:* 8 of 10 predicted boxes match a real object, so precision = 0.8.
+
+> [!DEF] Recall
+> Of all the real positives, the fraction the model found: true positives ÷ number of ground-truth positives.
+> *Example:* the image has 16 real objects and 8 are matched, so recall = 0.5.
 
 **mAP** (mean average precision). For one class:
 
@@ -689,6 +793,22 @@ print(box_iou(boxes, boxes))                                  # (N, N) IoU matri
 > [!TLDR]
 > Two-stage detectors first propose "something might be here" regions, then classify and refine each one. The family evolved from R-CNN (2014: run a CNN on 2000 crops) to Fast R-CNN (2015: run the CNN once, pool features per region) to Faster R-CNN (2015: a Region Proposal Network with **anchors** proposes regions from the same features). Add FPN for multi-scale features and RoIAlign for exact pooling and you have the backbone of Mask R-CNN.
 
+> [!DEF] Two-stage detector
+> An object detector that works in two passes: the first proposes a few hundred regions likely to contain some object, and the second classifies each proposed region and refines its box.
+> *Example:* Faster R-CNN.
+
+> [!DEF] Region proposal
+> A candidate box that a cheap, class-agnostic method marks as "probably contains an object", to be checked later by a more accurate classifier.
+> *Example:* selective search, a hand-designed algorithm that merges similar-coloured segments, yields about 2000 proposals per image.
+
+> [!DEF] Anchor box
+> A fixed reference box of preset size and aspect ratio placed at regular positions over the image; the detector predicts, for each anchor, whether it covers an object and how to shift and stretch it to fit that object.
+> *Example:* Faster R-CNN places 9 anchors (3 sizes × 3 shapes) at every location of a stride-16 feature map.
+
+> [!DEF] Region Proposal Network (RPN)
+> A small convolutional head that slides over the backbone's feature map and, for every anchor, outputs an objectness score (object vs background) and 4 box offsets; the top-scoring adjusted anchors become proposals.
+> *Example:* in Faster R-CNN it turns about 20,000 anchors into about 300 proposals using the same features as the classifier.
+
 ## The problem
 
 A sliding-window classifier over every position, scale and aspect ratio is millions of CNN evaluations per image. We need to look only where objects probably are, and we need to share computation between overlapping windows.
@@ -750,7 +870,19 @@ $$
 
 \( p_i \) is the predicted probability for anchor \( i \), \( p_i^* \in \{0, 1\} \) its label, \( t_i \) and \( t_i^* \) predicted and target offsets, and \( \lambda \) balances the two terms. Only positives (\( p_i^* = 1 \)) pay box loss. \( \operatorname{smooth}_{L_1}(u) = 0.5u^2 \) if \( |u| < 1 \), else \( |u| - 0.5 \): quadratic near zero, linear for outliers.
 
+> [!DEF] RoI pooling
+> An operation that turns the feature-map region under one proposal box (a region of interest, RoI) of any size into a fixed-size grid, e.g. 7×7, by splitting it into equal bins and max-pooling each, rounding box edges and bin edges to whole feature cells.
+> *Example:* a 160×120-pixel proposal on a stride-16 map covers 10×7.5 cells and becomes a 7×7×256 tensor.
+
+> [!DEF] RoIAlign
+> A version of RoI pooling that never rounds: it reads features at exact fractional positions inside each bin using bilinear interpolation (a weighted mix of the 4 nearest cells) and averages them, so the pooled features line up with the true box.
+> *Example:* a box edge at feature coordinate 2.31 is sampled at 2.31, not rounded to 2.
+
 **RoI pooling vs RoIAlign.** Each proposal must become a fixed 7×7 feature grid. RoI pooling (Fast R-CNN) rounds the proposal to the feature-map grid, then rounds again when splitting into bins. At stride 16, a rounding of half a cell is 8 pixels in the image. **RoIAlign** (Mask R-CNN, He et al., 2017) never rounds: it samples features at exact fractional locations by bilinear interpolation and averages a few sample points per bin. It improved mask AP substantially and is now the default.
+
+> [!DEF] Feature pyramid network (FPN)
+> A module placed between the backbone and the detection heads that takes the backbone's feature maps at several resolutions and adds a top-down path, upsampling coarse, semantically strong maps and adding them to finer ones, so every resolution has strong features for detecting objects of its size.
+> *Example:* ResNet-50 + FPN outputs maps at strides 4, 8, 16, 32 (and 64), each with 256 channels.
 
 **FPN** (Lin et al., "Feature Pyramid Networks for Object Detection", 2017) adds a top-down path with lateral connections so every scale (strides 4 to 64) has semantically strong features. Small RoIs pool from fine levels and large RoIs from coarse levels: level \( k = \lfloor 4 + \log_2(\sqrt{wh}/224) \rfloor \).
 
@@ -865,6 +997,18 @@ print(pooled.shape)                                   # (1, 256, 7, 7)
 > [!TLDR]
 > One-stage detectors predict classes and boxes directly from a dense grid of locations in one pass: fast and simple, but they face ~100,000 candidate locations per image, nearly all background. YOLO (2016) and SSD (2016) made real-time detection practical; RetinaNet's **focal loss** (2017) fixed the class imbalance by down-weighting easy examples, letting one-stage detectors match two-stage accuracy. Modern YOLOs add anchor-free heads, smarter label assignment and, most recently, NMS-free outputs.
 
+> [!DEF] One-stage detector
+> An object detector that predicts class scores and box coordinates directly at every location of a dense grid in a single forward pass, with no separate region-proposal step.
+> *Example:* YOLO, SSD and RetinaNet.
+
+> [!DEF] Focal loss
+> A modified cross-entropy loss that multiplies each example's loss by \( (1-p_t)^\gamma \), where \( p_t \) is the predicted probability of the correct answer, so examples the model already gets right contribute almost nothing and training focuses on hard ones.
+> *Example:* with \( \gamma = 2 \), an example predicted correctly at \( p_t = 0.9 \) keeps only 1% of its cross-entropy loss.
+
+> [!DEF] Anchor-free detector
+> A detector that predicts boxes directly from points on the feature map (for example, the distances from a point to the four box sides, or an object's centre as a peak in a heatmap) instead of adjusting preset anchor boxes.
+> *Example:* FCOS predicts (left, top, right, bottom) distances at each location inside an object.
+
 ## The problem
 
 A one-stage detector scores every anchor or grid location. With ~100k locations and maybe 5 objects, almost all training examples are easy background. Even if each easy negative contributes a tiny loss, 100k tiny losses swamp the few informative ones, and the gradient mostly teaches "background is background".
@@ -882,6 +1026,10 @@ Turn detection into dense prediction: put a small head on each feature-map cell 
 ## How it works
 
 **YOLO v1** (Redmon et al., "You Only Look Once: Unified, Real-Time Object Detection", 2016) divides the image into an \( S \times S \) grid. Each cell predicts \( B \) boxes (each with \( x, y, w, h \) and a confidence) and one set of \( C \) class probabilities. With \( S = 7, B = 2, C = 20 \), the output is a \( 7 \times 7 \times (2 \cdot 5 + 20) = 7 \times 7 \times 30 \) tensor. It ran at 45 fps but struggled with small, clustered objects (one class per cell).
+
+> [!DEF] Hard negative mining
+> A training technique for imbalanced problems that keeps only the negatives (background examples) the model currently gets most wrong, i.e. those with the highest loss, and discards the rest, so easy background does not dominate training.
+> *Example:* SSD keeps the worst-scored negatives up to 3 per positive.
 
 **SSD** (Liu et al., "SSD: Single Shot MultiBox Detector", 2016) predicts from several feature maps of decreasing resolution, with default boxes (anchors) at each, so small objects come from fine maps and large ones from coarse maps. SSD300 has 8,732 default boxes and uses hard negative mining at 3:1 negatives:positives.
 
@@ -902,6 +1050,10 @@ $$
  "marks":[{"x":0.9,"label":"easy: p_t = 0.9"}],
  "caption":"At p_t = 0.9 the γ = 2 loss is 100× smaller than cross-entropy; hard examples (small p_t) keep nearly full loss."}
 ```
+
+> [!DEF] Label assignment
+> The rule a detector uses during training to decide which of its many predictions are responsible for (matched to) each ground-truth object and so count as positives; all others are trained as background.
+> *Example:* Faster R-CNN's rule "anchor IoU > 0.7 means positive"; modern YOLOs instead pick the predictions with the best mix of class score and IoU.
 
 **Modern YOLO-style detectors** (YOLOX 2021, YOLOv8 2023, YOLO11 2024 and successors) share four ideas:
 
@@ -1004,6 +1156,22 @@ print(loss)
 > [!TLDR]
 > DETR (Carion et al., 2020) treats detection as predicting a **set**: a transformer decoder turns a fixed number of learned "object queries" into box–class pairs, and training uses **Hungarian matching** to pair each ground-truth object with exactly one prediction. No anchors, no NMS, no hand-designed assignment rules. It was slow to train and weak on small objects; Deformable DETR, denoising training and DINO fixed that, and DETR-style detectors now lead COCO and are real-time.
 
+> [!DEF] Detection transformer (DETR)
+> An object detector that uses a transformer to output a fixed-size set of predictions directly, each either an object (class and box) or "no object", trained with one-to-one matching so it needs no anchors and no NMS.
+> *Example:* DETR with a ResNet-50 backbone and 100 object queries reaches 42 AP on COCO.
+
+> [!DEF] Set prediction
+> A learning problem in which the output is an unordered collection of items of variable size, so the loss must give the same value however the predictions are ordered.
+> *Example:* detecting {cat, dog} must score the same whether the model lists the cat first or the dog first.
+
+> [!DEF] Object query
+> A learned vector fed into a DETR-style decoder as one "slot"; through attention it gathers information from the image and is finally decoded into at most one detection (or "no object").
+> *Example:* DETR uses 100 object queries, so it can report at most 100 objects per image.
+
+> [!DEF] Hungarian matching
+> Finding the one-to-one pairing between two sets (here predictions and ground-truth objects) that has the lowest total cost, solved exactly in \( O(N^3) \) time by the Hungarian algorithm.
+> *Example:* with costs cat–q1 0.1, cat–q2 0.3, dog–q1 0.2, dog–q3 0.5, the best pairing is cat→q2, dog→q1 (total 0.5), not the greedy cat→q1, dog→q3 (total 0.6).
+
 ## The problem
 
 Classic detectors are full of hand-designed parts: anchor sizes, IoU thresholds for positives, NMS thresholds. Each is a hyperparameter that encodes a guess about the data. They exist because the model predicts many overlapping candidates and we must decide afterwards which ones count.
@@ -1011,6 +1179,10 @@ Classic detectors are full of hand-designed parts: anchor sizes, IoU thresholds 
 If the model could output exactly one prediction per object, all of that machinery would disappear. That is a set prediction problem: the output is an unordered set, so the loss must not depend on the order of predictions.
 
 ## The intuition
+
+> [!DEF] Cross-attention
+> An attention layer in which one set of vectors (the queries) looks up information in a different set (the keys and values): each query takes a weighted average of the other set's values, weighted by how well it matches each key.
+> *Example:* in DETR, each object query cross-attends to the image feature tokens to find "its" object.
 
 Give the decoder \( N = 100 \) learned query slots. Each slot asks "is there an object for me, and where?". Self-attention between queries lets them coordinate ("you take the dog, I take the cat"). For the loss, find the best one-to-one pairing between slots and ground-truth objects; unpaired slots must predict "no object" (\( \varnothing \)).
 
@@ -1046,6 +1218,10 @@ $$
 $$
 
 with \( \lambda_{L1} = 5 \), \( \lambda_{\text{giou}} = 2 \), and the \( \varnothing \) class down-weighted by 0.1 because most slots are empty. Boxes are normalised \( (c_x, c_y, w, h) \in [0,1] \). The same loss is applied after every decoder layer (auxiliary losses).
+
+> [!DEF] Generalised IoU (GIoU)
+> A box-overlap score from −1 to 1 equal to IoU minus the fraction of the smallest enclosing box that neither box covers, so even non-overlapping boxes get a score that improves as they move closer.
+> *Example:* two 2×2 boxes 1 unit apart have IoU 0 but GIoU −0.2; 4 units apart, GIoU −0.5.
 
 **GIoU** (generalised IoU) with \( C \) the smallest box enclosing both \( A \) and \( B \):
 
@@ -1123,6 +1299,10 @@ gt = torch.tensor([[0.1, 0.1, 0.4, 0.5], [0.5, 0.2, 0.9, 0.8]])
 print(hungarian_match(prob, pred, torch.tensor([17, 18]), gt))
 ```
 
+> [!DEF] Deformable attention
+> A sparse attention layer in which each query reads features at only a few (e.g. 4) sampling points near a reference location, with learned offsets and weights, instead of attending to every position of the feature map.
+> *Example:* Deformable DETR's queries each sample 4 points per head on each of 4 feature levels.
+
 > [!PITFALL]
 > Original DETR needed **500 epochs** on COCO (a Faster R-CNN schedule is 36 or fewer) to reach 42 AP with ResNet-50, and it was weak on small objects (single-scale stride-32 features, quadratic attention cost prevents using high-resolution maps). Do not use vanilla DETR as a modern baseline; use a Deformable-DETR-family model.
 
@@ -1166,6 +1346,22 @@ print(hungarian_match(prob, pred, torch.tensor([17, 18]), gt))
 > [!TLDR]
 > Segmentation labels pixels. **Semantic** segmentation gives every pixel a class (FCN, U-Net, DeepLab), **instance** segmentation gives a separate mask per object (Mask R-CNN), and **panoptic** does both at once (stuff + things, scored by PQ). **SAM** (2023) changed the game by making segmentation *promptable*: one heavy image encoding, then a tiny decoder turns any click or box into masks in milliseconds; SAM 2 added video and SAM 3 added text concepts.
 
+> [!DEF] Semantic segmentation
+> A vision task that assigns a class label to every pixel of an image, without distinguishing separate objects of the same class.
+> *Example:* every pixel of a street photo labelled road, car, person or sky; two touching people form one "person" region.
+
+> [!DEF] Instance segmentation
+> A vision task that outputs a separate pixel mask, with a class, for each individual countable object.
+> *Example:* two touching people get two different masks, "person 1" and "person 2".
+
+> [!DEF] Panoptic segmentation
+> A vision task that gives every pixel both a class and, for countable objects ("things" such as cars), an instance id, while amorphous regions ("stuff" such as sky or road) get a class only; it combines semantic and instance segmentation.
+> *Example:* sky = stuff, road = stuff, car #1, car #2, person #1, with no pixel left unlabelled.
+
+> [!DEF] Segment Anything Model (SAM)
+> Meta's promptable segmentation model: a heavy image encoder runs once per image, then a small decoder turns each prompt (a click, a box or a rough mask) into an object mask in milliseconds, for objects of any kind.
+> *Example:* click on a dog's ear and SAM returns three candidate masks: the ear, the head and the whole dog.
+
 ## The problem
 
 A box around a person includes background pixels; a self-driving car, a medical scan or a photo editor needs the exact outline. Segmentation is classification at every pixel, so the output must be the same resolution as the input, but CNN backbones shrink resolution by 32× to gain context. We need both: **what** (deep, coarse features) and **where** (shallow, fine features).
@@ -1186,15 +1382,27 @@ The core architectural idea is the **encoder–decoder with skip connections**: 
 
 ## How it works
 
+> [!DEF] Transposed convolution
+> A learnable upsampling layer that does the reverse bookkeeping of a strided convolution: each input value scatters a copy of the kernel, scaled by that value, into a larger output grid, and overlapping copies are summed. Sometimes loosely called "deconvolution".
+> *Example:* kernel 2, stride 2 turns a 7×7 map into 14×14.
+
 **FCN** (Long, Shelhamer, Darrell, "Fully Convolutional Networks for Semantic Segmentation", 2015) replaced a classifier's fully connected layers with 1×1 convolutions so it outputs a coarse class map for any input size, then upsampled with learned **transposed convolutions** and fused skips from earlier layers (FCN-8s). A transposed conv with input size \( n \), kernel \( k \), stride \( s \), padding \( p \) outputs
 
 $$
 n_{\text{out}} = (n - 1)\,s - 2p + k
 $$
 
-**U-Net** (Ronneberger, Fischer, Brox, 2015) made the decoder symmetric to the encoder and **concatenated** encoder features at each scale. Designed for biomedical images with only ~30 training images (plus heavy elastic augmentation), it is still the default for medical segmentation and is the denoiser backbone of diffusion models.
+**U-Net** (Ronneberger, Fischer, Brox, 2015) made the decoder symmetric to the encoder and **concatenated** encoder features at each scale. Designed for biomedical images with only ~30 training images (plus heavy elastic augmentation), it is still the default for medical segmentation and was the standard denoiser backbone of diffusion models (newer large ones mostly use transformers).
+
+> [!DEF] Dilated convolution (atrous convolution)
+> A convolution whose kernel taps are spaced \( r \) pixels apart (the dilation rate) instead of being adjacent, so it sees a wider area with the same number of weights and without reducing resolution.
+> *Example:* a 3×3 kernel with dilation 2 covers a 5×5 area using only 9 weights.
 
 **DeepLab** (Chen et al., 2015–2018) kept resolution high with **atrous (dilated) convolution**: a 3×3 kernel with dilation \( r \) samples pixels \( r \) apart, covering a \( (2r+1)^2 \) area with 9 weights. ASPP runs several dilation rates in parallel for multi-scale context.
+
+> [!DEF] Dice loss
+> A segmentation loss equal to 1 minus the Dice coefficient, which is twice the overlap between the predicted and true masks divided by their total size; because it ignores correctly predicted background, it works well when the foreground is tiny.
+> *Example:* prediction 50 px, truth 40 px, overlap 30 px: Dice = 60/90 = 0.667, loss = 0.333.
 
 **Loss.** Per-pixel cross-entropy, averaged over pixels. For thin or rare structures add **Dice loss**, which directly optimises overlap:
 
@@ -1366,7 +1574,27 @@ print(logits.shape, nn.functional.cross_entropy(logits, target).item())
 > [!TLDR]
 > ViT (Dosovitskiy et al., 2020) cuts an image into 16×16 patches, linearly embeds each as a token, adds a class token and position embeddings, and runs a standard Transformer encoder. With little inductive bias it needs lots of data (JFT-300M) to beat CNNs; **DeiT** (2021) made it work on ImageNet alone with strong augmentation and distillation. **Swin** (2021) restored locality and hierarchy with shifted windows, making transformers practical for detection and segmentation.
 
+> [!DEF] Vision Transformer (ViT)
+> An image model that splits the picture into fixed-size square patches, turns each patch into a vector (a token), and processes the sequence of tokens with a standard Transformer encoder, the same architecture used for text.
+> *Example:* ViT-B/16 turns a 224×224 image into 196 tokens of 16×16 pixels each.
+
+> [!DEF] Patch embedding
+> The first layer of a ViT: it flattens each \( P \times P \) image patch and multiplies it by one shared learned matrix to produce a \( D \)-dimensional token; equivalently, a convolution with kernel size and stride both equal to \( P \).
+> *Example:* a 16×16×3 patch (768 numbers) becomes a 768-dimensional token in ViT-B.
+
+> [!DEF] Position embedding
+> A learned or fixed vector added to each token to tell the Transformer where that token came from, since attention by itself ignores order and location.
+> *Example:* ViT-B learns 197 vectors of size 768, one per patch position plus one for the class token.
+
+> [!DEF] Swin Transformer
+> A hierarchical vision transformer that computes attention only within small non-overlapping windows of tokens, shifts the window grid in alternate layers so information crosses window borders, and merges neighbouring patches between stages to build a CNN-like multi-resolution pyramid.
+> *Example:* Swin-T outputs feature maps at strides 4, 8, 16 and 32 that plug straight into FPN or Mask R-CNN.
+
 ## The problem
+
+> [!DEF] Self-attention
+> A layer in which every token in a sequence computes a weighted average of all tokens in the same sequence, with weights given by how well its query vector matches each token's key vector; cost grows with the square of the number of tokens.
+> *Example:* in a ViT, a patch on a dog's ear can draw information directly from a patch on its tail in one layer.
 
 Self-attention over pixels is hopeless: a 224×224 image has 50,176 pixels, and attention cost grows with the square of the token count (about 2.5 billion pairs per layer). Transformers had conquered language; to use them on images we need far fewer, more meaningful tokens.
 
@@ -1391,6 +1619,10 @@ Treat an image like a sentence of "visual words". Each 16×16 patch becomes one 
 
 ## How it works
 
+> [!DEF] Class token ([CLS] token)
+> An extra learned token prepended to the patch tokens; it carries no image content of its own but gathers information from all patches through attention, and its final vector is used as the whole-image representation.
+> *Example:* ViT-B feeds its final 768-dim [CLS] vector to a linear classifier over 1000 classes.
+
 **Patch embedding.** An image \( x \in \mathbb{R}^{H \times W \times C} \) is reshaped into \( N = HW/P^2 \) patches of size \( P \times P \times C \), each flattened and projected by \( E \in \mathbb{R}^{(P^2 C) \times D} \):
 
 $$
@@ -1404,6 +1636,10 @@ $$
 **Sizes.** ViT-B/16: \( L = 12, D = 768 \), 12 heads, 86M params. ViT-L/16: 24 layers, \( D = 1024 \), 307M. ViT-H/14: 32 layers, \( D = 1280 \), 632M. "/16" is the patch size; smaller patches mean more tokens and more compute.
 
 **Data hunger.** Trained on ImageNet-1k alone, ViT-B underperformed comparable ResNets. Pretrained on ImageNet-21k (14M images) it matched them, and on JFT-300M it beat them (ViT-H/14 reached 88.6% on ImageNet). The paper's conclusion: "large scale training trumps inductive bias".
+
+> [!DEF] Knowledge distillation
+> A training method in which a smaller or different "student" model learns to reproduce the outputs (soft probabilities, hard predictions or features) of a trained "teacher" model, in addition to or instead of the true labels.
+> *Example:* DeiT's student ViT is trained to also match the class predictions of a RegNetY CNN teacher.
 
 **DeiT** (Touvron et al., "Training data-efficient image transformers & distillation through attention", 2021) trained ViT-B on ImageNet-1k only to 81.8% in under three days on one 8-GPU machine, using RandAugment, mixup, CutMix, random erasing, stochastic depth, repeated augmentation and AdamW. It also added a **distillation token**: a second learned token whose output is trained to match a CNN teacher's (RegNetY) hard predictions, reaching about 83.4%. The CNN teacher passes on its inductive bias through its labels.
 
@@ -1540,7 +1776,27 @@ print(model(torch.randn(2, 3, 224, 224)).shape)          # torch.Size([2, 1000])
 > [!TLDR]
 > Metric learning trains an encoder so that **distance in embedding space means semantic dissimilarity**: same identity close, different identity far. Contrastive loss (2006) pulls positive pairs together and pushes negatives beyond a margin; triplet loss (FaceNet, 2015) asks an anchor to be closer to its positive than to its negative by a margin, and lives or dies by **hard-negative mining**. Margin-based softmax losses (ArcFace) are the modern face-recognition default, and the contrastive idea grows into self-supervised learning and CLIP.
 
+> [!DEF] Metric learning
+> A family of training methods that teach an encoder to map inputs to vectors so that the distance between two vectors reflects how different the inputs are: same identity or category close, different far.
+> *Example:* a face model where two photos of the same person are 0.3 apart and photos of different people are more than 1.0 apart.
+
+> [!DEF] Embedding
+> A fixed-length vector that a trained encoder produces for one input, designed so that comparing vectors (by distance or cosine similarity) compares the inputs' meaning.
+> *Example:* FaceNet maps each face photo to a 128-number embedding on the unit sphere.
+
+> [!DEF] Contrastive loss
+> A pairwise loss for metric learning: for a pair labelled "similar" it penalises their distance, and for a pair labelled "dissimilar" it penalises them only if they are closer than a set margin.
+> *Example:* with margin 1, a dissimilar pair at distance 0.4 costs \( (1-0.4)^2 = 0.36 \); at distance 1.3 it costs 0.
+
+> [!DEF] Triplet loss
+> A metric-learning loss over (anchor, positive, negative) triples: it is zero when the anchor is closer to the positive (same identity) than to the negative (different identity) by at least a margin, and grows linearly as that ordering is violated.
+> *Example:* with squared distances \( d_p = 0.5 \), \( d_n = 0.6 \) and margin 0.2, the loss is \( 0.5 - 0.6 + 0.2 = 0.1 \).
+
 ## The problem
+
+> [!DEF] Open-set recognition
+> A recognition setting in which test inputs can belong to classes or identities never seen in training, so the model cannot just pick from a fixed list of classes.
+> *Example:* a phone's face unlock must recognise its new owner, who was not in the training data.
 
 A classifier with a fixed softmax over 1000 classes cannot recognise class 1001. Face verification, person re-identification, product search and deduplication all face **open-set** problems: millions of identities, most never seen in training, and new ones arriving daily. We need a function that maps any input to a vector, so that "same or different?" becomes "is the distance small?", and new identities need no retraining.
 
@@ -1587,6 +1843,10 @@ It is relative: it does not care where things are, only that the positive is clo
 - **Hard**: \( d_n < d_p \). Most informative, but picking the very hardest early on can collapse training (all embeddings to one point) and amplifies label noise.
 
 **Batch-hard** mining (Hermans, Beyer, Leibe, "In Defense of the Triplet Loss for Person Re-Identification", 2017): build batches of \( P \) identities × \( K \) images; for each anchor use its farthest positive and nearest negative in the batch.
+
+> [!DEF] ArcFace
+> A margin-based softmax loss for face recognition: features and class weight vectors are normalised so each logit depends only on the angle between them, and a fixed angle \( m \) is added to the true class's angle, forcing each identity's features into a tighter cluster.
+> *Example:* a feature 60° from its class centre is scored as if it were 60° + 0.5 rad ≈ 89° away during training.
 
 **Margin softmax losses.** Train a classifier over training identities, but with normalised features \( x \) and class weights \( W_j \), so the logit is \( s \cos\theta_j \). **ArcFace** (Deng et al., 2019) adds an angular margin \( m \) to the true class:
 
@@ -1712,9 +1972,29 @@ print(triplet(a, p, n))
 > [!TLDR]
 > Self-supervised learning (SSL) invents a training signal from unlabelled images. Three families dominate: **contrastive** methods (SimCLR, MoCo) pull two augmented views of one image together and push other images away; **self-distillation** methods (BYOL, DINO) make a student match a slowly-moving teacher with no negatives at all; **masked image modelling** (BEiT, MAE) hides most patches and predicts them. The central danger is **collapse** (every image mapped to the same vector), and each method is best understood by how it avoids it.
 
+> [!DEF] Self-supervised learning (SSL)
+> A way of training on unlabelled data by creating the training targets from the data itself, for example by asking two altered copies of one image to produce matching features or by hiding part of an image and predicting it.
+> *Example:* MAE learns ImageNet features without reading any of ImageNet's labels.
+
+> [!DEF] Contrastive learning
+> A self-supervised (or weakly supervised) method that trains an encoder to give high similarity to "positive" pairs (two views of the same image) and low similarity to "negative" pairs (views of different images).
+> *Example:* SimCLR treats two random crops of the same photo as positives and every other photo in the batch as negatives.
+
+> [!DEF] Self-distillation
+> A self-supervised method in which a student network learns to match the outputs of a teacher network that is not trained directly but is a slowly updated average (EMA) of the student itself, with no negative pairs.
+> *Example:* in DINO, the student sees a small crop and must output the same distribution the teacher gives for a large crop of the same image.
+
+> [!DEF] Masked image modelling (MIM)
+> A self-supervised method that hides a large fraction of an image's patches and trains the network to predict what was hidden (pixels, discrete tokens or features) from the visible rest.
+> *Example:* MAE hides 75% of the 196 patches and reconstructs their pixels.
+
 ## The problem
 
 ImageNet has 1.28 million labelled images; the web has billions of unlabelled ones. A label is also a thin signal: one of 1000 classes is about \( \log_2 1000 \approx 10 \) bits per image, while the image itself contains vastly more structure.
+
+> [!DEF] Pretext task
+> An artificial task with labels generated automatically from unlabelled data, solved not for its own sake but because solving it forces a network to learn useful features.
+> *Example:* rotate each image by 0°, 90°, 180° or 270° and train the network to predict which rotation was applied.
 
 Early "pretext tasks" tried to harvest that structure: predict the relative position of two patches (Doersch et al., 2015), solve a jigsaw (Noroozi and Favaro, 2016), colourise a grey image (Zhang et al., 2016), predict which rotation was applied (Gidaris et al., 2018). They helped, but features specialised to the puzzle. The breakthrough came from a more general idea: **the representation should not change when the nuisance changes**.
 
@@ -1731,6 +2011,10 @@ Early "pretext tasks" tried to harvest that structure: predict the relative posi
  "caption":"Augmentations define what the model must ignore; the loss defines how agreement is rewarded and collapse is prevented."}
 ```
 
+> [!DEF] Representation collapse
+> A failure mode of self-supervised training in which the encoder outputs the same (or nearly the same, low-variety) vector for every input; it trivially satisfies "two views should agree" but carries no information.
+> *Example:* an encoder that maps every image to [1, 0, 0, …] gets perfect agreement between views and is useless.
+
 > [!ANALOGY]
 > Show someone two very different photos of the same friend (cropped, in different lighting) and ask "same person?". To answer reliably they must learn faces, not lighting. If you only ever said "yes", they could cheat by answering "yes" to everything; that cheat is collapse, and the negatives (other people) or a clever training trick is what stops it.
 
@@ -1742,6 +2026,10 @@ Early "pretext tasks" tried to harvest that structure: predict the relative posi
 ```
 
 ## How it works
+
+> [!DEF] InfoNCE loss
+> A contrastive loss that, for each anchor, applies softmax cross-entropy over its similarities (divided by a temperature) to one positive and many negatives, treating "which candidate is my positive?" as a classification problem.
+> *Example:* with similarities 0.9 (positive), 0.2 and −0.3 and temperature 0.5, the loss is \( -\ln 0.748 = 0.29 \).
 
 **SimCLR** (Chen, Kornblith, Norouzi, Hinton, "A Simple Framework for Contrastive Learning of Visual Representations", 2020). A batch of \( N \) images gives \( 2N \) views. For view \( i \) with partner \( j \), the NT-Xent (normalised temperature-scaled cross-entropy) loss is:
 
@@ -1938,6 +2226,22 @@ print(x_vis.shape, mask.sum(1))                    # torch.Size([2, 49, 768]) te
 > [!TLDR]
 > CLIP (OpenAI, 2021) trains an image encoder and a text encoder so that matching image–caption pairs have high cosine similarity and mismatched pairs low, using a symmetric softmax cross-entropy over a batch similarity matrix (InfoNCE). The result is an open-vocabulary classifier: write the class names as sentences and pick the closest. SigLIP (Google, 2023) replaces the batch-wide softmax with an independent sigmoid per pair, which is simpler to scale and better at small batches; SigLIP encoders are now the default vision towers of many VLMs.
 
+> [!DEF] CLIP (Contrastive Language–Image Pre-training)
+> OpenAI's 2021 method and model that trains an image encoder and a text encoder together on image–caption pairs from the web, so that an image and its own caption get similar embeddings and mismatched pairs get dissimilar ones.
+> *Example:* the embedding of a corgi photo is closest to the embedding of "a photo of a corgi" among thousands of captions.
+
+> [!DEF] Zero-shot classification
+> Classifying inputs into categories the model was never explicitly trained to output, typically by describing each category in text and choosing the description whose embedding best matches the input's embedding.
+> *Example:* CLIP labels an image "electric scooter" by comparing it with the text embeddings of "a photo of a {class}." for each candidate class.
+
+> [!DEF] SigLIP (Sigmoid loss for Language–Image Pre-training)
+> A Google variant of CLIP that scores every image–text pair in the batch as an independent yes/no question with a sigmoid (logistic) loss, instead of a softmax that makes each pair compete with the whole batch.
+> *Example:* in a batch of 4, SigLIP has 4 "match" and 12 "no match" binary terms.
+
+> [!DEF] Vision-language model (VLM)
+> A model that takes images and text as input and generates text, usually built by feeding the patch features of a pretrained image encoder (such as CLIP or SigLIP), through a small projection layer, into a large language model.
+> *Example:* LLaVA, which answers "What is the dog holding?" about an uploaded photo.
+
 ## The problem
 
 A supervised ImageNet model knows exactly 1000 concepts. Adding "electric scooter" means collecting labels and retraining. Meanwhile, the internet holds hundreds of millions of images with free, natural-language descriptions covering an unbounded vocabulary.
@@ -1961,6 +2265,10 @@ Predicting the caption word by word is one way to use them, but CLIP's authors m
 > A memory card game with B photos and B captions face up. You score by matching each photo to its caption and each caption to its photo. With 32,768 cards on the table you cannot win by noticing "it's an animal"; you have to notice "a corgi wearing a red scarf on a beach". Bigger tables force finer distinctions.
 
 ## How it works
+
+> [!DEF] Temperature (softmax temperature)
+> A positive number \( \tau \) that logits are divided by before a softmax: a small \( \tau \) makes the output distribution sharper (closer to all-or-nothing), a large \( \tau \) makes it flatter. Its reciprocal \( t = 1/\tau \) is often called the logit scale.
+> *Example:* logits [0.9, 0.2] give probabilities [0.67, 0.33] at \( \tau = 1 \) but [0.999, 0.001] at \( \tau = 0.1 \).
 
 Let \( I_i \) and \( T_j \) be the L2-normalised image and text embeddings. The logit matrix is
 
@@ -1995,6 +2303,10 @@ The positive logit is pushed up with strength \( 1 - p_{ii} \); each negative is
   {"values":[[0.82,0.13,0.09],[0.13,0.77,0.24],[0.05,0.10,0.67]],"hl":[[1,2]],"note":"Text→image: softmax of each column. 'a car' leaks 0.24 to the cat image, so that cell gets the biggest push down."}],
  "caption":"Same matrix, two softmaxes: rows ask 'which caption?', columns ask 'which image?'."}
 ```
+
+> [!DEF] Prompt ensembling
+> Building each class's text embedding as the average of the embeddings of many differently worded prompts for that class, which makes zero-shot classification less sensitive to any one wording.
+> *Example:* averaging "a photo of a dog.", "a drawing of a dog." and "a blurry photo of a dog." into one "dog" vector.
 
 **Zero-shot classification.** Embed one sentence per class, such as "a photo of a {class}.", and predict the class whose text embedding is closest to the image. Averaging the text embeddings of many templates ("a blurry photo of a {}", "a drawing of a {}", 80 in the paper) is **prompt ensembling**; prompt engineering plus ensembling added almost 5 points on average across CLIP's 36 evaluation datasets.
 
@@ -2156,6 +2468,18 @@ Be ready to write the CLIP loss in four lines, explain why it is symmetric, deri
 > [!TLDR]
 > A pre-trained encoder is judged by how cheaply it solves tasks it was not trained for. Three standard protocols trade cost for adaptability: **kNN** on frozen features (no training), a **linear probe** (train one linear layer on frozen features), and **full fine-tuning** (train everything, usually with layer-wise learning-rate decay). They can rank models differently, so a serious comparison reports several, plus dense-task, few-shot and robustness results.
 
+> [!DEF] k-nearest-neighbour classifier (kNN)
+> A classifier with no trained parameters: it labels a test input by finding the \( k \) training inputs whose features are most similar to it and letting them vote on the label.
+> *Example:* with \( k = 3 \), if two of the three closest training images are dogs, the test image is labelled dog (unless the votes are weighted by similarity).
+
+> [!DEF] Linear probe
+> An evaluation protocol that freezes a pretrained encoder and trains only one linear classification layer on its features; high accuracy means the needed information is already linearly readable from the representation.
+> *Example:* train logistic regression on frozen 768-dim DINO features to predict the 1000 ImageNet classes.
+
+> [!DEF] Fine-tuning
+> Continuing to train all (or most) of a pretrained model's weights on a new task, starting from the pretrained values instead of random ones, usually with a small learning rate.
+> *Example:* starting from MAE-pretrained ViT-L weights and training the whole network on labelled ImageNet reaches 85.9%.
+
 ## The problem
 
 Self-supervised losses are not comparable across methods: a SimCLR loss of 5.2 and a DINO loss of 3.1 say nothing about which encoder is better. Even supervised accuracy on the training task says little about transfer. We need downstream tests that measure the representation itself, not the pre-training objective.
@@ -2190,6 +2514,10 @@ $$
 
 \( W, b \) are the only trained parameters and \( \lambda \) is weight decay. Details that move results by several points: which features (CLS token, average-pooled patches, or the concatenation of the last 4 layers' CLS tokens as DINO did for ViT-S), a BatchNorm without affine parameters before the linear layer (MAE), light augmentation, and a learning-rate sweep.
 
+> [!DEF] Layer-wise learning-rate decay (LLRD)
+> A fine-tuning schedule that gives each layer its own learning rate, shrinking by a constant factor for every step closer to the input, so early general-purpose layers change little and late task-specific layers change most.
+> *Example:* with factor 0.75 and 12 blocks, the first block learns about 24× more slowly than the last one.
+
 **Fine-tuning.** Train everything, starting from the pre-trained weights. For ViTs the standard trick is **layer-wise learning-rate decay** (LLRD, used by BEiT and MAE): number the layers from 0 (the first block) to \( L \) (the head); layer \( l \) gets
 
 $$
@@ -2197,6 +2525,14 @@ $$
 $$
 
 so early layers (general edges and textures) change little and late layers (task-specific) change most. Fine-tuning also uses the full training recipe (mixup, cutmix, label smoothing, drop path).
+
+> [!DEF] Few-shot learning
+> Learning a task from only a handful of labelled examples per class (typically 1 to 25), usually by reusing a pretrained representation.
+> *Example:* 5-shot classification averages the features of 5 labelled photos per class into a prototype and assigns each test image to the nearest prototype.
+
+> [!DEF] Out-of-distribution (OOD) data
+> Test data drawn from a different distribution than the training data, for example a different style, source or set of conditions, while the label set stays the same; accuracy on it measures robustness.
+> *Example:* a model trained on ImageNet photos evaluated on ImageNet-Sketch drawings of the same 1000 classes.
 
 **Beyond ImageNet top-1:**
 
@@ -2342,9 +2678,29 @@ opt = torch.optim.AdamW(llrd_param_groups(blocks, nn.Linear(8, 2)), weight_decay
 > [!TLDR]
 > A graph neural network (GNN) learns a vector for every node by repeatedly letting each node collect **messages** from its neighbours and update itself. After \( k \) layers a node "sees" its \( k \)-hop neighbourhood. GCN averages neighbours with a symmetric degree normalisation, GraphSAGE samples neighbours and concatenates self with neighbour summary (so it generalises to unseen nodes), and GAT learns attention weights over neighbours. Stack too many layers and all nodes become alike: **over-smoothing**.
 
+> [!DEF] Graph neural network (GNN)
+> A neural network that operates directly on a graph (nodes joined by edges) and computes a vector for every node, and optionally for edges or the whole graph, by repeatedly combining each node's vector with those of its neighbours using weights shared across all nodes.
+> *Example:* predicting each user's interests in a social network from their own profile and their friends' profiles.
+
+> [!DEF] Message passing
+> The general GNN layer: every node gathers "messages" (vectors computed from its neighbours' current states), combines them with an order-independent function such as sum, mean, max or attention, and uses the result to update its own state.
+> *Example:* after 2 message-passing layers, a node's vector reflects everything within 2 hops of it.
+
+> [!DEF] Graph convolutional network (GCN)
+> A GNN (Kipf and Welling, 2017) whose layer replaces each node's features with a degree-normalised average of its own and its neighbours' features, then applies a shared linear map and a nonlinearity; neighbour \( j \)'s contribution to node \( i \) is scaled by \( 1/\sqrt{d_i d_j} \), where \( d \) counts neighbours (plus the self-loop).
+> *Example:* on the path A–B–C, B's new value mixes A, B and C with weights 0.41, 0.33, 0.41.
+
+> [!DEF] Over-smoothing
+> The tendency of node vectors in a deep GNN to become nearly identical, because each layer averages over neighbourhoods and repeated averaging erases differences between nodes.
+> *Example:* after 32 GCN propagation steps on a small connected graph, all nodes have almost the same (degree-scaled) features.
+
 ## The problem
 
 Molecules, social networks, citation graphs, road maps, recommendation logs and chip netlists are graphs. They have no grid: a node can have 1 neighbour or 10,000, and the nodes have no natural order. An MLP on a flattened adjacency matrix breaks if you renumber the nodes; a CNN needs a fixed-size, ordered neighbourhood.
+
+> [!DEF] Permutation equivariance
+> A property of a function on a set or graph: if you renumber (reorder) the input nodes, the outputs are renumbered in exactly the same way and otherwise unchanged. Its sibling, permutation invariance, means the output does not change at all under reordering.
+> *Example:* sum is permutation invariant: sum of {3, 1, 2} = sum of {1, 2, 3}.
 
 So a graph model must be **permutation equivariant** (renumber the nodes and the outputs renumber the same way) and must handle variable-size neighbourhoods with shared weights. The answer is to aggregate neighbours with an order-independent function such as sum, mean, max or attention.
 
@@ -2383,6 +2739,10 @@ $$
 
 \( A \) is the adjacency matrix, adding \( I \) gives self-loops so a node keeps its own features, \( \hat{D} \) is the diagonal degree matrix of \( \hat{A} \), \( W^k \) a weight matrix and \( \sigma \) a nonlinearity. Per node: neighbour \( j \)'s contribution to \( i \) is scaled by \( 1/\sqrt{d_i d_j} \), so hubs do not drown everyone out.
 
+> [!DEF] GraphSAGE
+> A GNN (Hamilton et al., 2017) that, at each layer, samples a fixed number of neighbours per node, aggregates them (mean, max or LSTM) and concatenates the result with the node's own vector before a shared linear map; because it learns functions rather than a vector per node, it is inductive, meaning it can embed nodes never seen in training.
+> *Example:* PinSage, a GraphSAGE variant, embedded billions of Pinterest items.
+
 **GraphSAGE** (Hamilton, Ying, Leskovec, "Inductive Representation Learning on Large Graphs", 2017):
 
 $$
@@ -2390,6 +2750,10 @@ h_i^{k+1} = \sigma\Big(W^{k}\,\big[\,h_i^{k} \,\Vert\, \operatorname{AGG}\{h_j^{
 $$
 
 \( S(i) \) is a fixed-size random sample of neighbours (for example 25 at hop 1, 10 at hop 2), \( \Vert \) is concatenation (self and neighbourhood kept separate), and AGG is mean, max-pool or LSTM. Sampling bounds the cost per node, and because nothing depends on a fixed node set, the model is **inductive**: it embeds nodes added after training. PinSage (Ying et al., 2018) ran this on Pinterest's 3-billion-node graph.
+
+> [!DEF] Graph attention network (GAT)
+> A GNN (Veličković et al., 2018) whose layer weights each neighbour by a learned attention score, normalised with a softmax over that node's neighbourhood, instead of by fixed degree-based weights.
+> *Example:* in a citation graph, a paper can learn to listen more to a closely related reference than to a loosely related one.
 
 **GAT** (Veličković et al., "Graph Attention Networks", 2018) learns how much to listen to each neighbour:
 
@@ -2546,7 +2910,27 @@ Expect "how would you build a fraud or recommendation model on a graph of 1B nod
 > [!TLDR]
 > Audio models rarely look at raw samples directly; they turn the waveform into a **log-Mel spectrogram**, an image of energy per frequency band over time, and then use vision- or Transformer-style encoders on it. Speech recognition must also solve **alignment**: thousands of audio frames map to a few dozen characters with unknown timing. **CTC** (2006) solves it by summing over all alignments with a blank symbol; **Whisper** (OpenAI, 2022) solves it with an encoder–decoder Transformer trained on 680,000 hours of weakly labelled audio.
 
+> [!DEF] Spectrogram
+> A 2-D picture of a sound: the signal is cut into short overlapping time windows, the strength of each frequency is measured in every window, and the result is laid out with time on one axis and frequency on the other.
+> *Example:* a whistle at 1 kHz shows up as a bright horizontal line at 1 kHz for as long as it lasts.
+
+> [!DEF] Log-Mel spectrogram
+> A spectrogram whose frequencies are pooled into bands spaced evenly on the Mel scale (a perceptual pitch scale: roughly linear below 1 kHz, logarithmic above), with the log taken of each band's energy; it is the standard input feature for speech models.
+> *Example:* Whisper turns each second of 16 kHz audio into 100 frames × 80 Mel bands.
+
+> [!DEF] Connectionist temporal classification (CTC)
+> A loss and decoding scheme for sequence tasks where the input is much longer than the output and the alignment between them is unknown: the model predicts a symbol or a special "blank" at every input frame, and the loss sums the probability of every frame-level path that collapses (merge repeats, delete blanks) to the target.
+> *Example:* the frame paths "hh-e-ll-lo" and "h-ee-l-llo" both collapse to "hello".
+
+> [!DEF] Whisper
+> OpenAI's speech model (2022): an encoder–decoder Transformer that reads 30-second log-Mel chunks and writes text, trained on 680,000 hours of audio paired with existing web transcripts; special prompt tokens choose the language and task (transcribe, translate to English, timestamps).
+> *Example:* `whisper.load_model("turbo").transcribe("talk.mp3")` returns the transcript of an English or Hindi recording.
+
 ## The problem
+
+> [!DEF] Automatic speech recognition (ASR)
+> The task of converting spoken audio into its written transcript.
+> *Example:* dictation on a phone, or generating subtitles for a video.
 
 Speech at 16 kHz is 16,000 numbers per second. The information that matters (which phoneme, which speaker) lives in **which frequencies are present and how they change**, not in individual sample values; the same word said twice has almost no sample-level similarity.
 
@@ -2570,6 +2954,10 @@ The second problem is alignment. "hello" lasts maybe 50 frames of 10 ms, but you
 > A spectrogram is sheet music written by the sound itself: time runs left to right, pitch bottom to top, loudness is ink darkness. Reading speech from it is like reading a song from a piano roll, which is why image-style models work on it.
 
 ## How it works
+
+> [!DEF] Short-time Fourier transform (STFT)
+> A way of measuring how a signal's frequency content changes over time: slide a short window along the signal and compute the Fourier transform (the breakdown into sine-wave frequencies) of each windowed piece.
+> *Example:* 25 ms windows every 10 ms on 16 kHz audio give 100 frames per second, each with 201 frequency bins.
 
 **Short-time Fourier transform.** Cut the signal into overlapping windows and take the Fourier transform of each:
 
@@ -2616,6 +3004,10 @@ There are exponentially many paths, but a forward (dynamic programming) recursio
 **Self-supervised speech.** wav2vec 2.0 (Baevski et al., 2020) masks spans of latent speech frames and solves a contrastive task against quantised targets; fine-tuned with CTC on just 10 minutes of labels it reached 4.8/8.2 WER on LibriSpeech clean/other. HuBERT (Hsu et al., 2021) predicts cluster ids of masked frames instead (BERT-style).
 
 **Whisper** (Radford et al., "Robust Speech Recognition via Large-Scale Weak Supervision", 2022). An encoder–decoder Transformer trained on 680,000 hours of web audio paired with existing transcripts. Audio is cut into 30-second chunks → log-Mel (80 bands; 128 in large-v3) at 100 frames/s = 3,000 frames → two 1-D convolutions (the second with stride 2) → 1,500 encoder positions. The decoder is prompted with special tokens: start-of-transcript, a language token, the task (transcribe or translate to English), and whether to predict timestamps. One model does multilingual ASR, translation to English, language identification and voice-activity detection (via a no-speech token). large-v3 (2023) trained on 1M hours weakly labelled plus 4M pseudo-labelled; large-v3-turbo (2024) prunes the decoder from 32 to 4 layers (809M parameters total) for much faster decoding with a small quality loss.
+
+> [!DEF] Word error rate (WER)
+> The standard speech-recognition metric: the minimum number of word substitutions, deletions and insertions needed to turn the model's transcript into the reference, divided by the number of words in the reference.
+> *Example:* reference "the cat sat on the mat", output "the cat sit on mat": 1 substitution + 1 deletion over 6 words = 33%.
 
 **Word error rate:**
 
@@ -2787,6 +3179,22 @@ def greedy_decode(lp):                                         # lp: (T, vocab) 
 > [!TLDR]
 > A video is a stack of images plus **motion**, and most of its pixels are redundant from frame to frame. Video models evolved from per-frame CNNs with pooling, to two-stream networks with optical flow (2014), to 3-D convolutions inflated from ImageNet weights (I3D, 2017), to factorised designs (R(2+1)D, SlowFast), to video Transformers with **divided space-time attention** or tubelet tokens (TimeSformer, ViViT, 2021), and now to masked or predictive self-supervised pre-training (VideoMAE, V-JEPA). The central engineering problem is cost: tokens grow with time × space.
 
+> [!DEF] Action recognition
+> The basic video-understanding task: assign a label describing the human action or event to a whole video clip.
+> *Example:* labelling a 10-second clip "playing guitar" or "pushing something from left to right".
+
+> [!DEF] Optical flow
+> A per-pixel field of 2-D motion vectors describing how each point in one video frame appears to move to reach the next frame.
+> *Example:* for a car driving right, the flow vectors on the car's pixels point right while the parked background has near-zero flow.
+
+> [!DEF] 3-D convolution
+> A convolution whose kernel spans time as well as height and width, so each output depends on a small block of neighbouring pixels across several consecutive frames, letting it detect motion patterns directly.
+> *Example:* a 3×3×3 kernel looks at a 3×3 pixel patch in each of 3 consecutive frames.
+
+> [!DEF] Divided space-time attention
+> A factorised attention scheme for video Transformers: each layer first lets every patch attend to the patches at the same location in the other frames (time), then to the other patches in its own frame (space), instead of attending to all patches of all frames at once.
+> *Example:* for 8 frames of 196 patches, each token attends to 8 + 196 tokens instead of 1,568.
+
 ## The problem
 
 Ten seconds at 30 fps and 224×224 is \( 300 \times 224 \times 224 \times 3 \approx 45 \) million numbers. Labels are expensive and sparse (one action label per clip), and many tasks need **temporal reasoning**: "pushing something left to right" and "pushing it right to left" have identical frames in a different order.
@@ -2812,6 +3220,10 @@ At the same time, many benchmarks can be solved from a single frame: a swimming 
 
 **Two-stream** (Simonyan and Zisserman, 2014): one CNN on an RGB frame, another on a stack of 10 optical-flow fields (per-pixel motion vectors between consecutive frames), fused at the end. Flow made motion explicit and gave large gains, at the cost of computing flow offline.
 
+> [!DEF] Kernel inflation
+> A way to initialise a 3-D video network from a pretrained 2-D image network: copy each 2-D kernel across the \( k_t \) time steps of the 3-D kernel and divide by \( k_t \), so a video of one repeated frame produces exactly the image network's activations.
+> *Example:* I3D turns ImageNet-trained Inception 3×3 kernels into 3×3×3 kernels this way.
+
 **3-D convolution** (C3D, Tran et al., 2015) slides a kernel over time as well as space:
 
 $$
@@ -2834,6 +3246,10 @@ $$
 \text{cost}_{\text{joint}} \propto (FN)^2, \qquad \text{cost}_{\text{divided}} \propto FN\,(F + N)
 $$
 
+> [!DEF] Tubelet
+> A small spatio-temporal block of a video (a patch extended over a few consecutive frames) that is flattened and embedded as one token, so each token already contains short-range motion.
+> *Example:* a 2×16×16 tubelet covers a 16×16-pixel patch in 2 consecutive frames.
+
 **ViViT** (Arnab et al., 2021) instead embeds **tubelets** (for example \( 2 \times 16 \times 16 \) voxels) so each token already spans time, and also explored factorised encoders.
 
 ```diagram
@@ -2844,6 +3260,10 @@ $$
  {"label":"Tokens F × N + [CLS]","sub":"patch + space + time embeddings","tag":"in"}],
  "side":[{"label":"Each with residual + LayerNorm","from":1,"to":2}]}
 ```
+
+> [!DEF] Tube masking
+> A masking pattern for video masked modelling in which the same spatial patches are hidden in every frame, so the model cannot recover a hidden patch simply by copying it from a neighbouring frame.
+> *Example:* VideoMAE hides 90% of patch positions across all frames of a clip.
 
 **Self-supervised video.** VideoMAE (Tong et al., 2022) masks 90–95% of tubelets with **tube masking** (the same spatial positions hidden in every frame, so the model cannot copy from a neighbouring frame) and reconstructs pixels; redundancy makes such extreme ratios work and makes pre-training cheap. V-JEPA (Bardes et al., 2024) and V-JEPA 2 (Meta, 2025) predict masked regions in feature space instead of pixels; V-JEPA 2 was pre-trained on over a million hours of video and an action-conditioned variant was used for zero-shot robot planning.
 
@@ -2979,6 +3399,22 @@ print(Conv2Plus1D(3, 64, 45)(clip).shape)       # (1, 64, 16, 112, 112); 45 = to
 > [!TLDR]
 > 3D vision needs a representation of shape and appearance: points, meshes, voxels, a neural function (NeRF), or millions of little 3-D Gaussians (3DGS). **NeRF** (2020) stores a scene in an MLP that maps a 3-D point and view direction to density and colour, and renders pixels by **volume rendering** along camera rays; it is beautiful but slow. **3D Gaussian Splatting** (2023) uses the same rendering equation with explicit Gaussians that are sorted and alpha-blended by a GPU rasteriser, reaching real-time (≥ 30 fps at 1080p) novel-view synthesis.
 
+> [!DEF] Novel view synthesis
+> The task of rendering what a scene looks like from a camera position that none of the input photos was taken from, given a set of photos with known camera poses.
+> *Example:* from 50 photos taken around a statue, render a smooth fly-around video from new angles.
+
+> [!DEF] Point cloud
+> A 3-D shape representation consisting of an unordered set of points, each with \( (x, y, z) \) coordinates and optionally colour or other attributes, with no connections between points.
+> *Example:* the output of a car's LiDAR sensor: about 100,000 points per sweep.
+
+> [!DEF] Neural radiance field (NeRF)
+> A scene representation in which a neural network maps any 3-D point and viewing direction to a density (how much matter is there) and a colour; images are produced by volume rendering along camera rays, and the network is fit to one scene's photos.
+> *Example:* the original NeRF trained for about a day on 100 photos of a toy Lego bulldozer and then rendered it photorealistically from any angle.
+
+> [!DEF] 3D Gaussian splatting (3DGS)
+> A scene representation made of millions of explicit 3-D Gaussian "blobs", each with a position, an ellipsoid shape, an opacity and a view-dependent colour, rendered by projecting them onto the screen, sorting by depth and blending; fit to photos by gradient descent and renderable in real time.
+> *Example:* a captured room stored as 3 million Gaussians, rendered at over 100 fps on a desktop GPU.
+
 ## The problem
 
 Given a few dozen photos of a scene with known camera poses, render it from a viewpoint no camera visited (**novel view synthesis**). The model must get geometry (what is where), occlusion (what hides what) and view-dependent effects (reflections, specular highlights) right, and everything must be differentiable so it can be fit to the photos by gradient descent.
@@ -2999,7 +3435,15 @@ Classic 3-D formats each break something: point clouds have holes, meshes have f
 
 ## How it works
 
+> [!DEF] Structure from motion (SfM)
+> A classical geometry pipeline that takes many overlapping photos of a static scene, matches feature points across them, and solves jointly for each photo's camera position and orientation and for the 3-D positions of the matched points.
+> *Example:* COLMAP, the standard SfM tool used to prepare NeRF and 3DGS datasets.
+
 **Rays.** A pixel defines a ray \( r(t) = o + t\,d \) from the camera centre \( o \) in direction \( d \). Camera poses usually come from structure-from-motion (COLMAP), which also yields a sparse point cloud.
+
+> [!DEF] Volume rendering
+> A way to compute a pixel's colour by marching along its camera ray through a semi-transparent medium and adding up the colour emitted at each point, weighted by that point's density and by how much light survives to it unblocked (the transmittance).
+> *Example:* a ray that passes through thin haze and then hits a solid red wall gets mostly red with a little haze colour.
 
 **NeRF** (Mildenhall et al., "NeRF: Representing Scenes as Neural Radiance Fields for View Synthesis", 2020) learns \( F_\theta(x, d) = (c, \sigma) \): colour \( c \) depends on position and view direction, density \( \sigma \) on position only (so geometry is view-consistent). The colour of a ray is
 
@@ -3014,6 +3458,10 @@ $$
 $$
 
 Training minimises \( \lVert \hat{C}(r) - C_{\text{photo}}(r) \rVert^2 \) over random rays from all photos. NeRF used a coarse network with 64 samples per ray and a fine one with 128 more placed where the coarse weights were high (**hierarchical sampling**).
+
+> [!DEF] Fourier positional encoding
+> A fixed mapping of each input coordinate to sines and cosines at a series of doubling frequencies, applied before an MLP so the network can represent fine, rapidly varying detail that it would otherwise smooth over (its spectral bias toward low frequencies).
+> *Example:* NeRF turns each of x, y, z into 20 numbers (\( L = 10 \) frequencies × sin and cos).
 
 **Positional encoding.** A plain MLP on \( (x, y, z) \) produces blurry results because networks learn low frequencies first (spectral bias). NeRF maps each coordinate through sines and cosines:
 
@@ -3190,6 +3638,22 @@ loss.backward()
 > [!TLDR]
 > Shipping a vision model means meeting a latency, memory and power budget on specific hardware. Three levers: **efficient architectures** (MobileNet's depthwise separable convolutions and inverted residuals, about 8–9× fewer operations than standard convolutions), **compression** (INT8 quantisation with a scale and zero point, pruning, knowledge distillation), and the **runtime** (export to ONNX / TensorRT / Core ML / LiteRT, fused kernels). FLOPs are only a proxy: always measure latency on the target device.
 
+> [!DEF] Depthwise separable convolution
+> A cheap replacement for a standard convolution that splits it into two steps: a depthwise convolution that filters each channel spatially on its own, then a 1×1 (pointwise) convolution that mixes channels.
+> *Example:* for a 3×3 layer with 128 input and 128 output channels it uses about 8.4× fewer multiply-adds.
+
+> [!DEF] Inverted residual block
+> MobileNetV2's building block: a 1×1 convolution expands a thin tensor to many channels (e.g. 6×), a depthwise 3×3 convolution filters it, a 1×1 convolution with no activation projects it back to thin, and a residual connection joins the two thin ends; the reverse of ResNet's wide-thin-wide bottleneck.
+> *Example:* 24 channels → 144 → depthwise 3×3 → 24, plus the shortcut.
+
+> [!DEF] Quantisation
+> Storing and computing a model's weights and/or activations with low-precision numbers (such as 8-bit integers) instead of 32-bit floats, by mapping each real value to the nearest point on a small grid defined by a scale and a zero point.
+> *Example:* INT8 quantisation shrinks ResNet-50 from 102 MB to about 26 MB.
+
+> [!DEF] Pruning
+> Removing parts of a trained network that contribute little: individual weights (unstructured pruning, set to zero) or whole channels, filters or attention heads (structured pruning, which makes layers genuinely smaller), usually followed by brief retraining.
+> *Example:* dropping the 30% of a layer's filters with the smallest weight norms.
+
 ## The problem
 
 A ResNet-50 has 25.6M parameters (102 MB in FP32) and needs about 4 GFLOPs per image. A phone camera pipeline might allow 10 ms and a few tens of MB, shared with everything else, while running on battery. A server running billions of images a day pays for every millisecond in GPU cost.
@@ -3246,6 +3710,14 @@ $$
 \( r \) is the real value, \( q \) the integer, \( s \) the scale (step size) and \( z \) the zero point, chosen so that real 0 maps exactly to an integer (padding and ReLU zeros stay exact). For a range \( [r_{\min}, r_{\max}] \) and INT8 \( [-128, 127] \): \( s = (r_{\max} - r_{\min})/255 \), \( z = \operatorname{round}(-128 - r_{\min}/s) \). Weights usually use **symmetric** (\( z = 0 \)) **per-channel** scales; activations use per-tensor scales found by calibration.
 
 A matrix product then runs in integers with 32-bit accumulation and one rescale at the end: \( y \approx s_x s_w \sum_k q_{x,k}\, q_{w,k} \). INT8 cuts memory 4× versus FP32 and uses much faster integer units.
+
+> [!DEF] Post-training quantisation (PTQ)
+> Quantising an already-trained model without further training: weight scales are computed directly from the weights, and activation scales from a small calibration set of sample inputs.
+> *Example:* run 500 sample images through a ResNet to record activation ranges, then convert it to INT8 in minutes.
+
+> [!DEF] Quantisation-aware training (QAT)
+> Training or fine-tuning a model with simulated quantisation in the forward pass (values are rounded to the low-precision grid) so the weights learn to tolerate rounding error; the gradient treats rounding as if it were the identity (the straight-through estimator).
+> *Example:* a few epochs of QAT recover most of the accuracy a MobileNet lost under PTQ.
 
 ```diagram
 {"type":"compare","title":"Two ways to quantise","cols":[
@@ -3376,6 +3848,10 @@ print(f"{latency_ms(layer, torch.randn(256, 64)):.3f} ms")
 > [!KEY]
 > Efficiency = architecture × numerics × runtime. Depthwise separable convs cut operations ~8×, INT8 cuts memory 4× and uses integer units, distillation recovers accuracy, and the compiler (fusion, kernel choice) decides what you actually get. Only on-device measurements settle it.
 
+> [!DEF] Memory-bound operation
+> An operation whose speed is limited by how fast data can be moved between memory and the processor rather than by how fast the processor can do arithmetic, because it performs only a few operations per byte loaded (low arithmetic intensity).
+> *Example:* a depthwise convolution or an element-wise add on a GPU.
+
 > [!PITFALL]
 > **FLOPs are not latency.** Depthwise convolutions do few operations per byte moved, so they are memory-bound and run far below peak on GPUs; a MobileNet can be barely faster than a ResNet-50 on a big GPU. Element-wise ops, reshapes and small batch sizes also dominate in practice. Compare models by measured p50/p99 latency at the deployment batch size.
 
@@ -3424,6 +3900,14 @@ print(f"{latency_ms(layer, torch.randn(256, 64)):.3f} ms")
 
 > [!TLDR]
 > A compressed pass over the whole track: one-line answers to the questions interviewers and colleagues actually ask, the formula sheet you should be able to write from memory, back-of-envelope numbers, and a set of "expert separator" questions with full answers in the Deep section. Use it the night before, and use the Check yourself and Flashcards for spaced recall.
+
+> [!DEF] Retrieval practice
+> A study technique in which you recall an answer from memory before looking at it, rather than re-reading; the effort of recalling strengthens memory far more than passive review.
+> *Example:* cover the answer to "What does NMS do?", say it out loud, then uncover and check.
+
+> [!DEF] Spaced repetition
+> A review schedule that revisits each fact at increasing intervals (for example 1 day, 3 days, 1 week, 1 month), timed just before you would forget it, so long-term retention is reached with the fewest reviews.
+> *Example:* a flashcard answered correctly today comes back in 3 days; one you missed comes back tomorrow.
 
 ## The problem
 

@@ -4,6 +4,20 @@
 > [!TLDR]
 > A URL shortener is a giant read-heavy key-value lookup: `code -> long_url`. Writes lease blocks of IDs from a counter, scramble them, and base62-encode them into 7-character codes (no collisions, no per-write coordination). Redirects go through a Redis cache in front of a horizontally sharded key-value store, and click analytics flow asynchronously through Kafka so they never slow a redirect.
 
+> [!DEF] URL shortener
+> A web service that maps a long URL to a short code and, when someone visits the short link, answers with an HTTP redirect to the original long URL.
+> *Example:* bit.ly/3xYz12a redirecting to a 200-character product page URL.
+
+> [!DEF] Base62 encoding
+> A way to write an integer using 62 symbols (a-z, A-Z, 0-9) instead of 10 digits, so a large number becomes a short, URL-safe string.
+> *Example:* 125 = 2 x 62 + 1, so its base62 digits are (2, 1), two characters; seven base62 characters can represent about 3.5 trillion values.
+
+> [!DEF] HTTP redirect (301 / 302)
+> A server response whose status code tells the browser "the thing you asked for is at another address", given in the Location header; the browser then requests that address. 301 means permanent (browsers may cache it), 302 means temporary (browsers ask again each time).
+
+> [!DEF] Range-based ID allocation
+> A scheme for unique IDs where each server leases a whole block of counter values (say 1 million) from a coordinator, then hands them out locally, one by one, without asking anyone again until the block runs out.
+
 A classic warm-up. The system is simple, so the interviewer looks for crisp estimates, a good key generation scheme, and a read-optimised path.
 
 ## Requirements
@@ -116,6 +130,10 @@ Read path: redirect service checks Redis for code; on a miss reads the store and
 | Range allocation | Each server leases a block of 1M IDs from a coordinator (ZooKeeper/DB), encodes locally | No per-write coordination, no collisions | Lost ranges on crash (fine); still sequential within a range |
 | Pre-generated key service (KGS) | Offline generate random unique codes into a table; servers fetch batches | Random-looking, no collision checks at write time | Extra service and storage; must mark keys used atomically |
 
+> [!DEF] Format-preserving encryption (FPE)
+> Encryption whose output has the same format and range as its input, so it acts as a secret, reversible shuffle of a fixed set of values; often built from a Feistel network (a few rounds of "split in two, mix one half with a keyed function of the other, swap").
+> *Example:* encrypting ID 1 gives another number below \( 62^7 \), which base62-encodes to a random-looking code such as aZ3kP9q; decrypting gives back 1.
+
 Choice: range allocation with a bijective scramble. Each write server leases a range of counter values; before base62-encoding, apply a reversible permutation of the space \( [0, 62^7) \) so consecutive IDs produce non-sequential codes. Two simple options: multiply by a constant \( a \) that is coprime to \( 62^7 \) (odd and not divisible by 31, otherwise two IDs map to the same code) modulo \( 62^7 \), or better, a small keyed Feistel network (format-preserving encryption), which is much harder to reverse-engineer. No collisions, no DB check, not trivially enumerable. Custom aliases are inserted with a conditional put (fail if exists).
 
 ```diagram
@@ -135,6 +153,9 @@ Choice: range allocation with a bijective scramble. Each write server leases a r
 Choice: 302 if analytics or expiry matter (bit.ly-style); 301 if only cost matters. Say the trade-off explicitly.
 
 ### 3. Scaling reads
+
+> [!DEF] Bloom filter
+> A compact probabilistic set that answers "definitely not present" or "probably present" using a bit array and several hash functions; it can give false positives but never false negatives.
 
 - Redis cache-aside with LRU; 300K/s peak spread over a cluster (each node 100K+ ops/s).
 - Hit ratio is high because popularity is skewed (a few links get most clicks).
@@ -204,6 +225,19 @@ Emit click events (code, timestamp, referrer, country, user agent) to Kafka asyn
 
 > [!TLDR]
 > A distributed rate limiter is middleware in the API gateway that, for every request, atomically runs a token bucket for `(rule, client)` stored in a sharded Redis cluster (one Lua script = refill + check + decrement). Rules live in a config store pushed to gateways; denied requests get 429 with Retry-After. The design hinges on atomicity across hundreds of gateways, sub-2 ms overhead, and a deliberate fail-open vs fail-closed choice when Redis is unavailable.
+
+> [!DEF] Rate limiter
+> A component that counts requests per client (API key, user or IP) and rejects those beyond an allowed rate, usually with HTTP status 429 Too Many Requests, to protect a service from overload and abuse.
+> *Example:* "at most 100 searches per minute per user".
+
+> [!DEF] Token bucket
+> A rate-limiting algorithm: each client has a bucket holding up to C tokens that refills at a steady rate r; a request spends one token and is rejected if the bucket is empty. It allows short bursts of up to C requests while capping the long-run rate at r.
+
+> [!DEF] API gateway
+> A server that sits in front of all backend services as the single entry point for client requests, handling shared concerns such as authentication, routing and rate limiting before forwarding each request.
+
+> [!DEF] Fail open vs fail closed
+> The two choices for what a safety check does when it cannot run (for example, its datastore is down): fail open lets requests through, keeping the service available; fail closed rejects them, keeping protection strict.
 
 ## Requirements
 
@@ -285,6 +319,10 @@ The limiter runs as middleware inside the gateway (no extra network hop to a sep
 ```
 
 ## Key decisions
+
+> [!DEF] Sliding window counter
+> A rate-limiting algorithm that keeps a count for the current and the previous fixed time window and estimates the rate over the last full window as current count + previous count x (fraction of the previous window still inside the sliding window).
+> *Example:* 15 s into a minute, with 40 requests last minute and 10 so far, the estimate is 10 + 40 x 0.75 = 40.
 
 > [!KEY] Token bucket
 > **Choice:** token bucket per (rule, client). **Why:** two numbers per key, allows controlled bursts, maps cleanly to tiers. **Cost:** bursts up to capacity are allowed by design; if you need smooth per-window counts, use a sliding window counter.
@@ -417,6 +455,19 @@ Strict global limits need cross-region coordination (adds 100+ ms). Usually: enf
 > [!TLDR]
 > A Dynamo-style key-value store hashes keys onto a consistent-hashing ring of virtual nodes, stores each key on N = 3 replicas in different racks, and lets any node coordinate a request using tunable quorums (W = 2, R = 2). Each node is an LSM tree (commit log, memtable, SSTables). Availability comes from sloppy quorums and hinted handoff; convergence comes from read repair, Merkle-tree anti-entropy and gossip.
 
+> [!DEF] Key-value store
+> A database whose only data model is a map from a unique key to an opaque value, read and written by exact key (get, put, delete), with no joins or ad-hoc queries; this simplicity is what lets it scale across many machines.
+
+> [!DEF] Consistent hashing
+> A way to spread keys over servers by hashing both keys and servers onto the same circular number range (the ring) and giving each key to the next server clockwise, so adding or removing a server moves only about 1/N of the keys. Each server usually gets many ring positions, called virtual nodes, to even out the load.
+
+> [!DEF] Quorum (N, R, W)
+> A replication rule where each key is stored on N replicas, a write succeeds once W of them acknowledge, and a read waits for R replies. If R + W > N, every read set overlaps every write set in at least one replica.
+> *Example:* N = 3, W = 2, R = 2 tolerates one replica being down for both reads and writes.
+
+> [!DEF] Log-structured merge tree (LSM tree)
+> A storage-engine design that turns all writes into sequential appends: writes go to a log and a sorted in-memory table (memtable), which is periodically flushed to immutable sorted files on disk (SSTables) that background compaction merges.
+
 Design something like Amazon Dynamo, Cassandra, or a distributed cache. This case tests whether you can combine partitioning, replication, quorums, and storage engines into one coherent system.
 
 ## Requirements
@@ -483,6 +534,12 @@ Each node runs the same storage engine:
  "side":[{"label":"Writes: sequential I/O","from":0,"to":1},{"label":"Reads: newest first","from":1,"to":3}]}
 ```
 
+> [!DEF] Gossip protocol
+> A decentralised way for cluster nodes to share state: every second or so, each node swaps what it knows (membership, heartbeats) with a few randomly chosen peers, so news reaches every node in about log N rounds without any central server.
+
+> [!DEF] Merkle tree
+> A tree of hashes in which each leaf is the hash of a chunk of data and each parent is the hash of its children, so two replicas can find exactly which chunks differ by comparing hashes top-down instead of comparing all the data.
+
 Cluster membership and failure detection use a gossip protocol; anti-entropy uses Merkle trees per token range.
 
 ```diagram
@@ -503,6 +560,9 @@ Cluster membership and failure detection use a gossip protocol; anti-entropy use
 ```
 
 ## Key decisions
+
+> [!DEF] Sloppy quorum and hinted handoff
+> A technique for staying writable during failures: when one of a key's usual replicas is down, the write goes to another healthy node together with a "hint" naming the intended owner, and that node forwards the data once the owner recovers.
 
 > [!KEY] Consistent hashing with virtual nodes
 > **Choice:** many tokens per physical node on a hash ring. **Why:** adding or removing a node moves only about 1/N of keys, spread across many peers; bigger machines get more tokens. **Cost:** ring metadata to gossip, and range scans across keys are impossible (hashing destroys order).
@@ -628,6 +688,19 @@ If asked for a distributed cache (like Memcached/Redis cluster) instead of a dur
 > [!TLDR]
 > Generate 64-bit, roughly time-sorted, never-duplicated IDs at 1M/s with sub-millisecond latency by doing it locally: a Snowflake layout packs a 41-bit millisecond timestamp, a 10-bit worker ID and a 12-bit per-millisecond sequence. The only coordination is leasing a unique worker ID (etcd/ZooKeeper) at startup; the dangerous edge cases are clocks moving backwards and duplicate worker IDs.
 
+> [!DEF] Snowflake ID
+> A 64-bit unique ID format (from Twitter) built by packing three fields side by side: a millisecond timestamp, the number of the machine (worker) that made it, and a per-millisecond counter (sequence). Any machine can mint IDs alone, and they sort roughly by creation time.
+
+> [!DEF] Universally unique identifier (UUID)
+> A standard 128-bit ID that machines generate independently with negligible chance of collision; version 4 is almost entirely random, version 7 starts with a millisecond timestamp so values sort by creation time.
+
+> [!DEF] K-sorted
+> Describes a sequence that is in order except that items may be out of place by at most a small bound; Snowflake IDs from different machines are ordered by time except within the clock difference between those machines.
+
+> [!DEF] Lease
+> A lock that expires automatically unless its holder keeps renewing it, so a crashed or cut-off holder cannot keep the resource forever.
+> *Example:* a generator holds "worker 7" in etcd with a 30-second TTL and renews it every 10 seconds.
+
 ## Requirements
 
 - **Functional:** generate unique IDs on demand for many services (tweets, orders, messages); numeric, fit in 64 bits; roughly sortable by creation time.
@@ -693,6 +766,9 @@ The library logic per call:
 ```
 
 Alternative deployment: a small stateless ID service fleet that each own a worker ID, for languages/services that can't embed the library.
+
+> [!DEF] Network Time Protocol (NTP)
+> The standard protocol computers use to synchronise their clocks with time servers over the network. It corrects a clock either by stepping (jumping it instantly, possibly backwards) or by slewing (running it slightly fast or slow until it catches up, so time never goes backwards).
 
 ```diagram
 {"type":"sequence","title":"A generator's life: lease, burst, clock step","actors":["App","Snowflake lib","etcd"],"gap":170,"reveal":true,"messages":[
@@ -820,6 +896,19 @@ Duplicated worker IDs mean duplicate IDs. Options:
 > [!TLDR]
 > A notification system is a queue-driven pipeline: an API validates and de-duplicates requests (idempotency keys), Kafka buffers them by priority, router workers apply preferences, templates, quiet hours and frequency caps, and per-channel queues feed rate-limited senders for APNs/FCM, SMS and email providers. The hard parts are isolation (an OTP must never wait behind a 50M campaign), at-least-once delivery without visible duplicates, and provider limits, cost and failover.
 
+> [!DEF] Push notification
+> A message delivered to a phone or browser through the platform's own push service (Apple Push Notification service, APNs, for iOS; Firebase Cloud Messaging, FCM, for Android), so it appears even when the app is not open. The app registers a device token that senders use as the address.
+
+> [!DEF] Message queue
+> A buffer service that stores messages from producers until consumers process them, so the two sides run at their own pace and survive each other's slowdowns or failures; Kafka, Amazon SQS and RabbitMQ are common examples.
+
+> [!DEF] At-least-once delivery
+> A delivery guarantee where every message is processed one or more times: the system retries until it is sure of success, so nothing is lost, but the same message may occasionally arrive twice.
+
+> [!DEF] Idempotency key
+> A unique ID that a client attaches to a request so the server can recognise retries of the same request and return the original result instead of doing the work again.
+> *Example:* retrying "send OTP, key=otp-42" after a timeout does not send a second OTP.
+
 ## Requirements
 
 - **Channels:** push (iOS APNs, Android FCM), SMS, and email.
@@ -891,6 +980,13 @@ POST /v1/devices {user_id, platform, device_token}   (register push tokens)
  "caption":"Every hop is a queue, so bursts wait instead of failing; per-channel queues isolate a broken provider."}
 ```
 
+> [!DEF] Webhook
+> An HTTP request that an external service sends to a URL you registered, to tell you an event happened (a reverse API call), instead of you polling it.
+> *Example:* Twilio POSTs "message delivered" to your /sms-status endpoint.
+
+> [!DEF] Dead-letter queue (DLQ)
+> A separate queue where messages go after failing processing a set number of times, so they stop blocking or looping in the main queue and can be inspected or replayed later.
+
 Provider callbacks (webhooks) update the notification log and analytics; failures are retried with backoff and land in a dead-letter queue (DLQ) after N attempts.
 
 ```diagram
@@ -925,6 +1021,9 @@ Provider callbacks (webhooks) update the notification log and analytics; failure
 ## Deep dives
 
 ### 1. Reliability and duplicates
+
+> [!DEF] Exponential backoff with jitter
+> A retry policy where the wait before each retry roughly doubles (for example 1 s, 2 s, 4 s) and a random amount is added or the wait is randomised, so many failing clients do not all retry at the same instant and overload the recovering service.
 
 - API: idempotency key per logical notification; a repeated request returns the existing notification_id.
 - Workers process at-least-once; before sending, check/update a per-(notification_id, channel) status with a conditional update (PENDING to SENDING). A redelivered message seeing SENT skips the send.
@@ -1014,6 +1113,18 @@ A campaign to 50M users isn't one API call per user. The campaign service pagina
 > [!TLDR]
 > A home feed is precomputed: when someone posts, fan-out workers push the post ID into each follower's capped timeline in Redis (fan-out on write), so a feed load is one list read plus hydration from post and user caches. Celebrities break this (100M writes per post), so their posts are pulled and merged at read time: the hybrid model. Estimates (posts/s × average followers) justify the design; IDs-not-objects, cursors and skipping inactive users keep it efficient.
 
+> [!DEF] News feed (home timeline)
+> A per-user, personalised list of recent posts from the accounts that user follows, newest first or ordered by a ranking model, loaded page by page as they scroll.
+
+> [!DEF] Fan-out on write (push model)
+> A feed strategy that does the work when someone posts: the new post's ID is copied into a precomputed timeline for every follower, so reading a feed is a single list lookup.
+
+> [!DEF] Fan-out on read (pull model)
+> A feed strategy that does the work when someone reads: at feed-load time it fetches recent posts from every account the reader follows and merges them, so posting is cheap but reading is slower.
+
+> [!DEF] Hydration
+> The step that turns a list of IDs into full objects for display by fetching each object (post text, author name, avatar) from a cache or database, usually in one batched multi-get.
+
 ## Requirements
 
 - **Functional:** users post (text, media); users follow others; home feed of recent posts from followed accounts, newest first (optionally ranked); paginated infinite scroll.
@@ -1054,6 +1165,9 @@ GET  /v1/users/{id}/posts?cursor=                      -> user timeline
  users:       user_id | name | avatar | follower_count | is_celebrity
  timelines:   Redis list/sorted set per user: home:{user_id} -> [post_id ...] (capped ~800)
 ```
+
+> [!DEF] Cursor-based pagination
+> A way to page through a list where each response returns a cursor (a marker of the last item seen, such as its ID) and the next request asks for items after that marker; unlike page numbers or offsets, pages do not shift when new items are added at the top.
 
 Snowflake post IDs make "newest first" a sort by ID and give natural cursors.
 
@@ -1101,6 +1215,9 @@ Snowflake post IDs make "newest first" a sort by ID and give natural cursors.
 
 > [!KEY] Timelines hold IDs, not posts
 > **Choice:** capped Redis sorted sets of 8-byte post IDs; hydrate from post/user caches. **Why:** compact (≈ 2 TB for 300M users) and edits/deletes are fixed in one place. **Cost:** an extra multi-get on every feed load.
+
+> [!PITFALL] Don't use a 64-bit ID as a sorted-set score
+> Redis sorted-set scores are IEEE-754 doubles, which hold integers exactly only up to \( 2^{53} \). A 64-bit Snowflake ID used as the score gets rounded, so neighbouring posts can tie or swap order. Store the post ID as the **member** and use its millisecond timestamp (the Snowflake's 41-bit time part, which fits a double exactly) as the **score**; equal scores fall back to ordering by member. Alternatively use a Redis list with `LPUSH` + `LTRIM`, since fan-out already arrives in roughly time order.
 
 > [!KEY] Asynchronous fan-out through Kafka
 > **Choice:** the post write returns immediately; workers fan out from a queue. **Why:** authors are never blocked by follower counts; Kafka buffers peaks. **Cost:** followers see posts seconds late (acceptable by requirement).
@@ -1210,6 +1327,18 @@ Cursor = last post ID seen (or ranked-session token). For chronological: ZREVRAN
 > [!TLDR]
 > Clients hold persistent WebSocket connections to stateless-ish gateways. A chat service assigns each message a per-conversation sequence number, persists it to a wide-column store (the source of truth), acks the sender (one tick), then looks up the recipient's gateway in a connection registry and pushes it (two ticks on device ack, blue on read). Offline users get a push notification and sync "after my last seq" on reconnect, so pushes are an optimisation and the store guarantees no loss and per-conversation order.
 
+> [!DEF] WebSocket
+> A protocol that upgrades an ordinary HTTP connection into a long-lived, two-way channel over one TCP connection, so the server can push data to the client at any moment without the client asking first.
+
+> [!DEF] Sequence number (per conversation)
+> An integer counter assigned by a single owner to each new message in one conversation (1, 2, 3, ...), giving every message a fixed position that defines its order regardless of device clocks.
+
+> [!DEF] Wide-column store
+> A distributed database (such as Cassandra, ScyllaDB or HBase) that stores rows grouped by a partition key and sorted within the partition by a clustering key, making huge volumes of appends and "read a range of rows in order for one key" queries cheap.
+
+> [!DEF] Presence
+> The online/offline status and "last seen" time of a user, usually derived from periodic heartbeats: a user is online while heartbeats keep arriving and offline once they stop for longer than a timeout.
+
 ## Requirements
 
 - **Messaging:** 1:1 chat and group chat (up to about 500 members); real-time delivery when online, stored and delivered when the recipient comes online.
@@ -1287,6 +1416,9 @@ The per-conversation sequence number gives ordering and makes sync simple ("give
  "caption":"Persist first (the store is the truth), then deliver: live via the recipient's gateway, or a push notification plus sync later."}
 ```
 
+> [!DEF] Presigned URL
+> A time-limited URL, signed by the server with its storage credentials, that lets a client upload or download one specific object directly to or from object storage (such as S3) without the bytes passing through the application servers.
+
 Media: the client uploads to object storage (S3) via a presigned URL, sends `media_ref` in the message, and recipients fetch it via the CDN.
 
 ```diagram
@@ -1306,6 +1438,9 @@ Media: the client uploads to object storage (S3) via a presigned URL, sends `med
 ```
 
 ## Key decisions
+
+> [!DEF] End-to-end encryption (E2E encryption)
+> Encryption where only the sender's and recipients' devices hold the keys, so every server in between, including the chat provider's own, stores and forwards only unreadable ciphertext.
 
 > [!KEY] Persistent connections through a gateway tier
 > **Choice:** WebSocket (or MQTT) to gateways that hold about 500K connections each; a Redis registry maps user/device to gateway. **Why:** server-initiated delivery in milliseconds without polling. **Cost:** stateful connections make deploys and gateway crashes cause reconnect storms (use jittered backoff).
@@ -1415,6 +1550,18 @@ Write-heavy (230K/s), append-only, read by conversation in seq order: wide-colum
 > [!TLDR]
 > Uploads go straight to object storage via presigned multipart URLs, then an orchestrator splits each video at keyframes and transcodes chunks × renditions in parallel into HLS/DASH segments plus manifests. Playback is plain HTTP: the player fetches a manifest and then picks a bitrate per 2-10 s segment (adaptive bitrate), and a CDN with an origin shield serves about 10 Tbps of egress. Storage and egress dominate cost, so encoding effort scales with popularity.
 
+> [!DEF] Transcoding
+> Converting a video from its uploaded format into other encodings (different codecs, resolutions and bitrates) by decoding it and re-compressing it, so it can play efficiently on many devices and network speeds. Each output version is called a rendition.
+
+> [!DEF] Adaptive bitrate streaming (ABR)
+> A playback method where the video is stored as short segments at several quality levels and the player chooses, segment by segment, the highest quality its current bandwidth and buffer can sustain, dropping quality rather than pausing to rebuffer.
+
+> [!DEF] HLS and DASH
+> The two main standards for adaptive streaming over plain HTTP: HTTP Live Streaming (HLS, from Apple, .m3u8 playlists) and MPEG-DASH (.mpd manifests). Both describe each rendition as a list of segment URLs in a text manifest that the player reads first.
+
+> [!DEF] Content delivery network (CDN)
+> A network of cache servers placed in many locations close to users that store copies of content (video segments, images, files) and serve them from nearby, so requests rarely travel back to the origin servers.
+
 ## Requirements
 
 - **Upload:** creators upload videos (up to several GB); processing can take minutes (eventual availability is fine).
@@ -1476,6 +1623,12 @@ POST /v1/videos/{id}/views {position, watch_time}         -> 204 (analytics, bat
  "groups":[{"label":"Upload path","nodes":["c","u","raw"]},{"label":"Playback path","nodes":["v","e","s"]}],
  "caption":"Bytes never pass through app servers: uploads go to object storage, plays come from the CDN, and only misses reach the origin."}
 ```
+
+> [!DEF] Keyframe and group of pictures (GOP)
+> A keyframe is a video frame stored as a complete image; the frames after it are stored only as changes from earlier frames. A GOP is one keyframe plus its dependent frames, so a video can be cut and decoded independently only at keyframe boundaries.
+
+> [!DEF] Origin shield
+> A middle caching layer between a CDN's many edge servers and the origin: edge misses go to the shield first, so the origin sees at most one request per object instead of one per edge.
 
 The transcoding orchestrator splits the source into chunks (e.g. 10 s, GOP-aligned), transcodes each chunk × rendition on a CPU/GPU fleet in parallel, packages HLS/DASH segments + manifests, generates thumbnails, runs content moderation and copyright fingerprinting, writes to the processed bucket, sets status = READY and notifies the creator. For playback, the app gets metadata, the manifest URL and a signed CDN token from the API; the player then picks a bitrate per segment (ABR) based on throughput and buffer.
 
@@ -1620,6 +1773,16 @@ View events are high volume: batch from clients, send to Kafka, aggregate in a s
 > [!TLDR]
 > Drivers stream locations every 4 s (250K/s) into an in-memory geo index sharded by city that maps each H3/geohash cell to its available drivers. A ride request triggers a per-city matching service: look up the pickup cell and neighbouring rings, rank candidates by road ETA, atomically lock one driver (AVAILABLE -> OFFERED) and send a timed offer, falling back to the next on decline. Trips are durable and idempotent; locations are ephemeral; riders watch the driver over a WebSocket.
 
+> [!DEF] Geospatial index
+> A data structure that organises items by their location on a map so "what is near this point?" can be answered by looking at a few small areas instead of scanning everything.
+
+> [!DEF] Geohash
+> A way to encode a latitude/longitude as a short string by repeatedly halving the map; each added character narrows the point to a smaller rectangle, so nearby places usually share a prefix.
+> *Example:* a 6-character geohash identifies a cell of about 1.2 km x 0.6 km.
+
+> [!DEF] H3
+> Uber's open-source system that covers the Earth with hexagonal cells at 16 sizes (resolutions); every hexagon has 6 neighbours at equal distance, which makes "this cell plus the cells within k steps" (a k-ring) a clean nearby search.
+
 ## Requirements
 
 - **Functional:** riders request a ride from pickup to dropoff and see ETA and price estimate; nearby available drivers receive the request, one accepts, the rider is matched; live driver location during pickup and trip; lifecycle requested, matched, arriving, in progress, completed, paid.
@@ -1689,6 +1852,9 @@ Rider app:
  "caption":"Locations live only in memory (history goes to Kafka); matching reads the geo index, ranks by ETA and locks one driver atomically."}
 ```
 
+> [!DEF] Publish/subscribe (pub/sub)
+> A messaging pattern where senders publish messages to a named channel (topic) without knowing who receives them, and every subscriber to that channel gets a copy.
+
 Ride events go to Kafka for pricing, payments, notifications and analytics. For live tracking, the location service publishes positions of drivers on active trips to the rider's notification gateway (WebSocket).
 
 ```diagram
@@ -1746,6 +1912,9 @@ Straight-line distance is misleading (rivers, one-way streets). Rank the nearest
 Offer flow: send the offer to the best driver with a 10-15 s timeout; if declined or expired, try the next. More advanced: batch requests over a short window (a few seconds) and solve an assignment problem across many riders and drivers to minimise total wait, instead of greedy first-come matching.
 
 ### 3. Preventing double assignment
+
+> [!DEF] Conditional update (compare-and-set, CAS)
+> An atomic write that only takes effect if the current value still matches an expected value, and otherwise changes nothing and reports failure; it lets many workers race for the same record safely without holding a lock.
 
 Two matching attempts (two riders) might pick the same driver concurrently. Use an atomic conditional update on the driver's state:
 
@@ -1819,6 +1988,19 @@ During pickup and trip, the rider subscribes to the driver's location. The locat
 > [!TLDR]
 > Typeahead serves the top-k completions for a prefix in well under 20 ms of server time by doing nothing expensive at request time: an offline pipeline aggregates query logs with time decay, builds a trie that stores the top-k completions at every node, and ships versioned snapshots that suggest servers load and swap atomically. Client debouncing, browser caching and CDN caching of hot prefixes absorb most of the 200K/s peak; a small streaming layer merges in fast-rising trends.
 
+> [!DEF] Typeahead (autocomplete)
+> A feature that suggests complete search queries while the user is still typing, returning the few most popular completions of the current prefix after (almost) every keystroke.
+> *Example:* typing "how t" shows "how to tie a tie".
+
+> [!DEF] Trie (prefix tree)
+> A tree for strings where each edge is one character, so the path from the root to a node spells a prefix, and all strings sharing that prefix live in that node's subtree.
+
+> [!DEF] Top-k
+> The k highest-ranked items of a collection by some score, for example the 8 most popular completions of a prefix; computing it does not require sorting everything.
+
+> [!DEF] Debouncing
+> A client-side technique that waits until the user has paused for a short time (say 150 ms) before acting, so a burst of rapid keystrokes triggers one request instead of one per key.
+
 ## Requirements
 
 - **Functional:** as the user types a prefix, return the top 5-10 completions ranked by popularity; reflect recent trends within hours (minutes for breaking news, as a stretch).
@@ -1875,6 +2057,10 @@ Response is cacheable (Cache-Control: max-age=300 or so) by prefix.
  "caption":"The request path touches only caches and an in-memory trie; data flows in from the left as immutable snapshots plus a small trending feed."}
 ```
 
+> [!DEF] Time-decayed count
+> A popularity score in which each past occurrence counts less the older it is, typically halving after a fixed half-life, so recent activity outweighs old activity.
+> *Example:* with a 1-day half-life, 100 searches yesterday count like 50 searches today.
+
 The aggregator (Spark hourly or Flink streaming) computes counts per query with time decay and filters spam, offensive terms and PII before the trie builder serialises a snapshot to object storage.
 
 ```diagram
@@ -1928,6 +2114,9 @@ Alternative simpler representation: a key-value map prefix -> top-k list for all
 ```
 
 ### 2. Building and updating
+
+> [!DEF] Count-min sketch
+> A fixed-size probabilistic counter for streams: a small table of counters indexed by several hash functions, where each item increments one counter per row and its estimated count is the minimum of those counters. Estimates can be too high, never too low.
 
 - Batch: hourly or daily Spark job aggregates counts with exponential time decay (recent queries weigh more), applies filters, builds the trie, writes a snapshot.
 - Serving nodes download the new snapshot and swap pointers atomically (blue-green), so no locking on the read path.
@@ -2002,7 +2191,19 @@ Blend global suggestions with user history (recent searches stored per user, sma
 <!-- mins: 14 | tags: case-study, crawler, bloom-filter, queues -->
 
 > [!TLDR]
-> A crawler is a loop: take the next URL from a **frontier** that balances priority against per-host politeness, fetch it, store the page, extract and normalise links, drop URLs already seen (Bloom filter + key-value store) and pages that duplicate others (SHA-256 / SimHash), and feed the rest back. At 1B pages/month (about 400/s, 4 Gbps) the hard parts are politeness, dedup at tens of billions of URLs, and surviving traps, not raw throughput. Hosts are hashed to crawler nodes so each node enforces politeness locally.
+> A crawler is a loop: take the next URL from a **frontier** that balances priority against per-host politeness, fetch it, store the page, extract and normalise links, drop URLs already seen (Bloom filter + key-value store) and pages that duplicate others (SHA-256 / SimHash), and feed the rest back. At 1B pages/month (about 400/s average; plan 1K/s and 4 Gbps at peak) the hard parts are politeness, dedup at tens of billions of URLs, and surviving traps, not raw throughput. Hosts are hashed to crawler nodes so each node enforces politeness locally.
+
+> [!DEF] Web crawler
+> A program that systematically downloads web pages: it starts from seed URLs, fetches each page, extracts the links it contains and queues the new ones for fetching, repeating to explore the web for indexing or analysis.
+
+> [!DEF] URL frontier
+> The crawler's to-do list: the data structure holding discovered but not yet fetched URLs, which decides which URL to fetch next based on priority and on when each host may be contacted again.
+
+> [!DEF] Crawl politeness
+> The rule that a crawler must not overload any single website: it limits how often it hits each host (for example one request per second) and obeys the site's robots.txt.
+
+> [!DEF] robots.txt
+> A plain-text file at the root of a website (example.com/robots.txt) in which the site owner lists which paths crawlers may or may not fetch, and sometimes a requested delay between requests.
 
 ## Requirements
 
@@ -2052,6 +2253,12 @@ Downstream consumers read from: object storage + Kafka "pages_fetched" {url, con
 ```
 
 ## Data model
+
+> [!DEF] URL normalisation
+> Rewriting a URL into one canonical form (lowercase host, default port removed, #fragment dropped, query parameters sorted, tracking parameters stripped) so different spellings of the same address are recognised as one URL.
+
+> [!DEF] SimHash
+> A fingerprinting method that turns a document into a short bit string (often 64 bits) such that similar documents get fingerprints differing in only a few bits, unlike a normal hash where one changed word changes everything.
 
 ```text
  URL frontier: per-host queues of URLs with priority and next_allowed_fetch_time
@@ -2148,6 +2355,9 @@ Distribute the frontier by hashing hosts to crawler nodes, so each host is handl
 
 ### 3. Robustness and traps
 
+> [!DEF] Crawler trap
+> A set of URLs that generates an endless supply of distinct-looking pages, such as a calendar with a "next month" link forever or URLs carrying a fresh session ID, which can keep a crawler busy indefinitely.
+
 - Timeouts for connect and read; maximum page size.
 - Crawler traps: infinite calendars, session IDs in URLs, deep path loops. Limit URL length, path depth, and pages per host; detect repeating patterns.
 - DNS: resolution can be slow; maintain a local DNS cache/resolver.
@@ -2217,6 +2427,16 @@ Pages change at different rates. Track change history per URL (compare content h
 > [!TLDR]
 > Ticket booking is a correctness problem wearing a scale costume. Browsing is read-heavy and can be a second stale (cached seat maps); booking is a short **hold → pay → confirm** saga whose only hard rule is that a seat is never sold twice, enforced by a conditional `UPDATE` on rows sharded by show. Flash sales are survived not by scaling the database but by a **virtual waiting room** that admits users at the rate the booking path can absorb.
 
+> [!DEF] Seat hold
+> A temporary reservation that marks specific seats as taken by one user for a few minutes while they pay, and releases them automatically if payment does not complete before the expiry time.
+
+> [!DEF] Saga
+> A way to run a multi-step business process across services without one long database transaction: each step commits on its own, and if a later step fails, earlier steps are undone by explicit compensating actions.
+> *Example:* hold seats → charge card → confirm; if confirmation fails after charging, the compensation is a refund.
+
+> [!DEF] Virtual waiting room
+> An admission-control queue placed in front of a system during a traffic surge: arriving users get a queue position and are let through to the real service at a fixed rate it can handle, each with a short-lived access token.
+
 ## Requirements
 
 Functional:
@@ -2258,6 +2478,9 @@ DELETE /v1/holds/{hold_id}                             -> release
 ```
 
 ## Data model
+
+> [!DEF] Payment service provider (PSP)
+> A third-party company (such as Stripe, Adyen or Razorpay) that actually moves money for a merchant: it accepts card and other payment details, talks to card networks and banks, and reports each payment's outcome back.
 
 ```text
  events, venues, shows (SQL)
@@ -2308,6 +2531,9 @@ Sharded by show_id (or event_id) so all seats of a show are on one shard: bookin
 
 ## Key decisions
 
+> [!DEF] ACID transaction
+> A group of database operations that behaves as one unit: Atomic (all or nothing), Consistent (rules and constraints hold afterwards), Isolated (concurrent transactions do not see each other's half-done work) and Durable (once committed, it survives crashes).
+
 > [!KEY] Shard by show_id
 > **Choice:** all seats, holds and bookings of a show live on one shard. **Why:** every hold and confirm is a single-shard ACID transaction. **Cost:** a mega-event is a hot shard by design; the waiting room is what protects it.
 
@@ -2323,6 +2549,9 @@ Sharded by show_id (or event_id) so all seats of a show are on one shard: bookin
 ## Deep dives
 
 ### 1. Holding seats without double booking
+
+> [!DEF] Pessimistic vs optimistic locking
+> Two ways to handle concurrent updates: pessimistic locking locks the rows before reading them so others must wait (for example SELECT ... FOR UPDATE); optimistic locking takes no lock and instead makes the write conditional on the data being unchanged, retrying or failing if it was.
 
 Option A: pessimistic locking in a transaction.
 
@@ -2439,6 +2668,20 @@ Seat-map reads use cached snapshots (refreshed every second or two); the hold ca
 > [!TLDR]
 > File sync splits every file into content-addressed blocks (SHA-256 of about 4 MB chunks) stored once in a block store, and keeps a separate, strongly consistent **metadata** service: each file version is just an ordered list of block hashes, and every change appends to a per-namespace journal. Clients upload only blocks the server lacks, other devices learn of changes via a notification channel and pull the journal from their cursor, and concurrent edits are caught with a base-version check and resolved as "conflicted copies".
 
+> [!DEF] File sync service
+> A system that keeps copies of a user's files identical across several devices and the cloud: changes made on any device are uploaded, recorded centrally, and applied to the other devices automatically.
+> *Example:* Dropbox, Google Drive, OneDrive.
+
+> [!DEF] Content-addressed storage
+> Storage in which each piece of data is named by a cryptographic hash of its own bytes (for example SHA-256), so identical data always gets the same name, is stored only once, and can be checked for corruption by re-hashing.
+
+> [!DEF] Delta sync
+> Transferring only the parts of a file that changed since the version the other side already has, instead of the whole file.
+> *Example:* editing one paragraph of a 1 GB file uploads one 4 MB block, not 1 GB.
+
+> [!DEF] Change journal and cursor
+> A journal is an append-only, numbered log of every change in a folder tree; a cursor is the number of the last journal entry a device has applied, so the device syncs by asking for "everything after my cursor".
+
 ## Requirements
 
 Functional:
@@ -2470,6 +2713,9 @@ Non-functional:
 ```
 
 ## API
+
+> [!DEF] Long polling
+> A technique where the client sends an HTTP request that the server deliberately holds open until it has news (or a timeout passes), then answers; the client immediately sends the next request, getting near-instant updates without a persistent socket.
 
 ```text
 POST /v1/files/commit {path, chunk_hashes[], size, base_version}
@@ -2548,6 +2794,9 @@ Files are split into blocks (Dropbox described 4 MB blocks), each identified by 
 - Upload resumes block by block.
 - Downloads fetch only blocks the device doesn't already have.
 
+> [!DEF] Content-defined chunking (CDC)
+> A way to split a file into variable-size chunks where the cut points are chosen by the bytes themselves (wherever a rolling hash over a small sliding window matches a pattern), so inserting data shifts only nearby cut points instead of every later one.
+
 Fixed-size blocks have a weakness: inserting bytes at the start shifts every block boundary, changing all hashes. Content-defined chunking (rolling hash like Rabin fingerprints picks boundaries based on content) keeps most boundaries stable after insertions, at some complexity cost. rsync-style rolling checksums are another option for deltas within blocks.
 
 ```diagram
@@ -2596,6 +2845,10 @@ Shared folders are separate namespaces mounted into users' trees, so one shared 
 
 > [!PITFALL] Last-writer-wins on conflict
 > Silently overwriting one device's edit with another's loses user work, the one unforgivable sin in a sync product. Detect with base_version and keep both.
+
+> [!DEF] Erasure coding
+> A storage-redundancy technique that splits data into k pieces and computes m extra parity pieces so that any k of the k + m pieces can rebuild the original; it survives m lost pieces using far less extra space than keeping full copies.
+> *Example:* 6 data + 3 parity pieces tolerate 3 failed disks with 1.5x storage, versus 3x for triple replication.
 
 > [!DEEP] How Dropbox actually built it
 > - **Blocks and dedup:** Dropbox has described splitting files into 4 MB blocks addressed by SHA-256 since its early architecture talks; the client first asks the server which hashes are missing.
@@ -2646,6 +2899,15 @@ Shared folders are separate namespaces mounted into users' trees, so one shared 
 > [!TLDR]
 > A payment system at 115/s is not a scale problem; it is a **correctness** problem across systems you do not control. Make every hop idempotent (client → us, us → PSP, PSP webhook → us), drive each payment through a conditional state machine that tolerates "unknown" outcomes, record money only as balanced, append-only **double-entry ledger** entries written in the same transaction as the state change, and run **reconciliation** against PSP and bank reports to catch whatever slipped through.
 
+> [!DEF] Double-entry ledger
+> An accounting record in which every movement of money is written as at least two entries, debits to some accounts and credits to others, whose totals are equal; entries are never edited, so every balance is the sum of its history and any imbalance reveals an error.
+
+> [!DEF] Payment state machine
+> The fixed set of statuses a payment can be in (such as CREATED, PROCESSING, SUCCEEDED, FAILED, REFUNDED) plus the only allowed moves between them; every status change is checked against these rules, so duplicates and out-of-order events cannot corrupt a payment.
+
+> [!DEF] Reconciliation
+> The routine process of matching your own records line by line against external records (PSP settlement reports, bank statements) by reference and amount, and flagging anything missing or different for correction.
+
 ## Requirements
 
 Functional:
@@ -2654,6 +2916,9 @@ Functional:
 - Refunds (full and partial).
 - Pay out merchants/sellers (marketplace model).
 - Accurate balances and transaction history; reconciliation with PSP and bank records.
+
+> [!DEF] PCI DSS
+> The Payment Card Industry Data Security Standard: the security rules any business that stores, processes or transmits card numbers must follow and be audited against. Systems that never see raw card numbers fall mostly outside its scope.
 
 Non-functional:
 
@@ -2704,6 +2969,9 @@ Relational DB (Postgres/MySQL) with ACID transactions; sharded by merchant/accou
 
 ## High-level design
 
+> [!DEF] Transactional outbox
+> A pattern for reliably publishing events after a database change: the event is written as a row in an "outbox" table in the same transaction as the change, and a separate relay later reads those rows and publishes them to the message queue, so the change and its event can never get out of step.
+
 ```diagram
 {"type":"flow","title":"Online charge, async confirm, offline check","gap":[176,100],"nodes":[
  {"id":"co","label":"Checkout","sub":"PSP SDK tokenizes card","kind":"actor","col":0,"row":0},
@@ -2722,6 +2990,9 @@ Relational DB (Postgres/MySQL) with ACID transactions; sharded by merchant/accou
  "groups":[{"label":"Synchronous","nodes":["co","ps","psp"]},{"label":"Async confirmation","nodes":["ob","db","wh"]},{"label":"Downstream and offline","nodes":["k","rc","sr"]}],
  "caption":"Every arrow can be retried or duplicated; the database in the middle is where duplicates are collapsed and money is recorded atomically."}
 ```
+
+> [!DEF] 3-D Secure (3DS)
+> An extra authentication step for online card payments in which the card-issuing bank asks the cardholder to confirm the purchase (for example with an app approval or one-time code) before it authorises the charge.
 
 The PSP can also answer synchronously or with REQUIRES_ACTION (a 3-D Secure redirect); either way the final status is confirmed through the same conditional update. Kafka consumers include the order service, notifications, payouts and analytics. Card data is tokenized client-side by the PSP SDK, so we only ever see tokens, which keeps our servers out of most PCI scope.
 
@@ -2862,6 +3133,18 @@ Our records, the PSP's records, and the bank's can diverge (webhooks lost, parti
 > [!TLDR]
 > Two problems share this lesson. A **leaderboard** needs exact, real-time ranks: keep scores in a Redis sorted set (hash + skip list, O(log n) update and rank), one key per board and period, with a durable score log to rebuild from. **Top-K heavy hitters** over a 1M events/s stream accepts approximation: partition by item, count with a count-min sketch or Space-Saving counters plus a heap per minute, merge minute buckets into sliding windows, and let a batch job compute exact daily results.
 
+> [!DEF] Leaderboard
+> A ranking of players (or any entities) by score that supports updating a score, listing the top N, and finding any one player's exact rank and neighbours, usually in real time.
+
+> [!DEF] Heavy hitters
+> The items that occur most often in a large data stream, for example the 100 most-used hashtags in the last hour; finding them is the streaming top-K problem, usually solved approximately to save memory.
+
+> [!DEF] Sorted set (Redis ZSET)
+> A Redis data type that stores unique members, each with a numeric score, kept ordered by score; it supports adding or changing a score, getting a member's rank, and reading a range of ranks, each in logarithmic time.
+
+> [!DEF] Skip list
+> An ordered linked list with extra "express lane" levels of pointers that skip over many nodes, built using random coin flips; search, insert and delete take O(log n) expected time, like a balanced tree but simpler to implement.
+
 Two related problems: a game leaderboard (exact ranks for players by score) and top-K heavy hitters (most frequent items in a massive stream, like trending hashtags or most-viewed videos).
 
 ## Requirements
@@ -2979,6 +3262,9 @@ Options:
 
 Exact counting per item per window uses memory proportional to distinct items. Approaches:
 
+> [!DEF] Space-Saving algorithm
+> A streaming algorithm that finds frequent items with a fixed number K' of counters: a tracked item increments its counter; an untracked item replaces the item with the smallest counter and takes that count plus one. Any item's count is overestimated by at most N/K', where N is the stream length.
+
 | Approach | How | Trade-off |
 |---|---|---|
 | Exact hash map + heap | Count everything per window | Memory heavy with long tail |
@@ -3007,6 +3293,9 @@ $$
 $$
 
 where \( f(x) \) is the true count of item \( x \), \( \hat{f}(x) \) the estimate, \( N \) the total number of events in the window, \( \varepsilon \) the allowed error fraction and \( \delta \) the failure probability. Example: \( \varepsilon = 10^{-4} \), \( \delta = 0.01 \) gives 27,183 × 5 counters, about 0.5 MB with 4-byte counters.
+
+> [!DEF] Lambda architecture
+> A data-processing design that runs two paths over the same events: a fast streaming path that gives approximate, up-to-the-minute results and a slower batch path that later recomputes exact results, which replace the streaming ones.
 
 This mirrors the lambda idea: fast approximate stream results plus an exact batch result for reporting.
 
@@ -3067,6 +3356,17 @@ This mirrors the lambda idea: fast approximate stream results plus an exact batc
 
 > [!TLDR]
 > A distributed scheduler separates **triggering** from **executing**. Scheduler nodes each own a set of job shards (leases in etcd) and range-scan an index on `next_run_at` every second, inserting one execution row per (job_id, scheduled_time) so duplicate triggers are no-ops, then enqueue it. Workers claim executions with **leases**, heartbeat, and write results with a fencing token; expired leases are retried. The guarantee is at-least-once, so jobs must be idempotent, and round-time spikes (100K jobs at 00:00) are flattened by prefetching and jitter.
+
+> [!DEF] Distributed job scheduler
+> A service that runs tasks at specified future times or on repeating schedules across a cluster of machines, so that no single machine failing causes runs to be skipped.
+> *Example:* "send the weekly report every Monday 09:00 IST" or "retry this webhook in 10 minutes".
+
+> [!DEF] Cron expression
+> A compact text format for repeating schedules with five fields: minute, hour, day of month, month and day of week, where * means "every".
+> *Example:* "0 2 * * *" means every day at 02:00.
+
+> [!DEF] Fencing token
+> A number that increases every time a lease or lock is granted and is attached to every write the holder makes; the storage rejects writes carrying a lower token than the latest it has seen, so a holder whose lease silently expired cannot overwrite its successor's work.
 
 ## Requirements
 
@@ -3137,6 +3437,9 @@ The unique key (job_id, scheduled_time) makes triggering idempotent: a duplicate
  "caption":"Triggering is cheap and must be exactly-once per slot (unique key); executing is expensive and at-least-once (leases + retries)."}
 ```
 
+> [!DEF] SELECT ... FOR UPDATE SKIP LOCKED
+> A SQL locking clause (PostgreSQL, MySQL 8) that locks the selected rows for the current transaction and silently skips rows another transaction has already locked, so several workers can pull different rows from the same table without blocking each other.
+
 The scheduler loop, every second, for its own shards:
 
 ```sql
@@ -3204,6 +3507,9 @@ At-least-once is the guarantee; exactly-once effects require the job itself to b
 
 ### 3. Thundering herd at round times
 
+> [!DEF] Thundering herd
+> A load spike caused by many clients or tasks becoming active at the same instant, such as every cron job set for 00:00 or every client retrying right after an outage, which can overwhelm a system that handles the same total load easily when spread out.
+
 100K jobs due at 00:00:00. Mitigations: pre-fetch jobs due in the next few seconds and enqueue them with delay; spread scheduling of jobs whose owners don't need exact time (add jitter, e.g. "hourly" jobs get a stable random offset); scale worker pools ahead of known peaks; priority queues so latency-sensitive jobs go first.
 
 ### 4. Execution: workers, timeouts, retries
@@ -3227,6 +3533,9 @@ Real-world equivalents: Kubernetes CronJobs (cluster-level), Quartz (JVM, DB-bac
 
 > [!PITFALL] Promising exactly-once
 > Leases expire on slow-but-alive workers, so a run can execute twice. Say at-least-once, provide fencing tokens and a `forbid` concurrency policy, and require idempotent jobs.
+
+> [!DEF] Timing wheel
+> A circular array of time slots, each holding the timers due in that slot, with a pointer that advances one slot per tick; adding or firing a timer is O(1), and hierarchical wheels (seconds, minutes, hours) cover long delays.
 
 > [!DEEP] How Google, Airbnb, Dropbox and Kubernetes schedule
 > - **Google distributed cron** ("Distributed Periodic Scheduling with Cron", Site Reliability Engineering book, 2016): replicas use Paxos to elect a leader and store state; the leader records both "about to launch" and "launched" for each run in the replicated log, so a new leader knows which launches may be half-done. Launches use deterministic job names so a repeated launch is detected rather than duplicated.
@@ -3275,6 +3584,19 @@ Real-world equivalents: Kubernetes CronJobs (cluster-level), Quartz (JVM, DB-bac
 > [!TLDR]
 > An LLM chat service is a thin CPU tier wrapped around a scarce, expensive GPU tier. The orchestrator loads history, builds and moderates the prompt, checks token-based quotas, and hands it to an inference router that queues by plan and routes to a model replica holding the conversation's cached prefix. Model servers (vLLM, TensorRT-LLM) use **continuous batching** and a **paged KV cache** to keep GPUs full, and tokens stream back over SSE. Throughput is limited by decode memory bandwidth and KV cache memory, so almost every design choice is about using GPU memory well.
 
+> [!DEF] Token (LLM)
+> The unit of text a large language model (LLM) reads and writes: a word or piece of a word from the model's fixed vocabulary. The model generates its reply one token at a time, and cost and limits are measured in tokens.
+> *Example:* "unbelievable" might be split into "un", "believ", "able"; English averages roughly 4 characters per token.
+
+> [!DEF] Key-value cache (KV cache)
+> GPU memory that stores, for every token already processed, the attention "key" and "value" vectors computed at each layer of the model, so generating the next token reuses them instead of recomputing the whole prompt; its size grows with context length and number of concurrent conversations.
+
+> [!DEF] Continuous batching
+> A GPU scheduling method for LLM serving in which the batch of sequences is re-formed at every generation step: finished sequences leave and waiting ones join immediately, instead of the whole batch waiting for its longest request.
+
+> [!DEF] Time to first token (TTFT)
+> The delay between sending a prompt and receiving the first generated token; with streaming, it is the latency the user actually perceives. Inter-token latency is the gap between each following token.
+
 ## Requirements
 
 Functional:
@@ -3315,6 +3637,9 @@ $$
 where 2 counts keys and values, \( L \) is the number of layers, \( H_{kv} \) the number of key/value heads, \( d_{head} \) the head dimension and \( b \) bytes per number (2 for fp16).
 
 ## API
+
+> [!DEF] Server-sent events (SSE)
+> A standard way for a server to stream a sequence of text messages to a browser over one long-lived HTTP response (content type text/event-stream); data flows only from server to client.
 
 ```text
 POST /v1/conversations                     -> {conversation_id}
@@ -3359,6 +3684,9 @@ Headers on 429: Retry-After, remaining message/token quota
  "caption":"Everything except the highlighted box is ordinary web infrastructure; the router exists to keep that box full and to send each conversation where its KV cache already lives."}
 ```
 
+> [!DEF] Prefix caching
+> Reusing the stored KV cache of a prompt's beginning (a shared system prompt or a conversation's earlier turns) when a new request starts with exactly the same tokens, so only the new part has to be processed.
+
 The orchestrator builds the prompt from the system prompt, truncated or summarised history and the new message, counts tokens and chooses the model. The router keeps per-model queues with priority by plan, applies admission control, and prefers a replica that already holds the matching prefix. Model servers (vLLM / TensorRT-LLM / TGI) run tensor-parallel across the GPUs of a node with continuous batching, a paged KV cache and prefix caching. On completion the orchestrator persists the assistant message and records usage.
 
 ```diagram
@@ -3392,6 +3720,9 @@ The orchestrator builds the prompt from the system prompt, truncated or summaris
 ## Deep dives
 
 ### 1. Inference serving: prefill, decode, batching
+
+> [!DEF] Prefill and decode
+> The two phases of LLM generation: prefill processes all prompt tokens at once in parallel and fills the KV cache; decode then produces output tokens one per step, each step depending on the previous token.
 
 Generation has two phases:
 
@@ -3526,6 +3857,19 @@ On an 80 GB GPU pair serving a 70B fp16 model (140 GB of weights across 2 × 80 
 > [!TLDR]
 > RAG Q&A is two pipelines sharing an index. **Ingestion** (async) turns source documents into structure-aware chunks, embeds them, and upserts them with ACL metadata into a vector index and a BM25 index. **Query** resolves the user's groups, runs hybrid retrieval with the ACL filter applied inside the search, fuses the lists (reciprocal rank fusion), reranks with a cross-encoder down to about 8 chunks, and asks the LLM to answer only from those sources with citations. Quality is won in retrieval and measured with evals; latency and cost are dominated by the single LLM call.
 
+> [!DEF] Retrieval-augmented generation (RAG)
+> A technique for answering questions with an LLM in which the system first searches a document collection for the passages most relevant to the question, then puts those passages into the prompt so the model answers from them and can cite them.
+
+> [!DEF] Embedding (text embedding)
+> A fixed-length list of numbers (a vector, for example 1,024 floats) produced by a model from a piece of text, such that texts with similar meaning get vectors that are close together.
+> *Example:* "reset my password" and "credential recovery" get nearby vectors despite sharing no words.
+
+> [!DEF] Approximate nearest neighbour search (ANN)
+> Finding the stored vectors closest to a query vector using an index (such as HNSW or IVF) that checks only a small, promising part of the collection, trading a little accuracy (recall) for searches that are thousands of times faster than comparing against every vector.
+
+> [!DEF] BM25
+> A classic keyword-ranking formula used by search engines like Elasticsearch: it scores a document higher when it contains the query's words often, especially rare words, with diminishing returns for repetition and a correction for document length.
+
 Design a system where employees ask questions over company documents (wikis, PDFs, tickets) and get grounded answers with citations, using retrieval-augmented generation (RAG).
 
 ## Requirements
@@ -3544,6 +3888,9 @@ Non-functional:
 - Faithfulness: answers grounded in retrieved text; say "I don't know" when unsupported.
 - Scale: 1M documents (about 20M chunks), 50K employees, 200K questions/day.
 - Security: strict tenant/ACL isolation; data doesn't leave approved providers.
+
+> [!DEF] Access control list (ACL)
+> A list attached to a resource (here, a document) naming which users or groups may access it and how; a search system must check it so people only see what they are allowed to read.
 
 ## Estimates
 
@@ -3617,6 +3964,9 @@ On the ingestion side, deletions remove chunks by doc_id and an unchanged conten
 
 ## Key decisions
 
+> [!DEF] Cross-encoder reranker
+> A model that reads the question and one candidate passage together and outputs a relevance score; it is more accurate than comparing separately computed embeddings but too slow for the whole collection, so it only re-orders a short candidate list.
+
 > [!KEY] Hybrid retrieval with reranking
 > **Choice:** dense vectors + BM25, fused with RRF, then a cross-encoder reranker. **Why:** vectors find meaning, BM25 finds exact codes and names, the reranker gives precision at the top. **Cost:** two indexes and about 150 ms of reranking.
 
@@ -3648,6 +3998,9 @@ Exact nearest neighbour over 20M vectors per query is too slow; use approximate 
 | IVF (+PQ) | Cluster vectors; search only nearest clusters; PQ compresses vectors | Lower memory; recall depends on clusters probed |
 
 Options: pgvector (Postgres extension; good at moderate scale, transactional with metadata), dedicated vector DBs (Pinecone, Weaviate, Milvus, Qdrant), or OpenSearch/Elasticsearch k-NN alongside BM25.
+
+> [!DEF] Reciprocal rank fusion (RRF)
+> A method for merging several ranked result lists into one: each item scores 1/(k + its rank) in every list it appears in, the scores are summed, and items are re-sorted, so items ranked well by several retrievers rise to the top.
 
 Hybrid search: dense vectors capture meaning ("reset my password" matches "credential recovery"), BM25 catches exact terms (error codes, product names, acronyms) that embeddings often miss. Merge with reciprocal rank fusion, then a cross-encoder reranker scores (question, chunk) pairs jointly for much better precision on the final top-k.
 

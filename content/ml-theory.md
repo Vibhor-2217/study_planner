@@ -4,6 +4,19 @@
 > [!TLDR]
 > Every trained model is wrong for exactly three reasons: the model family cannot express the truth (**approximation error**), a finite sample misled you (**estimation error**), or the optimizer stopped short (**optimization error**). Learning theory studies the second, optimization theory the third, and modern deep-learning theory studies why huge networks somehow keep all three small at once. This track gives you the vocabulary and proofs to read papers about any of them.
 
+> [!DEF] Excess risk
+> How much worse a trained model's expected error on new data is than the error of the best possible predictor. It splits exactly into approximation, estimation and optimization error.
+
+> [!DEF] Approximation error
+> The part of a model's error caused by the model family itself: the gap between the best predictor the family contains and the best predictor of all. Only a richer family reduces it.
+> *Example:* no straight line can fit a sine wave, however much data you have.
+
+> [!DEF] Estimation error
+> The part of a model's error caused by learning from a finite, random training sample: the gap between the predictor chosen using the sample and the best predictor in the family. More data reduces it.
+
+> [!DEF] Optimization error
+> The part of a model's error caused by the training algorithm stopping before it reaches the minimizer of the training loss, for example after too few gradient steps.
+
 ## The problem
 
 You already know how to train models. But ask "why does a network with 100x more parameters than data points not just memorise?" or "why does Adam need warmup?" or "why 20 tokens per parameter?" and the honest answer needs theory.
@@ -27,6 +40,10 @@ Papers answer those questions in a compact language: risks, hypothesis classes, 
 
 ## How it works: the decomposition
 
+> [!DEF] Bayes optimal predictor
+> The best possible predictor for a given data distribution and loss, chosen with full knowledge of the distribution. Its error (the Bayes risk) is the irreducible noise floor that no learner can beat.
+> *Example:* for squared loss it predicts the true conditional average \( \mathbb{E}[y \mid x] \).
+
 Write \( R(f) \) for the true (expected) error of a predictor \( f \) on new data. Let \( f^* \) be the best possible predictor of all, \( h^* \) the best one inside your model family \( \mathcal{H} \), \( h_S \) the one that minimises training error on sample \( S \), and \( \tilde h \) what your optimizer actually returned. Then, telescoping,
 
 $$
@@ -41,6 +58,9 @@ The left side is the **excess risk**: how much worse you are than the best possi
 | More data | no change | goes down | more compute per epoch |
 | More optimizer steps | no change | no change | goes down |
 | Regularization | goes up a little | goes down | usually easier |
+
+> [!DEF] Capacity
+> Informally, how rich a model family is: how many different patterns, including random ones, its members can fit. Learning theory makes it precise with measures such as the number of hypotheses, VC dimension or Rademacher complexity.
 
 > [!KEY]
 > Classical theory says the estimation term grows with **capacity** (how many patterns the family can fit), so you must balance it against approximation. Deep learning broke the naive version of this story; the second half of the track explains how.
@@ -58,6 +78,9 @@ The left side is the **excess risk**: how much worse you are than the best possi
 ```
 
 ## Reading a theorem: the anatomy
+
+> [!DEF] Generalization bound
+> A theorem guaranteeing that, with high probability over the random training sample, a model's true error is at most its training error plus a term that depends on the model family's capacity, the sample size and the confidence level.
 
 Almost every generalization result in a paper has this shape:
 
@@ -157,6 +180,18 @@ Optimization dominates. The polynomial features \( 1, x, x^2, x^3 \) are nearly 
 > [!TLDR]
 > You care about **risk**, the average loss on future data from an unknown distribution, but you can only measure **empirical risk** on your sample. Empirical risk minimisation (ERM) picks the hypothesis with the lowest training loss, and that very act of picking makes training loss an optimistic, biased estimate. Hoeffding plus a union bound gives the first honest fix: the gap shrinks like \( \sqrt{\log|\mathcal{H}| / m} \).
 
+> [!DEF] Risk (expected risk)
+> The average loss a predictor would incur on new examples drawn from the true, unknown data distribution. It is what you actually care about but cannot compute directly.
+
+> [!DEF] Empirical risk
+> The average loss of a predictor on the training sample. For a predictor fixed in advance it is an unbiased estimate of the risk.
+
+> [!DEF] Empirical risk minimization (ERM)
+> The learning rule that picks, from the allowed set of predictors, the one with the lowest average loss on the training data.
+
+> [!DEF] Generalization gap
+> The difference between a model's true risk and its training (empirical) risk. A large gap means the model looks better on training data than it really is.
+
 ## The problem
 
 A model scores 99% on its training set. Is it good? You cannot tell. A lookup table that memorises every training example also scores 100% and knows nothing.
@@ -180,6 +215,10 @@ The question "will it work on new data?" needs a model of where data comes from.
 
 ### The setup (used in every later lesson)
 
+> [!DEF] Hypothesis class
+> The set of candidate predictors a learning algorithm is allowed to choose from, fixed before seeing data; written \( \mathcal{H} \).
+> *Example:* all linear classifiers in 10 dimensions, or all networks with one given architecture.
+
 - Inputs \( x \in \mathcal{X} \), labels \( y \in \mathcal{Y} \), and an unknown distribution \( \mathcal{D} \) over pairs \( (x, y) \).
 - A training sample \( S = ((x_1, y_1), \dots, (x_m, y_m)) \) of \( m \) i.i.d. (independent, identically distributed) draws from \( \mathcal{D} \).
 - A **hypothesis class** \( \mathcal{H} \): the set of predictors you allow (all linear classifiers, all depth-3 trees, all networks of one architecture).
@@ -198,6 +237,9 @@ $$
 The **Bayes optimal** predictor minimises risk over all functions. For squared loss it is \( f^*(x) = \mathbb{E}[y \mid x] \). For 0-1 loss with labels \( \{0, 1\} \) it predicts 1 exactly when \( \eta(x) = \Pr(y = 1 \mid x) \ge 1/2 \). Its risk, the **Bayes risk**, is the noise floor no learner can beat.
 
 ### One hypothesis: Hoeffding
+
+> [!DEF] Hoeffding's inequality
+> A concentration inequality: the average of \( m \) independent random variables, each confined to an interval, is unlikely to stray far from its expected value, with the probability of a deviation larger than \( \varepsilon \) shrinking like \( e^{-2m\varepsilon^2} \) for values in \( [0,1] \).
 
 If the loss lies in \( [0, 1] \) and \( h \) was fixed **before** seeing \( S \), Hoeffding's inequality says
 
@@ -220,6 +262,9 @@ Set the right side to \( \delta \) and solve. With probability at least \( 1 - \
 $$
 |R(h) - \hat R_S(h)| \le \sqrt{\frac{\ln(2|\mathcal{H}|/\delta)}{2m}}
 $$
+
+> [!DEF] Uniform convergence
+> The property that, with high probability, the training error of every hypothesis in a class is close to its true error at the same time, not just for one hypothesis chosen in advance.
 
 This property, all empirical risks close to their true risks simultaneously, is called **uniform convergence**.
 
@@ -300,6 +345,18 @@ So every training error is within 7.3 points of its true error with 95% confiden
 
 > [!TLDR]
 > **PAC** (Probably Approximately Correct, Valiant 1984) turns "learning works" into a contract: for any accuracy \( \varepsilon \) and confidence \( \delta \), there is a sample size \( m(\varepsilon, \delta) \) that guarantees error at most \( \varepsilon \) with probability at least \( 1 - \delta \), **whatever the distribution**. For a finite class, \( m \approx \ln(|\mathcal{H}|/\delta)/\varepsilon \) if some hypothesis is perfect, and \( \approx \ln(|\mathcal{H}|/\delta)/\varepsilon^2 \) if none is.
+
+> [!DEF] Probably approximately correct learning (PAC learning)
+> A formal definition of learnability: a model family is PAC learnable if some algorithm, given enough independent examples from any distribution, returns a predictor whose error is at most \( \varepsilon \) ("approximately correct") with probability at least \( 1-\delta \) ("probably").
+
+> [!DEF] Sample complexity
+> The number of training examples a learning algorithm needs to reach a target accuracy \( \varepsilon \) with confidence \( 1-\delta \), as a function of those two numbers and of the model family.
+
+> [!DEF] Realizable setting
+> The learning-theory assumption that some hypothesis in the class labels every example perfectly, so the best achievable error inside the class is zero.
+
+> [!DEF] Agnostic learning
+> Learning without assuming any hypothesis in the class is perfect: the goal is only to get within \( \varepsilon \) of the best hypothesis in the class, whatever the data distribution and noise.
 
 ## The problem
 
@@ -426,6 +483,19 @@ $$
 > [!TLDR]
 > The **VC dimension** of a class is the size of the largest point set it can label in **every** possible way (shatter). It replaces \( \ln|\mathcal{H}| \) for infinite classes: lines in the plane have VC dimension 3, so they generalize like a class with a handful of members, not infinitely many. The fundamental theorem of learning says a class is PAC learnable **if and only if** its VC dimension is finite, with sample complexity \( \Theta((d + \ln(1/\delta))/\varepsilon^2) \).
 
+> [!DEF] Shattering
+> A class of classifiers shatters a set of points if, for every one of the \( 2^m \) ways to label those \( m \) points with two classes, some classifier in the class produces exactly that labeling.
+
+> [!DEF] VC dimension (Vapnik-Chervonenkis dimension)
+> A capacity measure for a class of binary classifiers: the size of the largest set of points the class can shatter. It is infinite if arbitrarily large sets can be shattered.
+> *Example:* straight lines in the plane have VC dimension 3.
+
+> [!DEF] Growth function
+> For a class of binary classifiers, the largest number of distinct labelings it can produce on any set of \( m \) points, written \( \Pi_{\mathcal{H}}(m) \). It equals \( 2^m \) while the class still shatters \( m \) points.
+
+> [!DEF] Sauer-Shelah lemma
+> A counting result: a class with VC dimension \( d \) can produce at most \( \sum_{i \le d} \binom{m}{i} \le (em/d)^d \) labelings of \( m \) points, so once \( m > d \) its growth is polynomial rather than exponential in \( m \).
+
 ## The problem
 
 Continuous thresholds were learnable with about \( \ln(1/\delta)/\varepsilon \) examples even though there are infinitely many of them. Counting hypotheses is the wrong ruler. What matters is not how many functions you have, but how many **different behaviours** they can show on a finite sample.
@@ -495,6 +565,9 @@ Up to \( m = d \) the growth is \( 2^m \); after that it is only polynomial, of 
 > [!MATH] VC generalization bound (Mohri, Rostamizadeh and Talwalkar, Foundations of ML, Cor. 3.19)
 > For binary classification with 0-1 loss and \( \mathrm{VCdim}(\mathcal{H}) = d \), with probability \( \ge 1 - \delta \), for all \( h \in \mathcal{H} \):
 > $$ R(h) \le \hat R_S(h) + \sqrt{\frac{2 d \ln(e m / d)}{m}} + \sqrt{\frac{\ln(1/\delta)}{2m}} $$
+
+> [!DEF] Fundamental theorem of statistical learning
+> The result that, for binary classification with 0-1 loss, a hypothesis class is PAC learnable exactly when its VC dimension is finite, and then ERM learns it with sample complexity governed by that VC dimension.
 
 **Fundamental theorem of statistical learning** (Shalev-Shwartz and Ben-David, Thm 6.8). For binary classification with 0-1 loss, these are equivalent: \( \mathcal{H} \) has uniform convergence; ERM is a successful agnostic PAC learner; \( \mathcal{H} \) is PAC learnable; \( \mathrm{VCdim}(\mathcal{H}) < \infty \). Quantitatively, for universal constants \( C_1, C_2 \):
 
@@ -586,6 +659,16 @@ Training error 5% gives a guaranteed test error \( \le 5 + 13.1 + 1.2 \approx 19
 
 > [!TLDR]
 > **Rademacher complexity** asks: on **your** inputs, how well can the class correlate with pure random \( \pm 1 \) noise? A class that can fit noise can fit anything, so it gets no generalization guarantee; a class that cannot fit noise must be learning signal. It gives data-dependent, often dimension-free bounds: for linear predictors with \( \|w\| \le B \) and \( \|x\| \le X \), the complexity is at most \( BX/\sqrt{m} \), however many features there are.
+
+> [!DEF] Rademacher complexity
+> A data-dependent capacity measure for a class of functions: the expected best correlation that any function in the class can achieve with a sequence of random \( \pm 1 \) signs (fair coin flips) attached to the sample points. High values mean the class can fit pure noise.
+
+> [!DEF] Margin
+> For a classifier that outputs a real-valued score \( f(x) \) and predicts its sign, the quantity \( y f(x) \) for a labelled example: positive when the prediction is right, and larger the more confidently right it is. For linear models it is proportional to the distance from the decision boundary.
+
+> [!DEF] Lipschitz function
+> A function whose output cannot change faster than a fixed rate: \( |\phi(a) - \phi(b)| \le \rho\,|a - b| \) for all inputs, where \( \rho \) is the Lipschitz constant.
+> *Example:* \( |x| \) is 1-Lipschitz; \( x^2 \) on the whole real line is not Lipschitz.
 
 ## The problem
 
@@ -716,6 +799,15 @@ $$
 > [!TLDR]
 > For squared loss, the expected test error of a learning algorithm at a point splits **exactly** into noise + bias² + variance. Bias is how far the **average** trained model is from the truth; variance is how much the trained model wobbles from one training set to another. Shrinking (regularizing) trades a little bias for a lot of variance, and averaging models (ensembles, bagging) attacks variance directly.
 
+> [!DEF] Bias (of a learning algorithm)
+> The error of the average model: the difference between the true function and the prediction you would get by averaging the models trained on many independent training sets of the same size.
+
+> [!DEF] Variance (of a learning algorithm)
+> How much the trained model's prediction changes from one random training set to another, measured as the average squared distance from the average model's prediction.
+
+> [!DEF] Bias-variance decomposition
+> An exact identity for squared loss: a learning algorithm's expected test error at a point equals irreducible noise plus squared bias plus variance.
+
 ## The problem
 
 The VC and Rademacher lessons bound the gap between training and test error. But they do not tell you **why** a particular model is wrong, or which fix to try. The bias-variance view does: it treats the learning **algorithm** as a random process (random training set in, random model out) and asks how that randomness costs you.
@@ -756,6 +848,9 @@ Average over test inputs \( x \) to get the decomposition of the full test error
 ```
 
 ## Worked example: shrinkage beats unbiasedness
+
+> [!DEF] Ridge regression
+> Least-squares linear regression with an added penalty \( \lambda\lVert w \rVert^2 \) on the squared size of the weights, which shrinks them toward zero; \( \lambda \ge 0 \) sets the strength.
 
 One feature, no intercept, fixed design with \( s = \sum_i x_i^2 = 10 \), true weight \( w = 2 \), noise \( \sigma^2 = 1 \). Ridge estimate \( \hat w_\lambda = \sum_i x_i y_i / (s + \lambda) \).
 
@@ -831,6 +926,18 @@ Setting the derivative of \( (\lambda^2 w^2 + \sigma^2 s)/(s+\lambda)^2 \) to ze
 > [!TLDR]
 > Regularization has three equivalent faces. **Bayesian**: a penalty is a negative log prior, so ridge is a Gaussian prior and lasso is a Laplace prior (MAP estimation). **Capacity**: a penalty is a Lagrange multiplier for a norm constraint, which shrinks Rademacher complexity. **Stability**: a strongly convex penalty makes the learned model insensitive to any single example, which directly bounds the generalization gap. Early stopping, dropout and data augmentation are regularizers in disguise.
 
+> [!DEF] Regularization
+> Any change to a learning procedure that steers it toward simpler or preferred solutions in order to reduce overfitting, most commonly by adding a penalty on the parameters to the training loss.
+
+> [!DEF] Lasso (L1 regularization)
+> Least-squares regression with an added penalty \( \lambda \sum_j |w_j| \) on the absolute values of the weights. Unlike ridge, it sets many weights exactly to zero, so it also selects features.
+
+> [!DEF] Weight decay
+> Shrinking every weight toward zero by a small fraction at each optimizer step, \( w \leftarrow w - \eta\lambda w \). For plain gradient descent it is equivalent to an L2 penalty; for adaptive optimizers such as Adam it is not.
+
+> [!DEF] Uniform stability
+> A property of a learning algorithm: replacing any one training example changes the loss of the learned model on any input by at most a small amount \( \beta \). Stable algorithms provably have a small expected generalization gap.
+
 ## The problem
 
 ERM over a rich class overfits: the class can fit the noise. You could shrink the class (fewer features, smaller network), but that is coarse and discrete. Regularization lets you keep the expressive class and **steer** towards preferred solutions with one continuous knob \( \lambda \).
@@ -875,6 +982,9 @@ Minimising \( \hat R(w) + \lambda\|w\|^2 \) gives the same solution as minimisin
 This view needs no hypothesis-class size at all, which is why it is used for analysing SGD itself (Hardt, Recht and Singer, "Train faster, generalize better", ICML 2016: SGD run for few steps is stable).
 
 ### Regularizers in disguise
+
+> [!DEF] Early stopping
+> Halting iterative training before the training loss is minimized, usually when error on held-out validation data stops improving. It limits how far the weights can travel from their starting point and so acts like a penalty.
 
 | Technique | Equivalent to (approximately) | Source |
 |---|---|---|
@@ -922,6 +1032,9 @@ Lasso also biases large coefficients by a constant \( \lambda \), which is why p
 > ```
 > Lasso keeps exactly the three true features and sets the other 17 to exactly zero, but shrinks the survivors (2.39, -1.64, 1.00 vs the true 3, -2, 1.5): the constant-\( \lambda \) bias. Ridge keeps all 20, small but nonzero. Set `lam1 = 5` and false positives appear; `lam1 = 60` drops a true feature.
 
+> [!DEF] AdamW
+> A variant of the Adam optimizer that applies weight decay directly to the weights, separately from Adam's per-parameter gradient scaling, instead of adding an L2 term to the loss (Loshchilov and Hutter 2019).
+
 > [!PITFALL] L2 penalty is not weight decay in Adam
 > Adding \( \lambda\|w\|^2 \) to the loss puts \( 2\lambda w \) into the gradient, which Adam then **divides by its per-parameter scale**: parameters with large gradient history get less decay. Decoupled weight decay (AdamW) shrinks \( w \leftarrow w - \eta\lambda w \) outside the adaptive step. For plain SGD the two are the same up to reparameterising \( \lambda \); for Adam they are different algorithms.
 
@@ -960,6 +1073,13 @@ Lasso also biases large coefficients by a constant \( \lambda \), which is why p
 
 > [!TLDR]
 > No learning algorithm is better than any other when averaged over **all possible** labelings of unseen points: on data you have not seen, every learner is a coin flip unless it assumes something. Formally (Wolpert 1996; Shalev-Shwartz and Ben-David Thm 5.1), for any learner there is a distribution where it fails even though another learner succeeds. Learning is only possible with an **inductive bias**, an assumption that restricts or ranks hypotheses, and the art is choosing one that matches the world.
+
+> [!DEF] No-free-lunch theorem
+> A family of results showing that, averaged over all possible target functions, every learning algorithm has the same expected accuracy on unseen data; so for any learner there are problems where it fails although another learner succeeds.
+
+> [!DEF] Inductive bias
+> The assumptions a learning algorithm uses to generalize beyond its training data: how it restricts or ranks candidate hypotheses before seeing the labels it must predict.
+> *Example:* "nearby inputs have similar labels" (nearest neighbours) or "the image class does not change when the object shifts" (convolutional networks).
 
 ## The problem
 
@@ -1057,6 +1177,20 @@ Domain of \( 2m = 20 \) points, uniform distribution, \( m = 10 \) samples drawn
 > [!TLDR]
 > A function is **convex** if every chord lies above its graph. That single property makes every local minimum global, makes the tangent line a global under-estimator, and gives **Jensen's inequality** \( f(\mathbb{E}X) \le \mathbb{E}f(X) \), which proves \( \mathrm{KL} \ge 0 \), justifies the ELBO and underlies most bounds in ML. Two numbers, the minimum curvature \( \mu \) and the maximum curvature \( L \), then control how fast any first-order method converges.
 
+> [!DEF] Convex set
+> A set of points in which the straight segment between any two members lies entirely inside the set.
+> *Example:* a disc or a half-plane is convex; a ring (annulus) is not.
+
+> [!DEF] Convex function
+> A function whose graph never rises above the straight chord joining any two of its points; equivalently, it curves upward or is flat everywhere. Every local minimum of a convex function is a global minimum.
+> *Example:* \( x^2 \), \( |x| \) and the logistic loss.
+
+> [!DEF] Strong convexity
+> A stronger form of convexity in which the function curves upward at least as much as a quadratic with curvature \( \mu > 0 \) everywhere. It guarantees a unique minimizer and fast convergence of gradient methods.
+
+> [!DEF] Smoothness (L-smooth function)
+> A differentiable function whose gradient changes at most at rate \( L \) (the gradient is \( L \)-Lipschitz), so its curvature is at most \( L \) in every direction and the function lies below a quadratic touching it at any point.
+
 ## The problem
 
 Training means minimising a function you can only probe locally (values and gradients). In general that is hopeless: a local probe cannot tell you whether a better valley exists elsewhere. Convexity is the condition under which local information is globally reliable, and it is the reference case against which all non-convex (deep learning) behaviour is measured.
@@ -1077,6 +1211,9 @@ Training means minimising a function you can only probe locally (values and grad
 
 ## How it works
 
+> [!DEF] Hessian
+> The square matrix of all second partial derivatives of a function of several variables. It describes the function's local curvature: its eigenvalues are the curvatures along its principal directions.
+
 > [!KEY] Definitions
 > - **Convex set** \( C \): for all \( x, y \in C \) and \( \theta \in [0, 1] \), \( \theta x + (1-\theta)y \in C \). The segment stays inside.
 > - **Convex function**: \( f(\theta x + (1-\theta)y) \le \theta f(x) + (1-\theta) f(y) \). Equivalently its epigraph (the region above the graph) is a convex set.
@@ -1090,6 +1227,9 @@ The first-order condition is the important one. If \( \nabla f(x) = 0 \), it say
 $$
 f(x) + \nabla f(x)^\top (y-x) + \frac{\mu}{2}\|y-x\|^2 \;\le\; f(y) \;\le\; f(x) + \nabla f(x)^\top (y-x) + \frac{L}{2}\|y-x\|^2
 $$
+
+> [!DEF] Condition number
+> For an optimization problem, the ratio \( \kappa = L/\mu \) of the largest to the smallest curvature of the loss. A large value means a long, narrow valley in which gradient methods converge slowly.
 
 The left inequality is **\( \mu \)-strong convexity** (curvature at least \( \mu \), i.e. \( \nabla^2 f \succeq \mu I \)). The right one is **\( L \)-smoothness** (gradient is \( L \)-Lipschitz, curvature at most \( L \), i.e. \( \nabla^2 f \preceq L I \)). The function is sandwiched between two quadratics; their ratio \( \kappa = L/\mu \) is the **condition number**.
 
@@ -1111,6 +1251,9 @@ The left inequality is **\( \mu \)-strong convexity** (curvature at least \( \mu
 A neural network's loss is **not** convex in the weights. One-line proof: \( f(a, b) = (1 - ab)^2 \) (a two-layer linear "network" fitting the target 1) is 0 at \( (1, 1) \) and \( (-1, -1) \) but 1 at their midpoint \( (0, 0) \). Symmetries (sign flips, permuting hidden units) create multiple equivalent minima, and a convex function's minimisers always form a convex set.
 
 ### Jensen's inequality
+
+> [!DEF] Jensen's inequality
+> A rule linking averages and curved functions: for a convex function \( f \), the function of an average is at most the average of the function, \( f(\mathbb{E}X) \le \mathbb{E}f(X) \); for a concave function the inequality flips.
 
 For convex \( f \) and any random variable \( X \): \( f(\mathbb{E}X) \le \mathbb{E}f(X) \). For concave \( f \) (like \( \log \)), the inequality flips.
 
@@ -1201,6 +1344,19 @@ The negative term is outweighed, as Jensen guarantees.
 > [!TLDR]
 > With step size \( \eta = 1/L \), gradient descent decreases the loss by at least \( \|\nabla f\|^2/(2L) \) every step (the **descent lemma**). That gives error \( O(1/k) \) for smooth convex functions and a **linear** (geometric) rate \( (1 - 1/\kappa)^k \) for strongly convex ones, where \( \kappa = L/\mu \). Steps above \( 2/L \) diverge. A large condition number means a long, narrow valley where GD zigzags across and crawls along, which is why normalization and preconditioning matter so much.
 
+> [!DEF] Gradient descent (GD)
+> An iterative method for minimizing a function: compute the gradient (the direction of steepest increase) at the current point, take a small step in the opposite direction, and repeat.
+> *Example:* to minimize \( f(w) = w^2 \) from \( w = 4 \) with step 0.1, the next point is \( 4 - 0.1 \cdot 8 = 3.2 \).
+
+> [!DEF] Learning rate (step size)
+> The multiplier \( \eta \) that sets how far each gradient step moves the parameters. Too small and training crawls; too large and it oscillates or diverges.
+
+> [!DEF] Linear convergence
+> Convergence in which the error shrinks by at least a constant factor every step, so it falls exponentially and looks like a straight line on a log scale. Slower, sublinear convergence shrinks error like \( 1/k \) instead.
+
+> [!DEF] Descent lemma
+> The guarantee that, for an \( L \)-smooth function, a gradient step of size \( 1/L \) lowers the function value by at least \( \|\nabla f\|^2/(2L) \).
+
 ## The problem
 
 You have a loss and its gradient. Which step size? How many steps? Why does training sometimes explode and sometimes crawl? These are not hyperparameter folklore; for quadratics they have exact answers, and the answers transfer, approximately, to everything else.
@@ -1245,6 +1401,9 @@ $$
 > $$ \text{convex, } L\text{-smooth: } f(x_k) - f^* \le \frac{L\|x_0 - x^*\|^2}{2k} $$
 > $$ \mu\text{-strongly convex, } L\text{-smooth: } \|x_k - x^*\|^2 \le \Big(1 - \frac{\mu}{L}\Big)^k \|x_0 - x^*\|^2 $$
 > $$ \text{non-convex, } L\text{-smooth: } \min_{k < T}\|\nabla f(x_k)\|^2 \le \frac{2L(f(x_0) - f^*)}{T} $$
+
+> [!DEF] Saddle point
+> A point where the gradient is zero but which is neither a minimum nor a maximum: the function curves up in some directions and down in others, like the middle of a horse saddle.
 
 Read them: the convex rate is **sublinear** (10x more steps, 10x smaller error), the strongly convex rate is **linear** (each step removes a constant fraction, so error falls exponentially), and the non-convex guarantee is only about reaching a point with small gradient, which could be a saddle.
 
@@ -1331,6 +1490,18 @@ Steps scale linearly with \( \kappa \). Standardising features (zero mean, unit 
 > [!TLDR]
 > SGD replaces the full gradient with an unbiased estimate from a mini-batch: each step is \( n/B \) times cheaper but noisy. With a constant learning rate SGD converges fast to a **noise ball** whose size scales with \( \eta \sigma^2 / B \); to go further you must decay \( \eta \) (rates \( O(1/\sqrt{T}) \) convex, \( O(1/T) \) strongly convex). Larger batches reduce noise, but only help up to the **critical batch size** set by the **gradient noise scale** \( B_{\text{noise}} \approx \mathrm{tr}(\Sigma)/\|G\|^2 \); beyond it you waste examples.
 
+> [!DEF] Stochastic gradient descent (SGD)
+> Gradient descent that, at each step, estimates the gradient from a small random subset of the training examples instead of the whole dataset. Each step is far cheaper but noisy; on average the estimate equals the true gradient.
+
+> [!DEF] Mini-batch
+> The small random subset of training examples, of size \( B \) (the batch size), used to compute one stochastic gradient estimate and one parameter update.
+
+> [!DEF] Gradient noise scale
+> A measure of how noisy per-example gradients are relative to the true gradient: roughly the total variance of per-example gradients divided by the squared length of the true gradient, \( \mathrm{tr}(\Sigma)/\|G\|^2 \). It predicts the useful batch size.
+
+> [!DEF] Critical batch size
+> The batch size beyond which larger batches stop meaningfully reducing the number of optimizer steps needed, so the extra examples per step are mostly wasted compute. It is approximately the gradient noise scale.
+
 ## The problem
 
 Full-batch GD on a billion-token dataset computes a billion per-example gradients for **one** step. That is absurd when the first thousand examples already point roughly the right way. But using a sample makes each step random, and randomness changes everything: when to stop, how to set the learning rate, how big a batch to use, and even which minimum you land in.
@@ -1368,6 +1539,10 @@ $$
 \mathbb{E}[f(x_t)] - f^* \le (1 - \eta\mu)^t\big(f(x_0) - f^*\big) + \frac{\eta L \sigma^2}{2\mu B}
 $$
 
+> [!DEF] Learning-rate decay
+> A schedule that lowers the learning rate as training proceeds, so early large steps make fast progress and later small steps let the noisy iterates settle closer to a minimum.
+> *Example:* cosine decay from \( 3\times10^{-4} \) to near 0 over a training run.
+
 The first term is GD's linear convergence; the second is the **noise floor**. Halving \( \eta \) halves the floor but slows the approach. This is the whole logic of learning-rate decay: big steps to get close fast, then small steps to settle.
 
 > [!KEY] The classic rates
@@ -1387,6 +1562,9 @@ $$
 $$
 
 Assuming \( H \) is roughly a multiple of the identity gives the measurable **simple noise scale** \( B_{\text{simple}} = \mathrm{tr}(\Sigma)/\|G\|^2 \): noise power over signal power. Integrating over training gives the trade-off curve in the plot, \( (S/S_{\min} - 1)(E/E_{\min} - 1) = 1 \), with the critical batch \( B_{\text{crit}} \approx B_{\text{noise}} \).
+
+> [!DEF] Linear scaling rule
+> The heuristic that when you multiply the batch size by \( k \), you should multiply the learning rate by \( k \) too, which keeps training dynamics roughly unchanged as long as the batch stays well below the critical batch size.
 
 - For \( B \ll B_{\text{noise}} \): \( \eta_{\text{opt}} \propto B \), the **linear scaling rule** (Goyal et al., "Accurate, large minibatch SGD: training ImageNet in 1 hour", 2017).
 - As loss falls, \( \|G\| \) shrinks faster than \( \Sigma \), so \( B_{\text{noise}} \) **grows during training**. This is why large-batch training increases the batch over time (and why LLM runs ramp batch size).
@@ -1480,6 +1658,15 @@ Batch 20 is data-efficient but needs 11x the steps (slow wall-clock). Batch 2,00
 > [!TLDR]
 > Momentum reuses past gradients so progress accumulates along the flat valley floor while oscillations across it cancel. That cuts the step count from \( O(\kappa\log(1/\varepsilon)) \) to \( O(\sqrt{\kappa}\log(1/\varepsilon)) \), which is provably optimal (Polyak 1964 on quadratics, Nesterov 1983 for all smooth convex functions). **Adam** adds a per-coordinate step normalisation; it is the default for transformers, yet its original convergence proof was wrong, it can provably fail when \( \beta_2 \) is small, and plain L2 regularization inside it does not act like weight decay, which is why **AdamW** exists.
 
+> [!DEF] Momentum (optimization)
+> A modification of gradient descent that keeps a running "velocity", a decaying sum of past gradient steps, and moves along it, so consistent directions build up speed while back-and-forth oscillations cancel.
+
+> [!DEF] Nesterov accelerated gradient (NAG)
+> A momentum method that evaluates the gradient at the point the momentum is about to carry you to (a look-ahead), rather than at the current point. It achieves the fastest possible worst-case rate for smooth convex problems among gradient methods.
+
+> [!DEF] Adam (optimizer)
+> An adaptive optimizer that combines momentum (a running average of gradients) with a per-parameter step size set by dividing by the square root of a running average of squared gradients, plus a correction for the zero initialization of both averages.
+
 ## The problem
 
 The gradient descent lesson ended with a gap: GD needs about \( \kappa\ln(1/\varepsilon) \) steps, but Nesterov's lower bound says a first-order method could need only about \( \sqrt{\kappa}\ln(1/\varepsilon) \). At \( \kappa = 10^4 \) that is the difference between 10,000 steps and 100.
@@ -1549,6 +1736,9 @@ $$
 \theta_{t+1} = \theta_t - \eta\,\frac{\hat m_t}{\sqrt{\hat v_t} + \epsilon}
 $$
 
+> [!DEF] Preconditioning
+> Rescaling or rotating the gradient by a matrix before taking a step, \( x \leftarrow x - \eta P^{-1}\nabla f(x) \), so that the loss looks more like a round bowl in the new coordinates and all directions converge at similar speed.
+
 \( m \) is momentum (an average gradient), \( v \) an average **squared** gradient per coordinate, and the hats undo the bias of initialising both at zero. Three ways to read the update:
 
 1. **Diagonal preconditioner**: divide each coordinate by its typical gradient size. Note it uses \( \sqrt{\mathbb{E}g^2} \), not the curvature; it is not a Newton method.
@@ -1607,6 +1797,9 @@ For SGD the two are identical (up to rescaling \( \lambda \)); for Adam they are
 >     print(f"{kappa:5d} {steps(kappa,'gd'):7d} {steps(kappa,'nesterov'):9d} {steps(kappa,'hb'):10d} {np.sqrt(kappa):12.0f}")
 > ```
 > GD grows like \( \kappa \), both momentum methods like \( \sqrt{\kappa} \). Now perturb: add Gaussian noise of scale 0.01 to every gradient and watch the advantage disappear once the iterates hit the noise floor.
+
+> [!DEF] AMSGrad
+> A variant of Adam that never lets the running average of squared gradients decrease (it keeps the running maximum), so per-parameter steps cannot suddenly grow; this repairs Adam's known convergence counterexamples.
 
 > [!TRY] Adam can converge to the worst point
 > ```python
@@ -1674,6 +1867,18 @@ For SGD the two are identical (up to rescaling \( \lambda \)); for Adam they are
 > [!TLDR]
 > To minimise \( f \) subject to constraints, add each constraint to the objective with a price \( \lambda_i \ge 0 \) (the **Lagrangian**). Minimising over \( x \) for fixed prices gives the **dual function**, which is always a lower bound on the optimum (**weak duality**); for convex problems with a strictly feasible point the best lower bound is exact (**strong duality**, Slater). The optimum is then characterised by the four **KKT conditions**. The SVM dual, the kernel trick, support vectors, the closed-form RLHF policy and the natural gradient all fall out of this one machine.
 
+> [!DEF] Lagrangian
+> A function that folds the constraints of an optimization problem into its objective by adding each constraint multiplied by a "price" variable (a Lagrange multiplier), so the constrained problem can be studied as an unconstrained one.
+
+> [!DEF] Lagrange multiplier
+> The price variable attached to one constraint in a Lagrangian. At the optimum it measures how much the best objective value would improve if that constraint were loosened by one unit (its shadow price).
+
+> [!DEF] Dual problem (Lagrangian duality)
+> The companion optimization problem obtained by minimizing the Lagrangian over the original variables and then maximizing over the multipliers. Its value is always a lower bound on the original (primal) minimum, and equals it under mild conditions for convex problems.
+
+> [!DEF] Karush-Kuhn-Tucker conditions (KKT conditions)
+> Four conditions that characterize an optimum of a constrained problem: zero gradient of the Lagrangian (stationarity), all constraints satisfied, non-negative multipliers for inequality constraints, and a zero multiplier on every constraint that is not tight (complementary slackness).
+
 ## The problem
 
 Real objectives come with constraints: margins in an SVM, a KL budget in TRPO and RLHF, probabilities that must sum to 1 in maximum entropy, a trust region in second-order methods. Gradient descent alone does not know about them.
@@ -1714,6 +1919,9 @@ $$
 
 \( f_0 \) is the objective, \( f_i \) inequality constraints, \( h_j \) equality constraints, \( \lambda_i \ge 0 \) and \( \nu_j \) (any sign) their multipliers, \( g \) the **dual function**. Let \( p^* \) be the primal optimum.
 
+> [!DEF] Slater's condition
+> A simple check that guarantees strong duality (no gap between primal and dual optima) for a convex problem: there exists a point that satisfies every non-affine inequality constraint strictly, with room to spare.
+
 - **Weak duality**, always: for any feasible \( x \) and \( \lambda \ge 0 \), \( \mathcal{L}(x, \lambda, \nu) \le f_0(x) \) because the added terms are \( \le 0 \). So \( g(\lambda, \nu) \le p^* \), and the dual optimum \( d^* = \max_{\lambda \ge 0, \nu} g \le p^* \).
 - \( g \) is **concave even if the problem is not convex**: it is a pointwise infimum of functions affine in \( (\lambda, \nu) \).
 - **Strong duality** \( d^* = p^* \) holds for convex problems (convex \( f_0, f_i \), affine \( h_j \)) under **Slater's condition**: some \( x \) satisfies every non-affine inequality strictly.
@@ -1745,6 +1953,9 @@ For convex problems the KKT conditions are also **sufficient**: any point satisf
 
 ### The SVM dual
 
+> [!DEF] Support vector machine (SVM)
+> A linear classifier trained to separate two classes with the widest possible margin, allowing some points inside the margin at a cost \( C \) each (soft margin). The solution depends only on the few training points on or inside the margin, the support vectors.
+
 Soft-margin SVM: \( \min_{w, b, \xi} \frac{1}{2}\|w\|^2 + C\sum_i \xi_i \) s.t. \( y_i(w^\top x_i + b) \ge 1 - \xi_i \), \( \xi_i \ge 0 \). Multipliers \( \alpha_i \) (margins) and \( \mu_i \) (slacks). Stationarity in \( w, b, \xi_i \):
 
 $$
@@ -1756,6 +1967,10 @@ Substituting back eliminates \( w \) and \( \xi \):
 $$
 \max_{\alpha}\ \sum_i \alpha_i - \frac{1}{2}\sum_{i,j}\alpha_i\alpha_j y_i y_j\, x_i^\top x_j \quad \text{s.t.}\quad 0 \le \alpha_i \le C,\ \ \sum_i \alpha_i y_i = 0
 $$
+
+> [!DEF] Kernel trick
+> Replacing every inner product \( x_i^\top x_j \) in an algorithm by a kernel function \( k(x_i, x_j) \) that equals an inner product in some (possibly infinite-dimensional) feature space, so the algorithm becomes nonlinear without ever computing those features.
+> *Example:* the RBF kernel \( e^{-\|x_i - x_j\|^2/2\ell^2} \).
 
 The data appear only through inner products \( x_i^\top x_j \): replace them by a kernel \( k(x_i, x_j) \) and you get a nonlinear SVM for free. Complementary slackness sorts the points:
 
@@ -1849,6 +2064,18 @@ Any \( \lambda \ge 0 \) certifies a bound: \( \lambda = 0.5 \) gives \( g = 0.37
 > [!TLDR]
 > Newton's method divides the gradient by the curvature, \( \Delta = -H^{-1}\nabla f \), which makes it immune to the condition number and to linear reparameterization and gives **quadratic** convergence near a minimum (correct digits double every step). The **natural gradient** \( -F^{-1}\nabla L \) does the same with the Fisher information, measuring step size by how much the model's predictions change (KL) instead of how far the parameters move. Exact versions cost \( O(d^3) \); K-FAC and Shampoo make them practical with Kronecker-factored, per-layer approximations, and Adam is the crudest (diagonal) member of the family.
 
+> [!DEF] Newton's method
+> A second-order optimization method that, at each step, fits a quadratic bowl to the loss using its gradient and Hessian (curvature matrix) and jumps to that bowl's minimum: \( x \leftarrow x - H^{-1}\nabla f \).
+
+> [!DEF] Kullback-Leibler divergence (KL divergence)
+> A measure of how different a probability distribution \( q \) is from another distribution \( p \): \( \mathrm{KL}(p \Vert q) = \mathbb{E}_p[\log p - \log q] \). It is never negative, is zero only when the two match, and is not symmetric.
+
+> [!DEF] Fisher information
+> For a probabilistic model, the expected outer product of the gradient of the log-probability, with outcomes drawn from the model itself. It measures how sensitive the model's predictions are to each parameter direction and is the local curvature of the KL divergence between nearby models.
+
+> [!DEF] Natural gradient
+> The steepest-descent direction when step size is measured by how much the model's predicted distribution changes (KL divergence) rather than by how far the parameters move; it equals the ordinary gradient multiplied by the inverse Fisher information.
+
 ## The problem
 
 GD's speed depends on \( \kappa \), and \( \kappa \) depends on how you parameterize the model. Multiply one input feature by 100 and GD on logistic regression becomes thousands of times slower, though the set of functions it can represent is identical.
@@ -1858,6 +2085,9 @@ Gradients are also in the wrong units. A gradient is a rate (loss per unit param
 ## The intuition
 
 Newton fits a quadratic bowl to the loss at the current point and jumps to the bottom of that bowl. When the loss really is close to a bowl, one jump nearly finishes the job.
+
+> [!DEF] Quadratic convergence
+> Convergence in which the new error is proportional to the square of the old one, so near the optimum the number of correct digits roughly doubles every step.
 
 ```diagram
 {"type":"plot","title":"Newton on f(x) = eˣ − 2x: log10 of error","x":[0,5],"y":[-14,0.5],"xlabel":"iteration","ylabel":"log10 |x − ln 2|",
@@ -1889,6 +2119,9 @@ For a loss \( \ell(z, y) \) applied to network outputs \( z = f(x; \theta) \) wi
 $$
 \nabla^2_\theta \ell = J^\top \big(\nabla_z^2 \ell\big) J + \sum_k \frac{\partial \ell}{\partial z_k}\nabla^2_\theta z_k
 $$
+
+> [!DEF] Generalized Gauss-Newton matrix (GGN)
+> An approximation of a network's Hessian that keeps only the curvature of the loss with respect to the network's outputs, pulled back through the network's Jacobian: \( J^\top H_\ell J \). It is always positive semidefinite for convex losses.
 
 Dropping the second term (small near a good fit) leaves the **generalized Gauss–Newton** matrix \( G = J^\top H_\ell J \), positive semidefinite whenever \( \ell \) is convex in \( z \).
 
@@ -1925,6 +2158,9 @@ The KKT stationarity condition from the previous lesson gives \( \nabla L + \lam
  {"label":"SGD: P = I / η","sub":"O(d)","tag":"cheap"}],
  "caption":"Moving down trades fidelity to the curvature for cost; Kronecker factorisation is the sweet spot for large layers."}
 ```
+
+> [!DEF] Kronecker product
+> An operation \( A \otimes G \) that builds a large block matrix from two smaller ones by multiplying every entry of \( A \) by the whole matrix \( G \). Its inverse is \( A^{-1} \otimes G^{-1} \), so a huge matrix with this structure can be inverted cheaply.
 
 - **Hessian-free** (Martens, ICML 2010): solve \( Hv = -\nabla L \) by conjugate gradient, using Hessian-vector products that cost about two backward passes (Pearlmutter's trick).
 - **K-FAC** (Martens and Grosse, ICML 2015): a linear layer \( s = Wa \) has gradient \( \nabla_W = g\,a^\top \), with \( g = \partial\ell/\partial s \). Its Fisher block is \( \mathbb{E}[aa^\top \otimes gg^\top] \approx A \otimes G \) with \( A = \mathbb{E}[aa^\top] \), \( G = \mathbb{E}[gg^\top] \). Since \( (A \otimes G)^{-1} = A^{-1} \otimes G^{-1} \), the update is \( \Delta W = -\eta\, G^{-1}\nabla_W A^{-1} \): invert a \( d_{\text{in}} \times d_{\text{in}} \) and a \( d_{\text{out}} \times d_{\text{out}} \) matrix instead of a \( (d_{\text{in}}d_{\text{out}})^2 \) one.
@@ -2020,6 +2256,19 @@ Note step 1 **overshoots** (the quadratic model at 0 is poor); after that the er
 > [!TLDR]
 > Classical theory predicts a U-shaped test error: too few parameters underfit, too many overfit. Modern models live far past the point where they can **interpolate** (fit training data exactly), and their test error comes back down: **double descent**, with a spike exactly at the interpolation threshold. The resolution is that when infinitely many solutions fit the data, the **training algorithm** chooses one, and GD's choice is a simple one: minimum norm for least squares, maximum margin for separable classification. Capacity alone does not decide generalization; capacity **plus the algorithm's implicit bias** does.
 
+> [!DEF] Overparameterization
+> Using a model with more adjustable parameters than training examples (or than needed to fit them), so that many different parameter settings fit the training data perfectly.
+
+> [!DEF] Interpolation
+> Fitting every training example exactly, reaching zero training error, even when the labels contain noise. The interpolation threshold is the model or sample size at which this first becomes possible.
+
+> [!DEF] Double descent
+> A test-error curve that first falls, then rises to a peak at the interpolation threshold, then falls again as model size (or training time) keeps growing, instead of following the classical U shape.
+
+> [!DEF] Implicit regularization (implicit bias)
+> The preference of a training algorithm, together with its initialization, for particular solutions among the many that fit the data, without any penalty written into the loss.
+> *Example:* gradient descent from zero on least squares returns the smallest-norm solution.
+
 ## The problem
 
 Zhang, Bengio, Hardt, Recht and Vinyals ("Understanding deep learning requires rethinking generalization", ICLR 2017) trained standard image networks on CIFAR-10 with the labels **replaced by random noise**. The networks reached zero training error anyway. The same architectures on the real labels generalize well.
@@ -2049,6 +2298,9 @@ Least squares \( \min_w \frac{1}{2n}\|Xw - y\|^2 \) with \( p > n \) has infinit
 $$
 w_{\text{mn}} = X^\top(XX^\top)^{-1}y = X^{+}y = \arg\min\{\|w\|_2 : Xw = y\}
 $$
+
+> [!DEF] Pseudo-inverse (Moore-Penrose inverse)
+> A generalization of the matrix inverse to matrices that are not square or not invertible, written \( X^+ \). For a system \( Xw = y \) with many solutions, \( X^+ y \) is the solution with the smallest length.
 
 where \( X^+ \) is the pseudo-inverse. No penalty term was written anywhere: the bias comes from the algorithm and the initialization. That is **implicit regularization**.
 
@@ -2164,6 +2416,18 @@ Going from 55 to 100 samples makes the min-norm estimator **worse**, from 3.5 to
 > [!TLDR]
 > Three lenses on which solution training finds. **Sharpness** (top Hessian eigenvalue at the minimum): GD can only settle in minima with sharpness \( \le 2/\eta \), so the learning rate selects flatness; whether flatness causes generalization is genuinely contested. **NTK vs feature learning**: infinitely wide networks in the standard "NTK" scaling train like a fixed kernel (provable but too weak to explain deep learning); other scalings (mean-field, \( \mu \)P) keep features moving. **Edge of stability**: in real full-batch training, sharpness rises until it hits \( 2/\eta \) and then hovers there while the loss keeps falling non-monotonically, contradicting the classical step-size theory.
 
+> [!DEF] Sharpness
+> A measure of how steeply curved the loss is around a solution, usually the largest eigenvalue of the Hessian there. A sharp minimum is a narrow valley; a flat minimum is a wide one where small weight changes barely raise the loss.
+
+> [!DEF] Edge of stability (EoS)
+> The empirical regime in full-batch gradient descent where sharpness rises during training until it reaches about \( 2/\eta \), the classical stability limit, and then hovers there while the loss keeps decreasing, though not monotonically.
+
+> [!DEF] Neural tangent kernel (NTK)
+> The kernel \( \Theta(x, x') = \nabla_\theta f(x)^\top \nabla_\theta f(x') \) built from a network's parameter gradients at two inputs. In a particular infinite-width limit it stays fixed during training, so the network trains exactly like kernel regression with this kernel.
+
+> [!DEF] Maximal update parameterization (muP)
+> A rule for scaling initialization, layer multipliers and per-layer learning rates with network width so that every layer's features keep changing by a constant amount per step as width grows. It makes the best hyperparameters roughly width-independent.
+
 ## The problem
 
 The previous lesson said "the algorithm picks among many solutions". Which one, and why does it generalize? The GD lesson said steps above \( 2/L \) diverge, yet practitioners routinely use learning rates where \( \eta \cdot \lambda_{\max} > 2 \) and training works. And people argue whether huge networks "just" act like kernel machines. These three questions are tightly linked, and each has a precise, testable formulation.
@@ -2191,6 +2455,9 @@ Near a minimum \( \theta^* \) with Hessian \( H \), GD is \( \theta - \theta^* \
 
 ### Flat minima and generalization: the honest status
 
+> [!DEF] Sharpness-aware minimization (SAM)
+> A training method that minimizes the worst-case loss within a small ball around the current weights, approximated by first stepping uphill along the gradient and then taking the descent step using the gradient at that perturbed point. It aims to find flat minima.
+
 - **For**: Hochreiter and Schmidhuber (1997) argued flat minima need fewer bits to specify (an MDL argument). Keskar et al. (ICLR 2017) found large-batch training reaches sharper minima that generalize worse. PAC-Bayes makes it rigorous-ish: if you can add noise of scale \( s \) to the weights without raising the loss, the posterior can be wide, \( \mathrm{KL}(Q\|P) \) is small, and the bound is tight (Dziugaite and Roy, 2017). Jiang et al. (ICLR 2020) found sharpness-based measures among the best predictors of generalization.
 - **Against**: Dinh, Pascanu, Bengio and Bengio ("Sharp minima can generalize for deep nets", ICML 2017): for ReLU nets, scaling one layer by \( \alpha \) and the next by \( 1/\alpha \) leaves the function unchanged but makes the Hessian arbitrarily sharp. Raw sharpness is not invariant, so it cannot be the cause by itself. Andriushchenko et al. (ICML 2023) found even reparameterization-invariant sharpness correlates poorly with generalization in modern settings (transformers, fine-tuning).
 - **SAM** (Foret et al., ICLR 2021) minimises \( \max_{\|\epsilon\| \le \rho} L(\theta + \epsilon) \), approximated by one ascent step \( \epsilon = \rho\nabla L/\|\nabla L\| \) then a descent step at \( \theta + \epsilon \). It improves accuracy in many vision settings, but the improvement may come from mechanisms other than reaching flatter minima.
@@ -2214,6 +2481,12 @@ f(x; \theta) \approx f(x; \theta_0) + \nabla_\theta f(x; \theta_0)^\top(\theta -
 $$
 
 \( \Theta \) is the **neural tangent kernel**. Jacot, Gabriel and Hongler (NeurIPS 2018) showed that in the infinite-width limit with "NTK parameterization" (each layer's output scaled by \( 1/\sqrt{\text{width}} \)), \( \Theta \) is deterministic and **constant during training**. GD on squared loss is then exactly kernel regression: on the training set, \( f_t - y = e^{-\eta\Theta t}(f_0 - y) \). This gives clean proofs that wide nets reach zero training loss (Du et al., ICLR 2019; Allen-Zhu, Li and Song, ICML 2019).
+
+> [!DEF] Lazy training
+> A training regime in which the weights move so little from their initial values that the network behaves like its first-order linear approximation, so its internal features stay essentially fixed.
+
+> [!DEF] Feature learning
+> The opposite of lazy training: a network's hidden representations change substantially during training to fit the task, rather than staying at their random initial values.
 
 ```diagram
 {"type":"compare","title":"Two infinite-width limits","cols":[
@@ -2328,6 +2601,20 @@ The loss rises 15-fold (a **catapult**, Lewkowycz et al., 2020) while sharpness 
 > [!TLDR]
 > Language-model loss falls as a smooth **power law** in parameters \( N \), training tokens \( D \) and compute \( C \approx 6ND \), over many orders of magnitude. Given a compute budget, minimising the fitted law \( L = E + A/N^\alpha + B/D^\beta \) subject to \( 6ND = C \) is a two-line Lagrangian problem whose answer is \( N_{\text{opt}} \propto C^{\beta/(\alpha+\beta)} \). Kaplan et al. (2020) concluded "grow \( N \) much faster than \( D \)"; Hoffmann et al. (Chinchilla, 2022) found \( N \) and \( D \) should grow **equally**, about 20 tokens per parameter. The difference came from methodology, and today's models deliberately train far past that point because inference, not training, dominates cost.
 
+> [!DEF] Scaling law
+> An empirical formula, usually a power law, that predicts a model's loss from the resources used to train it, such as parameter count, number of training tokens and compute, and holds over many orders of magnitude.
+> *Example:* \( L = E + A/N^\alpha + B/D^\beta \).
+
+> [!DEF] Power law
+> A relationship of the form \( y = c\,x^{-k} \): multiplying \( x \) by a fixed factor always multiplies \( y \) by the same factor, so it appears as a straight line on a log-log plot.
+
+> [!DEF] Compute-optimal training
+> Choosing model size and number of training tokens to reach the lowest loss for a fixed training compute budget, rather than fixing one and scaling only the other.
+
+> [!DEF] FLOP (floating-point operation)
+> One basic arithmetic operation, such as an addition or a multiplication, on floating-point numbers; training compute is counted in total FLOPs.
+> *Example:* training a 70B-parameter model on 1.4T tokens costs about \( 6 \times 70\text{B} \times 1.4\text{T} \approx 5.9 \times 10^{23} \) FLOPs.
+
 ## The problem
 
 You have \( 10^{24} \) FLOPs. A 1T-parameter model on 170B tokens, or a 70B model on 2.4T tokens, or a 10B model on 17T tokens? Each costs the same. Training even one is expensive, so you need to predict the winner from small experiments. Scaling laws are that prediction tool, and the first major LLM error they corrected (undertrained models like GPT-3 and Gopher) cost the field a lot of compute.
@@ -2365,6 +2652,9 @@ $$
 Here \( N \) counts **non-embedding** parameters, and \( N_c, D_c \) are fitted constants. Their compute-efficient frontier gave \( N_{\text{opt}} \propto C^{0.73} \), \( D_{\text{opt}} \propto C^{0.27} \): spend most extra compute on size. GPT-3 (175B parameters, 300B tokens, 1.7 tokens per parameter) followed this advice.
 
 ### Chinchilla (Hoffmann et al., 2022)
+
+> [!DEF] IsoFLOP curve
+> A plot of final loss against model size for training runs that all use the same total compute, so smaller models see proportionally more tokens. Its minimum marks the compute-optimal model size for that budget.
 
 "Training compute-optimal large language models" trained over 400 models from 70M to 16B parameters with the learning-rate schedule matched to each run's length, and estimated the optimum three ways: (1) the lowest loss envelope across runs, (2) the minima of IsoFLOP curves, (3) fitting
 
@@ -2439,6 +2729,9 @@ Hoffmann et al.'s own parametric fit is **inconsistent** with their headline 70B
 > ```
 > The closed form matches the grid exactly. Note how the tokens-per-parameter ratio drifts with \( C \) when \( \alpha \ne \beta \). The last line prices over-training: the 8B model on 15T tokens loses only about 0.03 to 0.05 nats against the compute-optimal model of 45B to 80B parameters, while being 5x to 10x cheaper per generated token.
 
+> [!DEF] Over-training
+> Training a model on many more tokens than the compute-optimal amount for its size, accepting slightly worse loss per training FLOP to get a smaller model that is cheaper to run at inference time.
+
 > [!PITFALL] "Chinchilla-optimal is what you should train"
 > Chinchilla minimises **training** compute for a target loss. If the model will serve trillions of tokens, a smaller model trained much longer minimises total cost (Sardana, Portes, Doubov and Frankle, "Beyond Chinchilla-optimal", ICML 2024). That is why Llama 3 8B saw about 1,900 tokens per parameter, and why its loss was still falling log-linearly at the end (Meta, 2024).
 
@@ -2483,6 +2776,18 @@ Hoffmann et al.'s own parametric fit is **inconsistent** with their headline 70B
 > [!TLDR]
 > A probabilistic model is a compressor: an outcome of probability \( p \) can be encoded in \( -\log_2 p \) bits, so log loss **is** code length. The **Minimum Description Length** principle picks the hypothesis that compresses the data best, counting the bits to describe the hypothesis itself; this yields rigorous Occam and **PAC-Bayes** generalization bounds, the only bounds known to be non-vacuous for real deep networks. The **information bottleneck** story ("networks generalize by compressing their representations") is a different, much weaker claim: its key empirical evidence did not survive scrutiny, and it should be cited as a hypothesis, not a result.
 
+> [!DEF] Minimum description length principle (MDL)
+> A model-selection rule that prefers the hypothesis giving the shortest total description of the data: the bits needed to describe the model plus the bits needed to describe the data with the model's help.
+
+> [!DEF] PAC-Bayes bound
+> A generalization bound for a randomized predictor, a distribution \( Q \) over weights chosen after seeing data, whose complexity term is the KL divergence from \( Q \) to a prior \( P \) fixed before seeing data.
+
+> [!DEF] Mutual information
+> The amount of information two random variables share: how much knowing one reduces uncertainty about the other, \( I(X; Y) = \mathrm{KL}(p(x,y) \Vert p(x)p(y)) \). It is zero exactly when they are independent.
+
+> [!DEF] Information bottleneck (IB)
+> An objective for learning a representation \( T \) of an input \( X \) that keeps as much information as possible about a target \( Y \) while discarding as much as possible about \( X \) itself, trading off the two mutual informations with a weight \( \beta \).
+
 ## The problem
 
 "Simpler models generalize better" is folklore until you say what "simple" means. Parameter count fails (previous lessons). Information theory offers a precise currency, **bits**, for both simplicity and fit, and turns Occam's razor into theorems. It also produces some of the most over-claimed ideas in deep learning theory. You need to tell the two apart.
@@ -2508,7 +2813,14 @@ Imagine sending a dataset over an expensive line to a friend who already has the
 
 ### Codes are probabilities
 
+> [!DEF] Prefix-free code
+> A way of encoding symbols as bit strings in which no codeword is the start of another, so a stream of codewords can be decoded unambiguously without separators.
+> *Example:* {0, 10, 110, 111}.
+
 **Kraft inequality**: a prefix-free code with lengths \( \ell(z) \) exists iff \( \sum_z 2^{-\ell(z)} \le 1 \). So code lengths and (sub-)probability distributions are the same object: \( \ell(z) = -\log_2 p(z) \), and arithmetic coding achieves this to within 2 bits for a whole sequence. Consequences:
+
+> [!DEF] Entropy (information theory)
+> The average number of bits (or nats) needed to encode outcomes of a random variable with the best possible code, \( H(p) = \mathbb{E}_p[-\log p(z)] \); a measure of its unpredictability. Cross-entropy is the average code length when you use a model \( q \) instead of the true \( p \).
 
 - Cross-entropy training loss is literally the average compressed size of the labels, in nats (divide by \( \ln 2 \) for bits).
 - Minimising expected code length = minimising \( \mathbb{E}[-\log q] = H(p) + \mathrm{KL}(p\|q) \): you cannot beat the entropy, and every nat above it is model error.
@@ -2534,6 +2846,9 @@ $$
 \( \mathrm{KL}(Q\|P) \) plays the role of \( \ell(h)\ln 2 \). A wide posterior that still fits (a **flat** minimum) has small KL, which is the rigorous form of the flat-minima argument. Dziugaite and Roy (UAI 2017) optimised \( Q \) directly and got the first **non-vacuous** bound for a deep net on MNIST; compression-based versions followed at ImageNet scale (Zhou et al., ICLR 2019) and for LLMs (Lotfi et al., ICML 2024).
 
 ### Prequential (online) MDL
+
+> [!DEF] Prequential coding
+> A way to measure how well a learner compresses a dataset: encode the examples one at a time, each using the model trained only on the examples before it, and add up the bits. Models that overfit pay through poor early predictions.
 
 Encode the data one point at a time, each with the model trained on the points before it: \( L_{\text{preq}} = \sum_t -\log_2 p(y_t \mid x_t;\ \hat\theta(z_{<t})) \). No separate model cost is needed: an overfitting model pays through bad early predictions. Blier and Ollivier (NeurIPS 2018) showed deep nets are excellent prequential compressors of their training data, even though naive two-part or variational codes for their weights are huge.
 
@@ -2648,6 +2963,9 @@ So test error \( \le 2\% + 5.9\% = 7.9\% \) with 95% confidence. With \( 10^6 \)
 
 > [!TLDR]
 > A review deck for the whole track: one-line answers to the theory and optimization questions that come up in research discussions, paper reading groups and interviews, plus a back-of-envelope calculator and a checklist for reading any theory paper. Answer each out loud in under 30 seconds before reading the answer.
+
+> [!DEF] Vacuous bound
+> A guarantee that is mathematically true but says nothing useful because its value is no better than a trivial answer, for example a bound on error probability that exceeds 1. A non-vacuous bound falls below that trivial value.
 
 ## How to use this lesson
 

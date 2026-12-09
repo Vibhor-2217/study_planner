@@ -4,6 +4,18 @@
 > [!TLDR]
 > Every ML-systems question reduces to four budgets: **FLOPs** (tensor-core math), **bytes** (memory traffic), **communication** (bytes between chips) and **overhead** (time spent not doing either). This track teaches you to estimate each from first principles, then shows how kernels, parallelism schemes and serving systems trade one budget for another.
 
+> [!DEF] Graphics processing unit (GPU)
+> A processor built from many simple cores that run the same instructions on different data in parallel, plus its own on-board memory; it gives far more arithmetic per second than a CPU on regular, parallel work such as matrix multiplication.
+
+> [!DEF] Kernel (GPU kernel)
+> A single function that the CPU launches to run on the GPU, executed by thousands of threads in parallel; a model's forward pass is a sequence of many kernel launches (matmuls, norms, attention, and so on).
+
+> [!DEF] Tensor core
+> A specialised unit inside each GPU compute block that performs a small matrix multiply-accumulate in one instruction, in low-precision formats such as bf16 or fp8; it provides almost all of a modern GPU's advertised FLOP/s.
+
+> [!DEF] High-bandwidth memory (HBM)
+> The GPU's main memory: stacked DRAM chips sitting next to the processor that hold weights, activations and the KV cache, with very high but finite bandwidth (about 3.35 TB/s on an H100 SXM).
+
 ## The problem
 
 You can train or serve a model with a library call. But when a run is 3× slower than it should be, or a serving bill is 5× too high, the library cannot tell you why.
@@ -29,6 +41,10 @@ A dish is slow because the chefs are busy (compute-bound), because they wait for
 
 ## How it works: one equation for everything
 
+> [!DEF] Floating-point operation (FLOP)
+> One arithmetic operation, an add or a multiply, on floating-point numbers. FLOPs count the work a step needs; FLOP/s (per second) measures how fast hardware can do it.
+> *Example:* multiplying an \( m\times k \) matrix by a \( k\times n \) matrix takes \( 2mkn \) FLOPs.
+
 A useful first-order model of any step (a kernel, a layer, a training iteration) is:
 
 $$
@@ -53,6 +69,9 @@ Here \( F \) is the FLOPs the step needs, \( \pi \) the peak FLOP/s of the hardw
 ```
 
 ## Worked example: is one decode step fast or slow?
+
+> [!DEF] Decode step
+> One iteration of text generation in which the model, given everything so far, produces exactly one new token per sequence; generating a 500-token reply takes 500 decode steps.
 
 A 70B-parameter model in bf16 has 140 GB of weights. Generating one token for one user multiplies every weight once: about \( 2 \times 70\text{B} = 140 \) GFLOP.
 
@@ -115,6 +134,19 @@ Memory wins by a factor of about 300. So a single-user decode step is memory-bou
 
 > [!TLDR]
 > A GPU is ~100+ independent processors (**SMs**), each juggling dozens of 32-thread **warps** so that while one warp waits for memory another computes. Nearly all deep-learning FLOPs run on **tensor cores**, matrix-multiply units that are ~15× faster than the ordinary cores. Memory is a steep pyramid: kilobytes of registers and shared memory per SM, tens of megabytes of L2, tens to hundreds of gigabytes of HBM.
+
+> [!DEF] Streaming multiprocessor (SM)
+> One of the GPU's ~100+ independent processors, each with its own warp schedulers, registers, shared memory and tensor cores; a kernel's thread blocks are distributed across the SMs.
+> *Example:* an H100 SXM has 132 SMs.
+
+> [!DEF] Warp
+> A group of 32 GPU threads that the hardware schedules together and that execute the same instruction at the same time on different data; it is the basic unit of execution on an SM.
+
+> [!DEF] Shared memory
+> A small, very fast on-chip memory (SRAM, static RAM built into the chip) inside each SM, managed explicitly by the kernel's code and shared by the threads of one block; fast kernels load data tiles into it once and reuse them many times.
+
+> [!DEF] Memory hierarchy
+> The layered set of memories a processor uses, from tiny and very fast (registers, on-chip SRAM) through medium (cache) to large and slow (HBM, then other GPUs and CPU RAM); each level down holds more but delivers fewer bytes per second.
 
 ## The problem
 
@@ -190,9 +222,16 @@ Shared memory is software-managed SRAM: your kernel explicitly loads tiles into 
 
 ## Worked example: how much must be in flight?
 
+> [!DEF] Little's law
+> A rule from queueing theory: the average number of items in a system equals their arrival rate times how long each stays. For memory it means bytes in flight = bandwidth × latency.
+
 Little's law: data in flight = bandwidth × latency. HBM latency is several hundred nanoseconds; take about 600 ns as an order-of-magnitude figure.
 
 To sustain 3.35 TB/s you need \( 3.35\text{e12} \times 600\text{e-9} \approx 2 \) MB of outstanding loads, about 15 KB per SM. One warp loading 16 bytes per thread has 512 B in flight, so each SM needs roughly 30 such warps' worth of outstanding loads, or fewer warps each issuing several independent loads.
+
+> [!DEF] Occupancy
+> The number of warps resident on an SM compared with the maximum it can hold; higher occupancy gives the scheduler more ready warps to switch to while others wait on memory.
+> *Example:* 32 resident warps on an H100 SM (maximum 64) is 50% occupancy.
 
 That is why GPUs need many resident warps (**occupancy**) or deep asynchronous pipelines (TMA, `cp.async`): latency is hidden by parallelism, not removed.
 
@@ -266,6 +305,18 @@ That is why GPUs need many resident warps (**occupancy**) or deep asynchronous p
 > [!TLDR]
 > Any piece of GPU work is slow for one of three reasons: the math units are saturated (**compute-bound**), the data cannot arrive fast enough (**memory-bound**), or the GPU sits idle waiting for the CPU to tell it what to do (**overhead-bound**). Each regime has a different cure, and applying the wrong one does nothing. The framing is Horace He's *Making Deep Learning Go Brrrr From First Principles* (2022).
 
+> [!DEF] Compute-bound
+> Describes work whose running time is set by how fast the arithmetic units (tensor cores) can do the math; making data arrive faster would not speed it up, only faster or fewer FLOPs would.
+
+> [!DEF] Memory-bound (bandwidth-bound)
+> Describes work whose running time is set by how fast data can be moved between HBM and the processor; the arithmetic units spend much of their time waiting, so only moving fewer bytes helps.
+
+> [!DEF] Overhead-bound
+> Describes work whose running time is dominated by fixed costs outside the GPU's math and memory traffic, typically the CPU-side time to issue each kernel, so the GPU sits idle between tiny kernels.
+
+> [!DEF] Kernel launch overhead
+> The fixed CPU-side time, typically a few microseconds through Python and a framework like PyTorch, needed to issue one kernel to the GPU, paid no matter how little work the kernel does.
+
 ## The problem
 
 Someone says "the model is slow, let's use fp8". If the step is overhead-bound (tiny kernels launched from Python), fp8 halves a cost that was not the bottleneck and the step time does not move.
@@ -292,7 +343,15 @@ Time is set by \( F / \pi_{\text{achieved}} \). Only matmuls (and convolutions) 
 
 ### Memory-bound
 
+> [!DEF] Arithmetic intensity
+> The number of FLOPs a piece of work performs per byte it moves to or from memory; low intensity means the work is limited by bandwidth, high intensity means it can keep the math units busy.
+> *Example:* adding two bf16 vectors does 1 FLOP per 6 bytes, an intensity of about 0.17.
+
 Time is set by \( B / \beta \). An elementwise op on \( n \) bf16 values reads and writes about \( 4n \) bytes and does a handful of FLOPs per element. Its arithmetic intensity is far below the hardware's ridge point.
+
+> [!DEF] Kernel fusion
+> Combining several operations that would each be a separate kernel into one kernel, so intermediate results stay in registers or shared memory instead of being written to HBM and read back.
+> *Example:* bias add, GELU and a residual add done in one pass over the data.
 
 > [!KEY] Elementwise FLOPs are almost free
 > H100's CUDA cores do about 67 TFLOP/s fp32; HBM moves 3.35 TB/s. A unary bf16 op moves 4 bytes per element, so it stays memory-bound until it does about \( 67\text{e12} \times 4 / 3.35\text{e12} \approx 80 \) FLOPs per element. Fusing GELU, bias add, dropout and a residual into one kernel costs the same time as the read and write alone.
@@ -401,6 +460,19 @@ Here \( t_{\text{launch}} \) is the CPU-side cost to issue the op (a few microse
 > [!TLDR]
 > **Arithmetic intensity** is FLOPs per byte moved. The **roofline** says attainable throughput is the smaller of peak compute and bandwidth × intensity. On an H100 the crossover (**ridge point**) is about 295 FLOP/byte in bf16, so anything doing fewer FLOPs per byte is memory-bound. A matmul's intensity grows with its smallest dimension, which is why batch size decides whether LLM inference is cheap.
 
+> [!DEF] Roofline model
+> A simple performance model that bounds the speed of a piece of work by the smaller of two ceilings: the hardware's peak FLOP/s, and its memory bandwidth multiplied by the work's arithmetic intensity.
+
+> [!DEF] Ridge point
+> The arithmetic intensity at which a chip's bandwidth ceiling meets its compute ceiling, equal to peak FLOP/s divided by bandwidth; work below it is memory-bound, work above it can be compute-bound.
+> *Example:* H100 SXM in bf16: 989 TFLOP/s ÷ 3.35 TB/s ≈ 295 FLOP/byte.
+
+> [!DEF] General matrix multiply (GEMM)
+> The standard dense matrix-multiplication routine \( C = AB \) (optionally scaled and added to an existing C); almost all of a transformer's FLOPs are GEMMs.
+
+> [!DEF] Matrix-vector multiply (GEMV)
+> A GEMM in which one operand is a single vector, so every weight is read once to do only two FLOPs; batch-1 decoding of an LLM is a chain of GEMVs.
+
 ## The problem
 
 "Is this kernel fast?" has no answer without a reference. 400 TFLOP/s is excellent for attention and terrible for a large matmul; 2 TFLOP/s is terrible for a matmul and perfect for a vector add.
@@ -488,6 +560,9 @@ The batch-512 row is why serving systems fight so hard to batch requests: the sa
 > [!PITFALL] Counting bytes that never reach HBM
 > The roofline uses traffic to the level you are modelling. If a tile is reused from shared memory or L2, it is not HBM traffic. A naive matmul's "bytes" depend on cache behaviour, which is why the ideal formula (each matrix touched once) is a lower bound.
 
+> [!DEF] Tile (tiling)
+> A small rectangular sub-block of a matrix that a GPU thread block loads into fast on-chip memory and works on as a unit; tiling a matmul lets each loaded value be reused many times before it is evicted.
+
 > [!DEEP] Hierarchical rooflines, tile intensity and what kernels really achieve
 > - **One roof per memory level.** You can draw a roofline for L2 (~6.5 TB/s measured) and shared memory (~31 TB/s aggregate). A kernel is limited by whichever level it saturates first. Nsight Compute's roofline chart plots exactly this.
 > - **Tile intensity.** Inside a matmul kernel, a block computing a \( T_m \times T_n \) output tile streams \( T_m \times T_k \) and \( T_k \times T_n \) operand tiles from HBM per step: intensity \( \approx 2T_mT_n T_k / (2T_k(T_m+T_n)) = T_mT_n/(T_m+T_n) \) FLOP/byte in bf16. A 128×128 tile gives 64; 128×256 gives 85. That is below the 295 ridge, so tiles alone do not make the kernel compute-bound from HBM: the 50 MB L2 cache absorbs most of the re-reads, which is why kernels order their tile traversal for L2 reuse ("swizzling" or grouped ordering).
@@ -520,6 +595,18 @@ The batch-512 row is why serving systems fight so hard to batch requests: the sa
 
 > [!TLDR]
 > In CUDA you write a function (a **kernel**) for one thread and launch it over a **grid** of **blocks** of threads. Blocks are scheduled onto SMs; threads in a block share fast shared memory; threads run 32 at a time as **warps**. Two rules decide most of your performance: neighbouring threads must touch neighbouring addresses (**coalescing**), and each SM must hold enough warps to hide memory latency (**occupancy**).
+
+> [!DEF] CUDA
+> NVIDIA's programming platform for its GPUs: an extension of C++ in which you write kernels as code for a single thread, plus a runtime library for allocating GPU memory, copying data and launching kernels.
+
+> [!DEF] Thread block (block)
+> A group of up to 1,024 GPU threads from one kernel launch that always runs on a single SM, so its threads can share that SM's shared memory and wait for each other at barriers.
+
+> [!DEF] Grid
+> The full set of thread blocks created by one kernel launch; blocks in a grid may run in any order and on any SM, so they must not depend on each other.
+
+> [!DEF] Memory coalescing
+> The hardware combining the 32 memory accesses of a warp into as few memory transactions as possible; it works best when neighbouring threads read neighbouring addresses, so that every fetched byte is used.
 
 ## The problem
 
@@ -723,6 +810,18 @@ Is 50% bad? Not necessarily. A matmul kernel keeps big tiles in registers on pur
 > [!TLDR]
 > A naive matmul kernel fetches every input element from memory \( N \) times. **Tiling** loads a tile into shared memory once and lets a whole block reuse it, cutting global traffic by the tile size; **register tiling** then lets each thread reuse values from shared memory many times. On a laptop GPU these two ideas take a kernel from 0.4 to 3.1 TFLOP/s, about 60% of cuBLAS. Every fast GPU kernel, FlashAttention included, is this pattern.
 
+> [!DEF] Register tiling
+> A kernel technique in which each thread computes a small block of outputs (for example 8×8) held in its own registers, so every value it loads from shared memory is reused for many multiply-adds.
+
+> [!DEF] Fused multiply-add (FMA)
+> A single hardware instruction that computes \( a \times b + c \) with one rounding step; it counts as 2 FLOPs and is the basic step of every matrix multiplication.
+
+> [!DEF] Double buffering
+> Using two buffers so that the next tile of data is loaded into one while the processor computes on the other, hiding memory latency behind computation; with more buffers it is called a multi-stage pipeline.
+
+> [!DEF] cuBLAS
+> NVIDIA's library of tuned linear-algebra kernels (GEMM and related routines) for its GPUs; it is the performance reference that hand-written matmul kernels are compared against.
+
 ## The problem
 
 For \( C = AB \) with \( N \times N \) matrices, the naive kernel gives each thread one output and loops over \( k \): it loads a row of \( A \) and a column of \( B \), so \( 2N \) loads for \( 2N \) FLOPs. Each value is fetched \( N \) times across the grid.
@@ -799,6 +898,9 @@ Why did shared-memory tiling alone help so little? The naive kernel already got 
 The NumPy model of tiling confirms the traffic arithmetic: for \( N = 256 \), tiles of 4, 16 and 64 cut global loads by exactly 4×, 16× and 64×.
 
 ## In code
+
+> [!DEF] Bank conflict (shared memory)
+> A slowdown that happens when two or more threads of a warp access different addresses that fall in the same one of shared memory's 32 banks, forcing those accesses to be served one after another instead of in parallel.
 
 > [!CODE] The shared-memory tiled kernel
 > ```cpp
@@ -912,6 +1014,15 @@ The NumPy model of tiling confirms the traffic arithmetic: for \( N = 256 \), ti
 > [!TLDR]
 > **Triton** (Tillet, Kung and Cox, MAPL 2019; open-sourced by OpenAI in 2021) lets you write a GPU kernel as a Python function that operates on **blocks** of data instead of single threads. The compiler handles coalescing, shared memory, warp layout and tensor-core instructions. You get within reach of hand-written CUDA for fused, memory-bound ops in a few dozen lines, which is why `torch.compile` generates Triton.
 
+> [!DEF] Triton
+> A Python-embedded language and compiler for writing GPU kernels in which you program operations on whole blocks of data rather than individual threads, and the compiler decides thread layout, shared-memory use, coalescing and tensor-core instructions.
+
+> [!DEF] Program instance (Triton)
+> One copy of a Triton kernel launched over the grid, identified by `tl.program_id`, that processes one block of data; it plays the role a whole CUDA thread block plays.
+
+> [!DEF] Autotuning
+> Automatically benchmarking a kernel under several candidate settings (block sizes, number of warps, pipeline depth) on the actual input shapes and hardware, then keeping the fastest.
+
 ## The problem
 
 Most of a transformer's non-matmul time goes to small memory-bound ops: softmax, norms, activations, rotary embeddings, loss. Each one, run separately, reads and writes HBM. Fusing them needs a custom kernel.
@@ -942,6 +1053,9 @@ A Triton kernel is a function decorated with `@triton.jit`. You launch a 1-D to 
 > In Triton, a program instance is the unit you think in, and its data lives in registers or shared memory, never in HBM between operations. Anything you compute inside one program is fused for free.
 
 ### Grouped ordering for matmul
+
+> [!DEF] L2 cache
+> A hardware-managed on-chip cache shared by all SMs of a GPU (50 MB on H100), sitting between the SMs and HBM; data that is read again while still in L2 does not cost HBM bandwidth.
 
 A matmul kernel launches one program per output tile. If programs run in row-major order, the first wave touches one row of \( A \) panels but many \( B \) panels. Launching tiles in groups of `GROUP_M` rows makes concurrently running programs share both \( A \) and \( B \) panels, so more loads hit L2.
 
@@ -1070,6 +1184,18 @@ The eager/fused ratio is 3.99×: the byte-counting prediction was right. (That t
 > [!TLDR]
 > **Fusion** merges a chain of memory-bound ops into one kernel so intermediates stay in registers: the cure for memory-bound code. **CUDA graphs** record a sequence of kernel launches once and replay it with a single launch: the cure for overhead-bound code. **`torch.compile`** (PyTorch 2, 2023) does both automatically: it captures your Python into a graph, fuses ops into generated Triton kernels and can wrap the result in CUDA graphs.
 
+> [!DEF] Eager mode (eager execution)
+> PyTorch's default way of running code: each operation is dispatched and launched as its own kernel the moment Python reaches it, with no view of the operations that come next.
+
+> [!DEF] CUDA graph
+> A recording of a fixed sequence of GPU kernel launches, with their arguments and memory addresses, that can be replayed later with a single launch, removing per-kernel CPU launch overhead.
+
+> [!DEF] torch.compile
+> PyTorch 2's compiler entry point: it captures the Python model into a graph of operations, fuses and generates optimised kernels (mostly Triton) for it, and optionally wraps the result in CUDA graphs.
+
+> [!DEF] Graph break
+> A point in the code that torch.compile cannot capture into its graph, such as printing a tensor or branching on a tensor's value, so the graph is split there and ordinary Python runs in between.
+
 ## The problem
 
 Eager PyTorch runs one op at a time. For each op, Python dispatches, the framework picks a kernel, the CPU launches it, and the kernel reads its inputs from HBM and writes its outputs back.
@@ -1193,6 +1319,9 @@ RTX 3050 Ti laptop GPU, PyTorch 2.14, fp16:
 > [!PITFALL] Stale CUDA-graph outputs
 > Replays write into the same output buffers. If you keep a reference to the last output and replay again, your "old" result silently changes. Clone what you need to keep.
 
+> [!DEF] Rematerialisation (recomputation)
+> Recomputing an intermediate value during the backward pass instead of storing it from the forward pass, trading extra FLOPs for less memory and memory traffic.
+
 > [!DEEP] What compilers do that hand-fusion forgets
 > - **Rematerialisation.** AOTAutograd's partitioner solves a min-cut problem over the joint graph: it prefers to *recompute* cheap pointwise ops in the backward pass rather than save their outputs, because saving costs a write now and a read later, while recomputing costs only FLOPs that are nearly free in memory-bound code (Horace He's partitioner design, 2022). The result can use less memory *and* run faster.
 > - **Fusion boundaries.** Inductor fuses pointwise into pointwise, pointwise into reductions, and (with templates) epilogues into matmuls. It will not restructure algorithms: attention is pattern-matched to a FlashAttention kernel rather than derived.
@@ -1227,6 +1356,18 @@ RTX 3050 Ti laptop GPU, PyTorch 2.14, fp16:
 
 > [!TLDR]
 > Fewer bits per number means more FLOP/s per tensor core and fewer bytes per weight: each halving roughly doubles both. The cost is **range** (exponent bits: overflow and underflow) and **precision** (mantissa bits: rounding error). Modern training runs matmuls in bf16 or fp8 with fp32 accumulation and fp32 master weights; inference increasingly uses fp8 and block-scaled 4-bit formats (MXFP4, NVFP4).
+
+> [!DEF] Floating-point format
+> A way of storing real numbers in a fixed number of bits as sign × mantissa × 2^exponent: the exponent bits decide how large and how small a number can be (range), and the mantissa bits decide how finely nearby values can be told apart (precision).
+
+> [!DEF] Brain floating point (bf16)
+> A 16-bit floating-point format with 8 exponent bits and 7 mantissa bits: the same range as 32-bit float (fp32) but only about 3 significant decimal digits, which makes it the default format for training matmuls.
+
+> [!DEF] Mixed-precision training
+> Training in which the big matrix multiplications run in a low-precision format (bf16, fp16 or fp8) for speed, while weights' master copies, optimiser state and numerically sensitive operations stay in fp32.
+
+> [!DEF] Block scaling (microscaling)
+> Storing a tensor in a very low-precision format by splitting it into small blocks (for example 16 or 32 values) and giving each block its own scale factor, so the block's values can use the format's full range and one outlier only affects its own block.
 
 ## The problem
 
@@ -1268,6 +1409,9 @@ Here \( \text{fl}(\cdot) \) is "round to the nearest representable number". In b
 
 ### Mixed-precision training recipe
 
+> [!DEF] Loss scaling
+> Multiplying the loss by a large factor before the backward pass so that small fp16 gradients do not round down to zero, then dividing the gradients by the same factor before the optimiser update.
+
 1. Keep fp32 master weights and fp32 optimizer state (Adam's \( m, v \)).
 2. Cast weights to bf16 for the forward and backward matmuls; tensor cores accumulate in fp32 internally.
 3. Keep numerically sensitive ops in fp32: softmax, norms, loss, reductions.
@@ -1296,6 +1440,10 @@ fp8 and fp4 have so little range that every tensor (or block) carries a **scale*
 ```
 
 ## Worked example
+
+> [!DEF] Stochastic rounding
+> Rounding a value up or down at random, with the probability of rounding towards each neighbour proportional to how close the value is to it, so rounding errors cancel out on average instead of always going the same way.
+> *Example:* 1.3 rounds to 1 with probability 0.7 and to 2 with probability 0.3.
 
 From the NumPy experiment below (all tested):
 
@@ -1401,6 +1549,18 @@ Memory of a 70B-parameter model's weights: fp32 280 GB, bf16 140 GB, fp8 70 GB, 
 > [!TLDR]
 > Standard attention writes an \( N \times N \) score matrix to HBM, reads it back for softmax, writes the probabilities, and reads them again: quadratic memory traffic for an operation whose inputs are linear in \( N \). FlashAttention (Dao et al., 2022) tiles Q, K and V through on-chip SRAM and uses an **online softmax** so the \( N \times N \) matrix never exists in HBM. Same math, exact result, \( O(N) \) memory, and attention turns from memory-bound to compute-bound. Versions 2, 3 and 4 are the same algorithm re-fitted to Ampere, Hopper and Blackwell.
 
+> [!DEF] Scaled dot-product attention
+> The core operation of a transformer layer: each query vector is compared with every key vector by a dot product divided by \( \sqrt{d} \), the scores are turned into weights with a softmax, and the output is the weighted average of the value vectors.
+
+> [!DEF] FlashAttention
+> A family of exact attention kernels that process queries, keys and values in tiles held in on-chip SRAM and combine the tiles with an online softmax, so the full sequence-by-sequence score matrix is never written to HBM.
+
+> [!DEF] Online softmax
+> A way of computing a softmax (and a softmax-weighted sum) in a single pass over blocks of input, by keeping a running maximum and running sum and rescaling what was accumulated whenever the maximum increases; the result is exact.
+
+> [!DEF] IO complexity
+> The number of bytes an algorithm moves between slow memory (HBM) and fast memory (on-chip SRAM), as a function of input size and fast-memory size; for memory-bound kernels it predicts running time better than the FLOP count.
+
 ## The problem
 
 Attention for one head is \( O = \operatorname{softmax}(QK^\top/\sqrt{d})\,V \) with \( Q, K, V \in \mathbb{R}^{N \times d} \). A naive implementation runs three kernels: a matmul that writes \( S = QK^\top \) (size \( N^2 \)), a softmax that reads \( S \) and writes \( P \) (size \( N^2 \)), and a matmul that reads \( P \).
@@ -1457,6 +1617,9 @@ Here \( s_k \) is the scaled score \( q \cdot k_k / \sqrt{d} \) of one query aga
 
 ### The algorithm (FlashAttention-2 loop order)
 
+> [!DEF] Logsumexp (LSE)
+> The log of the sum of exponentials of a row of scores, \( \log \sum_k e^{s_k} \), computed stably as \( m + \log l \) using the row maximum m; it is the softmax's log-normaliser, enough to rebuild any softmax probability later as \( e^{s_k - \text{LSE}} \).
+
 For each query tile \( Q_i \) (one thread block, in parallel across tiles, heads and batch):
 
 1. Load \( Q_i \) (\( B_r \times d \)) into SRAM; set \( m = -\infty \), \( l = 0 \), \( \tilde{O} = 0 \).
@@ -1476,6 +1639,9 @@ $$
 For typical \( d \) of 64–128 and \( M \) of ~100–228 KB, \( d^2/M \) is much less than 1, so FlashAttention moves many times fewer bytes (Dao et al., *FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness*, NeurIPS 2022; the paper also proves no exact algorithm can do asymptotically better for all \( M \)). Memory use drops from \( O(N^2) \) to \( O(N) \).
 
 ### Version history: same math, new hardware
+
+> [!DEF] Warp specialisation
+> A kernel design in which different warps of the same thread block are given different jobs, typically "producer" warps that only load data and "consumer" warps that only compute, so loading and math proceed at the same time.
 
 | Version | Year | Hardware focus | What changed |
 |---|---|---|---|
@@ -1616,6 +1782,19 @@ The Windows wheel ships without the FlashAttention backend, but the memory-effic
 > [!TLDR]
 > Every parallelism scheme is a choice of which **collective** to run and when. Four primitives cover almost everything: **all-reduce** (sum and share, used by data parallelism), **reduce-scatter** and **all-gather** (its two halves, used by ZeRO/FSDP and sequence parallelism) and **all-to-all** (shuffle, used by experts and Ulysses). Their cost is a latency term plus bytes divided by the slowest link, and the ring algorithm makes the bytes term almost independent of the number of GPUs.
 
+> [!DEF] Collective (collective communication)
+> A communication operation in which every GPU of a group takes part at the same time with a fixed pattern, such as summing everyone's data or giving everyone a copy of everyone's data, rather than one sender talking to one receiver.
+
+> [!DEF] All-reduce
+> A collective in which each GPU starts with its own tensor of the same shape and ends with the element-wise sum (or another reduction) of all of them.
+> *Example:* four GPUs holding gradients 1, 2, 3, 4 all end up holding 10.
+
+> [!DEF] Reduce-scatter
+> A collective that sums the GPUs' tensors element-wise but leaves each GPU holding only its own 1/n slice of the result.
+
+> [!DEF] All-gather
+> A collective in which each GPU starts with one slice of a tensor and ends with the full tensor made of everyone's slices.
+
 ## The problem
 
 After a backward pass, each of \( n \) data-parallel GPUs holds a different gradient for the same weights. They need the **sum**. The obvious design, everyone sends to one "parameter server" which adds and sends back, makes that one machine receive \( (n-1) \) full gradients: its link is the bottleneck and it gets worse with every GPU you add.
@@ -1636,6 +1815,9 @@ The **ring all-reduce** cuts each GPU's gradient into \( n \) chunks. In the fir
 ## How it works
 
 ### The primitives
+
+> [!DEF] All-to-all
+> A collective in which every GPU splits its data into n blocks, one per destination, and sends a different block to each other GPU, so each ends up with the blocks addressed to it; it is a full shuffle.
 
 Let \( S \) be the size of the full (unsharded) tensor and \( n \) the number of ranks.
 
@@ -1661,6 +1843,12 @@ Here \( k \) is the number of sequential communication steps, \( \alpha \) the f
 Large messages (gradients, hundreds of MB) are **bandwidth-dominated**: ring is optimal, and the time barely changes from 8 to 8,000 GPUs. Small messages (a tensor-parallel activation of a few MB, or a decode step's few KB) are **latency-dominated**: \( 2(n-1) \) steps hurt. NCCL therefore also has **tree** algorithms. Its **double binary tree** (NCCL 2.4, 2019) uses two complementary trees, each carrying half the data, so every rank sends and receives at nearly full bandwidth while the step count grows like \( \log_2 n \) instead of \( n \).
 
 ### The wires
+
+> [!DEF] NVLink
+> NVIDIA's high-bandwidth direct link between GPUs, usually inside one server through NVSwitch chips, giving each H100 about 450 GB/s in each direction to the other GPUs, roughly 9× a network card.
+
+> [!DEF] InfiniBand (IB)
+> A low-latency networking technology used to connect servers in GPU clusters, with network cards (NICs) of typically 400 Gb/s (50 GB/s) each; it supports RDMA, meaning a GPU's memory can be read or written over the network without involving the remote CPU.
 
 ```diagram
 {"type":"bars","title":"Per-GPU bandwidth, one direction (H100 SXM class, approx.)","unit":"GB/s","log":true,"items":[
@@ -1783,6 +1971,18 @@ Large messages (gradients, hundreds of MB) are **bandwidth-dominated**: ring is 
 > [!TLDR]
 > Training with Adam in mixed precision costs about **16 bytes per parameter** before a single activation is stored, so a 7B model needs 112 GB and does not fit on an 80 GB GPU. Plain data parallelism (DDP) replicates all of it on every GPU. **ZeRO** (Rajbhandari et al., 2019) removes the redundancy in three stages: shard the optimizer state, then the gradients, then the parameters themselves (stage 3, which PyTorch calls **FSDP**). Activations are the other half of the bill, and **activation checkpointing** trades compute for them.
 
+> [!DEF] Data parallelism (DP)
+> Training with several GPUs that each hold a full copy of the model, process a different slice of every batch, and sum their gradients with an all-reduce so all copies take the identical update; PyTorch's version is DistributedDataParallel (DDP).
+
+> [!DEF] Model state
+> Everything that must persist per parameter between training steps: the weights, their gradients and the optimiser state (for Adam, fp32 master weights plus two moving averages), about 16 bytes per parameter in mixed precision.
+
+> [!DEF] Zero Redundancy Optimizer (ZeRO)
+> A family of data-parallel training methods that remove duplicate copies of model state across GPUs: stage 1 shards (splits 1/N per GPU) the optimiser state, stage 2 also the gradients, stage 3 also the parameters, gathering pieces only when needed.
+
+> [!DEF] Fully Sharded Data Parallel (FSDP)
+> PyTorch's implementation of ZeRO stage 3: each GPU stores only its shard of every parameter, all-gathers a layer's full parameters just before using it, frees them afterwards, and reduce-scatters the gradients.
+
 ## The problem
 
 Data parallelism is the simplest way to use \( N \) GPUs: every GPU holds the whole model, processes a different slice of the batch, and the gradients are all-reduced so every replica takes the same step. It scales compute beautifully. But it divides **nothing** about memory by \( N \): every GPU stores the same weights, the same gradients and the same optimizer state.
@@ -1848,6 +2048,9 @@ The first 2 is bf16 parameters, the second 2 is bf16 gradients, \( K \) is fp32 
 
 ### Activations: the other half
 
+> [!DEF] Activations (stored activations)
+> The intermediate tensors a layer produces in the forward pass that are kept in memory because the backward pass needs them to compute gradients; their size grows with batch size and sequence length.
+
 Parameters are only half the memory. During the forward pass every layer stashes intermediate tensors for the backward pass. For a standard transformer layer in 16-bit precision (Korthikanti et al., *Reducing Activation Recomputation in Large Transformer Models*, 2022):
 
 $$
@@ -1855,6 +2058,9 @@ M_{\text{act}} \approx s\,b\,h\left(34 + \frac{5\,a\,s}{h}\right) \text{ bytes p
 $$
 
 Here \( s \) is the sequence length, \( b \) the micro-batch size, \( h \) the hidden size and \( a \) the number of attention heads. The \( 5as/h \) term is the stored attention matrix; FlashAttention removes it, leaving about \( 34\,sbh \).
+
+> [!DEF] Activation checkpointing (gradient checkpointing)
+> Saving only a few tensors (typically each layer's input) during the forward pass and recomputing the rest of a layer's activations during the backward pass, trading about one extra forward pass of compute for a large memory saving.
 
 **Activation checkpointing** (Chen et al., *Training Deep Nets with Sublinear Memory Cost*, 2016) stores only each layer's input (\( 2sbh \) bytes) and re-runs the layer's forward during backward. Cost: one extra forward, so training FLOPs rise from \( 6\Psi \) to about \( 8\Psi \) per token (+33%). **Selective** checkpointing recomputes only the cheap-to-recompute, expensive-to-store parts.
 
@@ -1969,6 +2175,18 @@ with \( \pi \) the achieved FLOP/s and \( \beta \) the per-GPU bus bandwidth. Wi
 
 > [!TLDR]
 > Tensor parallelism (TP) splits every weight matrix of a layer across GPUs so each GPU does \( 1/t \) of every matmul. Megatron-LM (Shoeybi et al., 2019) found the split that needs only **one all-reduce per MLP and one per attention block** in the forward pass: split the first matrix by columns, the second by rows. TP cuts per-GPU weights, activations and latency, but it communicates every layer, so it lives inside the fast NVLink domain, typically with \( t \le 8 \).
+
+> [!DEF] Tensor parallelism (TP)
+> Splitting each weight matrix of a layer across several GPUs so that every GPU computes a slice of every matrix multiplication, with collectives combining the slices; all GPUs work on the same tokens at the same time.
+
+> [!DEF] Column-parallel linear layer
+> A linear layer whose weight matrix is split by output columns across GPUs, so each GPU produces a different slice of the output features and no communication is needed to compute them.
+
+> [!DEF] Row-parallel linear layer
+> A linear layer whose weight matrix is split by input rows across GPUs, so each GPU produces a full-size partial result and an all-reduce adds the partial results together.
+
+> [!DEF] Sequence parallelism (Megatron)
+> An addition to tensor parallelism that splits the layers between tensor-parallel regions (norms, dropout, residual adds) along the sequence dimension, so their activations are not duplicated on every GPU.
 
 ## The problem
 
@@ -2150,6 +2368,18 @@ That is why production TP implementations overlap the collectives with the matmu
 > [!TLDR]
 > Pipeline parallelism (PP) puts consecutive groups of layers on different GPUs and streams **micro-batches** through them like an assembly line. It communicates only activations at stage boundaries, point to point, so it works across slow inter-node links where tensor parallelism cannot. Its cost is the **bubble**: time at the start and end of each step when stages sit idle, a fraction \( \frac{p-1}{m+p-1} \) for \( p \) stages and \( m \) micro-batches. GPipe (2018) introduced micro-batching, 1F1B (PipeDream, 2019) bounded activation memory, and interleaving, zero-bubble and DualPipe schedules shrink the bubble further.
 
+> [!DEF] Pipeline parallelism (PP)
+> Splitting a model's layers into consecutive stages on different GPUs and passing activations from stage to stage, with several micro-batches in flight at once so that different stages work on different micro-batches at the same time.
+
+> [!DEF] Micro-batch
+> A small slice of a training step's batch that is processed as one unit through the model (or pipeline); gradients from all micro-batches of a step are accumulated before the single optimiser update.
+
+> [!DEF] Pipeline bubble
+> The idle time in a pipeline-parallel step when some stages have no work, while the pipeline fills at the start and drains at the end; with p stages and m micro-batches it is a fraction \( (p-1)/(m+p-1) \) of the step.
+
+> [!DEF] One-forward-one-backward schedule (1F1B)
+> A pipeline schedule in which, after a short warm-up, each stage alternates one micro-batch's forward pass with another's backward pass, so it never stores activations for more than about p micro-batches at once.
+
 ## The problem
 
 A 70B model in bf16 is 140 GB of weights alone; with TP limited to one 8-GPU node, you still may need to split the model across nodes. TP across nodes fails the \( h/t \ge \pi/(3\beta) \) test by about 10×.
@@ -2321,6 +2551,18 @@ Each stage boundary sends one activation tensor of \( b \cdot s \cdot h \) value
 > [!TLDR]
 > At 128k+ tokens a single sequence's activations no longer fit on one GPU, and attention's \( O(s^2) \) FLOPs dominate the step. **Context parallelism** (CP) splits the sequence itself across GPUs for every operation. Per-token ops (MLP, norms) need no communication; attention does, and there are three ways to supply it: **ring attention** (rotate K/V blocks around a ring, merge with online softmax), **Ulysses** (all-to-all from sequence shards to head shards and back), and **all-gather K/V** (cheap with grouped-query attention, used by Llama 3).
 
+> [!DEF] Context parallelism (CP)
+> Splitting a single long sequence across GPUs, each holding a contiguous (or interleaved) chunk of tokens for every layer; only attention needs communication, because it is the one operation that mixes information across tokens.
+
+> [!DEF] Ring attention
+> A context-parallel attention algorithm in which each GPU keeps its own chunk of queries while the key/value chunks are passed around a ring of GPUs; partial results are combined with the online-softmax rule, giving exact attention.
+
+> [!DEF] DeepSpeed-Ulysses
+> A context-parallel attention method that uses an all-to-all to switch each GPU from holding all heads for part of the sequence to holding the whole sequence for a subset of heads, runs ordinary attention locally, then switches back.
+
+> [!DEF] Zig-zag chunking
+> A way of assigning sequence chunks to GPUs for causal attention: cut the sequence into 2n chunks and give GPU r chunk r and chunk 2n−1−r, pairing a cheap early chunk with an expensive late one so every GPU gets equal work.
+
 ## The problem
 
 Megatron's sequence parallelism (previous lessons) shards only the LayerNorm/dropout regions; inside attention every TP rank still sees the full sequence. At 131,072 tokens and \( h = 8192 \), one layer's stored activations are about \( 34 \times 131072 \times 8192 \approx 36 \) GB even with FlashAttention: impossible to hold for 80 layers.
@@ -2370,6 +2612,10 @@ With causal masking, the GPU holding the last chunk attends to everything and th
 Ulysses (Jacobs et al., 2023) does an **all-to-all** before attention: each GPU trades its sequence shard of all heads for the full sequence of \( a/n \) heads. Attention then runs locally with any kernel (FlashAttention as is), and a second all-to-all switches back. Per-GPU traffic is \( O(s\,h/n) \), constant as you scale \( n \) with \( s \), but \( n \) cannot exceed the number of heads (KV heads, with GQA, unless they are replicated).
 
 ### All-gather K/V (Llama 3)
+
+> [!DEF] Grouped-query attention (GQA)
+> An attention variant in which several query heads share one key head and one value head, so far fewer keys and values must be stored and moved per token, with quality close to full multi-head attention.
+> *Example:* Llama 3 70B has 64 query heads but 8 key/value heads.
 
 With GQA, K and V are small (Llama 3 70B: 8 KV heads × 128 = 1,024 wide vs \( h = 8192 \)), so simply **all-gathering** K and V for each layer costs little. Llama 3 (Meta, *The Llama 3 Herd of Models*, 2024) does this with zig-zag chunks, accepting exposed communication because it is small relative to long-context attention compute; it also handles document masks that ring schedules find awkward.
 
@@ -2480,6 +2726,19 @@ Per CP rank: \( c = 131072/16 = 8192 \) tokens. For a 70B-shaped layer (\( h = 8
 > [!TLDR]
 > A mixture-of-experts (MoE) layer replaces one big MLP with \( E \) smaller expert MLPs and a **router** that sends each token to its top-\( k \). Parameters grow by \( E/k \) while FLOPs per token stay roughly fixed: DeepSeek-V3 has 671B parameters but activates 37B per token. **Expert parallelism** (EP) places different experts on different GPUs, so every MoE layer needs two **all-to-all** exchanges (dispatch tokens to their experts, combine results back). The engineering is about three things: all-to-all bandwidth, load balance across experts, and keeping per-expert matmuls big enough to be efficient.
 
+> [!DEF] Mixture-of-Experts (MoE)
+> A layer design with many parallel expert networks (usually small MLPs) of which each token uses only a few, chosen by a learned router; the model stores many parameters but spends compute on only a fraction of them per token.
+
+> [!DEF] Router (gating network)
+> The small learned layer in an MoE block that scores every expert for each token, selects the top-k, and provides the weights used to mix those experts' outputs.
+
+> [!DEF] Active parameters
+> In an MoE model, the parameters actually used for one token (shared layers plus the selected experts), as opposed to all stored parameters; FLOPs follow active parameters, memory follows total.
+> *Example:* DeepSeek-V3 stores 671B parameters but activates about 37B per token.
+
+> [!DEF] Expert parallelism (EP)
+> Placing different experts of an MoE layer on different GPUs, so tokens must be sent to the GPUs holding their chosen experts (dispatch) and the results sent back (combine), each with an all-to-all.
+
 ## The problem
 
 Dense scaling makes every token pay for every parameter. MoE breaks that link: knowledge lives in many experts, but each token consults only a few. Switch Transformer (Fedus et al., 2021) and GShard (Lepikhin et al., 2020) showed this gives better quality per FLOP; Mixtral 8×7B (2023) and DeepSeek-V3 (2024) made it mainstream.
@@ -2517,6 +2776,9 @@ Here \( W_r \) is the \( h \times E \) router matrix, \( g_i \) the gate weight 
 
 ### Capacity, dropping and balance
 
+> [!DEF] Capacity factor
+> A multiplier on the average number of tokens per expert that sets the size of each expert's fixed buffer; tokens that arrive after an expert's buffer is full are dropped from that expert.
+
 Experts process fixed-size buffers for efficient batched matmuls. With \( T \) tokens per group and capacity factor \( C \):
 
 $$
@@ -2526,6 +2788,9 @@ $$
 Tokens routed to a full expert are **dropped** (they skip the layer through the residual connection). \( C = 1.0 \)–\( 1.25 \) is common; larger \( C \) wastes compute on padding.
 
 To keep load even, Switch Transformer adds an auxiliary loss \( \alpha E \sum_i f_i P_i \), where \( f_i \) is the fraction of tokens sent to expert \( i \) and \( P_i \) the mean router probability for it. DeepSeek-V3 instead adds a per-expert **bias** to the routing scores (used only for selection, not for the gate weights) and nudges it up or down after each step depending on whether the expert was under- or over-loaded: "auxiliary-loss-free" balancing.
+
+> [!DEF] Grouped GEMM
+> A single kernel that performs many independent matrix multiplications of different sizes at once, such as one per expert with however many tokens each expert received, avoiding padding and per-matmul launches.
 
 **Dropless** MoE (MegaBlocks, Gale et al., 2022) avoids capacity entirely: tokens are sorted by expert and run through a **grouped GEMM** with variable-size groups, so nothing is dropped or padded.
 
@@ -2545,8 +2810,8 @@ With EP degree \( n \), each GPU holds \( E/n \) experts. Dispatch sends each to
 
 **A DeepSeek-V3-shaped layer** (\( h = 7168 \), expert width 2,048, top-8 routed + 1 shared expert, EP across nodes over 50 GB/s NICs). Per token, forward:
 
-1. Expert FLOPs: \( 9 \times 6 \times 7168 \times 2048 \approx 0.79 \) GFLOP (three matrices per SwiGLU expert, 2 FLOPs per multiply-add). At 50% of H100-class fp8 peak (~990 TFLOP/s achieved): ~0.8 ns per token.
-2. Communication with node-limited routing (each token goes to at most 4 nodes; NVLink fans it out within a node): dispatch \( 4 \times 7168 \) bytes in fp8 plus combine \( 4 \times 7168 \times 2 \) bytes in bf16 ≈ 86 KB, ~1.7 ns per token at 50 GB/s.
+1. Expert FLOPs: \( 9 \times 6 \times 7168 \times 2048 \approx 0.79 \) GFLOP (three matrices per SwiGLU expert, 2 FLOPs per multiply-add). At 50% of H100-class fp8 peak (~990 TFLOP/s achieved): ~0.8 µs per token.
+2. Communication with node-limited routing (each token goes to at most 4 nodes; NVLink fans it out within a node): dispatch \( 4 \times 7168 \) bytes in fp8 plus combine \( 4 \times 7168 \times 2 \) bytes in bf16 ≈ 86 KB, ~1.7 µs per token at 50 GB/s.
 3. Communication is the same order as the expert compute, which matches DeepSeek's reported ~1:1 computation-to-communication ratio and explains why they built DualPipe to overlap them and custom all-to-all kernels (DeepEP) to use IB and NVLink at full speed.
 
 ## In code
@@ -2643,6 +2908,19 @@ With EP degree \( n \), each GPU holds \( E/n \) experts. Dispatch sends each to
 
 > [!TLDR]
 > Real training runs combine the axes: **TP** inside the NVLink domain, **CP** when sequences are long, **PP** across nodes, and **DP/FSDP** over everything that is left (plus **EP** for MoE layers). Each axis has a condition under which its communication hides, and they all draw on the same global batch. Planning means choosing degrees that fit memory, keep each axis on links fast enough for it, and leave enough micro-batches for the pipeline. The scorecard is **MFU**: useful model FLOPs per second divided by peak. Large dense runs report roughly 38–43% (Llama 3 405B).
+
+> [!DEF] 3D parallelism (4D parallelism)
+> Combining data, tensor and pipeline parallelism in one training job, with each GPU belonging to one group along each axis; adding context (or expert) parallelism as a further axis is called 4D (or 5D).
+
+> [!DEF] Device mesh
+> A multi-dimensional arrangement of a job's GPUs in which each dimension is one parallelism axis (for example dp × pp × tp), so that the GPUs along any one dimension form a communication group.
+> *Example:* 1,024 GPUs as a 32 × 4 × 8 mesh: 32-way DP, 4-way PP, 8-way TP.
+
+> [!DEF] Model FLOPs utilisation (MFU)
+> The FLOPs per second a training (or inference) job usefully spends on the model's required math, divided by the hardware's dense peak FLOPs per second; it ignores recomputation, so it cannot be inflated by doing extra work.
+
+> [!DEF] Hardware FLOPs utilisation (HFU)
+> Like MFU but counting every FLOP the hardware actually executes, including recomputation such as activation checkpointing; HFU is always at least MFU.
 
 ## The problem
 
@@ -2820,6 +3098,18 @@ Model: \( N = 70\text{B} \), \( L = 80 \), \( h = 8192 \), \( s = 8192 \), globa
 > [!TLDR]
 > Generating text has two phases with opposite bottlenecks. **Prefill** processes the whole prompt in parallel: big matmuls, **compute-bound**, sets time-to-first-token. **Decode** produces one token per sequence per step: every weight is read for a handful of FLOPs, **memory-bound**, sets the time per output token. Batching many sequences fixes decode's weight-reading cost, but each sequence's **KV cache** must still be read every step and is never shared, so KV size (set by layers, KV heads and precision) becomes the real limit on batch size and throughput.
 
+> [!DEF] Prefill
+> The first phase of serving a request: one forward pass over all prompt tokens in parallel, which fills the KV cache and produces the first output token; it is compute-bound for prompts longer than a few hundred tokens.
+
+> [!DEF] Key-value cache (KV cache)
+> GPU memory holding the attention keys and values of every token processed so far, for every layer, so each decode step computes keys and values only for the new token; it grows by one token per sequence per step.
+
+> [!DEF] Time to first token (TTFT)
+> The latency from a request's arrival to its first output token: time spent queueing plus the prefill pass.
+
+> [!DEF] Time per output token (TPOT)
+> The average time between consecutive output tokens of one request after the first, essentially the duration of one decode step; also called inter-token latency (ITL).
+
 ## The problem
 
 A chat request has a 2,000-token prompt and a 500-token answer. The first token arrives after one forward pass over 2,000 tokens; each later token needs a full forward pass for a single new token, 500 times in a row. Those 500 passes cannot be parallelised within the request, because each token depends on the previous one.
@@ -2869,6 +3159,9 @@ t_{\text{step}} \;\ge\; \frac{2N + B \cdot \bar{s} \cdot \text{KV}_{\text{tok}}}
 $$
 
 with \( \bar{s} \) the average context length and \( \beta \) HBM bandwidth (summed across GPUs under TP). The weight term is shared by the batch; the KV term grows with it.
+
+> [!DEF] Multi-head latent attention (MLA)
+> DeepSeek's attention variant that caches one small compressed vector per token instead of full per-head keys and values, and reconstructs keys and values from it when attending; it shrinks the KV cache well below grouped-query attention.
 
 ```diagram
 {"type":"bars","title":"KV cache per token (bf16)","unit":"KiB","items":[
@@ -2995,6 +3288,18 @@ From 1 to 32 tokens the time does not move: 32 sequences decode for the price of
 > [!TLDR]
 > An LLM server's job is to keep the decode batch as large as memory and latency targets allow. Five ideas do most of the work: **continuous batching** (admit and retire requests every step, Orca 2022), **PagedAttention** (store KV in fixed-size blocks with a block table, vLLM 2023), **prefix caching / RadixAttention** (reuse KV for shared prompt prefixes, SGLang 2023), **chunked prefill** (split long prompts and mix them into decode steps, Sarathi-Serve 2024), and **prefill/decode disaggregation** (separate GPU pools for the two phases, DistServe and Splitwise 2024).
 
+> [!DEF] Continuous batching (iteration-level batching)
+> A serving scheduler that re-forms the batch at every decode step, removing finished sequences and admitting waiting ones immediately, instead of waiting for a whole batch of requests to finish.
+
+> [!DEF] PagedAttention
+> vLLM's way of storing the KV cache in small fixed-size blocks placed anywhere in a shared memory pool, with a per-sequence block table that maps logical positions to physical blocks, like virtual memory pages in an operating system.
+
+> [!DEF] Prefix caching
+> Keeping the KV cache of already-processed token prefixes (such as a shared system prompt) after a request ends, so later requests that start with the same tokens skip recomputing them; SGLang's RadixAttention organises these prefixes in a radix tree.
+
+> [!DEF] Chunked prefill
+> Splitting a long prompt's prefill into chunks and mixing each chunk into ordinary decode steps under a fixed per-step token budget, so a long prompt never freezes decoding for other users.
+
 ## The problem
 
 Requests arrive at random times, with prompts from 10 to 100,000 tokens and output lengths nobody knows in advance. The previous lesson showed that throughput comes from large decode batches and that KV memory caps the batch.
@@ -3051,6 +3356,12 @@ Many requests share prefixes: system prompts, few-shot examples, earlier turns o
 A 30,000-token prompt prefilled in one step can take seconds, and every decoding user stalls for that long. Sarathi-Serve (Agrawal et al., OSDI 2024) sets a **token budget** per step (say 512–2,048 tokens), splits prefills into chunks, and builds each step from all ongoing decode tokens plus as much prefill as fits. Decode steps are memory-bound and leave compute idle; prefill chunks fill that idle compute nearly for free, and inter-token latency stays bounded. The cost: a long prompt's TTFT rises a little, since its chunks re-read the growing KV.
 
 ### 5. Disaggregated prefill and decode
+
+> [!DEF] Service-level objective (SLO)
+> A target that a service promises to meet for a measured quantity, usually a latency percentile, such as "99% of requests get their first token within 2 seconds".
+
+> [!DEF] Disaggregated serving (prefill/decode disaggregation)
+> Running the prefill phase and the decode phase of LLM requests on separate pools of GPUs, transferring each request's KV cache from a prefill GPU to a decode GPU, so each pool can be sized and configured for its own bottleneck.
 
 Prefill wants compute and is judged on TTFT; decode wants memory bandwidth and capacity and is judged on TPOT. On the same GPUs they interfere. **DistServe** (Zhong et al., OSDI 2024) and **Splitwise** (Patel et al., ISCA 2024) run them on separate pools: prefill GPUs compute the prompt's KV and ship it to a decode GPU over NVLink or RDMA. Each pool can use its own parallelism and batch size and be scaled independently to meet its SLO. **Mooncake** (Moonshot AI, 2024) adds a cluster-wide KV store in CPU memory and SSD so caches outlive GPUs.
 
@@ -3157,7 +3468,16 @@ Prefill wants compute and is judged on TTFT; decode wants memory bandwidth and c
 <!-- mins: 20 | tags: speculative decoding, medusa, eagle, mtp, inference latency -->
 
 > [!TLDR]
-> A decode step reads all the weights to produce one token per sequence, leaving the tensor cores mostly idle. **Speculative decoding** spends that idle compute: a cheap drafter guesses \( \gamma \) tokens, the big model checks all of them in **one** forward pass, and a rejection-sampling rule keeps exactly the tokens the big model would have produced, so the output distribution is unchanged. With per-token acceptance rate \( \alpha \), each target pass yields \( \frac{1-\alpha^{\gamma+1}}{1-\alpha} \) tokens on average. Drafters range from a small separate model (Leviathan et al. and Chen et al., 2023) to extra heads (Medusa, 2024) to feature-level draft layers (EAGLE 1–3, 2024–2025).
+> A decode step reads all the weights to produce one token per sequence, leaving the tensor cores mostly idle. **Speculative decoding** spends that idle compute: a cheap drafter guesses \( \gamma \) tokens, the big model checks all of them in **one** forward pass, and a rejection-sampling rule decides which drafts to keep so that the output follows exactly the big model's distribution. With per-token acceptance rate \( \alpha \), each target pass yields \( \frac{1-\alpha^{\gamma+1}}{1-\alpha} \) tokens on average. Drafters range from a small separate model (Leviathan et al. and Chen et al., 2023) to extra heads (Medusa, 2024) to feature-level draft layers (EAGLE 1–3, 2024–2025).
+
+> [!DEF] Speculative decoding
+> An inference speed-up in which a cheap drafter proposes several next tokens and the large target model checks them all in one forward pass, keeping the drafts that pass an acceptance test; the output distribution is exactly the target model's.
+
+> [!DEF] Drafter (draft model)
+> The cheap component that proposes tokens in speculative decoding: a small separate model, extra prediction heads on the target, a light layer reading the target's hidden states, or simple n-gram lookup.
+
+> [!DEF] Acceptance rate (α)
+> In speculative decoding, the probability that a single drafted token is accepted by the target model; it equals the overlap \( \sum_x \min(p(x), q(x)) \) of the target's and drafter's next-token distributions.
 
 ## The problem
 
@@ -3203,6 +3523,9 @@ At each drafted position, with target distribution \( p \) and draft distributio
 With greedy decoding the rule reduces to "accept while the draft equals the target's argmax".
 
 ### How many tokens per target pass
+
+> [!DEF] Total variation distance (TV)
+> A measure of how different two probability distributions are: half the sum of the absolute differences of their probabilities, from 0 (identical) to 1 (no overlap); it is the largest difference in probability they can assign to any event.
 
 The per-token acceptance probability is \( \alpha = \sum_x \min(p(x), q(x)) = 1 - \mathrm{TV}(p, q) \), one minus the total-variation distance. Treating positions as independent, the number of accepted drafts before the first rejection is geometric, capped at \( \gamma \), plus one token (correction or bonus):
 
@@ -3342,6 +3665,18 @@ The best \( \gamma \) rises with \( \alpha \): about 4 at \( \alpha = 0.6 \), 7�
 > [!TLDR]
 > Quantization stores numbers in fewer bits: \( q = \operatorname{round}(x/s) \) with a scale \( s \) per tensor, channel, group or block. **Weight-only** 4-bit quantization (W4A16) cuts the bytes a memory-bound decode step must read by ~4×; **weight + activation** quantization (W8A8 in int8 or fp8, W4A4 in fp4) also uses faster tensor cores, helping compute-bound prefill and large batches; **KV-cache** quantization raises the batch that fits. The hard part is outliers. **GPTQ** (2022) fixes rounding error with second-order error feedback, **AWQ** (2023) protects salient weight channels by rescaling, and **SmoothQuant** (2022) moves activation outliers into the weights.
 
+> [!DEF] Quantization
+> Storing (and optionally computing with) numbers in a low-bit format such as int8, int4 or fp8, by dividing each value by a scale factor and rounding; the original value is approximately recovered by multiplying back by the scale.
+
+> [!DEF] Quantization granularity
+> How many values share one scale factor: one per tensor, per output channel, per group of 32-128 consecutive values, or per block; finer granularity means smaller error but more scale storage.
+
+> [!DEF] Post-training quantization (PTQ)
+> Quantizing an already-trained model using only a small calibration dataset and no further training, as GPTQ, AWQ and SmoothQuant do; the alternative, quantization-aware training (QAT), simulates rounding during training.
+
+> [!DEF] Activation outlier
+> A feature channel whose activation values are 10-100× larger than the rest, which appears consistently in LLMs above a few billion parameters and forces a coarse quantization scale on every value that shares its scale.
+
 ## The problem
 
 From the inference lesson: a decode step costs about (weight bytes + KV bytes) / bandwidth. Halve the bytes and you nearly halve the step at small batch. A 70B model at 4 bits (~37 GB with group scales) fits on one 80 GB GPU instead of needing two to four.
@@ -3385,6 +3720,12 @@ Here \( s \) is the scale, \( q \) the stored integer and \( \hat{x} \) the dequ
 | KV cache fp8 / int4 / int2 | quantised K and V | dequantise inside attention | bigger batch, longer context |
 
 ### GPTQ: rounding with error feedback
+
+> [!DEF] Calibration data
+> A small sample of typical inputs (often a few hundred sequences) run through a model to record activation statistics, which post-training quantization methods use to choose scales or correct rounding errors.
+
+> [!DEF] Hessian (of a layer's error)
+> The matrix of second derivatives of a loss with respect to the weights; for a linear layer's squared output error it equals \( 2XX^\top \), and it tells how strongly errors in one weight interact with errors in another.
 
 GPTQ (Frantar et al., *GPTQ: Accurate Post-Training Quantization for Generative Pre-trained Transformers*, 2022) minimises each layer's **output** error on calibration inputs \( X \), not the weight error:
 
@@ -3550,6 +3891,18 @@ with \( \alpha \approx 0.5 \) splitting the difficulty between both sides. The p
 > [!TLDR]
 > Performance work is a loop: **estimate** (roofline, MFU), **measure** (a trace), **explain the gap**, fix the biggest item, repeat. Use tools from coarse to fine: step timers and MFU tell you *whether* there is a problem; the **PyTorch profiler** and **Nsight Systems** timelines tell you *where* time goes (which kernels, gaps, syncs, exposed communication); **Nsight Compute** tells you *why* one kernel is slow (memory vs compute throughput, occupancy, stalls). Every kernel ends up on the roofline: a fraction of peak FLOP/s or of peak bandwidth.
 
+> [!DEF] Profiler
+> A tool that records where a program spends its time (and often memory) while it runs, per function, per operation or per GPU kernel, so you can find what to optimise instead of guessing.
+
+> [!DEF] Trace (timeline)
+> A time-ordered recording of events, such as CPU function calls, kernel launches, GPU kernels, memory copies and communication, drawn as bars on parallel lanes so you can see what ran when and where the gaps are.
+
+> [!DEF] Nsight Systems
+> NVIDIA's low-overhead whole-program profiler that produces a timeline of CPU threads, CUDA API calls, GPU kernels, memory copies, NCCL communication and user-marked ranges across all streams and GPUs.
+
+> [!DEF] Nsight Compute
+> NVIDIA's kernel-level profiler that replays a single GPU kernel many times while reading hardware counters, reporting how close it comes to peak compute and memory throughput and why it stalls.
+
 ## The problem
 
 A training step takes 4 s and your estimate says 2.8 s. The missing 1.2 s could be a slow kernel, many tiny kernels, the CPU not launching fast enough, a hidden `.item()` synchronisation, a collective that did not overlap, a data loader stall, or one straggler GPU. Each has a different fix, and guessing wrong costs days.
@@ -3620,7 +3973,7 @@ Time steps with CUDA events or after `torch.cuda.synchronize()` (CUDA is asynchr
 **Nsight Systems on an RTX 3050 Ti laptop GPU** (PyTorch 2.5.1, fp16): LayerNorm → Linear(1024→4096) → GELU → Linear(4096→1024), input \( 8 \times 512 \) tokens, forward + backward, 8 steps (code below).
 
 1. **GEMMs are 82% of kernel time** (4 GEMM kernels, ~2.6 ms each). One forward GEMM is \( 2 \times 4096 \times 1024 \times 4096 = 34.4 \) GFLOP in 2.62 ms: **13.1 TFLOP/s**, close to the ~15 TFLOP/s this GPU reached in the inference lesson's GEMM benchmark. Kernel names tell you the path: `ampere_fp16_s1688gemm...` and `cutlass_80_tensorop_f16_s16816gemm...` are tensor-core kernels.
-2. **GELU forward takes 408 µs** for \( 8 \times 512 \times 4096 \) halves: read + write 67 MB, so **~165 GB/s**, about 86% of the GPU's ~192 GB/s. It is at its roof; the only fix is not doing the round trip, i.e. fusing GELU into the first GEMM's epilogue. GELU backward (606 µs, 3.2%) is the same story.
+2. **GELU forward takes 408 µs** for \( 8 \times 512 \times 4096 \) halves: read + write 67 MB, so **~165 GB/s**, about 94% of the GPU's ~176 GB/s. It is at its roof; the only fix is not doing the round trip, i.e. fusing GELU into the first GEMM's epilogue. GELU backward (606 µs, 3.2%) is the same story.
 3. The `.float().pow(2).mean()` loss adds casts, a `pow`, a `mul` and reductions: about 6% of kernel time for a line of Python. Fusion again.
 4. CPU side: `cudaLaunchKernel` median ~30 µs on this Windows laptop (Linux servers are typically a few µs). With 2.6 ms GEMMs the CPU keeps up easily; the GPU is the bottleneck.
 
@@ -3646,8 +3999,8 @@ Time steps with CUDA events or after `torch.cuda.synchronize()` (CUDA is asynchr
 > diagnose("matmul", 1.60, 2 * N**3, 3 * N * N * 2)              # bf16 8192^3 GEMM on H100: 69% of peak
 > diagnose("layernorm", 0.22, 8 * 16384 * N, 2 * 16384 * N * 2)  # memory-bound, 73% of bandwidth
 > diagnose("tiny add", 0.004, 4096, 3 * 4096 * 2)                # overhead-bound
-> # Laptop numbers from the worked example (peak ~15 TFLOP/s measured, 192 GB/s):
-> diagnose("gelu", 0.408, 8 * 512 * 4096 * 8, 2 * 8 * 512 * 4096 * 2, peak_flops=15e12, peak_bw=192e9)
+> # Laptop numbers from the worked example (peak ~15 TFLOP/s measured, 176 GB/s):
+> diagnose("gelu", 0.408, 8 * 512 * 4096 * 8, 2 * 8 * 512 * 4096 * 2, peak_flops=15e12, peak_bw=176e9)
 > ```
 
 > [!CODE] Profiling a training step (tested on an RTX 3050 Ti)
@@ -3690,7 +4043,7 @@ Time steps with CUDA events or after `torch.cuda.synchronize()` (CUDA is asynchr
 > Shape recording, stack collection and memory profiling slow the CPU side and can turn a GPU-bound program into an apparently overhead-bound one. Profile with minimal options first, then add detail for a narrower window.
 
 > [!DEEP] What experts know about performance investigations
-> - **Always compare with a bound.** "This kernel takes 400 µs" means nothing; "this kernel moves 67 MB in 400 µs, 86% of peak bandwidth" means "stop optimising it; remove it". Every line of a profile should be converted to a fraction of compute or bandwidth peak.
+> - **Always compare with a bound.** "This kernel takes 400 µs" means nothing; "this kernel moves 67 MB in 400 µs, over 90% of peak bandwidth" means "stop optimising it; remove it". Every line of a profile should be converted to a fraction of compute or bandwidth peak.
 > - **Distributed traces need alignment.** Ranks' clocks differ; HTA and Nsight's multi-report views align on collectives. Look at the *slowest* rank for each collective: the others' NCCL kernels appear long only because they are waiting.
 > - **NCCL kernel time is not bandwidth.** A long `ncclKernel` can be mostly waiting for a peer. Compare its duration with bytes / bus bandwidth to separate slow links from late peers.
 > - **Clocks and power.** Datacenter GPUs throttle under power or thermal limits; large GEMMs on H100 often run below boost clock. Lock clocks (`nvidia-smi -lgc`) for microbenchmarks and record clocks in production traces before blaming a kernel.
@@ -3706,7 +4059,7 @@ Time steps with CUDA events or after `torch.cuda.synchronize()` (CUDA is asynchr
 - Why can a Python timer around a CUDA call be wrong? :: CUDA launches are asynchronous; the timer measures queuing unless you synchronise or use CUDA events.
 - What does a trace with gaps between short GPU kernels indicate? :: The GPU is overhead-bound: the CPU cannot launch kernels fast enough; fuse, compile or use CUDA graphs.
 - What does Nsight Compute's Speed of Light section tell you? :: Achieved compute and memory throughput as a percentage of peak, placing the kernel on the roofline.
-- The profiled GELU kernel moved 67 MB in 408 µs on a 192 GB/s GPU. What should you do? :: It runs at ~86% of bandwidth, so it cannot get much faster; eliminate the round trip by fusing GELU into the GEMM epilogue.
+- The profiled GELU kernel moved 67 MB in 408 µs on a 176 GB/s GPU. What should you do? :: It runs at ~94% of bandwidth, so it cannot get much faster; eliminate the round trip by fusing GELU into the GEMM epilogue.
 - What is HTA used for? :: Analysing traces from many ranks: compute/communication/idle breakdowns, overlap and stragglers in distributed training.
 
 ### Flashcards
@@ -3714,7 +4067,7 @@ Time steps with CUDA events or after `torch.cuda.synchronize()` (CUDA is asynchr
 - Nsight Systems :: Low-overhead timeline of CPU threads, CUDA API, kernels, memcpy, NCCL and NVTX ranges.
 - Nsight Compute :: Kernel replay with hardware counters: SOL %, roofline, occupancy, stall reasons.
 - Three trace patterns :: Back-to-back kernels (GPU-bound), gaps between short kernels (overhead-bound), gaps at syncs (host synchronisation).
-- Measured 3050 Ti MLP profile :: GEMMs 82% of kernel time at ~13 TFLOP/s; GELU at ~165 GB/s (~86% of bandwidth).
+- Measured 3050 Ti MLP profile :: GEMMs 82% of kernel time at ~13 TFLOP/s; GELU at ~165 GB/s (~94% of bandwidth).
 - Timing CUDA correctly :: Warm up, then CUDA events or synchronize before reading a CPU clock.
 
 # Cost and capacity planning: from GPU-hours to dollars per million tokens
@@ -3722,6 +4075,19 @@ Time steps with CUDA events or after `torch.cuda.synchronize()` (CUDA is asynchr
 
 > [!TLDR]
 > The price of a token is GPU dollars per second divided by tokens per second, corrected for how busy the GPUs really are. Everything from the previous lessons feeds that ratio: decode throughput (bandwidth and batch), prefill throughput (FLOPs and MFU), KV memory (maximum batch), and utilisation over the day. Output tokens cost several times more than input tokens because decode is memory-bound and prefill is compute-bound. Capacity planning runs the same model backwards: from peak demand and SLOs to the number of GPUs.
+
+> [!DEF] GPU-hour
+> One GPU used for one hour; the standard unit for renting accelerators and for stating training or serving budgets.
+> *Example:* 1,024 GPUs running for 21 days use about 516,000 GPU-hours.
+
+> [!DEF] Cost per million tokens
+> The serving cost of generating (or reading) one million tokens: the price of a GPU-hour divided by the tokens one GPU produces in an hour, adjusted for the fraction of paid time the GPU actually spends serving.
+
+> [!DEF] Utilisation (serving)
+> The average fraction of paid GPU time that is spent serving traffic at the planned rate; daily traffic peaks and headroom for spikes typically keep it between 30% and 70%.
+
+> [!DEF] Capacity planning
+> Working out how much hardware a service needs: converting forecast peak demand and latency targets into tokens per second, then into busy GPUs, then adding headroom and redundancy to get the number of replicas to provision.
 
 ## The problem
 
@@ -3886,6 +4252,10 @@ Note the logic: 1,650 tokens/s per GPU is the throughput at the **largest batch 
 
 > [!TLDR]
 > A review deck for the whole track: one-line answers to the questions that come up in infra interviews and design reviews at GPU, model and inference companies, plus a ten-line calculator that reproduces the track's key numbers. Answer each out loud in under 30 seconds before reading the answer; the lesson in brackets is where to go back if you cannot.
+
+> [!DEF] Bottleneck (binding bound)
+> The one resource, among compute, memory bandwidth, communication and launch overhead, whose limit sets how fast a piece of work runs; speeding up any other resource leaves the time unchanged.
+> *Example:* a batch-1 decode step of a 70B model is bound by HBM bandwidth, so faster tensor cores would not help.
 
 ## How to use this lesson
 

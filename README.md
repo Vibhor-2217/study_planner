@@ -4,7 +4,10 @@ A personal, offline-first study app for interview prep (DSA, system design, CS f
 
 - **Today**: tonight's plan as rows of lessons, problems and tasks, plus "On your phone" lessons for spare minutes.
 - **Learn**: 28 tracks, from CS fundamentals to expert ML/GenAI (RL, probabilistic ML, learning theory, vision, generative models, training LLMs, GPUs & LLM systems, interpretability). Every lesson has a 30-second summary, diagrams and step-through animations, rendered math, colour-coded callouts, recall questions and flashcards.
-- **Deep mode**: expert "Go deeper" sections are folded away until you turn Deep mode on (lesson header or Settings).
+- **Deep mode**: expert "Go deeper" sections are optional and folded away until you turn Deep mode on (lesson header or Settings). **Deep dives** (Learn → Deep dives) lists every one of them, ML & AI first, so you can browse depth as its own section.
+- **Search**: the box at the top of Learn searches every lesson, heading, definition and flashcard (press `/` or Ctrl+K anywhere). Opening a result jumps to the matching passage and marks it.
+- **When a topic isn't there**: typos get "Did you mean". For a real gap you get three routes: copy an **AI tutor prompt** that makes ChatGPT/Claude write a lesson in this app's format and paste it back (**Add a lesson** → it lands in *My lessons* with flashcards, synced); add it to your **Wishlist** (copy the list when you ask for new lessons); or open Wikipedia / YouTube / arXiv.
+- **Definitions first**: every lesson opens with plain-words definitions of what it teaches. The **Glossary** collects all of them A–Z; inside lessons, underlined terms show their definition on tap, and "Add to my deck" turns a term you looked up into a flashcard.
 - **Highlights**: select any text in a lesson to highlight it, add a note, or turn it into a flashcard. The Highlights page collects them by track.
 - **Calendar**: month view of the whole plan; each day shows its topic and how many blocks you finished.
 - **Playbook**: researched guide to how people land jobs at top tech and AI companies, and what to fix in your own approach.

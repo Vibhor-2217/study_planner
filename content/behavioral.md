@@ -4,6 +4,18 @@
 > [!TLDR]
 > A behavioral round is **evidence collection**: the interviewer must write down concrete examples of ownership, impact, collaboration, conflict handling, dealing with ambiguity, growth and communication. Specific stories with "I" and numbers give them evidence; vague or "we" answers give them nothing, and a blank scorecard is a no-hire.
 
+> [!DEF] Behavioural interview
+> An interview round that predicts how you will act on the job from how you actually acted in the past: the interviewer asks for specific real situations ("tell me about a time…") and probes your own actions and reasoning.
+
+> [!DEF] Signal (interviewing)
+> A trait or skill the interviewer is assigned to find evidence for and rate, such as ownership, collaboration or handling ambiguity. Each concrete thing you say either supports a signal or gives the interviewer nothing to write down.
+
+> [!DEF] Leadership Principles (Amazon)
+> Amazon's published list of 16 values, such as Customer Obsession, Ownership and Dive Deep, that it uses as the behavioural signals in every interview; each interviewer is assigned a few to assess.
+
+> [!DEF] Debrief
+> The meeting after an interview loop where the interviewers compare their written notes and ratings and reach a hire or no-hire recommendation. Only what was written down reaches the debrief.
+
 Behavioral rounds ("tell me about a time…") decide more offers than candidates expect. At many companies a strong coding round with a weak behavioral round is a no-hire; Amazon, for example, assesses its Leadership Principles in every interview, including the technical ones.
 
 ## What the interviewer is scoring
@@ -52,6 +64,10 @@ Each answer is a data point. Vague answers give them nothing to write down.
 
 ## The level calibration
 
+> [!DEF] Ownership
+> As an interview signal, taking responsibility for an outcome rather than just a task: noticing problems beyond your assigned ticket, following through until the result is achieved, and owning mistakes.
+> *Example:* fixing a slow job, then adding an alert so the next regression is caught.
+
 With about 1 year of experience, nobody expects you to have led a team. They expect **scope-appropriate ownership**: owning a feature end to end, debugging a production issue, improving a process on your team, mentoring an intern, pushing back on a bad requirement politely.
 
 Internship and side-project stories are fine. What matters is *your* actions and *your* reasoning.
@@ -72,6 +88,9 @@ Internship and side-project stories are fine. What matters is *your* actions and
 
 > [!INTERVIEW] Calibrate scope honestly
 > Never inflate your role ("I led the migration") when follow-ups will expose it. "I owned the data-backfill part of the migration" is credible, specific and still strong at one year of experience.
+
+> [!DEF] Structured interview
+> An interview in which every candidate for a role gets the same planned questions and is rated against the same written scoring guide (rubric), which makes ratings fairer and better at predicting job performance than free-form conversation.
 
 > [!DEEP] How structured behavioral interviews are scored
 > Large companies use structured interviews: fixed competencies, pre-planned questions and a rubric with behavioural anchors (what a 1, 3 or 5 looks like). Interviewers are trained to probe until they reach your individual actions, a technique often called "peeling the onion". Structured interviews predict job performance much better than unstructured chats (Schmidt and Hunter's 1998 meta-analysis, revisited by Sackett et al. in 2022, both rank them among the strongest predictors). That is why vague answers fail: the rubric has nowhere to put them.
@@ -97,6 +116,13 @@ Internship and side-project stories are fine. What matters is *your* actions and
 > [!TLDR]
 > STAR (**Situation, Task, Action, Result**, plus **Learning**) keeps a story short and evidence-dense. Spend about 20% on context, **60% on what you did and why**, and finish with a quantified result and one lesson. Two minutes, then let follow-ups drive.
 
+> [!DEF] STAR method
+> A four-part structure for telling a true work story in a behavioural interview: Situation (brief context), Task (your goal or responsibility), Action (what you personally did and why) and Result (the outcome, measured if possible). Many coaches add L for Learning.
+
+> [!DEF] Proxy metric
+> An indirect, honestly estimated measure used to show impact when the exact number you want is unavailable.
+> *Example:* "saved the QA team roughly a day a week" instead of an exact cost saving.
+
 STAR is a structure that keeps stories short and evidence-dense: **Situation, Task, Action, Result**. Add **L** for Learning.
 
 ```diagram
@@ -121,6 +147,9 @@ STAR is a structure that keeps stories short and evidence-dense: **Situation, Ta
 > Every action sentence should carry a "because": "I benchmarked on a production snapshot first **because** it was a hot path." The reasons are what show judgment; the actions alone only show activity.
 
 ## Worked example
+
+> [!DEF] Query plan
+> The step-by-step strategy a database chooses to execute a query, such as which indexes to use or whether to scan every row; SQL's `EXPLAIN` command shows it, which is how you spot a slow full table scan.
 
 **Question:** "Tell me about a time you solved a difficult technical problem."
 
@@ -173,6 +202,12 @@ Time saved, errors reduced, people unblocked, tickets closed, a manager's feedba
 
 > [!TLDR]
 > You need **6–8 rich stories you know cold**, not a story per question. Mine your work, internship and side projects; map stories to themes in a matrix until every theme has two; rehearse each out loud to about two minutes; and prepare the standard follow-ups for each.
+
+> [!DEF] Story bank
+> A prepared set of about 6 to 8 true work stories, each rehearsed in STAR form, chosen so that together they can answer most behavioural questions by emphasising different parts of the same story.
+
+> [!DEF] Story matrix
+> A grid with your stories as rows and common question themes (conflict, failure, ambiguity, impact and so on) as columns, marked where each story fits; empty or thin columns show which stories you still need.
 
 You don't need a different story for every question. You need **6–8 rich stories** you know cold, each of which can answer several questions.
 
@@ -227,6 +262,9 @@ Write bullets, not a script. Rehearse out loud until each takes about 2 minutes.
 
 Interviewers dig: "What would you do differently?", "What did your manager think?", "What was the hardest part?", "How did you measure that?". Have an answer for each per story.
 
+> [!DEF] Interview loop
+> The final stage of a hiring process: a series of separate interviews, typically four to six on the same day or over a few days, each with a different interviewer covering different skills and signals.
+
 > [!INTERVIEW] Don't reuse a story in the same loop
 > Across a loop of several interviewers, each usually covers different signals, and debriefs compare notes. Telling the same story twice suggests a thin bank. Plan which story goes to which likely theme, and keep a spare for each.
 
@@ -254,6 +292,12 @@ Interviewers dig: "What would you do differently?", "What did your manager think
 > [!TLDR]
 > These three openers set the tone for the whole loop. "Tell me about yourself" is a **60–90 second pitch: present → two past highlights → future, aimed at this role**. "Why us" needs specifics only this company has. "Why leave" is always a **pull toward** the new role, never a push away from the old one.
 
+> [!DEF] Elevator pitch
+> A short spoken summary of who you are professionally, usually 60 to 90 seconds, built to make a listener want to hear more; in interviews it is your answer to "Tell me about yourself".
+
+> [!DEF] Pull and push motivation
+> Two ways of explaining a job move: a pull reason is something the new role offers that attracts you (scale, a problem area, growth), while a push reason is something about your current job you want to escape. Interviewers trust pull reasons more.
+
 These three come up in almost every loop and set the tone for the rest.
 
 ## Tell me about yourself (60–90 seconds)
@@ -273,6 +317,9 @@ Present → past → future, always pointed at this role:
 1. **Present:** "I'm a software engineer at X, working on Y, mostly in C++ and [stack]."
 2. **Past highlights (two):** one technical win with impact, one thing that shows breadth or ownership.
 3. **Future:** "I'm looking for [what this role offers], which is why I'm excited about this team."
+
+> [!DEF] Retrieval-augmented generation (RAG)
+> A way of building an AI assistant in which a search step first finds relevant passages from your own documents and then hands them to a large language model (LLM), so its answer is based on those sources rather than only on what it memorised in training.
 
 Mention your ML/GenAI learning if relevant: "Outside work I've been building with LLMs; recently a RAG app over my own notes." It's a memorable hook and invites a good conversation.
 
@@ -325,6 +372,12 @@ Keep it positive and forward-looking: growth, scale, the kind of problems you wa
 
 > [!TLDR]
 > Most behavioral questions are a dozen themes in disguise: conflict, failure, deadlines, pushback, feedback, depth, fast learning, ownership, ambiguity, and in 2026 **how you use AI tools**. Map each to a story type, know what the interviewer is listening for, and use the five-step shape for conflict and the own-fix-change-proof shape for failure.
+
+> [!DEF] Disagree and commit
+> A team norm (part of Amazon's Leadership Principle "Have Backbone; Disagree and Commit") in which you argue openly and with evidence while a decision is being made, then fully support the final decision even if it went against you.
+
+> [!DEF] Stakeholder
+> Anyone who is affected by a piece of work or has a say in it, such as your manager, product manager, another team that depends on you, or the customer.
 
 | Question | Story type | What they want |
 |---|---|---|
@@ -399,6 +452,12 @@ Many teams now ask how you work with coding agents and assistants. A strong answ
 > [!TLDR]
 > A project deep dive is **half behavioral, half system design**. Prepare a one-page brief per project (problem, architecture you can draw in two minutes, your part, two trade-offs with costs, numbers, hardest bug, what you would change) and expect "how would it scale, fail, be tested, and why not X?".
 
+> [!DEF] Project deep dive
+> An interview segment in which you walk through something you built and the interviewer probes it several levels down: architecture, your specific decisions, trade-offs, failures, testing and scaling. It mixes behavioural and system design questions.
+
+> [!DEF] One-pager
+> A single page of prepared notes for one project covering the problem, architecture, your part, key trade-offs, numbers, hardest bug and what you would change, used to rehearse a project deep dive.
+
 Many loops include a "project deep dive": walk me through something you built. It's half behavioral, half system design. It's also where your side projects become an advantage.
 
 ## Prepare one page per project
@@ -435,6 +494,12 @@ Many loops include a "project deep dive": walk me through something you built. I
 
 ## AI projects
 
+> [!DEF] Hallucination
+> When a language model states something fluent and confident that is false or not supported by its sources, such as an invented citation or a wrong figure.
+
+> [!DEF] Eval set
+> A fixed collection of test inputs with known good answers or grading criteria, run against an AI feature after every change to measure quality objectively instead of judging by a few examples.
+
 If you build the phase 3 milestones (micrograd, GPT, RAG app), prepare them the same way. For the RAG app be ready on chunking strategy, embedding model choice, retrieval evaluation, hallucination handling, and cost per query. This is exactly what "AI engineer" interviews ask in 2026.
 
 For any LLM feature, also prepare: how you evaluated it (an eval set and graders, not "it looked good"), what it costs per request, and what happens when the model is wrong.
@@ -466,6 +531,15 @@ For any LLM feature, also prepare: how you evaluated it (an eval set and graders
 > [!TLDR]
 > End every interview with **three thoughtful questions** about success, hard problems and growth. When an offer comes, **don't anchor first**, research the band, negotiate the **total package** (base, joining bonus, stock, level, notice-period buyout), use competing offers politely, and get everything in writing before resigning.
 
+> [!DEF] Anchoring
+> A bias in negotiation where the first number mentioned pulls the final agreement towards it; whoever names a number first without good information usually sets the range to their own disadvantage.
+
+> [!DEF] Total compensation
+> The full yearly value of a job offer: base salary plus bonuses (joining and performance), stock grants such as RSUs (restricted stock units, shares that vest over time) and other benefits, not just the base salary.
+
+> [!DEF] Notice period
+> The time an employee must keep working after resigning before they can leave, set in the employment contract; 30 to 90 days is common in India. A notice-period buyout is when the new employer pays to shorten it.
+
 ## Questions to ask them
 
 Always have three. Good ones show you're thinking about doing the job well:
@@ -486,6 +560,9 @@ Avoid asking things the website answers, and save compensation for the recruiter
 Thank them, and if it fits, connect back to the role in one sentence: "Hearing about the migration to event-driven billing makes me more excited; that's exactly the kind of work I want." Then ask the recruiter (not the interviewer) about next steps and timeline.
 
 ## Negotiation basics
+
+> [!DEF] Salary band
+> The minimum-to-maximum pay range a company sets for a given job level and location; offers are made inside it, so knowing the band tells you how much room there is to negotiate.
 
 - **Don't give the first number** if you can avoid it. "I'd like to understand the full scope first; I'm sure we can find a number that works."
 - **Research the band** on levels.fyi for the company, level, and location.

@@ -4,6 +4,21 @@
 > [!TLDR]
 > A deep network is a long composition of simple differentiable layers whose millions of parameters are fitted by gradient descent, with gradients from backpropagation. It wins on raw, high-dimensional data (pixels, audio, text) because it **learns its own features**. It became practical around 2012 when big data, GPUs, and a handful of training tricks arrived together.
 
+> [!DEF] Deep learning
+> A branch of machine learning whose models are neural networks with many stacked layers, each layer a simple function with adjustable numbers (parameters). All the parameters are tuned together from data, so the network learns its own intermediate features instead of being handed them.
+> *Example:* an image classifier that maps raw pixels through 50 layers to the label "cat".
+
+> [!DEF] Representation learning
+> Learning, as part of training, how to turn raw input into useful intermediate features, rather than having a human design those features by hand.
+> *Example:* the early layers of an image network discover edge detectors on their own.
+
+> [!DEF] Gradient descent
+> An iterative method for minimising a function: compute the slope (gradient) of the loss at the current parameters and take a small step in the opposite direction, repeating until the loss stops falling. The loss is a single number that measures how wrong the model's predictions are.
+> *Example:* to minimise \( f(w)=w^2 \) from \( w=4 \) with step 0.1, the next \( w \) is \( 4 - 0.1\cdot 8 = 3.2 \).
+
+> [!DEF] Backpropagation (backprop)
+> The algorithm that computes the gradient of the loss with respect to every parameter of a layered model in one backward sweep, by applying the chain rule of calculus from the output layer back to the input and reusing shared intermediate results.
+
 ## The problem deep learning solves
 
 Classic ML (linear and logistic regression, trees, SVMs) needs good input features. For tabular data a human can design them: age, income, number of past purchases. For an image, a sound clip or a sentence, nobody can write down the features by hand.
@@ -31,6 +46,9 @@ Deep learning replaces hand-designed features with **learned** features. The net
 
 A deep network is a function `y = f(x; θ)` built by composing many simple differentiable functions (layers), with millions or billions of parameters `θ`. We pick `θ` by minimising a loss with gradient descent. The gradients come from **backpropagation**, which is the chain rule applied mechanically.
 
+> [!DEF] Mini-batch
+> A small random subset of the training examples (typically 32 to 1024) used to compute one gradient-descent step. It gives a cheap, slightly noisy estimate of the gradient over the whole dataset.
+
 > [!KEY] The whole field in two equations
 > The model is a composition of \( L \) layers, and training is gradient descent on the average loss:
 > $$ f(x;\theta) = f_L\big(\cdots f_2(f_1(x;\theta_1);\theta_2)\cdots;\theta_L\big), \qquad \theta \leftarrow \theta - \eta\,\nabla_\theta \frac{1}{B}\sum_{i=1}^{B} \ell\big(f(x_i;\theta), y_i\big) $$
@@ -47,6 +65,9 @@ The core ideas (neurons 1958, backprop 1986, CNNs 1989, LSTMs 1997) are old. Thr
 | Data | ImageNet (2009): 1.2M labelled images, 1000 classes; later web-scale text | Big models overfit small data; large data lets large models generalise |
 | Compute | GPUs + CUDA (2007); AlexNet (2012) trained on two consumer GPUs | Neural nets are mostly matrix multiplies, which GPUs do massively in parallel |
 | Algorithms | ReLU, dropout, good initialisation, BatchNorm, Adam, residual connections, transformers | Made deep stacks trainable without gradients vanishing or exploding |
+
+> [!DEF] Automatic differentiation (autodiff)
+> A technique in which software records the elementary operations of a computation as it runs and then applies the chain rule to them to produce exact derivatives. It is neither symbolic algebra nor a finite-difference approximation.
 
 Software was the fourth ingredient. Frameworks with automatic differentiation (Theano, TensorFlow, PyTorch) mean you write only the forward computation; gradients are derived for you.
 
@@ -78,6 +99,10 @@ Training repeats forward, backward, update millions of times on mini-batches of 
 ```
 
 ## When deep learning is NOT the answer
+
+> [!DEF] Gradient-boosted trees
+> A classic ML model built as a sum of many small decision trees, where each new tree is trained to correct the errors left by the trees before it.
+> *Example:* XGBoost and LightGBM are popular libraries for it.
 
 For small tabular datasets (thousands of rows, meaningful columns), gradient-boosted trees (XGBoost, LightGBM) usually beat neural nets and need far less tuning. Deep learning wins when the input is high-dimensional and raw: images, audio, text, video, or when you have a lot of data.
 
@@ -170,8 +195,25 @@ Do the small numeric examples by hand before reading the code. When you see code
 > [!TLDR]
 > A neuron computes a weighted sum of its inputs plus a bias, then squashes it with a non-linear activation: \( a = f(w^\top x + b) \). With a sigmoid and cross-entropy loss, one neuron *is* logistic regression. One neuron draws one straight boundary, which is why it cannot solve XOR and why we need layers.
 
+> [!DEF] Artificial neuron
+> The basic unit of a neural network: a function that multiplies each input by a weight, adds the results plus a constant (the bias), and passes that single number through a fixed non-linear function.
+> *Example:* with inputs \( [1,2] \), weights \( [0.5,-0.25] \) and bias 0.1, the sum is 0.1 and a sigmoid turns it into about 0.525.
+
+> [!DEF] Activation function
+> The fixed non-linear function a neuron applies to its weighted sum to produce its output. Without it, any stack of layers would collapse into one linear function.
+> *Example:* ReLU, \( \max(0,z) \), and sigmoid are common choices.
+
+> [!DEF] Sigmoid function
+> The S-shaped function \( \sigma(z) = 1/(1+e^{-z}) \), which squashes any real number into the range 0 to 1, so its output can be read as a probability.
+> *Example:* \( \sigma(0)=0.5 \), \( \sigma(3)\approx 0.95 \).
+
+> [!DEF] Perceptron
+> The earliest trainable neuron model (Rosenblatt, 1958): a neuron whose activation is a hard step (output 1 if the weighted sum is positive, else 0), trained by nudging the weights toward each misclassified example rather than by gradient descent.
+
 ## The problem
 
+> [!DEF] Logistic regression
+> A linear classifier for two classes that computes a weighted sum of the features plus a bias and passes it through a sigmoid to get the probability of class 1. It is trained by minimising cross-entropy.
 You already know logistic regression: `p = sigmoid(w · x + b)`. It draws one straight line (a hyperplane) through feature space. Deep learning builds bigger models out of exactly this unit. So the first step is to see logistic regression as a "neuron".
 
 ## The artificial neuron
@@ -183,6 +225,10 @@ x1 ---w1---\
 x2 ---w2----+--> z = w1*x1 + w2*x2 + w3*x3 + b --> a = f(z)
 x3 ---w3---/
 ```
+
+> [!DEF] Cross-entropy loss
+> A loss for classification that equals minus the log of the probability the model gave to the correct class, so confident wrong answers are punished heavily and confident right answers cost almost nothing.
+> *Example:* predicting 0.9 for the true class costs \( -\ln 0.9 \approx 0.105 \); predicting 0.1 costs about 2.30.
 
 - `z = w · x + b` is the **pre-activation** (also called the logit when it is the final output).
 - `a = f(z)` is the **activation** (the neuron's output).
@@ -236,6 +282,10 @@ for each example (x, y):
     w = w + lr * (y - y_hat) * x
     b = b + lr * (y - y_hat)
 ```
+
+> [!DEF] Linearly separable
+> Describes a labelled dataset in which a single straight line (in 2-D), flat plane (in 3-D) or higher-dimensional equivalent (a hyperplane) can put all examples of one class on one side and all of the other class on the other side.
+> *Example:* AND on two bits is linearly separable; XOR is not.
 
 If the prediction is right, `y - y_hat = 0` and nothing changes. If it predicted 0 but should be 1, the weights move towards `x`. If the data is linearly separable, this is guaranteed to converge.
 
@@ -374,6 +424,20 @@ Run the second snippet in Colab. Then change `W` so that neuron 3 outputs more t
 
 > [!TLDR]
 > An MLP stacks fully connected layers with a non-linear activation between them: \( h = \text{ReLU}(W_1 x + b_1),\ y = W_2 h + b_2 \). Without the non-linearity, any stack of linear layers collapses into one linear layer. With it, each layer re-maps the data so the next layer's job is easier, and enough hinges can approximate any continuous function.
+
+> [!DEF] Multi-layer perceptron (MLP)
+> A neural network made of two or more fully connected layers in sequence, where every neuron in one layer receives every output of the previous layer and a non-linear activation sits between layers. Also called a feed-forward or fully connected network.
+> *Example:* 784 pixel inputs → 256 hidden neurons → 10 class scores.
+
+> [!DEF] Hidden layer
+> Any layer of a network that sits between the input and the output, so its values are neither given in the data nor directly compared to a target; it computes an intermediate representation the network invents for itself.
+
+> [!DEF] Rectified linear unit (ReLU)
+> The activation function \( \text{ReLU}(z) = \max(0, z) \): it passes positive inputs unchanged and outputs zero for negative ones, so its graph is a hinge.
+> *Example:* \( \text{ReLU}(-2)=0 \), \( \text{ReLU}(3)=3 \).
+
+> [!DEF] Universal approximation theorem
+> A mathematical result (Cybenko 1989, Hornik 1991) stating that a network with a single hidden layer and a suitable non-linear activation can approximate any continuous function on a bounded region as closely as desired, given enough hidden neurons. It promises existence, not that training will find those weights.
 
 ## The problem
 
@@ -560,6 +624,10 @@ Now delete `nn.ReLU()` and rerun. The loss stalls near 0.693 (= ln 2) because th
 
 ## Pitfalls
 
+> [!DEF] Logit
+> The raw, unbounded score a classifier outputs for a class before a squashing function such as the sigmoid turns it into a probability; for a sigmoid output it equals the log of the odds \( \ln\frac{p}{1-p} \).
+> *Example:* a logit of 0 means probability 0.5.
+
 > [!PITFALL]
 > - Thinking more linear layers add capacity. Without activations, they collapse to one.
 > - Reading the universal approximation theorem as "one hidden layer is enough in practice". It is an existence result, not a training recipe.
@@ -610,6 +678,21 @@ Now delete `nn.ReLU()` and rerun. The loss stalls near 0.693 (= ln 2) because th
 
 > [!TLDR]
 > The activation decides how gradients survive the backward trip: backprop multiplies one factor \( \phi'(z) \) per layer, so saturating functions (sigmoid, tanh) shrink gradients exponentially with depth. ReLU fixed this in 2012 with a derivative of exactly 1 for positive inputs; GELU and SiLU are smooth ReLUs used in Transformers; SwiGLU gates are standard in modern LLMs.
+
+> [!DEF] Vanishing gradient problem
+> A training failure in deep networks where the gradient shrinks by a constant factor at each layer on its way back from the loss, so the early layers receive almost no learning signal and barely change.
+> *Example:* ten sigmoid layers scale the gradient by at most \( 0.25^{10} \approx 10^{-6} \).
+
+> [!DEF] Exploding gradient problem
+> The opposite failure: each layer multiplies the backward signal by a factor above 1, so gradients grow exponentially with depth and updates become huge, often turning the loss into NaN (not a number).
+
+> [!DEF] Saturation (of an activation)
+> The regime in which an activation function is almost flat, so changing its input barely changes its output and its derivative is close to zero.
+> *Example:* sigmoid saturates for inputs beyond about ±4.
+
+> [!DEF] Softmax
+> A function that turns a vector of real-valued scores (logits) into a probability distribution: exponentiate each score, then divide by the sum of the exponentials, so every output is positive and they add up to 1.
+> *Example:* softmax([2, 1, 0]) ≈ [0.665, 0.245, 0.090].
 
 ## The problem
 
@@ -677,6 +760,9 @@ Sigmoid and tanh **saturate**: at z = 3 they are almost flat, so their derivativ
 
 ReLU's derivative is 1 for positive inputs, so gradients pass through unchanged. It is also cheap: one comparison. AlexNet showed ReLU nets train several times faster than tanh nets.
 
+> [!DEF] Dead ReLU
+> A ReLU neuron whose weighted input is negative for every training example, so it always outputs zero, receives zero gradient, and can never recover through training.
+
 Its weakness is the **dead ReLU**. If a neuron's pre-activation is negative for every input (say after a big bad update), its gradient is 0 forever and it never recovers. Leaky ReLU keeps a small slope (0.01) on the negative side to prevent this.
 
 > [!ANALOGY]
@@ -684,9 +770,16 @@ Its weakness is the **dead ReLU**. If a neuron's pre-activation is negative for 
 
 ## GELU and SiLU: smooth ReLUs
 
+> [!DEF] Gaussian error linear unit (GELU)
+> A smooth ReLU-like activation that multiplies its input by the probability that a standard normal random variable is below it, \( z\,\Phi(z) \); it behaves like ReLU far from zero but curves smoothly and dips slightly negative near zero.
+> *Example:* GELU(1) ≈ 0.841, GELU(−1) ≈ −0.159.
+
 GELU and SiLU look like ReLU but are smooth around zero and let small negative values through. Empirically they train slightly better in transformers. You do not need to derive them; recognise them in code: `nn.GELU()`, `F.gelu`, `nn.SiLU()`, `F.silu`.
 
 ## SwiGLU: the gated variant in modern LLMs
+
+> [!DEF] SwiGLU
+> A gated feed-forward block: the input goes through two separate linear projections, one is passed through SiLU (\( z\cdot\sigma(z) \)) and multiplied elementwise with the other, and a third projection maps the result back to the model width. The SiLU branch acts as a learned, input-dependent gate.
 
 LLaMA, Mistral and most recent LLMs use SwiGLU in their feed-forward block. It uses **two** input projections and multiplies them elementwise:
 
@@ -837,7 +930,25 @@ for act in [torch.sigmoid, torch.relu]:
 > [!TLDR]
 > Most deep learning bugs are shape bugs. Real code always carries a leading **batch** dimension, so a Linear layer computes \( Y = XW^\top + b \) with \( X \) of shape (N, in). Learn four rules (matmul contracts the inner dimension, elementwise ops keep shape, reductions remove a dim, broadcasting stretches size-1 dims) and you can read any model by saying each tensor's shape out loud.
 
+> [!DEF] Tensor
+> A multi-dimensional array of numbers that all share one data type, the basic data object of deep learning frameworks. A scalar is a 0-D tensor, a vector 1-D, a matrix 2-D, and a batch of colour images 4-D.
+
+> [!DEF] Forward pass
+> Running a network on an input: computing each layer's output from the previous layer's output, from the raw input all the way to the prediction and the loss. The backward pass then goes the other way to compute gradients.
+
+> [!DEF] Batch dimension
+> The leading axis of a tensor that indexes independent examples processed together in one forward pass; every layer treats each position along it separately.
+> *Example:* in shape (64, 784), the 64 is the batch dimension.
+
+> [!DEF] Broadcasting
+> The rule by which array libraries combine tensors of different shapes in an elementwise operation: shapes are aligned from the right, and any dimension of size 1 (or missing) is virtually repeated to match the other tensor, without copying memory.
+> *Example:* adding a bias of shape (256,) to activations of shape (64, 256) adds it to all 64 rows.
+
 ## The problem
+
+> [!DEF] Tensor shape
+> The tuple listing how many entries a tensor has along each of its dimensions (axes), in order.
+> *Example:* 64 greyscale 28×28 images have shape (64, 1, 28, 28): batch, channels, height, width.
 
 Most bugs in deep learning code are shape bugs. Most confusion when reading someone else's (or an AI's) PyTorch code is "what shape is this tensor right now?". If you can track shapes, you can read almost any model. This lesson is that skill.
 
@@ -922,6 +1033,10 @@ PyTorch images are **channels-first**: `(N, C, H, W)`. NumPy/PIL/TensorFlow imag
 
 ## A transformer-style trace
 
+> [!DEF] Token
+> One unit of text as a language model sees it, such as a word, part of a word, or a punctuation mark, represented by an integer id from a fixed vocabulary.
+> *Example:* "unhappy" might be split into the tokens "un" and "happy".
+
 You will see this pattern in every language model. Batch of 8 sequences of 128 tokens, vocabulary 50,000, model width 512:
 
 ```text
@@ -954,6 +1069,9 @@ torch.cat([x, x], dim=-1)           # join along last dim -> (8, 128, 1024)
 torch.stack([x, x], dim=0)          # new leading dim -> (2, 8, 128, 512)
 torch.einsum('btc,cd->btd', x, torch.randn(512, 64))  # named-index matmul -> (8, 128, 64)
 ```
+
+> [!DEF] Contiguous tensor
+> A tensor whose elements are laid out in memory in exactly the row-major order its current shape implies (last dimension varying fastest), with no gaps or reordering. Operations like transpose produce non-contiguous views of the same memory.
 
 `view` vs `reshape`: `view` never copies and fails if memory is not contiguous (for example after `transpose`). `reshape` copies when it must. Code often writes `x.transpose(1, 2).contiguous().view(...)`.
 
@@ -1071,6 +1189,20 @@ Interviewers hand you a snippet and ask "what is the shape of `out`?" or "where 
 > [!TLDR]
 > Backpropagation computes the gradient of the loss with respect to every weight in one backward sweep, at roughly the cost of one forward pass. It is the chain rule organised on a computation graph: cache values on the way forward, then multiply **upstream gradient × local derivative** at each node in reverse order, summing where paths merge. Do it once by hand with numbers and `loss.backward()` stops being magic.
 
+> [!DEF] Computation graph
+> A directed graph that records how a value was computed: each node is one elementary operation (add, multiply, ReLU…), and each edge carries an intermediate result from the operation that produced it to the operation that uses it.
+> *Example:* \( L = (w x + b - y)^2 \) is a graph of a multiply, two adds/subtracts and a square.
+
+> [!DEF] Chain rule
+> The calculus rule for derivatives of composed functions: if \( y \) depends on \( u \) and \( u \) depends on \( x \), then \( \frac{dy}{dx} = \frac{dy}{du}\cdot\frac{du}{dx} \); when \( x \) reaches \( y \) along several paths, the contributions of the paths are added.
+
+> [!DEF] Local derivative
+> The derivative of a single node's output with respect to one of its own inputs, computable from that node alone without knowing anything about the rest of the graph.
+> *Example:* for \( a \cdot b \), the local derivative with respect to \( a \) is \( b \).
+
+> [!DEF] Upstream gradient
+> During the backward pass, the gradient of the final loss with respect to a node's output, delivered to that node from the nodes that consumed it. Multiplying it by the node's local derivative gives the gradient for the node's input.
+
 ## The problem
 
 Gradient descent needs `∂L/∂w` for every weight `w`. A real network has millions of weights. Deriving a formula for each by hand is impossible, and computing each one separately (perturb `w`, re-run the network) would cost one forward pass per weight.
@@ -1156,6 +1288,10 @@ Every gradient used only the upstream gradient and a stored forward value. Nothi
 
 ## One gradient-descent step
 
+> [!DEF] Learning rate
+> The positive number that sets how big a step gradient descent takes: each parameter moves by the learning rate times its gradient. Too small and training crawls; too large and steps overshoot, so the loss rises or diverges.
+> *Example:* with learning rate 0.01 and gradient 4.0, a weight moves by 0.04.
+
 Learning rate 0.01: `w = w - 0.01 * ∂L/∂w`.
 
 ```text
@@ -1175,6 +1311,9 @@ If `z1` had been negative, ReLU's local derivative would be 0. Then `∂L/∂z1 
 
 ## Two rules for real graphs
 
+> [!DEF] Topological order
+> An ordering of the nodes of a directed graph with no cycles in which every node comes after all the nodes that feed into it. Reversing it guarantees that every consumer of a value is processed before the value itself.
+
 1. **Fan-out sums gradients.** If a value feeds two nodes, its gradient is the **sum** of the gradients from both. (Multivariable chain rule.) This is why autograd engines use `grad +=`, not `grad =`.
 2. **Order matters.** A node's gradient is complete only after all nodes that use it have sent their gradient back. Processing nodes in reverse topological order guarantees this.
 
@@ -1193,7 +1332,7 @@ Sanity rule: a gradient always has the same shape as the thing it is the gradien
 > [!MATH] Backprop for an MLP in matrix form
 > Batch rows in \( X \), layers \( Z^{(l)} = H^{(l-1)}W^{(l)\top} + b^{(l)} \), \( H^{(l)} = \phi(Z^{(l)}) \), loss \( \mathcal{L} \). Write \( \Delta^{(l)} = \partial \mathcal{L}/\partial Z^{(l)} \) (shape \( N \times n_l \)). Then, from the top layer down:
 > $$ \frac{\partial \mathcal{L}}{\partial W^{(l)}} = \Delta^{(l)\top} H^{(l-1)}, \qquad \frac{\partial \mathcal{L}}{\partial b^{(l)}} = \mathbf{1}^\top \Delta^{(l)}, \qquad \Delta^{(l-1)} = \big(\Delta^{(l)} W^{(l)}\big) \odot \phi'\big(Z^{(l-1)}\big) $$
-> \( \odot \) is elementwise product and \( \mathbf{1}^\top \Delta \) sums over the batch. Three matmuls per layer backward versus one forward: that is where "backward costs about 2× forward" comes from.
+> \( \odot \) is elementwise product and \( \mathbf{1}^\top \Delta \) sums over the batch. Two matmuls per layer backward (one for \( \partial\mathcal{L}/\partial W \), one to pass \( \Delta \) down) versus one forward: that is where "backward costs about 2× forward" comes from.
 
 > [!MATH] Softmax + cross-entropy: the gradient is p − y
 > Logits \( z \in \mathbb{R}^K \), \( p = \operatorname{softmax}(z) \), one-hot label \( y \), loss \( \ell = -\sum_k y_k \log p_k = -z_c + \log\sum_j e^{z_j} \) for true class \( c \). Differentiate the second form:
@@ -1221,6 +1360,9 @@ print(L.item(), w1.grad.item(), b1.grad.item(), w2.grad.item(), b2.grad.item())
 ## Try it
 
 Change `b1` to `-1.5` so that `z1 = -0.5`. Predict all four gradients before running. (Answer: `w1` and `b1` get 0, `w2` gets 0 because `h = 0`, and `b2` gets `2*(-0.5 - 1) = -3`.)
+
+> [!DEF] Gradient check
+> A test of hand-written or framework gradients: nudge one parameter up and down by a tiny amount, measure how the loss changes (a finite-difference estimate of the slope), and compare that number with the computed gradient.
 
 > [!TRY] Backprop a softmax MLP in NumPy and gradient-check it
 > Write the backward pass from the matrix formulas, then compare against central finite differences \( \frac{\mathcal{L}(\theta+\epsilon) - \mathcal{L}(\theta-\epsilon)}{2\epsilon} \).
@@ -1317,6 +1459,17 @@ Change `b1` to `-1.5` so that `z1 = -0.5`. Predict all four gradients before run
 
 > [!TLDR]
 > An autograd engine wraps every number in an object that remembers its inputs and a tiny closure for its local chain-rule step. Ordinary arithmetic then builds a directed acyclic graph (DAG); `backward()` topologically sorts it and runs the closures in reverse, accumulating gradients with `+=`. PyTorch autograd is this exact idea on tensors, in C++/CUDA.
+
+> [!DEF] Autograd engine
+> The part of a deep learning framework that implements automatic differentiation: it records each operation as the forward computation runs, then walks that record backwards applying each operation's local derivative to produce the gradient of the output with respect to every input.
+> *Example:* PyTorch's `loss.backward()`; Karpathy's micrograd is a 100-line version for scalars.
+
+> [!DEF] Directed acyclic graph (DAG)
+> A graph whose edges have a direction and that contains no cycles, so following arrows can never bring you back to where you started. A computation graph is always a DAG because a value cannot depend on itself.
+
+> [!DEF] Closure
+> A function bundled together with the variables from the surrounding scope that it refers to, so it can use them later even after that scope has finished running.
+> *Example:* each micrograd operation stores a small `_backward` closure that remembers its own inputs and output.
 
 ## The problem
 
@@ -1430,6 +1583,9 @@ Each operation does two things: computes the forward value now, and stores a clo
 
 > [!ANALOGY]
 > Each `Value` is a receipt that records which receipts it was computed from and how to split a refund. `backward()` walks the receipts newest-first and splits the refund (the gradient) back to the original purchases.
+
+> [!DEF] Vector-Jacobian product (VJP)
+> The quantity each operation's backward step computes: the incoming gradient vector multiplied by the operation's Jacobian (the table of partial derivatives of every output with respect to every input), evaluated directly without ever building that table.
 
 > [!MATH] Autograd as vector-Jacobian products
 > Each op \( y = g(x) \) registers a VJP: given \( \bar{y} = \partial\mathcal{L}/\partial y \), it returns \( \bar{x} = \bar{y}^\top \frac{\partial y}{\partial x} \). For \( y = a \cdot b \): \( \bar{a} = \bar{y}\,b,\ \bar{b} = \bar{y}\,a \). For \( Y = XW \): \( \bar{X} = \bar{Y}W^\top,\ \bar{W} = X^\top \bar{Y} \). If a value feeds several ops, the multivariable chain rule says \( \bar{x} = \sum_{k} \bar{x}^{(k)} \): that sum is the `+=`.
@@ -1634,6 +1790,20 @@ The five-step loop (forward, loss, zero grads, backward, update) is identical in
 > [!TLDR]
 > The optimiser turns gradients into weight updates. Mini-batch SGD makes cheap noisy steps; momentum averages steps to cancel zig-zags; Adam additionally divides each parameter's step by the RMS of its recent gradients, with a bias correction for the zero start. AdamW + linear warmup + cosine decay + gradient clipping is the default recipe for Transformers; SGD + momentum remains strong for CNNs.
 
+> [!DEF] Stochastic gradient descent (SGD)
+> Gradient descent in which each step uses the gradient computed on a small random mini-batch instead of the whole dataset, trading a little noise in each step for many more, much cheaper steps.
+
+> [!DEF] Momentum
+> An optimiser modification that keeps a running, decaying sum of past gradients (a velocity) and steps along it instead of along the latest gradient alone, so directions that stay consistent speed up and directions that flip sign cancel out.
+> *Example:* with decay 0.9 and a constant gradient of 1, the velocity grows toward 10.
+
+> [!DEF] Adam
+> An adaptive optimiser (Kingma and Ba, 2014) that keeps two running averages per parameter, of the gradient (momentum) and of the squared gradient, and divides the first by the square root of the second, so every parameter gets its own step size of roughly the learning rate. A bias correction fixes both averages starting at zero.
+
+> [!DEF] Learning-rate schedule
+> A rule that changes the learning rate over the course of training rather than keeping it fixed, typically ramping it up briefly at the start (warmup) and lowering it toward the end so training settles.
+> *Example:* linear warmup over 1,000 steps followed by cosine decay to 10% of the peak.
+
 ## The problem
 
 Backprop gives you the gradient. The optimiser decides how to turn that gradient into a weight update. Plain gradient descent on the full dataset is too slow for millions of examples, oscillates in narrow valleys, and treats every parameter the same. Modern optimisers fix each of these.
@@ -1648,6 +1818,10 @@ Full-batch gradient descent computes the gradient over the whole dataset for eve
 g = gradient of mean loss over the mini-batch
 w = w - lr * g
 ```
+
+> [!DEF] Epoch
+> One complete pass of training over every example in the training set; a run usually lasts many epochs, each made of many mini-batch steps.
+> *Example:* 50,000 images with batch size 100 gives 500 steps per epoch.
 
 The estimate is noisy but unbiased, and you get thousands of updates per pass. The noise even helps escape sharp minima. One pass through the data is an **epoch**; one update is a **step** or **iteration**.
 
@@ -1712,7 +1886,7 @@ step = lr * 0.5 / sqrt(0.25) = lr * 1.0
 
 Without bias correction, `m` and `v` would be tiny at the start and the update would be badly scaled. Notice that Adam's step is roughly `lr` in size regardless of the gradient's magnitude. That is why Adam's learning rate (around `1e-3` or `3e-4`) means "approximate step size per parameter".
 
-Cost: Adam stores two extra numbers (`m`, `v`) per parameter, tripling optimiser memory versus plain SGD.
+Cost: Adam stores two extra numbers (`m`, `v`) per parameter, so weights plus optimiser state take three times the memory of the weights alone (plain SGD keeps no extra state; SGD with momentum keeps one number per parameter).
 
 > [!MATH] Adam and why bias correction is exactly right
 > With \( m_0 = v_0 = 0 \):
@@ -1723,6 +1897,10 @@ Cost: Adam stores two extra numbers (`m`, `v`) per parameter, tripling optimiser
 > Adam's update \( \hat{m}/\sqrt{\hat{v}} \) is dimensionless and roughly in \( [-1, 1] \) per coordinate, so \( \eta \) is literally "how far each weight may move per step". That is why Adam needs ~1e-3 to 3e-4 while SGD on raw gradients may use 0.1.
 
 ## AdamW: decoupled weight decay
+
+> [!DEF] Weight decay
+> A technique that shrinks every weight a little toward zero at each update step, discouraging large weights so the model memorises less noise from the training data and does better on new data.
+> *Example:* with learning rate 0.001 and decay 0.1, each weight is multiplied by \( 1 - 0.0001 \) every step, on top of its gradient update.
 
 Weight decay shrinks weights towards zero to regularise. In SGD, adding `lambda * w` to the gradient (L2 regularisation) is the same as decay. In Adam it is not: the added term gets divided by `sqrt(v_hat)`, so heavily-updated weights are barely decayed.
 
@@ -1768,6 +1946,9 @@ lr
 > LLM pretraining commonly uses \( \eta_{\min} = 0.1\,\eta_{\max} \). A newer alternative is **warmup-stable-decay (WSD)**: hold the peak LR flat and decay sharply only in the last ~10–20% of steps, which lets you branch checkpoints off the stable phase (introduced in MiniCPM, 2024; DeepSeek-V3 uses a similar constant-then-decay schedule).
 
 ## Gradient clipping
+
+> [!DEF] Gradient clipping
+> A safeguard applied between the backward pass and the update that caps the size of the gradient: if its overall length (norm) exceeds a threshold, it is scaled down to that threshold while keeping its direction.
 
 A single bad batch can produce a huge gradient and wreck the weights. **Clipping by global norm** rescales all gradients together if their combined L2 norm exceeds a threshold:
 
@@ -1896,6 +2077,20 @@ Plot the schedule: collect `sched.get_last_lr()[0]` each step into a list and pl
 > [!TLDR]
 > Every layer multiplies the signal's variance by about \( n_{in}\operatorname{Var}(w) \) (halved by ReLU), so across 50 layers a factor slightly off 1 explodes or vanishes. Initialisation picks \( \operatorname{Var}(w) \) to make that factor 1 (Xavier for tanh, He for ReLU); normalisation layers re-standardise activations during training. BatchNorm averages over the batch (CNNs), LayerNorm and RMSNorm over each example's features (Transformers, LLMs).
 
+> [!DEF] Weight initialisation
+> The choice of the random values a network's weights start from before training. Its main job is to set their scale so signals neither blow up nor die out as they pass through many layers, and to make neurons differ from one another (symmetry breaking).
+
+> [!DEF] Variance
+> A measure of spread: the average squared distance of a random quantity's values from their mean. Its square root is the standard deviation (std), which is in the same units as the values.
+> *Example:* the values 1, 3 have mean 2 and variance \( ((1-2)^2+(3-2)^2)/2 = 1 \).
+
+> [!DEF] Batch normalization (BatchNorm)
+> A layer that standardises each feature to zero mean and unit variance using statistics computed across the examples in the current mini-batch, then rescales and shifts it with two learned numbers per feature. At inference it uses running averages saved during training.
+
+> [!DEF] Layer normalization (LayerNorm)
+> A layer that standardises each example on its own, using the mean and variance of that example's features, then applies a learned per-feature scale and shift; it behaves identically in training and inference and does not depend on batch size.
+> *Example:* \( [1,2,3,6] \) becomes about \( [-1.07, -0.53, 0, 1.60] \) before the learned scale and shift.
+
 ## The problem
 
 Signals in a deep network are multiplied by a weight matrix at every layer. If each layer scales the signal up a little, after 50 layers it explodes to infinity. If each scales it down a little, it vanishes to zero. Gradients flowing backwards suffer the same fate.
@@ -1935,6 +2130,13 @@ To keep `Var(z) = Var(x)` we need `Var(w) = 1 / n_in`. Weights with std 1 and `n
 > A 50-person game of telephone where each person repeats the message at 1.1× volume ends in screaming; at 0.9× it ends in silence. Initialisation tunes each person's volume knob to exactly 1×; normalisation adds a sound engineer after every few people who resets the level.
 
 ## Xavier (Glorot) and He (Kaiming)
+
+> [!DEF] Xavier initialisation (Glorot init)
+> A weight initialisation for tanh or sigmoid layers that draws weights with variance \( 2/(n_{in}+n_{out}) \), a compromise that keeps both the forward signal and the backward gradient at roughly constant scale.
+
+> [!DEF] He initialisation (Kaiming init)
+> A weight initialisation for layers followed by ReLU that draws weights with variance \( 2/n_{in} \), where \( n_{in} \) is the number of inputs to each neuron; the factor 2 compensates for ReLU zeroing about half its inputs, keeping the signal's scale constant across layers.
+> *Example:* for 512 inputs, the weight standard deviation is \( \sqrt{2/512} = 0.0625 \).
 
 - **Xavier/Glorot** (2010), for tanh/sigmoid: `Var(w) = 2 / (n_in + n_out)`. A compromise that keeps both forward activations and backward gradients stable.
 - **He/Kaiming** (2015), for ReLU: `Var(w) = 2 / n_in`. ReLU zeroes half the inputs, halving the variance, so we double to compensate.
@@ -2036,6 +2238,10 @@ x_hat = [-1.069, -0.535, 0.000, 1.604]
 Standard in transformers and RNNs, where batch statistics across variable-length sequences make little sense.
 
 ## RMSNorm (2019)
+
+> [!DEF] Root-mean-square normalization (RMSNorm)
+> A simplified LayerNorm that divides each example's feature vector by the square root of the mean of its squared entries and multiplies by a learned per-feature scale, skipping the mean subtraction and the learned shift.
+> *Example:* \( [1,2,3,6] \) has RMS \( \sqrt{12.5}\approx 3.54 \), giving about \( [0.28, 0.57, 0.85, 1.70] \).
 
 LayerNorm without the mean subtraction and without `beta`:
 
@@ -2144,7 +2350,25 @@ class RMSNorm(nn.Module):                      # what you will see in LLaMA code
 > [!TLDR]
 > Regularisation is anything that shrinks the train/validation gap without simply weakening the model. In deep learning the main tools are data augmentation (encode invariances), weight decay (prefer small weights), dropout (train an implicit ensemble of thinned networks), early stopping, and label smoothing. More data beats all of them; huge LLM pretraining runs use almost none because they rarely see an example twice.
 
+> [!DEF] Overfitting
+> When a model fits the noise and quirks of its training data as well as the real pattern, so its error on the training data is low but its error on new data is much higher.
+> *Example:* 100% training accuracy but 70% on held-out images.
+
+> [!DEF] Regularisation
+> Any change to the model, data or training procedure that aims to reduce error on new data (generalisation) rather than on the training data, usually by discouraging the model from memorising its training examples.
+> *Example:* weight decay, dropout, data augmentation and early stopping.
+
+> [!DEF] Dropout
+> A regularisation layer that, during training only, sets each activation to zero at random with probability \( p \) and scales the survivors by \( 1/(1-p) \); at inference it does nothing. Each step therefore trains a different random sub-network.
+
+> [!DEF] Data augmentation
+> Enlarging the training set on the fly by applying random transformations to existing examples that leave their labels unchanged, which teaches the model to ignore those variations.
+> *Example:* random crops, horizontal flips and colour jitter on photos of cats.
+
 ## The problem
+
+> [!DEF] Validation set
+> A portion of labelled data held out from training and used only to measure how well the model does on unseen examples, so you can compare settings and detect overfitting. A separate test set is kept for the final, untouched evaluation.
 
 Deep networks have enough parameters to memorise the training set, including its noise. A model at 100% training accuracy and 70% validation accuracy has **overfit**. Regularisation is anything that reduces the gap between training and validation performance without just making the model weaker.
 
@@ -2226,6 +2450,9 @@ val_tfm = transforms.Compose([                # NO random augmentation at valida
 
 ## Early stopping
 
+> [!DEF] Early stopping
+> A regularisation method that monitors validation loss during training, halts once it has stopped improving for a set number of epochs (the patience), and keeps the weights from the best epoch.
+
 Track validation loss each epoch. When it stops improving for `patience` epochs, stop and restore the best checkpoint. Simple and almost free.
 
 ```diagram
@@ -2254,6 +2481,10 @@ model.load_state_dict(best_state)             # roll back to the best epoch
 ```
 
 ## Other regularisers you will meet
+
+> [!DEF] Label smoothing
+> A regularisation trick for classification that replaces the hard target (probability 1 on the true class, 0 elsewhere) with a softened one, moving a small share \( \varepsilon \) of the probability onto the other classes, so the model is discouraged from becoming over-confident.
+> *Example:* with \( \varepsilon = 0.1 \) and 10 classes, PyTorch's target is 0.91 for the true class and 0.01 for each other class.
 
 - **Label smoothing**: targets become e.g. 0.9 for the true class and spread 0.1 over the rest, discouraging over-confident logits. `nn.CrossEntropyLoss(label_smoothing=0.1)`.
 - **Batch normalisation** has a mild regularising effect from batch noise.
@@ -2358,6 +2589,20 @@ Run the last snippet. Then train any small model on 1,000 MNIST images with and 
 > [!TLDR]
 > A PyTorch tensor is a typed, device-placed view (shape + strides) over flat storage, so transposes and slices are free metadata changes. Broadcasting stretches size-1 dimensions from the right without copying. Setting `requires_grad=True` turns on the micrograd idea for whole arrays: operations are recorded, `backward()` fills `.grad` (accumulating), and `no_grad`/`detach` switch it off.
 
+> [!DEF] PyTorch
+> An open-source Python deep learning library (originally from Meta) that provides GPU-capable tensors, automatic differentiation, ready-made layers and optimisers. It builds the computation graph as your Python code runs (define-by-run), so ordinary loops and if-statements just work.
+
+> [!DEF] Stride
+> For one dimension of a tensor, the number of elements to skip in the underlying flat memory to move one step along that dimension. Shape plus strides tell the library how to read a flat buffer as a multi-dimensional array.
+> *Example:* a contiguous (2, 3) tensor has strides (3, 1); its transpose has strides (1, 3) over the same memory.
+
+> [!DEF] Data type (dtype)
+> The numeric format every element of a tensor is stored in, which fixes its size in bytes, its range and its precision.
+> *Example:* `float32` (4 bytes, the default for weights), `bfloat16` (2 bytes), `int64` (8 bytes, for labels).
+
+> [!DEF] Device
+> The piece of hardware whose memory holds a tensor and whose processor runs operations on it, such as the CPU or a particular GPU (`cuda:0`). All tensors in one operation must be on the same device.
+
 ## The problem
 
 Everything so far could be written in NumPy plus hand-written gradients. PyTorch gives you two things on top: tensors that run on GPUs, and **autograd**, which is the micrograd engine from two lessons ago extended to whole arrays. This lesson covers the tensor API and autograd; the next covers models and training.
@@ -2411,6 +2656,10 @@ Convert with `.float()`, `.long()`, `.half()` or `.to(torch.bfloat16)`. Move bet
 Operations require all tensors on the **same device**, and most require compatible dtypes. The two most common runtime errors are "Expected all tensors to be on the same device" and "expected scalar type Long but found Float" (usually labels with the wrong dtype).
 
 ## Operations
+
+> [!DEF] In-place operation
+> An operation that overwrites the contents of an existing tensor instead of returning a new one; in PyTorch its name ends in an underscore. It saves memory but can destroy values autograd saved for the backward pass.
+> *Example:* `x.add_(1)` changes `x` itself; `x + 1` makes a new tensor.
 
 ```python
 x = torch.tensor([[1., 2.], [3., 4.]])
@@ -2467,6 +2716,9 @@ A common use: normalising each row, `x / x.sum(dim=1, keepdim=True)`. Without `k
 
 ## Autograd
 
+> [!DEF] Leaf tensor
+> A tensor in the autograd graph that was created directly by the user (such as a parameter) rather than produced by an operation on other tracked tensors; only leaf tensors with `requires_grad=True` get their `.grad` filled by `backward()`.
+
 Set `requires_grad=True` on a tensor and PyTorch records every operation on it into a graph. Call `.backward()` on a scalar result and gradients land in `.grad` of every leaf tensor that requires grad.
 
 Worked example: `y = x^2 + 3x` at `x = 2`. By hand: `dy/dx = 2x + 3 = 7`.
@@ -2490,6 +2742,10 @@ With tensors, `backward()` needs a scalar (a loss). For a weight matrix `W`, `W.
 > For a vector output \( y \in \mathbb{R}^m \), the derivative is a Jacobian \( J \in \mathbb{R}^{m \times n} \), which autograd never builds. `y.backward(v)` computes the vector-Jacobian product \( v^\top J \) instead; `loss.backward()` is the special case \( v = 1 \) for a scalar. That is why calling `backward()` on a non-scalar raises "grad can be implicitly created only for scalar outputs".
 
 ## Linear regression with autograd
+
+> [!DEF] Mean squared error (MSE)
+> A loss for predicting numbers: the average over examples of the squared difference between prediction and target, so large errors are penalised much more than small ones.
+> *Example:* predictions [2, 4] against targets [1, 4] give MSE \( ((2-1)^2 + 0^2)/2 = 0.5 \).
 
 ```python
 torch.manual_seed(0)
@@ -2598,6 +2854,19 @@ Expect "what does `requires_grad` / `no_grad` / `detach` do?" and broadcasting p
 > [!TLDR]
 > Three abstractions carry every PyTorch project: `nn.Module` (registers parameters, toggles train/eval, saves via `state_dict`), `Dataset`/`DataLoader` (index → example, then shuffle, batch and load in parallel), and `torch.optim` (applies updates). The loop is always the same five steps: forward, loss, `zero_grad()`, `backward()`, `step()`, with `model.eval()` + `torch.no_grad()` for validation.
 
+> [!DEF] nn.Module
+> PyTorch's base class for every layer and model: a Python object that holds learnable parameters and sub-modules, defines the computation in its `forward` method, and provides shared services such as listing parameters, moving to a device, switching train/eval mode and saving weights.
+
+> [!DEF] Dataset (PyTorch)
+> An object that knows how many examples there are (`__len__`) and returns example number \( i \) on request (`__getitem__`), hiding where the data lives and how it is decoded.
+
+> [!DEF] DataLoader
+> A PyTorch utility that wraps a Dataset and turns it into an iterable stream of mini-batches: it shuffles indices, fetches examples (optionally in parallel worker processes), and stacks them into batch tensors.
+> *Example:* `DataLoader(ds, batch_size=64, shuffle=True)` yields batches of shape (64, …).
+
+> [!DEF] Training loop
+> The repeated cycle that trains a model: take a mini-batch, run the forward pass, compute the loss, clear old gradients, backpropagate, and let the optimiser update the parameters; usually interleaved with periodic validation.
+
 ## The problem
 
 Hand-managing a list of weight tensors (as in the last lesson) does not scale to a ResNet with hundreds of tensors. PyTorch provides three abstractions: `nn.Module` to organise parameters, `Dataset`/`DataLoader` to feed batches, and `torch.optim` to update weights. Every PyTorch project you read is built from them.
@@ -2640,6 +2909,10 @@ What `nn.Module` gives you:
 - `model(x)` calls `__call__`, which runs hooks and then `forward`. Always call the module itself.
 
 `nn.functional` (`F`) has stateless versions (`F.relu`, `F.cross_entropy`). Layers with weights must be modules; stateless ops can be either.
+
+> [!DEF] Buffer (PyTorch)
+> A tensor registered on an `nn.Module` that is part of the model's state, moves with it to a device and is saved in its weights file, but is not a learnable parameter and is never updated by the optimiser.
+> *Example:* BatchNorm's running mean and variance.
 
 Registration traps: submodules stored in a plain Python list are **invisible** to `parameters()`. Use `nn.ModuleList` or `nn.Sequential`. Non-trainable tensors that should move with the model (like BatchNorm's running mean or a causal mask) are registered with `self.register_buffer("name", tensor)`.
 
@@ -2766,6 +3039,13 @@ Expect validation accuracy around 97-98% after 5 epochs. In a real project you w
 
 ## Saving and loading
 
+> [!DEF] State dict (state_dict)
+> A Python dictionary mapping each parameter's and buffer's dotted name to its tensor; it is the standard way to save and restore a PyTorch model's weights independently of the code that defines the model.
+> *Example:* `{"fc1.weight": tensor(256×784), "fc1.bias": tensor(256), ...}`.
+
+> [!DEF] Checkpoint
+> A file saved during or after training that captures enough state to restore the model, and usually to resume training exactly: model weights, optimiser state, learning-rate schedule position and step count.
+
 ```python
 torch.save(model.state_dict(), "mlp_mnist.pt")         # save weights only (recommended)
 
@@ -2886,11 +3166,27 @@ Run the full example. Then: remove `model.eval()` from `evaluate` and see accura
 > [!TLDR]
 > GPUs are fast at big matmuls but short on memory and slow to feed from the CPU. Use one GPU well first: move the model once, keep batches flowing, train in bf16 mixed precision, and use gradient accumulation and activation checkpointing to fit. Then scale out: DDP replicates the model and all-reduces gradients; FSDP/ZeRO shards weights, gradients and optimizer state; tensor and pipeline parallelism split the model itself.
 
+> [!DEF] Graphics processing unit (GPU)
+> A processor with thousands of simple arithmetic cores and very fast on-board memory, originally built for graphics, that runs the same operation on many numbers at once; this makes it far faster than a CPU at the large matrix multiplications neural networks consist of.
+
+> [!DEF] Mixed-precision training
+> Training in which most heavy operations (matrix multiplies, convolutions) run in a 16-bit number format for speed and memory savings, while the master copy of the weights and numerically sensitive operations stay in 32-bit floating point.
+
+> [!DEF] Gradient accumulation
+> A technique for simulating a large batch on limited memory: run several smaller micro-batches forward and backward, letting their gradients add up, and only then take one optimiser step.
+> *Example:* 4 micro-batches of 64 followed by one step behave like one batch of 256.
+
+> [!DEF] Distributed data parallel (DDP)
+> A multi-GPU training scheme in which every GPU holds a full copy of the model, processes a different slice of each batch, and averages its gradients with all the others before every update, so all copies stay identical.
+
 ## The problem
 
 Training a modern model on a CPU would take years. GPUs run thousands of arithmetic operations in parallel and have very fast memory. But GPU memory is limited (16 to 80 GB per card) and moving data between CPU and GPU is slow. This lesson covers how to use one GPU well and how training scales across many.
 
 ## CUDA basics
+
+> [!DEF] CUDA
+> NVIDIA's programming platform for running general-purpose code on its GPUs, including the drivers, compiler and math libraries that frameworks like PyTorch call; a small GPU function launched through it is called a kernel.
 
 CUDA is NVIDIA's platform for running code on its GPUs. PyTorch hides it: any tensor on device `"cuda"` runs its operations as GPU kernels.
 
@@ -2930,6 +3226,9 @@ If you hit `CUDA out of memory`: reduce batch size, use mixed precision, use gra
 
 ## Mixed precision
 
+> [!DEF] bfloat16 (bf16)
+> A 16-bit floating-point format ("brain float", from Google) that keeps float32's 8 exponent bits, and so its huge range, but only 7 mantissa (precision) bits. Because of that range, tiny gradients rarely round to zero, so unlike fp16 it needs no loss-scaling trick.
+
 GPUs compute much faster in 16-bit formats (tensor cores) and 16-bit tensors take half the memory.
 
 | Format | Exponent bits | Mantissa bits | Max value | Notes |
@@ -2949,7 +3248,7 @@ GPUs compute much faster in 16-bit formats (tensor cores) and 16-bit tensors tak
 ```
 
 > [!MATH] Range versus precision
-> A normal float is \( (-1)^s \times 2^{e - \text{bias}} \times (1.m)_2 \). With \( E \) exponent bits the range spans about \( 2^{\pm 2^{E-1}} \); with \( M \) mantissa bits the relative rounding error (unit roundoff) is \( 2^{-(M+1)} \): about \( 6\times10^{-8} \) for fp32, \( 4.9\times10^{-4} \) for fp16, \( 3.9\times10^{-3} \) for bf16. So \( 1 + 0.001 \) is representable in fp16 but rounds to exactly 1 in bf16: that is why weight updates and long sums stay in fp32.
+> A normal float is \( (-1)^s \times 2^{e - \text{bias}} \times (1.m)_2 \). With \( E \) exponent bits the range spans about \( 2^{\pm 2^{E-1}} \); with \( M \) mantissa bits the relative rounding error (unit roundoff) is \( 2^{-(M+1)} \): about \( 6\times10^{-8} \) for fp32, \( 4.9\times10^{-4} \) for fp16, \( 3.9\times10^{-3} \) for bf16. So \( 1 + 0.001 \) survives in fp16 (it rounds to about 1.00098) but rounds to exactly 1 in bf16: that is why weight updates and long sums stay in fp32.
 
 > [!ANALOGY]
 > fp16 is a ruler with fine millimetre marks that is only 65 cm long; bf16 is a ruler as long as fp32's but marked only every centimetre. For gradients, which span many orders of magnitude, length matters more than fine marks.
@@ -3017,6 +3316,9 @@ When one GPU is too slow or too small:
  {"from":"ar","to":"u0"},{"from":"ar","to":"u1"}],
  "caption":"Replicas stay in sync because they all apply the same averaged gradient. Memory per GPU is unchanged."}
 ```
+
+> [!DEF] Fully sharded data parallel (FSDP)
+> A memory-saving form of data-parallel training in which the weights, gradients and optimiser state are split (sharded) across GPUs, each GPU storing only its slice and briefly gathering a layer's full weights just when it computes that layer. DeepSpeed's ZeRO stage 3 is the same idea.
 
 **Fully sharded data parallel (FSDP, or DeepSpeed ZeRO).** Like DDP, but parameters, gradients and optimizer states are **sharded** across GPUs. Each GPU gathers the full weights of a layer only while computing it, then frees them. Lets you train models far larger than one GPU's memory.
 
@@ -3156,6 +3458,20 @@ In Colab with a GPU runtime, time 100 steps of the MNIST MLP on CPU and GPU (cal
 > [!TLDR]
 > Neural nets fail silently: buggy code still produces a loss curve that goes down a bit. Debug with a fixed ladder: check the loss at step 0 (about \( \ln C \)), overfit one tiny batch, verify data, labels and gradient flow, sweep the learning rate, then read the train/val curves. Each rung rules out one class of bug, so you stop guessing.
 
+> [!DEF] Overfit-one-batch test
+> A debugging check in which you train repeatedly on one tiny fixed batch (8 to 32 examples) with regularisation off; a correct model and training loop must drive the loss on it to nearly zero, so failure points to a code bug.
+
+> [!DEF] Learning curve (training curve)
+> A plot of loss or another metric against training steps or epochs, usually drawn for training and validation data together; its shape reveals problems such as overfitting, underfitting or a learning rate that is too high.
+
+> [!DEF] Underfitting
+> When a model performs poorly even on its own training data because it is too simple, trained too briefly, badly tuned or buggy, so it has not captured the real pattern.
+> *Example:* training and validation loss both stay high and flat.
+
+> [!DEF] Data leakage
+> A flaw in which information from the evaluation data, or information unavailable at prediction time, sneaks into training, making validation results look better than real-world performance will be.
+> *Example:* near-duplicate images that appear in both the training and validation sets.
+
 ## The problem
 
 Neural network bugs rarely crash. A wrong shape broadcasts silently, a missing `zero_grad()` still produces a loss curve, a bad learning rate gives a model that is merely mediocre. Karpathy's essay "A Recipe for Training Neural Networks" puts it well: neural net training fails silently. You need a systematic process, not guesswork.
@@ -3260,6 +3576,9 @@ Common causes:
 
 `torch.autograd.set_detect_anomaly(True)` makes backward raise an error at the operation that first produced a NaN, with a traceback. It is slow; use only while debugging.
 
+> [!DEF] Log-sum-exp trick
+> A numerical-stability technique for computing \( \log\sum_j e^{z_j} \): subtract the largest value \( m \) before exponentiating and add it back afterwards, so no exponential can overflow and the sum can never round to zero.
+
 > [!MATH] Why `log(softmax(x))` overflows and `log_softmax` does not
 > \( \log \operatorname{softmax}(z)_i = z_i - \log\sum_j e^{z_j} \). With \( z = (1000, 0) \), \( e^{1000} \) overflows to inf and you get NaN. The log-sum-exp trick subtracts the maximum \( m = \max_j z_j \) first:
 > $$
@@ -3268,6 +3587,9 @@ Common causes:
 > Every exponent is now \( \le 0 \), so nothing overflows, and the largest term is exactly \( e^0 = 1 \), so the sum never underflows to 0 either. Fused losses (`F.cross_entropy`, `BCEWithLogitsLoss`) do this internally; hand-written `torch.log(torch.softmax(z, -1))` does not get the same protection when probabilities round to 0.
 
 ## Learning-rate range test (LR finder)
+
+> [!DEF] Learning-rate range test (LR finder)
+> A quick experiment for choosing a learning rate: train briefly while raising the learning rate exponentially every step, plot loss against learning rate, and pick a value from the steepest downward part, below where the loss starts to blow up.
 
 Train for ~100 steps while increasing the learning rate exponentially from `1e-7` to `10`. Plot loss against learning rate (log scale). The loss is flat at first, falls, then blows up. Pick a learning rate roughly 10x below where the loss is lowest, inside the steep downward part.
 
@@ -3347,6 +3669,9 @@ writer.close()
 Weights and Biases (`wandb.init(project=...)`, `wandb.log({"loss": ...})`) does the same in the cloud and also tracks configs and compares runs. Whatever you use, log the config (hyperparameters, git commit, seed) with each run.
 
 ## Reproducibility
+
+> [!DEF] Random seed
+> The starting number for a pseudo-random number generator; fixing it makes every "random" choice (initial weights, shuffling, dropout masks) come out the same on each run, so results can be reproduced.
 
 ```python
 import random, numpy as np, torch
@@ -3431,6 +3756,20 @@ Full determinism on GPU also needs `torch.use_deterministic_algorithms(True)` an
 > [!TLDR]
 > A convolution slides one small learned filter over the whole image, reusing the same weights at every position. That bakes in two facts about images (locality and "a pattern means the same thing anywhere"), cutting parameters by orders of magnitude. Stack convs, downsample, grow the receptive field, add residual connections so depth trains, and you have the CNN family from LeNet to ResNet.
 
+> [!DEF] Convolutional neural network (CNN)
+> A neural network built mainly from convolution layers, which scan small learned filters across a grid-shaped input such as an image; usually interleaved with downsampling and finished with a small classifier head.
+> *Example:* ResNet-50 for image classification.
+
+> [!DEF] Convolution (convolution layer)
+> A layer that slides each of several small weight grids (filters) across the input and, at every position, takes the dot product of the filter with the patch underneath; each filter produces one output grid called a feature map. The same weights are reused at every position.
+
+> [!DEF] Kernel (filter)
+> The small learned array of weights a convolution slides over its input, spanning a few pixels in height and width and all input channels; it responds strongly wherever the input locally matches its pattern.
+> *Example:* a 3×3 kernel with a column of 1s, a column of 0s and a column of −1s detects vertical edges.
+
+> [!DEF] Residual connection (skip connection)
+> A shortcut that adds a block's input directly to the block's output, \( y = x + F(x) \), so the block only has to learn a correction to its input and gradients get a direct path back through the network.
+
 ## The problem
 
 Feed a 224x224x3 image to a Linear layer with 1000 hidden units: that is \( 224 \cdot 224 \cdot 3 \cdot 1000 \approx 1.5 \times 10^8 \) (about 150 million) weights in one layer. It also ignores structure: a cat in the top-left corner and the same cat in the bottom-right look completely different to it, so it must learn "cat" separately for every position.
@@ -3509,6 +3848,9 @@ For `nn.Conv2d(3, 64, 3)`: \( 64 \cdot (27 + 1) = 1{,}792 \). Compare with 150 m
 
 ## Stride, padding and the shape formula
 
+> [!DEF] Stride (convolution)
+> The number of pixels a convolution or pooling window moves between consecutive positions; a stride of 2 skips every other position and roughly halves the output's height and width. (Not to be confused with a tensor's memory stride.)
+
 - **Padding** \( p \): add \( p \) rows/columns of zeros around the border so edges get processed and size can be preserved.
 - **Stride** \( s \): move the kernel \( s \) pixels at a time; stride 2 halves the size.
 
@@ -3531,11 +3873,19 @@ Our hand example: \( (4 + 0 - 3)/1 + 1 = 2 \).
 
 ## Pooling
 
+> [!DEF] Max pooling
+> A parameter-free downsampling layer that splits each feature map into small windows and keeps only the largest value in each window.
+> *Example:* 2×2 max pooling with stride 2 turns a 28×28 map into 14×14.
+
 **Max pooling** 2x2 with stride 2 takes the maximum of each 2x2 block, halving height and width. It has no parameters and gives a little translation invariance. Max-pooling our 2x2 output gives `2`.
 
 **Global average pooling** averages each whole feature map to one number: `(N, C, H, W) -> (N, C)`. Modern CNNs use it before the final Linear layer instead of flattening.
 
 ## Receptive field
+
+> [!DEF] Receptive field
+> For one unit in a network, the region of the input that can influence its value; it grows as layers are stacked.
+> *Example:* three stacked 3×3 stride-1 convolutions give each final unit a 7×7 receptive field.
 
 The receptive field of a unit is the region of the input that can affect it. One 3x3 conv: 3x3. Two stacked: 5x5. Three: 7x7. In general \( n \) stacked 3x3 stride-1 convs see \( (2n + 1) \times (2n + 1) \). Pooling and stride make it grow much faster. Deep layers see the whole image, which is how they recognise whole objects.
 
@@ -3730,6 +4080,20 @@ Expect the output-size formula, parameter counting for a conv layer, "why convol
 > [!TLDR]
 > Do not train from scratch when someone has already trained a big model on millions of examples. Keep the pretrained **backbone**, swap in a new **head** for your classes, train the head first (feature extraction), then optionally unfreeze the top layers with a smaller learning rate (fine-tuning). Match the pretraining preprocessing exactly and watch out for BatchNorm statistics in "frozen" layers.
 
+> [!DEF] Transfer learning
+> Reusing a model, or part of one, that was trained on a large dataset for one task as the starting point for a different but related task, so the new task needs far less data and compute.
+> *Example:* starting a skin-lesion classifier from a network trained on ImageNet photos.
+
+> [!DEF] Pretrained model
+> A model whose weights have already been trained, usually by someone else on a large general dataset, and are published so others can load them instead of starting from random values.
+
+> [!DEF] Fine-tuning
+> Continuing to train some or all of a pretrained model's weights on a new task's data, typically with a smaller learning rate so the useful knowledge it already has is adjusted rather than overwritten.
+
+> [!DEF] Backbone and head
+> The two parts of a model adapted by transfer learning: the backbone is the large pretrained feature extractor (most of the network), and the head is the small task-specific final layer(s) that map those features to the new outputs.
+> *Example:* ResNet-18 minus its last layer is the backbone; a new `Linear(512, 5)` is the head.
+
 ## The problem
 
 You need to classify 5 kinds of skin lesion and you have 2,000 labelled images. Training a ResNet from scratch on 2,000 images overfits badly. But a ResNet trained on ImageNet's 1.2 million images has already learned edges, textures, shapes and object parts. Those features are useful for almost any image task.
@@ -3774,6 +4138,9 @@ So: keep the feature extractor (the **backbone**), replace the final layer (the 
 
 ## Two strategies
 
+> [!DEF] Feature extraction
+> A transfer-learning strategy that freezes every pretrained weight and trains only the new head, treating the backbone as a fixed function that turns inputs into feature vectors.
+
 **Feature extraction.** Freeze the whole backbone; train only the new head. Fast, needs little data, hard to overfit.
 
 **Fine-tuning.** Start from pretrained weights and train some or all layers, typically with a **smaller learning rate** for the pretrained parts so you do not destroy what they learned. Better accuracy when you have more data or your images differ from ImageNet (X-rays, satellite images).
@@ -3795,6 +4162,9 @@ A common recipe: train the head with the backbone frozen for a few epochs, then 
  "markers":[{"at":3,"label":"unfreeze"}],
  "caption":"Train the random head first so its large early gradients do not wreck the pretrained features, then unfreeze."}
 ```
+
+> [!DEF] Linear probe
+> A single linear layer trained on top of a frozen model's features, used either as the first phase of fine-tuning or as a cheap test of how much useful information those features contain.
 
 > [!MATH] Why the head goes first and why fine-tuning uses a small lr
 > A freshly initialised head produces random logits, so the gradient flowing back into the backbone at step 0 is essentially noise with a large norm. Training the head alone first is a **linear probe**: with frozen features \( \phi(x) \), fitting \( W\phi(x) + b \) with cross-entropy is a convex problem (logistic regression), so it converges reliably. Once the head is sensible, backbone gradients carry signal. A small lr keeps the weights near their pretrained values \( w_0 \); some recipes make this explicit with the L2-SP penalty \( \frac{\alpha}{2}\lVert w - w_0 \rVert^2 \) (Li et al., 2018), which decays towards the pretrained weights instead of towards zero.
@@ -3903,6 +4273,9 @@ train_dl = DataLoader(train_ds, batch_size=32, shuffle=True, num_workers=2)
 
 ## Pitfalls
 
+> [!DEF] Catastrophic forgetting
+> The tendency of a neural network to lose previously learned abilities quickly when its weights are trained on new data, because the updates overwrite what the old knowledge relied on.
+
 > [!PITFALL]
 > - Forgetting to replace the head (model still outputs 1000 classes; the loss may even run if labels are below 1000).
 > - Wrong preprocessing (different mean/std or image size than pretraining).
@@ -3960,6 +4333,19 @@ train_dl = DataLoader(train_ds, batch_size=32, shuffle=True, num_workers=2)
 > [!TLDR]
 > An RNN reads a sequence one step at a time, updating a hidden state with the same weights at every step. Training multiplies one Jacobian per step, so gradients vanish or explode over long spans. LSTMs and GRUs add gates and an additive memory path that lets gradients survive. Transformers replaced them because recurrence cannot be parallelised over time, but the recurrent idea is back in state-space models.
 
+> [!DEF] Recurrent neural network (RNN)
+> A neural network for sequences that reads one element at a time and, at each step, combines the new input with a running memory vector from the previous step using the same weights every time.
+> *Example:* reading a sentence word by word to predict its sentiment.
+
+> [!DEF] Hidden state
+> The fixed-size vector an RNN carries from one time step to the next, serving as its running summary of everything it has read so far.
+
+> [!DEF] Long short-term memory (LSTM)
+> An RNN variant (Hochreiter and Schmidhuber, 1997) that adds a separate memory vector, the cell state, updated mainly by addition, plus three learned gates (sigmoid outputs between 0 and 1) that decide what to forget, what to write and what to expose. This lets information and gradients survive over long sequences.
+
+> [!DEF] Gated recurrent unit (GRU)
+> A simpler gated RNN (Cho et al., 2014) with no separate cell state and two gates: an update gate that blends the old hidden state with a new candidate, and a reset gate that controls how much of the past feeds into that candidate.
+
 ## The problem
 
 Text, audio, time series and user event logs are **sequences** of variable length where order matters. An MLP takes a fixed-size input. You could pad every sentence to 100 words and flatten, but then the network learns "word at position 7" separately from "word at position 8", cannot handle length 101, and has no notion of order beyond position.
@@ -4013,6 +4399,9 @@ The memory of the first input fades by roughly half every step. That foreshadows
 
 ## Backpropagation through time (BPTT)
 
+> [!DEF] Backpropagation through time (BPTT)
+> Backpropagation applied to an RNN unrolled over the time steps of a sequence: the network is treated as one deep network with a layer per step, and because those layers share weights, each weight's gradient is the sum of its contributions from every step.
+
 To train, unroll the RNN over the sequence, compute the loss, and backprop through the unrolled graph. Because weights are shared, the gradient for \( W_{hh} \) is the **sum** of contributions from every time step (fan-out rule from the backprop lesson).
 
 > [!MATH] The BPTT gradient
@@ -4021,6 +4410,9 @@ To train, unroll the RNN over the sequence, compute the loss, and backprop throu
 > \frac{\partial \mathcal{L}}{\partial W_{hh}} = \sum_{t=1}^{T} \frac{\partial \mathcal{L}}{\partial h_t}\,\frac{\bar{\partial} h_t}{\partial W_{hh}}, \qquad \frac{\partial \mathcal{L}}{\partial h_t} = \frac{\partial \mathcal{L}_t}{\partial h_t} + \frac{\partial \mathcal{L}}{\partial h_{t+1}}\frac{\partial h_{t+1}}{\partial h_t}
 > $$
 > The second equation is the backward recursion: the gradient arriving at \( h_t \) is its own loss term plus whatever flows back from the future, multiplied by one Jacobian per step.
+
+> [!DEF] Truncated BPTT
+> A cheaper form of BPTT for long sequences that splits them into chunks and backpropagates only within each chunk, carrying the hidden state forward between chunks but cutting it from the gradient graph.
 
 For long sequences, unrolling thousands of steps is expensive, so **truncated BPTT** backprops through only the last \( k \) steps (for example 64) while carrying the hidden state forward (detached) between chunks.
 
@@ -4140,6 +4532,10 @@ For variable-length batches, sequences are padded and either packed with `nn.uti
 2. **Long paths.** Information from token 1 reaches token 1,000 through 999 steps of squeezing into a fixed-size state. In attention, any two positions connect directly (path length 1).
 3. **Fixed-size memory bottleneck.** The whole past must fit into `h_t`.
 
+> [!DEF] State-space model (SSM)
+> A sequence model whose hidden state is updated by a linear recurrence (the new state is a learned scaling of the old state plus a transformation of the input), which can be computed in parallel across time during training and with constant memory per step at inference.
+> *Example:* S4 and Mamba.
+
 RNNs are not dead: they are cheap at inference (constant memory per step), and modern state-space models (Mamba) and linear-attention RNNs revisit the idea. But the mainstream since 2017 is attention.
 
 ## Try it
@@ -4215,6 +4611,22 @@ RNNs are not dead: they are cheap at inference (constant memory per step), and m
 
 > [!TLDR]
 > An embedding gives every discrete symbol (word, token, user, product) a learned dense vector, stored as one row of a \( (V, d) \) table. Looking up a row is the same as multiplying a one-hot vector by the table. Training pushes symbols used in similar contexts towards similar vectors, so cosine similarity in embedding space becomes "semantic similarity": the engine of word2vec, recommenders, semantic search and every LLM's first layer.
+
+> [!DEF] Embedding
+> A learned dense vector of real numbers (typically tens to a few thousand of them) that represents a discrete item such as a word, token, user or product, positioned so that items used in similar ways end up with similar vectors.
+> *Example:* "cat" and "dog" get nearby 300-number vectors; "car" gets a distant one.
+
+> [!DEF] Embedding table (embedding layer)
+> A learnable matrix with one row per item in the vocabulary; feeding in an item's integer id returns its row. It is equivalent to a bias-free linear layer applied to a one-hot vector.
+> *Example:* `nn.Embedding(50000, 768)` holds 50,000 vectors of length 768.
+
+> [!DEF] One-hot encoding
+> Representing item \( k \) out of \( V \) possibilities as a length-\( V \) vector that is all zeros except for a single 1 at position \( k \); every pair of different items is equally far apart.
+> *Example:* with vocabulary [the, cat, dog, sat], "cat" is [0, 1, 0, 0].
+
+> [!DEF] Cosine similarity
+> A measure of how closely two vectors point in the same direction: their dot product divided by the product of their lengths. It ranges from −1 (opposite) through 0 (unrelated) to 1 (same direction) and ignores vector length.
+> *Example:* [1, 2, 0] and [2, 4, 1] have cosine similarity about 0.976.
 
 ## The problem
 
@@ -4304,6 +4716,9 @@ The inputs must be integer (`long`) ids in `[0, V)`. An id out of range gives "i
 
 ## word2vec intuition (Mikolov et al., 2013)
 
+> [!DEF] word2vec
+> A 2013 family of shallow neural methods (Mikolov et al.) that learns word embeddings from raw text by training each word's vector to predict the words that appear near it; its main variant is skip-gram with negative sampling.
+
 Idea from linguistics: "you shall know a word by the company it keeps". Words in similar contexts have similar meanings.
 
 **Skip-gram**: given a centre word, predict the words around it within a window. For "the cat sat on the mat" with window 2 and centre "sat", the training pairs are:
@@ -4313,6 +4728,9 @@ Idea from linguistics: "you shall know a word by the company it keeps". Words in
 ```
 
 Each word gets a vector. The model scores a pair by the dot product of the centre word's vector and the context word's vector, pushed through a sigmoid.
+
+> [!DEF] Negative sampling
+> A training shortcut that replaces an expensive softmax over a whole vocabulary with a few yes/no decisions: score the real (word, context) pair as "real" and a handful of randomly drawn words paired with the same word as "fake".
 
 Computing a softmax over a 50,000-word vocabulary for every pair is expensive, so **negative sampling** turns it into binary classification: real pairs should score high (label 1), and \( k \) random "noise" words paired with the centre should score low (label 0).
 
@@ -4366,6 +4784,10 @@ print(sims.topk(3))                          # nearest neighbours (word 2 itself
 Nearest-neighbour search over normalised embeddings is the engine of semantic search, recommendation and retrieval-augmented generation (RAG).
 
 ## Embeddings beyond words
+
+> [!DEF] Contextual embedding
+> A vector for one occurrence of a token that depends on the surrounding text, so the same word gets different vectors in different sentences; produced by models such as BERT and GPT, unlike static embeddings such as word2vec's one-vector-per-word.
+> *Example:* "bank" in "river bank" and in "bank account" get different vectors.
 
 - **Categorical features** in tabular models: one embedding per user ID, store ID, product category.
 - **Recommenders**: two-tower models learn user and item embeddings; score = dot product.
@@ -4461,6 +4883,19 @@ Nearest-neighbour search over normalised embeddings is the engine of semantic se
 > [!TLDR]
 > Seq2seq maps one sequence to another of a different length with an encoder RNN and a decoder RNN. Squeezing the whole input into one fixed vector was the bottleneck. Attention removed it: at every output step the decoder scores all encoder states, softmaxes the scores into weights and takes a weighted average. Rename the parts query, keys and values and you have the core operation of the Transformer.
 
+> [!DEF] Sequence-to-sequence model (seq2seq)
+> A model that maps an input sequence to an output sequence of possibly different length, built from an encoder that reads the input into internal vectors and a decoder that generates the output one token at a time from them.
+> *Example:* translating "the black cat" into "le chat noir".
+
+> [!DEF] Attention (attention mechanism)
+> A network operation that, for the current position, scores every element of a set of stored vectors for relevance, turns the scores into weights that sum to 1 with a softmax, and returns the weighted average; it lets a model pull information from any position directly.
+
+> [!DEF] Context vector
+> The weighted average of encoder states that attention produces at one decoder step: a summary of the input tailored to what the decoder needs at that moment.
+
+> [!DEF] Query, key and value
+> The three roles vectors play in attention: the query describes what the current position is looking for, each key is matched against the query to produce a score, and each value is the content returned, weighted by those scores.
+
 ## The problem
 
 Translation maps a sequence to a sequence of a **different length** in a different order: "the black cat" -> "le chat noir". A single RNN produces one output per input step, so it cannot do this directly.
@@ -4486,7 +4921,13 @@ Sutskever, Vinyals and Le (2014) and Cho et al. (2014) used two RNNs:
  "caption":"Everything the decoder knows about the source must pass through h_final: the bottleneck."}
 ```
 
-**Teacher forcing**: during training, the decoder is fed the **true** previous token rather than its own prediction, so every step can be trained in parallel from correct context. At inference you must feed back its own outputs, using greedy decoding or **beam search** (keep the \( k \) best partial translations at each step).
+> [!DEF] Teacher forcing
+> A way of training a sequence generator in which, at each step, the model is given the true previous token from the training data as input instead of the token it predicted itself.
+
+> [!DEF] Beam search
+> A decoding method that keeps the \( k \) highest-scoring partial outputs at every step, extends each with possible next tokens, and again keeps only the best \( k \), approximating the most probable whole sequence more closely than always taking the single best token (greedy decoding).
+
+**Teacher forcing**: during training, the decoder is fed the **true** previous token rather than its own prediction, so every step learns from a correct context and training is stable (in a Transformer decoder it also lets all steps be trained in parallel). At inference you must feed back its own outputs, using greedy decoding or **beam search** (keep the \( k \) best partial translations at each step).
 
 ## The bottleneck
 
@@ -4608,6 +5049,9 @@ def dot_attention(s, H):                    # Luong-style; s: (B, E), H: (B, S, 
 
 ## From here to transformers
 
+> [!DEF] Self-attention
+> Attention in which the queries, keys and values all come from the same sequence, so every position builds its new representation by looking at every other position of its own input.
+
 In 2017, "Attention Is All You Need" (Vaswani et al.) asked: if attention gives direct access to every position, why keep the RNN at all? The transformer drops recurrence and uses **self-attention**, where every position in a sequence attends to every other position in the same sequence, with learned query, key and value projections, multiple heads, and scaled dot products. All positions are processed in parallel.
 
 That architecture, its components (multi-head attention, positional encodings, causal masks, the residual + LayerNorm block, the feed-forward/SwiGLU sublayer) and the LLMs built on it are covered in detail in the **GenAI track**. You now have every prerequisite: embeddings, softmax, residual connections, LayerNorm, and attention as a weighted average.
@@ -4672,6 +5116,19 @@ That architecture, its components (multi-head attention, positional encodings, c
 > [!TLDR]
 > Generative models learn the data distribution so they can create new samples. An autoencoder compresses through a bottleneck but its latent space is not sampleable. A VAE makes it sampleable by encoding to a Gaussian and adding a KL penalty, trained through the reparameterisation trick. A GAN trains a generator against a discriminator: sharp samples, unstable training. Both survive as parts of today's diffusion systems.
 
+> [!DEF] Generative model
+> A model that learns the probability distribution of its training data well enough to produce new samples that look as if they came from it, as opposed to a discriminative model, which only predicts a label for a given input.
+> *Example:* a model that outputs photos of faces that do not exist.
+
+> [!DEF] Autoencoder
+> A neural network trained to reproduce its own input at its output after squeezing it through a narrow middle layer (the bottleneck), so the encoder half must learn a compact code and the decoder half must rebuild the input from it.
+
+> [!DEF] Variational autoencoder (VAE)
+> An autoencoder whose encoder outputs a probability distribution (a mean and a variance per latent dimension) rather than a single code, trained with an extra penalty that keeps those distributions close to a standard normal, so that decoding random normal samples yields realistic new data.
+
+> [!DEF] Generative adversarial network (GAN)
+> A generative model made of two networks trained against each other: a generator that turns random noise into fake samples, and a discriminator that tries to tell real samples from fakes; the generator improves by learning to fool the discriminator.
+
 ## The problem
 
 Everything so far was **discriminative**: given \( x \), predict \( y \). **Generative** models learn the data distribution itself so they can produce new samples (faces that do not exist), compress data, fill in missing parts, or flag inputs that look unlike the training data. Three families came before today's diffusion models and LLMs: autoencoders, VAEs and GANs.
@@ -4704,9 +5161,16 @@ Uses:
 - **Denoising**: corrupt the input, train to reconstruct the clean version.
 - **Anomaly detection**: train on normal data; inputs with high reconstruction error are suspicious (fraud, defects).
 
+> [!DEF] Latent space
+> The space of internal codes a model uses to represent its inputs, usually much lower-dimensional than the data; each point in it is a latent vector \( z \) that a decoder can turn back into a data-like output.
+
 Why not generate by feeding random \( z \) into the decoder? Because the plain autoencoder's latent space has no imposed structure. Codes of real images sit in scattered islands; a random \( z \) usually lands in a gap and decodes to garbage.
 
 ## Variational autoencoders (VAE)
+
+> [!DEF] Kullback–Leibler divergence (KL divergence)
+> A non-negative measure of how much one probability distribution \( q \) differs from a reference distribution \( p \): the expected extra log-loss from using \( p \) where \( q \) is the truth. It is zero only when they are identical and is not symmetric.
+> *Example:* \( \mathrm{KL}(\mathcal{N}(1,1)\,\|\,\mathcal{N}(0,1)) = 0.5 \).
 
 Kingma and Welling (2013) made the latent space usable for sampling. Two changes:
 
@@ -4729,6 +5193,9 @@ KL check by hand: \( \mu = 0, \log\sigma^2 = 0 \) (exactly standard normal) give
 > The gap is exactly \( \mathrm{KL}(q_\phi(z\mid x)\,\|\,p_\theta(z\mid x)) \ge 0 \). The first term is the reconstruction (BCE for Bernoulli pixels, MSE for Gaussian); the second is the KL penalty. For two Gaussians it has the closed form above, summed over latent dimensions. Minimising the VAE loss = maximising a lower bound on the data log-likelihood.
 
 ## The reparameterisation trick
+
+> [!DEF] Reparameterisation trick
+> A way to make random sampling differentiable: instead of drawing \( z \) directly from \( \mathcal{N}(\mu, \sigma^2) \), draw parameter-free noise \( \epsilon \sim \mathcal{N}(0,1) \) and compute \( z = \mu + \sigma\epsilon \), so gradients can flow back to \( \mu \) and \( \sigma \).
 
 The encoder outputs \( \mu \) and \( \sigma \), then we **sample** \( z \). You cannot backprop through a random sampling step. Rewrite it so the randomness is an input:
 
@@ -4952,6 +5419,18 @@ Diffusion models (learn to reverse a gradual noising process) took over image ge
 
 > [!TLDR]
 > Reading model code is a procedure, not a talent: find the entry point and config, inventory the submodules in `__init__`, trace a concrete input's shape through every line of `forward`, identify the loss and what the outputs mean, then check the loop against the five canonical steps. Run it tiny with shape hooks to confirm. Most real bugs show up as a shape, mode, device or dimension mistake.
+
+> [!DEF] Residual block
+> The repeating unit of a ResNet-style network: a short stack of layers (for example conv, norm, ReLU, conv, norm) whose output is added to the block's own input through a shortcut, with a 1×1 convolution on the shortcut when the shapes differ.
+
+> [!DEF] Hyperparameter
+> A setting chosen by the engineer before or around training rather than learned by gradient descent, such as the learning rate, batch size, number of layers or weight-decay strength.
+
+> [!DEF] Forward hook
+> A callback function registered on a PyTorch module that runs automatically after the module's `forward`, receiving its inputs and output; used to print shapes, record activations or modify outputs without editing the model code.
+
+> [!DEF] Global average pooling
+> A layer that averages each channel's entire feature map down to a single number, turning a (N, C, H, W) tensor into (N, C) regardless of the image size; CNNs use it before the final linear classifier.
 
 ## The problem
 
@@ -5235,6 +5714,13 @@ Interviewers increasingly show a model snippet and ask for the output shape, the
 > [!TLDR]
 > Thirty-second answers to the deep learning questions that come up again and again: foundations, optimisation, regularisation, architectures, PyTorch practice and the numbers to quote. Cover each answer, say yours out loud, then compare. Every answer points back to a full lesson.
 
+> [!DEF] Degradation problem
+> The observation (He et al., 2015) that making a plain network without shortcuts deeper beyond a point raises its training error, not just its test error, so it is an optimisation failure rather than overfitting; residual connections solve it.
+> *Example:* a 56-layer plain CNN trained worse than a 20-layer one on CIFAR-10.
+
+> [!DEF] Monte Carlo dropout (MC dropout)
+> Keeping dropout switched on at prediction time, running the same input through the network many times, and using the spread of the predictions as an estimate of the model's uncertainty.
+
 ## How to use this lesson
 
 Short questions that appear in ML engineer and applied scientist interviews, with the answer you should be able to give in about 30 seconds. Cover the answer, say yours out loud, then compare. Each points back to an earlier lesson.
@@ -5260,7 +5746,7 @@ Short questions that appear in ML engineer and applied scientist interviews, wit
 
 **What is the vanishing gradient problem?** Backprop multiplies per-layer factors; if they are below 1, gradients shrink exponentially with depth and early layers stop learning. Fixes: ReLU, good init, normalisation, residual connections, LSTMs for sequences.
 
-**Explain backpropagation.** Forward pass caches intermediates; backward pass starts at \( \partial L/\partial L = 1 \) and applies the chain rule in reverse topological order, upstream gradient times local derivative, summing at fan-out. Costs about one extra forward pass.
+**Explain backpropagation.** Forward pass caches intermediates; backward pass starts at \( \partial L/\partial L = 1 \) and applies the chain rule in reverse topological order, upstream gradient times local derivative, summing at fan-out. The backward pass costs roughly twice the forward pass.
 
 **Why not initialise weights to zero?** Symmetry: all neurons in a layer get identical gradients and stay identical.
 
@@ -5395,9 +5881,25 @@ Short questions that appear in ML engineer and applied scientist interviews, wit
 > [!TLDR]
 > Classical theory says a model with more parameters than training examples should overfit. Deep nets do the opposite: past the point where they can fit the training set exactly, test error often goes **down** again (double descent). The reason is not capacity but which solution training finds: SGD and its implicit biases pick low-norm, "flat" minima that generalise. Knowing this tells you to make models big and control them with data, regularisation and early stopping, not by shrinking them.
 
+> [!DEF] Generalisation
+> A model's ability to perform well on new data drawn from the same source as its training data, rather than only on the examples it was trained on; usually measured as error on a held-out set.
+
+> [!DEF] Double descent
+> The pattern in which test error, plotted against model size (or training time), first falls, then rises to a peak where the model can only just fit the training data exactly, then falls again as the model keeps growing, often below the earlier minimum.
+
+> [!DEF] Interpolation threshold
+> The model size at which a model first becomes able to fit its training data exactly (zero training error); roughly where the number of parameters equals the number of training examples, and where the double-descent peak sits.
+
+> [!DEF] Implicit regularisation
+> A preference for simple solutions that comes from the training procedure itself (the optimiser, its noise, its starting point, when you stop) rather than from an explicit penalty term in the loss.
+> *Example:* gradient descent from zero on an under-determined least-squares problem returns the smallest-norm exact fit.
+
 ## The problem
 
-The textbook bias–variance picture says: as model size grows, training error falls, test error first falls then rises (overfitting), so pick a medium-sized model. Modern networks have millions to billions more parameters than training examples and still generalise.
+> [!DEF] Bias–variance trade-off
+> The classical view that test error combines bias (error from a model too simple to capture the pattern) and variance (error from a model so flexible it chases noise in its particular training sample), so increasing model size lowers one while raising the other.
+
+The textbook bias–variance picture says: as model size grows, training error falls, test error first falls then rises (overfitting), so pick a medium-sized model. Modern networks often have far more parameters than training examples (sometimes by orders of magnitude) and still generalise.
 
 Zhang et al. (2017, "Understanding deep learning requires rethinking generalization") made the puzzle sharp: a standard CNN that reaches good test accuracy on CIFAR-10 can also reach **100% training accuracy on randomly shuffled labels**. Same architecture, same optimizer. So "the model is too small to memorise" cannot be why it generalises on real labels.
 
@@ -5436,6 +5938,9 @@ For deep nets the bias is not exactly "minimum norm", but similar effects are we
 - **Architecture and initialisation** bias towards simple functions: small random nets already compute low-frequency, smooth functions ("spectral bias").
 
 ## Loss landscapes: sharp and flat minima
+
+> [!DEF] Flat minimum
+> A low point of the loss surface that sits in a wide basin, so the loss stays low when the weights are nudged in any direction; a sharp minimum is a narrow pit where small nudges raise the loss steeply.
 
 ```diagram
 {"type":"plot","title":"Flat vs sharp minimum under a train/test shift","x":[-3,3],"y":[0,1.1],"xlabel":"weights (1-D slice)","ylabel":"loss",
@@ -5484,6 +5989,9 @@ Read the table: the classical best is 0.304 at \( p = 50 \). At \( p = n \) the 
 > Then add ridge regularisation (`beta = np.linalg.solve(F.T @ F + lam * np.eye(p), F.T @ y)` with `lam = 1.0`) and watch the peak flatten: explicit regularisation removes double descent.
 
 ## In code: sharpness-aware minimisation (SAM)
+
+> [!DEF] Sharpness-aware minimisation (SAM)
+> An optimisation method (Foret et al., 2021) that seeks flat minima by minimising the worst loss within a small radius of the current weights: each step first moves the weights slightly uphill, takes the gradient there, and applies that gradient to the original weights.
 
 If flat minima generalise, optimise for flatness directly. SAM (Foret et al., 2021) minimises the worst loss in a small ball around the weights:
 
@@ -5584,6 +6092,19 @@ SAM typically adds 0.5–1.5 points of accuracy on image benchmarks at 2× compu
 > [!TLDR]
 > A deep net is a long product of layers, so signals and gradients shrink or blow up exponentially with depth unless every layer preserves scale. Residual connections give an identity path so the signal is a **sum** of layer contributions instead of a product; normalization keeps each layer's input at unit scale. Together (the pre-norm residual block) they are why 100-layer ResNets and 100-layer Transformers train with a standard learning rate.
 
+> [!DEF] Normalization layer
+> A layer that rescales its input activations to zero mean and unit variance (or unit root-mean-square) using statistics computed over some chosen set of numbers, then applies a learned scale and shift; variants differ only in which numbers they average over.
+> *Example:* BatchNorm, LayerNorm, GroupNorm, RMSNorm.
+
+> [!DEF] Pre-norm
+> A residual-block layout, \( x + F(\operatorname{Norm}(x)) \), in which the normalization is applied only to the input of each branch, leaving the main path from block to block (the residual stream) untouched; the default in GPT-2 onwards, ViT and LLaMA.
+
+> [!DEF] Post-norm
+> The original Transformer's residual-block layout, \( \operatorname{Norm}(x + F(x)) \), which normalises after the residual addition, so the main path is re-normalised in every block; it trains less stably when deep and usually needs learning-rate warmup.
+
+> [!DEF] Residual stream
+> In a network built from residual blocks, the running vector that flows from input to output and that every block reads from and adds its update into; in a Transformer it has one vector per token of the model's width.
+
 ## The problem
 
 Stack 50 layers. If each layer multiplies the activation scale by 0.8, the output is \( 0.8^{50} \approx 1.4 \times 10^{-5} \) of the input; at 1.2 it is \( 9{,}100\times \) larger. Backprop multiplies by the same kind of factors, so gradients vanish or explode too. Careful initialisation (He, Xavier) makes the factor about 1 **at step 0**, but training changes the weights, and the balance does not last.
@@ -5611,7 +6132,13 @@ The curves come from the experiment in the Try-it below. Read them as three regi
 
 ## How it works
 
+> [!DEF] Jacobian
+> For a function that maps a vector to a vector, the matrix of all its first partial derivatives: entry \( (i, j) \) says how much output \( i \) changes per unit change of input \( j \). It is the multi-dimensional version of a derivative.
+
 **Residual connections.** The Jacobian of a residual block is \( I + \partial F_l / \partial x_l \). Through \( L \) blocks the gradient picks up \( \prod_l (I + J_l) \), whose expansion always contains the identity term: the loss gradient reaches the first layer directly (see the CNN lesson's MATH box). Plain stacks have only \( \prod_l J_l \).
+
+> [!DEF] Group normalization (GroupNorm)
+> A normalization layer for images that splits each example's channels into groups and normalises within each group over its channels and spatial positions, so it never mixes examples and works at any batch size.
 
 **Normalization layers** rescale activations to zero mean and unit variance, then apply a learned scale \( \gamma \) and shift \( \beta \). They differ in **which numbers** they average over:
 
@@ -5777,6 +6304,20 @@ print(RMSNorm(4, eps=0.0)(x))                                   # [0.283, 0.566,
 > [!TLDR]
 > Self-attention lets every token in a set read from every other token with weights computed from the data itself. A Transformer stacks pre-norm residual blocks of "attention (tokens talk) + MLP (each token thinks)". Because it assumes almost nothing about structure beyond what positional information you give it, the same block handles text, image patches, audio, actions and proteins: turn the input into tokens and it works. This lesson builds the block from parts you already know and hands off to the GenAI track.
 
+> [!DEF] Transformer
+> A neural-network architecture (Vaswani et al., 2017) built from a stack of identical blocks, each combining self-attention, through which tokens exchange information, with a small MLP applied to each token separately, wrapped in residual connections and normalization. It has no recurrence, so all positions are processed in parallel.
+
+> [!DEF] Multi-head attention
+> Running several attention operations (heads) side by side on smaller slices of the model width, each with its own learned query, key and value projections, then concatenating their outputs and mixing them with one more linear layer, so different heads can track different relationships.
+
+> [!DEF] Causal mask
+> A mask applied to attention scores before the softmax that blocks every position from attending to later positions, so a model trained to predict the next token cannot peek at it.
+> *Example:* token 3 may attend to tokens 1, 2 and 3 but not 4.
+
+> [!DEF] Positional encoding
+> Information about each token's position in the sequence, injected into a Transformer (as added vectors or as a rotation of queries and keys), because attention by itself ignores order.
+> *Example:* learned position vectors in GPT-2; rotary embeddings (RoPE) in LLaMA.
+
 ## The problem
 
 Each architecture so far hard-codes an assumption about its input. CNNs assume locality on a grid. RNNs assume a strict left-to-right order and squeeze the past into one vector. Seq2seq attention fixed the bottleneck but kept the slow recurrence.
@@ -5839,6 +6380,9 @@ x \leftarrow x + \operatorname{MHA}(\operatorname{Norm}(x)), \qquad x \leftarrow
 $$
 
 The MLP is \( \operatorname{Linear}(C \to 4C) \to \text{GELU} \to \operatorname{Linear}(4C \to C) \), applied to each token separately (LLaMA-style models use a gated SwiGLU variant). Attention is the only place tokens exchange information.
+
+> [!DEF] Permutation equivariance
+> The property of a function on a list of items that reordering the input items simply reorders the outputs in the same way, without otherwise changing them.
 
 > [!MATH] Why positions must be added: permutation equivariance
 > Let \( P \) be a permutation matrix that reorders the tokens. Without a mask, \( (PX)W_Q (PXW_K)^\top = P\,QK^\top P^\top \), and softmax is applied row-wise, so
@@ -5950,6 +6494,12 @@ Encoder-only, decoder-only and encoder-decoder models are the same block with di
 > - Mixing padding and causal masks incorrectly: a fully masked row gives NaN after softmax; make sure every query can see at least itself.
 > - Expecting a small Transformer trained from scratch on a small dataset to beat a CNN or RNN: weak inductive bias needs data or pretraining.
 
+> [!DEF] Key-value cache (KV cache)
+> During step-by-step text generation, the stored keys and values computed for all earlier tokens in every attention layer, reused at each new step so only the newest token's keys and values must be computed.
+
+> [!DEF] Mixture of experts (MoE)
+> A layer design in which several parallel sub-networks (experts) exist but a small learned router sends each token to only a few of them, so total parameters grow while the compute per token stays roughly constant.
+
 > [!DEEP] What Transformer experts know
 > **Attention is message passing on a complete graph.** Each layer is a graph neural network where every token is connected to every other and edge weights are computed by attention. Restrict the edges (sliding windows, sparse patterns, graph adjacency) and you get Longformer, BigBird or graph Transformers. Yun et al. (2020) proved Transformers with positional encodings are universal approximators of continuous sequence-to-sequence functions.
 >
@@ -5997,6 +6547,19 @@ Expect "explain self-attention with shapes", "why divide by \( \sqrt{d} \)?", "w
 
 > [!TLDR]
 > Efficient training means the GPU never waits and never runs out of memory. Keep it fed with parallel, prefetching data loading; halve memory and double speed with bf16 autocast; trade compute for memory with activation checkpointing; emulate big batches with correctly weighted gradient accumulation; and save complete, atomic training checkpoints so a crash costs minutes. Measure with MFU and a profiler, not by feel.
+
+> [!DEF] Activation checkpointing (gradient checkpointing)
+> A memory-saving training technique that keeps only some intermediate activations from the forward pass and recomputes the discarded ones during the backward pass when they are needed, trading roughly one extra forward pass of compute for much less memory.
+
+> [!DEF] Model FLOPs utilisation (MFU)
+> The fraction of the hardware's peak arithmetic throughput that a training run actually spends on the model's necessary computation: useful floating-point operations per second divided by the GPUs' theoretical maximum.
+> *Example:* 525 TFLOP/s achieved on 8 GPUs with 312 TFLOP/s peak each is 21% MFU.
+
+> [!DEF] Pinned memory (page-locked memory)
+> Host (CPU) memory that the operating system is not allowed to move or swap out, so the GPU can copy from it directly and asynchronously while it keeps computing.
+
+> [!DEF] Prefetching
+> Preparing the next items of work, such as the next data batches, in the background before they are requested, so the consumer (here the GPU) never has to wait for them.
 
 ## The problem
 
@@ -6094,6 +6657,10 @@ A resumable checkpoint is everything that influences the next step, not just the
 ```
 
 ## Worked example: is this run efficient?
+
+> [!DEF] FLOP (floating-point operation)
+> One elementary arithmetic operation, such as an add or a multiply, on floating-point numbers; FLOP/s (FLOPs per second) measures compute speed, and a multiply-add counts as 2 FLOPs.
+> *Example:* an A100 GPU peaks at about 312 TFLOP/s (\( 3.12\times10^{14} \)) in bf16.
 
 A 350M-parameter Transformer trains on 8 A100s (bf16 dense peak 312 TFLOP/s each) with 0.5M tokens per optimizer step and a step time of 2.0 s.
 
@@ -6202,6 +6769,9 @@ With these two functions, "train 10 steps" and "train 5, save, load into a fresh
 > - Using `GradScaler` with bf16 (unnecessary) or skipping it with fp16 (gradients underflow).
 > - Gradient accumulation under DDP without `model.no_sync()` on non-final micro-batches: one all-reduce per micro-batch instead of per step.
 
+> [!DEF] Sequence packing
+> Filling each fixed-length training row by concatenating several shorter documents (separated by an end-of-text token) instead of padding each document out to full length, so almost no compute is wasted on padding.
+
 > [!DEEP] What large-scale training engineers optimise
 > **Sequence packing.** Padding a batch of variable-length documents to the longest one wastes compute on pad tokens. LLM pretraining concatenates documents separated by an end-of-text token into fixed-length rows; newer recipes also block attention across document boundaries (variable-length FlashAttention). For fine-tuning, length bucketing (batch similar lengths together) gives most of the benefit.
 >
@@ -6250,6 +6820,20 @@ With these two functions, "train 10 steps" and "train 5, save, load into a fresh
 > [!TLDR]
 > A Vision Transformer (ViT) cuts an image into 16×16 patches, treats each patch as a token and runs a standard Transformer encoder: almost no image-specific assumptions, so it needs lots of data or strong augmentation, and then it scales beautifully. ConvNeXt answered back by modernising a ResNet step by step with Transformer-era design and training choices, matching Swin Transformers with pure convolutions. Lesson: the training recipe and scale matter as much as attention versus convolution.
 
+> [!DEF] Vision Transformer (ViT)
+> An image model (Dosovitskiy et al., 2020) that cuts an image into fixed-size square patches, turns each patch into a token vector with a linear projection, adds position information, and processes the resulting sequence with a standard Transformer encoder.
+> *Example:* ViT-B/16 turns a 224×224 image into 196 tokens of 16×16 pixels.
+
+> [!DEF] Patch embedding (patchify)
+> The first layer of a ViT-style model: it splits the image into non-overlapping \( P \times P \) patches and maps each flattened patch to a vector with one shared linear layer, which is the same as a convolution whose kernel size and stride both equal \( P \).
+
+> [!DEF] ConvNeXt
+> A pure convolutional network family (Liu et al., 2022) built by modernising ResNet-50 step by step with Transformer-era design and training choices (large depthwise kernels, LayerNorm, GELU, AdamW and heavy augmentation), matching comparable vision Transformers without any attention.
+
+> [!DEF] Inductive bias
+> The assumptions built into a model's architecture or training that make it prefer some solutions over others before seeing data; strong, correct biases help with little data, while weak ones need more data but can fit more.
+> *Example:* a CNN's locality and weight sharing assume a pattern means the same thing anywhere in the image.
+
 ## The problem
 
 By 2020 Transformers had taken over NLP, but vision still ran on CNNs. Two questions followed. Can a plain Transformer, with no convolutions, do vision? And if it can, is attention really the reason, or were CNNs simply being trained with an outdated recipe?
@@ -6279,6 +6863,9 @@ By 2020 Transformers had taken over NLP, but vision still ran on CNNs. Two quest
 
 ### ViT (Dosovitskiy et al., 2020, "An Image is Worth 16x16 Words")
 
+> [!DEF] Classification token ([CLS] token)
+> An extra learned vector placed at the start of a Transformer's input sequence that carries no content of its own; after the blocks its output, having attended to all other tokens, is used as the summary of the whole input for classification.
+
 1. Split the \( H \times W \) image into \( N = HW/P^2 \) patches of size \( P \times P \) and flatten each to a vector of length \( 3P^2 \).
 2. Project linearly to width \( D \) (equivalently, `Conv2d(3, D, P, stride=P)`).
 3. Prepend a learned `[CLS]` token and add learned position embeddings.
@@ -6296,9 +6883,16 @@ By 2020 Transformers had taken over NLP, but vision still ran on CNNs. Two quest
 
 ### Swin and the hierarchy
 
+> [!DEF] Swin Transformer
+> A hierarchical vision Transformer (Liu et al., 2021) that computes attention only within small local windows of patches, shifts those windows between layers so information crosses window borders, and merges patches between stages, so cost grows linearly with image size.
+
 Swin Transformer (Liu et al., 2021) brought CNN structure back: attention only inside local 7×7-token windows (cost linear in \( N \)), windows shifted between layers so information crosses boundaries, and patch merging that halves resolution and doubles channels per stage, like a ResNet. Swin-T reached 81.3% on ImageNet-1k at 4.5 GFLOPs (vs ResNet-50's 76.1% at 4.1 GFLOPs) and became the go-to detection backbone.
 
 ### ConvNeXt (Liu et al., 2022, "A ConvNet for the 2020s")
+
+> [!DEF] Depthwise convolution
+> A convolution in which each input channel is filtered by its own single kernel, with no mixing between channels; it is far cheaper than a normal convolution and is usually paired with a 1×1 convolution that mixes channels.
+> *Example:* `nn.Conv2d(C, C, 7, padding=3, groups=C)`.
 
 Start from ResNet-50 and apply Transformer-era choices one at a time, measuring each:
 

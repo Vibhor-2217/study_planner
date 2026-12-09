@@ -4,6 +4,13 @@
 > [!TLDR]
 > Database knowledge comes in four layers: **modelling** (what the data is), **SQL** (how you ask for it), the **engine** (indexes, transactions, storage) and **distribution** (replication, sharding). Interviews probe mechanism and trade-offs at every layer, so this track builds them bottom-up, each on the previous one.
 
+> [!DEF] Database
+> An organised, long-lived collection of related data stored so that many programs and users can query and update it, typically managed by dedicated software rather than read and written as raw files.
+
+> [!DEF] SQL (Structured Query Language)
+> The standard declarative language for relational databases: you describe what data you want or how it should change (`SELECT`, `INSERT`, `UPDATE`, `CREATE TABLE`), and the database decides how to carry it out.
+> *Example:* `SELECT name FROM employee WHERE salary > 80000;`
+
 Almost every backend interview touches databases. Sometimes it is a direct question ("what is an index?"), sometimes a SQL query on a whiteboard, and sometimes it hides inside system design ("how would you store this, and how does it scale?").
 
 This track builds the subject from the ground up so each idea rests on the previous one. You do not need any prior database knowledge.
@@ -88,6 +95,19 @@ Read one lesson per sitting. Before reading the recall section, try to explain t
 > [!TLDR]
 > Plain files break under concurrent writers, crashes, lookups, integrity rules and access control. A **DBMS** solves all five behind a declarative language, using a layered engine (parser, optimizer, executor, transactions, WAL, buffer pool, storage). The **relational model** (Codd, 1970) stores data as tables of rows, and lets you change storage without changing queries.
 
+> [!DEF] Database management system (DBMS)
+> The software that stores a database and mediates every access to it, providing a query language, safe concurrent access, crash recovery, integrity rules and access control.
+> *Example:* PostgreSQL, MySQL, SQLite, Oracle.
+
+> [!DEF] Relational model
+> A way of organising data, proposed by E. F. Codd in 1970, in which all data is stored as relations (tables) of rows with named, typed columns, and queries are expressed over those tables without reference to how they are stored.
+
+> [!DEF] Data independence
+> The property that applications and queries keep working when the way data is stored (physical independence) or parts of the logical schema (logical independence) change underneath them.
+
+> [!DEF] Buffer pool
+> The region of memory a database engine manages itself to cache fixed-size pages of its data and index files, so that most reads and writes touch RAM instead of disk.
+
 ## The problem with plain files
 
 Suppose you store users in `users.csv`. It works until reality arrives:
@@ -128,6 +148,9 @@ A **database management system (DBMS)** is software that solves exactly these pr
  "caption":"SQL text flows down; pages flow up. The optimizer decides HOW, you only said WHAT."}
 ```
 
+> [!DEF] Query optimizer
+> The component of a database that, for each query, considers many possible execution plans (which indexes, which join order, which join algorithm) and picks the one its cost model estimates to be cheapest.
+
 - **Parser** checks syntax and resolves table/column names.
 - **Optimizer** picks a plan: which index, which join order, which join algorithm.
 - **Executor** runs the plan, pulling rows through operators.
@@ -140,6 +163,9 @@ A **database management system (DBMS)** is software that solves exactly these pr
 ## The relational model
 
 Proposed by E. F. Codd in 1970. Data lives in **relations**, which we call tables.
+
+> [!DEF] Schema
+> The declared structure of a database or table: table names, column names and types, and constraints. It changes rarely, unlike the instance, which is the set of rows present at a given moment.
 
 | Formal term | Everyday term |
 |---|---|
@@ -197,7 +223,7 @@ Degree is 4, cardinality is 3.
 
 > [!DEEP] Why databases manage their own memory
 > - The buffer pool uses replacement policies tuned for database access: Postgres uses a **clock-sweep** with usage counts; InnoDB uses a **midpoint-insertion LRU** (new pages enter at the 3/8 "old" sublist so one big scan cannot flush the hot set). Plain LRU fails on sequential flooding.
-> - InnoDB usually opens files with `O_DIRECT` to skip the OS page cache (no double buffering); Postgres deliberately relies on the OS cache too, which is why `shared_buffers` is typically only ~25% of RAM.
+> - InnoDB is normally configured to open data files with `O_DIRECT` (`innodb_flush_method`; the Linux default only from MySQL 8.4, earlier versions defaulted to `fsync`) to skip the OS page cache and avoid double buffering; Postgres deliberately relies on the OS cache too, which is why `shared_buffers` is typically only ~25% of RAM.
 > - Using `mmap` instead of a buffer pool looks attractive but loses control over eviction order and flush timing (bad for WAL ordering), and page-fault stalls cannot be scheduled. See Crotty, Leis and Pavlo, "Are You Sure You Want to Use MMAP in Your DBMS?" (CIDR 2022).
 > - The executor classically uses the **Volcano/iterator model** (Graefe, 1994): each operator exposes `next()`. Analytic engines use vectorized batches (MonetDB/X100, DuckDB) or compile queries to machine code (HyPer, Umbra) to cut per-row overhead.
 
@@ -227,6 +253,20 @@ Degree is 4, cardinality is 3.
 
 > [!TLDR]
 > A **key** is a set of columns that pins down exactly one row; candidate keys are the minimal ones, and you pick one as the **primary key**. **Constraints** (NOT NULL, UNIQUE, CHECK, FOREIGN KEY) are rules the database enforces on every write, so bad data is rejected at the door instead of cleaned up later.
+
+> [!DEF] Super key
+> Any set of one or more columns whose values are different in every row of a table, so knowing them identifies exactly one row.
+> *Example:* in a student table, `{roll_no}` and `{roll_no, name}` are both super keys.
+
+> [!DEF] Candidate key
+> A minimal super key: a set of columns that uniquely identifies each row, from which no column can be removed without losing that uniqueness.
+
+> [!DEF] Primary key (PK)
+> The one candidate key chosen as a table's main row identifier; its columns must be unique and never NULL, and other tables use it to refer to rows.
+
+> [!DEF] Foreign key (FK)
+> A column, or set of columns, in one table whose values must match a key (usually the primary key) of rows in another table, recording a reference between them.
+> *Example:* `orders.customer_id` referring to `customer.id`.
 
 ## Why keys exist
 
@@ -265,6 +305,9 @@ Assume `roll_no`, `email`, and `aadhaar` are each unique.
 
 ## Surrogate vs natural keys
 
+> [!DEF] Surrogate key
+> A primary key generated by the system with no business meaning, such as an auto-incrementing integer or a UUID, used instead of a real-world identifier (a natural key) like an email address.
+
 - **Natural key**: comes from the real world (email, ISBN, PAN number).
 - **Surrogate key**: system-generated with no business meaning (auto-increment `id`, UUID).
 
@@ -281,6 +324,10 @@ Auto-increment vs UUID: auto-increment is compact and inserts in order (good for
 ```
 
 ## Constraints
+
+> [!DEF] Integrity constraint
+> A rule declared in the schema that the database checks on every insert, update and delete, rejecting any change that would violate it.
+> *Example:* `NOT NULL`, `UNIQUE`, `CHECK (age >= 18)`, `FOREIGN KEY`.
 
 Constraints are rules the DBMS enforces on every write.
 
@@ -312,6 +359,9 @@ CREATE TABLE orders (
 | `DEFAULT` | Value used when none is supplied |
 
 ## Referential integrity
+
+> [!DEF] Referential integrity
+> The guarantee that every non-NULL foreign key value points to a row that actually exists in the referenced table, so no reference dangles.
 
 **Referential integrity** means every non-NULL FK value matches an existing referenced key. It can be broken two ways: inserting an order with a non-existent `customer_id`, or deleting a customer who still has orders. The FK action decides what happens on delete/update of the parent:
 
@@ -391,6 +441,20 @@ Worked example: customer 7 has 3 orders. `DELETE FROM customer WHERE id = 7;`
 > [!TLDR]
 > The **ER model** names the things (entities), their properties (attributes) and how they relate (1:1, 1:N, M:N). A small set of mechanical rules turns it into tables: FK on the many side, a **junction table** for M:N, a separate table for multivalued attributes. "Design the schema for X" interview questions are exactly this exercise.
 
+> [!DEF] Entity-relationship model (ER model)
+> A diagram-based way of describing data before building tables: it names the kinds of things to be stored (entities), their properties (attributes) and how they are associated (relationships), with how many of each can be linked.
+
+> [!DEF] Entity
+> A distinct real-world thing or concept the database stores facts about, such as one customer or one product; all entities of the same kind form an entity set, which usually becomes a table.
+
+> [!DEF] Relationship (ER)
+> An association between entities that the data must record, possibly with its own attributes.
+> *Example:* a customer *places* an order; an order *contains* a product with a quantity.
+
+> [!DEF] Junction table (bridge table)
+> A table that represents a many-to-many relationship by storing one row per linked pair, with a foreign key to each side, plus any attributes of the relationship itself.
+> *Example:* `order_item(order_id, product_id, qty)`.
+
 ## Why model first
 
 Before writing `CREATE TABLE`, you need to know what things exist and how they relate. The **Entity-Relationship (ER) model** is a whiteboard notation for that.
@@ -410,6 +474,9 @@ Before writing `CREATE TABLE`, you need to know what things exist and how they r
 
 ## Cardinality and participation
 
+> [!DEF] Cardinality (relationship)
+> The maximum number of entities on one side of a relationship that a single entity on the other side can be linked to: one-to-one (1:1), one-to-many (1:N) or many-to-many (M:N).
+
 **Cardinality** is how many of B one A can relate to:
 
 - **1:1**: a user has one profile.
@@ -428,6 +495,10 @@ Order    >|----|| Customer    each order exactly one customer
 ```
 
 ## Weak entities
+
+> [!DEF] Weak entity
+> An entity that cannot be uniquely identified by its own attributes, only in combination with the key of the owner entity it depends on.
+> *Example:* order line number 1 is meaningful only within a specific order, so its key is `(order_id, line_no)`.
 
 A **weak entity** cannot be identified by its own attributes alone; it depends on an **owner (identifying) entity**. Example: `OrderItem` line number 1 is only meaningful within a specific order. Its key is the owner's key plus a **partial key** (discriminator): `(order_id, line_no)`. Weak entities always have total participation in the identifying relationship, and deleting the owner usually cascades.
 
@@ -540,6 +611,9 @@ CREATE TABLE review (
 
 ## Specialization and generalization (brief)
 
+> [!DEF] Specialization (is-a hierarchy)
+> Modelling an entity type as a general parent with more specific subtypes that inherit its attributes and add their own; generalization is the same hierarchy discovered bottom-up.
+
 An `is-a` hierarchy: `Payment` specializes into `CardPayment` and `UpiPayment`. Three mappings:
 - **Single table** with a type column and nullable subtype columns (simple, fast, many NULLs).
 - **Table per subtype** joined to a parent table by shared PK (normalized, needs joins).
@@ -597,6 +671,19 @@ An `is-a` hierarchy: `Payment` specializes into `CardPayment` and `UpiPayment`. 
 > [!TLDR]
 > SQL is declarative: you state the result, the optimizer picks the method. A SELECT is **written** SELECT-FROM-WHERE but **evaluated** FROM → WHERE → GROUP BY → HAVING → SELECT → ORDER BY → LIMIT. That one fact explains most "why is this an error?" moments: no aliases in WHERE, no aggregates in WHERE, aliases fine in ORDER BY.
 
+> [!DEF] Declarative language
+> A programming language in which you state what result you want rather than the step-by-step procedure to compute it, leaving the system to choose the method.
+> *Example:* SQL's `SELECT ... WHERE salary > 50` never says whether to scan the table or use an index.
+
+> [!DEF] Data definition language (DDL)
+> The part of SQL that creates, changes and removes database structure (tables, indexes, constraints) rather than the rows inside it: `CREATE`, `ALTER`, `DROP`, `TRUNCATE`.
+
+> [!DEF] Data manipulation language (DML)
+> The part of SQL that reads and changes the rows stored in tables: `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `MERGE`.
+
+> [!DEF] Logical execution order (SQL)
+> The order in which the clauses of a `SELECT` are defined to take effect, regardless of the order they are written: FROM, WHERE, GROUP BY, HAVING, SELECT, ORDER BY, LIMIT. The engine may physically work differently but must return the same result.
+
 ## Why SQL looks the way it does
 
 > [!KEY]
@@ -618,13 +705,13 @@ Some texts split out **DQL** (just `SELECT`).
 A classic question.
 
 - `DELETE FROM t WHERE ...`: DML, removes chosen rows one by one, fires row triggers, fully logged, can be rolled back, does not reset identity counters (in most DBs).
-- `TRUNCATE TABLE t`: DDL, removes **all** rows by deallocating pages, minimal logging, much faster, no `WHERE`, resets identity, no row triggers. In MySQL it implicitly commits and cannot be rolled back; in Postgres and SQL Server it is transactional and can be rolled back.
+- `TRUNCATE TABLE t`: DDL, removes **all** rows by deallocating pages, minimal logging, much faster, no `WHERE`, resets identity counters (Postgres only with `RESTART IDENTITY`), no row triggers. In MySQL it implicitly commits and cannot be rolled back; in Postgres and SQL Server it is transactional and can be rolled back.
 - `DROP TABLE t`: removes the table itself (structure, data, indexes, constraints).
 
 ```diagram
 {"type":"compare","title":"DELETE vs TRUNCATE vs DROP","cols":[
  {"title":"DELETE","points":["DML, WHERE allowed","Row by row, row triggers fire","Fully logged, rollback OK","Identity not reset"],"verdict":"Remove some rows"},
- {"title":"TRUNCATE","points":["DDL, all rows, no WHERE","Deallocates pages: fast","Resets identity","MySQL: implicit commit"],"verdict":"Empty a table fast","hl":true},
+ {"title":"TRUNCATE","points":["DDL, all rows, no WHERE","Deallocates pages: fast","Resets identity (Postgres: RESTART IDENTITY)","MySQL: implicit commit"],"verdict":"Empty a table fast","hl":true},
  {"title":"DROP","points":["DDL","Removes the table itself","Data, indexes, constraints gone"],"verdict":"Remove the object"}]}
 ```
 
@@ -664,6 +751,9 @@ The clauses are *written* in one order but *logically evaluated* in another:
 > The optimizer may physically reorder things (push filters down into joins, use an index to avoid sorting), but the **result must be as if** this order was followed.
 
 ## Consequences you must know
+
+> [!DEF] Aggregate function
+> A function that combines the values from many rows into one result, such as `COUNT`, `SUM`, `AVG`, `MIN` or `MAX`; with GROUP BY it produces one value per group.
 
 1. **You cannot use a SELECT alias in WHERE**, because WHERE runs before SELECT.
 
@@ -759,7 +849,7 @@ If you moved `salary >= 50` into HAVING you would get an error (salary is not gr
 - State the logical execution order of a SELECT :: FROM/JOIN, WHERE, GROUP BY, HAVING, SELECT (then DISTINCT), ORDER BY, LIMIT
 - Why can't you use a SELECT alias in WHERE? :: WHERE is evaluated before SELECT, so the alias does not exist yet
 - WHERE vs HAVING? :: WHERE filters rows before grouping; HAVING filters groups after aggregation and can use aggregates
-- DELETE vs TRUNCATE? :: DELETE is row-by-row DML with WHERE, triggers, full logging; TRUNCATE is DDL that deallocates all rows fast, resets identity, no WHERE
+- DELETE vs TRUNCATE? :: DELETE is row-by-row DML with WHERE, triggers, full logging; TRUNCATE is DDL that deallocates all rows fast, resets identity (Postgres only with RESTART IDENTITY), no WHERE
 - UNION vs UNION ALL? :: UNION deduplicates (extra sort/hash work); UNION ALL keeps all rows and is cheaper
 
 ### Flashcards
@@ -777,6 +867,19 @@ If you moved `salary >= 50` into HAVING you would get an error (salary is not gr
 
 > [!TLDR]
 > A join is a filtered cartesian product: pair every row of A with every row of B, keep pairs that satisfy ON. **Inner** keeps matches only; **outer** joins also keep unmatched rows padded with NULLs. Semi/anti joins (EXISTS / NOT EXISTS) answer "has a match / has none". Most join bugs are NULL bugs: NOT IN with a NULL, or a WHERE that silently cancels a LEFT JOIN.
+
+> [!DEF] Join
+> An SQL operation that combines rows from two tables into wider rows, pairing each row of one with the rows of the other that satisfy a stated condition (usually equal key values).
+
+> [!DEF] Cartesian product (cross join)
+> The set of all possible pairs formed by combining every row of one table with every row of another, so its row count is the product of the two tables' row counts.
+> *Example:* 4 employees and 3 departments give 12 pairs.
+
+> [!DEF] Inner join
+> A join that returns only the pairs of rows that satisfy the join condition; rows with no match on the other side are dropped.
+
+> [!DEF] Outer join
+> A join that returns all matching pairs plus the unmatched rows from one side (LEFT or RIGHT) or both sides (FULL), filling the other side's columns with NULL.
 
 ## Why joins exist
 
@@ -863,6 +966,10 @@ Cartesian product, no condition: 4 employees times 3 departments = 12 rows. Usef
 
 ## SELF JOIN
 
+> [!DEF] Self join
+> A join of a table with itself, using two different aliases, to relate rows of the same table to each other.
+> *Example:* matching each employee row to the row of their manager.
+
 A table joined to itself with aliases. Employee with manager name:
 
 ```sql
@@ -879,6 +986,9 @@ John  | Ravi
 
 ## Semi join: "rows of A that have a match in B"
 
+> [!DEF] Semi join
+> An operation that returns each row of the first table at most once if at least one matching row exists in the second table, without adding any of the second table's columns; written in SQL with `EXISTS` or `IN`.
+
 Return each left row **at most once** if any match exists. SQL spells it with `EXISTS` or `IN`:
 
 ```sql
@@ -891,6 +1001,9 @@ WHERE EXISTS (SELECT 1 FROM emp e WHERE e.dept_id = d.id);
 Writing it as an INNER JOIN would return Eng twice (two employees), forcing a `DISTINCT`.
 
 ## Anti join: "rows of A with no match in B"
+
+> [!DEF] Anti join
+> An operation that returns the rows of the first table that have no matching row at all in the second table; written in SQL with `NOT EXISTS` or a LEFT JOIN followed by `IS NULL`.
 
 ```sql
 -- Departments with no employees
@@ -1003,6 +1116,19 @@ WHERE d.name = 'Eng';
 > [!TLDR]
 > Aggregates collapse groups to one value and **ignore NULLs** (except `COUNT(*)`). Subqueries come as scalar, set, or **correlated** (re-evaluated per outer row, usually decorrelated into a join). NULL means "unknown", so comparisons with it are **UNKNOWN** and WHERE drops them: this three-valued logic is behind most wrong-answer SQL.
 
+> [!DEF] NULL (SQL)
+> A special marker meaning a value is missing or unknown; it is not zero or an empty string, and any ordinary comparison with it yields UNKNOWN rather than true or false.
+
+> [!DEF] Three-valued logic
+> The logic SQL uses for conditions, with three truth values: TRUE, FALSE and UNKNOWN (produced by comparisons involving NULL). WHERE keeps a row only if its condition is TRUE.
+
+> [!DEF] Subquery
+> A complete `SELECT` nested inside another SQL statement, used as a single value, a list of values or a temporary table.
+> *Example:* `WHERE salary > (SELECT AVG(salary) FROM employee)`.
+
+> [!DEF] Correlated subquery
+> A subquery that refers to columns of the outer query's current row, so it is logically re-evaluated once for every outer row.
+
 ## Aggregation
 
 Aggregate functions collapse many rows into one value: `COUNT`, `SUM`, `AVG`, `MIN`, `MAX` (plus `STRING_AGG` / `GROUP_CONCAT`, `ARRAY_AGG`).
@@ -1027,6 +1153,9 @@ Worked example with bonuses `{100, NULL, 200}`:
 ```
 
 ## GROUP BY mechanics
+
+> [!DEF] GROUP BY
+> The SQL clause that partitions the rows remaining after WHERE into groups sharing the same values in the listed columns, so that aggregate functions produce one output row per group.
 
 GROUP BY partitions rows by the grouping columns; each group becomes one output row. NULLs in a grouping column form **one group** together (even though NULL ≠ NULL in comparisons).
 
@@ -1065,6 +1194,9 @@ WHERE e.salary > (SELECT AVG(e2.salary)
                   FROM employee e2
                   WHERE e2.dept = e.dept);
 ```
+
+> [!DEF] Derived table
+> A subquery written in the FROM clause and given an alias, which the outer query then treats like an ordinary table.
 
 Modern optimizers often **decorrelate** this into a join with a grouped derived table. If not, it can be O(n^2). An explicit rewrite:
 
@@ -1182,6 +1314,19 @@ With the earlier table (Eng 90, 40, 70; HR 60, 30; Ops 80): company average = 37
 > [!TLDR]
 > A **window function** computes an aggregate, rank or neighbour value over related rows **without collapsing them**: `f() OVER (PARTITION BY ... ORDER BY ... frame)`. It runs during SELECT, so filter on it from an outer query. **CTEs** name subqueries for readability, and **recursive CTEs** walk hierarchies by iterating until no new rows appear.
 
+> [!DEF] Window function
+> An SQL function evaluated for each row over a set of related rows (its window), written `f(...) OVER (...)`, that returns a value per row without collapsing the rows the way GROUP BY does.
+> *Example:* `AVG(salary) OVER (PARTITION BY dept)` shows each employee's department average next to their own salary.
+
+> [!DEF] PARTITION BY (window)
+> The part of a window specification that splits rows into independent groups; the window function restarts its computation for each group.
+
+> [!DEF] Common table expression (CTE)
+> A named temporary result defined with `WITH name AS (SELECT ...)` at the start of a statement, which the rest of the statement can refer to like a table; mainly a readability tool.
+
+> [!DEF] Recursive CTE
+> A CTE that refers to itself: an anchor query produces starting rows, then a recursive query is applied repeatedly to the previous iteration's new rows until none are produced. Used for hierarchies and sequences.
+
 ## The problem
 
 GROUP BY collapses rows. But often you want an aggregate **and** the individual rows: "each employee with their department average", "rank employees within each department", "change from previous month". Before window functions, that needed self joins or correlated subqueries. A **window function** computes over a set of related rows (the window) **without collapsing** them.
@@ -1203,6 +1348,9 @@ function(args) OVER (
 > Window functions are evaluated **after WHERE, GROUP BY and HAVING**, during SELECT. So you **cannot use them in WHERE**. To filter on them, wrap in a subquery or CTE.
 
 ## Ranking functions
+
+> [!DEF] DENSE_RANK
+> A ranking window function that gives tied rows the same rank and continues with the next consecutive number (1, 2, 2, 3), whereas RANK leaves a gap after ties (1, 2, 2, 4) and ROW_NUMBER never ties.
 
 Data (one department):
 
@@ -1286,6 +1434,9 @@ Mar   | 90      | 120      | -30    | NULL
 `LAG(col, k, default)` looks k rows back and returns default instead of NULL.
 
 ## Running totals and frames
+
+> [!DEF] Window frame
+> The subset of a partition, defined relative to the current row (for example the 6 preceding rows plus the current one), over which an aggregate window function is computed for that row.
 
 With `ORDER BY` inside OVER, aggregate functions become cumulative:
 
@@ -1428,6 +1579,20 @@ SELECT dt FROM d;
 
 > [!TLDR]
 > Most SQL rounds reuse a handful of patterns: Nth highest (DENSE_RANK or OFFSET in a scalar subquery), find/delete duplicates (GROUP BY HAVING, ROW_NUMBER), self join (employee vs manager), top-N per group (rank in a CTE, filter outside) and anti join (NOT EXISTS). The grading is on ties, NULLs and empty results, so say how you handle each.
+
+> [!DEF] Scalar subquery
+> A subquery that returns exactly one column and at most one row, so it can be used anywhere a single value is allowed; if it finds no row, its value is NULL.
+> *Example:* `SELECT (SELECT MAX(salary) FROM employee) AS top_salary;`
+
+> [!DEF] ROW_NUMBER
+> A window function that numbers the rows of each partition 1, 2, 3, ... in the window's ORDER BY order, giving every row a distinct number even when values tie.
+
+> [!DEF] Top-N-per-group query
+> A query that returns, for each group (such as each department), only the N best rows by some measure; typically written by ranking rows within each group with a window function and filtering on the rank in an outer query.
+
+> [!DEF] LIMIT and OFFSET
+> SQL clauses that, after sorting, skip the first OFFSET rows of the result and then return at most LIMIT rows.
+> *Example:* `ORDER BY salary DESC LIMIT 1 OFFSET 2` returns the third row.
 
 These patterns cover most SQL rounds. For each, understand the idea, not just the text. Tables used:
 
@@ -1642,6 +1807,19 @@ Anti join. Mention why not `NOT IN` (NULLs).
 > [!TLDR]
 > The advanced patterns: **gaps and islands** (`date - ROW_NUMBER` is constant inside a streak), **pivot** with `SUM(CASE ...)`, running totals and percentages with window sums, growth with `LAG`, latest-per-group with `ROW_NUMBER`, and unordered pairs with `a < b`. Plus a five-step method for problems you have never seen.
 
+> [!DEF] Gaps and islands problem
+> A family of SQL problems about finding runs of consecutive values (islands) and the breaks between them (gaps) in ordered data, such as login streaks or uninterrupted date ranges.
+
+> [!DEF] Pivot (SQL)
+> Turning values stored down the rows of one column into separate columns of a single row, for example one row per region with a column for each quarter; unpivot is the reverse.
+
+> [!DEF] Conditional aggregation
+> Applying an aggregate only to the rows that meet a condition, by feeding it a `CASE` expression (or using `FILTER (WHERE ...)`), so that one pass can compute several differently filtered totals.
+> *Example:* `SUM(CASE WHEN quarter = 'Q1' THEN amount ELSE 0 END)`.
+
+> [!DEF] LAG and LEAD
+> Window functions that return a column's value from a row a given number of positions before (LAG) or after (LEAD) the current row in the window's order, or NULL if there is no such row.
+
 ## 9. Consecutive days (gaps and islands)
 
 Find users who logged in on at least 3 consecutive days. Table `logins(user_id, login_date)`, possibly with duplicates per day.
@@ -1792,6 +1970,9 @@ All expressions in an UPDATE read the **old** row values, so a single statement 
 
 ## 17. Median
 
+> [!DEF] Median
+> The middle value of a sorted list of numbers, or the average of the two middle values when the count is even; unlike the mean, it is unaffected by a few extreme values.
+
 ```sql
 -- Postgres
 SELECT PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY salary) FROM employee;
@@ -1871,6 +2052,19 @@ The `a < b` condition keeps each unordered pair once.
 > [!TLDR]
 > Redundancy causes **update, insert and delete anomalies**. Normalization removes it by splitting tables along **functional dependencies** so each fact lives in one place: 1NF (atomic cells), 2NF (no partial dependency), 3NF (no transitive dependency), BCNF (every determinant is a super key). Splits must be **lossless**; you **denormalize** deliberately, later, for measured read hot paths.
 
+> [!DEF] Normalization
+> The process of restructuring a relational schema, usually by splitting tables, so that each fact is stored in exactly one place, removing redundancy and the update problems it causes.
+
+> [!DEF] Data anomaly (update, insert, delete)
+> An inconsistency or loss of information caused by redundant storage: an update must change several copies (update anomaly), a fact cannot be stored without an unrelated one (insert anomaly), or deleting one fact destroys another (delete anomaly).
+
+> [!DEF] Functional dependency (FD)
+> A rule X → Y between sets of columns saying that any two rows with the same values in X must have the same values in Y; in words, X determines Y.
+> *Example:* `course_id → course_name`.
+
+> [!DEF] Lossless decomposition
+> Splitting a table into smaller tables in such a way that joining them back produces exactly the original rows, with none lost and no spurious extra rows.
+
 ## The problem: anomalies
 
 Imagine one wide table for everything:
@@ -1921,6 +2115,9 @@ Vocabulary:
 - **Closure X+**: all attributes derivable from X using the FDs. X is a super key if X+ contains all attributes.
 
 ## The normal forms
+
+> [!DEF] Normal form
+> A named standard (1NF, 2NF, 3NF, BCNF, 4NF, 5NF) that a table's design meets if it avoids a specific kind of redundancy; each higher form adds a stricter rule on top of the previous ones.
 
 > [!KEY] Memory hook
 > Every non-key attribute must depend on "**the key** (1NF), **the whole key** (2NF), and **nothing but the key** (3NF)."
@@ -2003,9 +2200,15 @@ Decompose into `tutor_subject(tutor PK, subject)` and `student_tutor(student, tu
 
 ## 4NF (brief)
 
+> [!DEF] Multivalued dependency (MVD)
+> A rule X →→ Y saying that the set of Y values associated with an X value is independent of the table's other columns, so storing them together forces every combination to be repeated.
+
 Deals with **multivalued dependencies** (MVDs). `X →→ Y` means the set of Y values for an X is independent of other attributes. Example: `emp(name, skill, language)` where skills and languages are independent; storing them together forces a cartesian product of rows. 4NF splits into `emp_skill(name, skill)` and `emp_language(name, language)`. 5NF deals with join dependencies; rarely asked.
 
 ## Denormalization
+
+> [!DEF] Denormalization
+> Deliberately adding redundant copies of data to a normalized schema, such as a stored count or a copied name, to make frequent reads cheaper at the cost of extra work and consistency risk on writes.
 
 Normalized schemas need joins. At scale, joins on hot paths can be too expensive, so you intentionally add redundancy:
 
@@ -2069,6 +2272,19 @@ Rule of thumb: **normalize OLTP to 3NF by default; denormalize specific read pat
 
 > [!TLDR]
 > An index is a separate sorted structure that turns an O(n) table scan into an O(log n) lookup. Databases use **B+ trees**: hundreds of keys per page-sized node keep the height at 3–4 for billions of rows, and linked leaves make range scans cheap. Know clustered vs secondary, the **leftmost-prefix** rule, covering indexes, and why an index gets ignored.
+
+> [!DEF] Index (database)
+> A separate data structure, kept in sync with a table, that maps the values of one or more columns to the locations of the rows holding them, so the database can find matching rows without scanning the whole table.
+
+> [!DEF] B+ tree
+> A balanced search tree designed for disk pages: each node is one page holding hundreds of sorted keys, internal nodes only route searches, all entries sit in leaves at the same depth, and the leaves are linked in key order for fast range scans.
+
+> [!DEF] Clustered index
+> An index whose leaf pages contain the table's rows themselves, stored in index-key order, so a table can have only one; in MySQL's InnoDB engine the primary key is the clustered index.
+
+> [!DEF] Composite index
+> An index on several columns, sorted by the first column, then by the second within equal first values, and so on; it can only be searched efficiently on a leading prefix of those columns (the leftmost-prefix rule).
+> *Example:* an index on `(last_name, first_name)` helps `WHERE last_name = 'Rao'` but not `WHERE first_name = 'Asha'`.
 
 ## The problem
 
@@ -2135,6 +2351,9 @@ A hash table: hash(key) → bucket → row pointers. O(1) for equality. Cannot d
 
 ## Clustered vs non-clustered (secondary) index
 
+> [!DEF] Secondary index (non-clustered index)
+> An index stored separately from the table rows whose entries hold the indexed key plus a reference to the row (a physical address, or in InnoDB the primary key), so fetching other columns needs a second lookup.
+
 - **Clustered index**: the table rows themselves are stored in the index leaf pages, in key order. Only one per table (rows can be physically ordered one way). In **InnoDB**, the primary key is the clustered index.
 - **Non-clustered (secondary) index**: a separate tree whose leaves hold the key plus a **pointer** to the row. In InnoDB the pointer is the **primary key value**, so a secondary lookup is: search secondary tree → get PK → search clustered tree (a second traversal, sometimes called a bookmark lookup). In Postgres, all indexes are secondary: tables are unordered **heaps** and index entries point to a physical tuple id (ctid).
 
@@ -2186,6 +2405,9 @@ Range stops the prefix: for `WHERE last_name = 'Rao' AND first_name > 'A' AND ag
 
 ## Covering index
 
+> [!DEF] Covering index
+> An index that contains every column a particular query needs, so the query can be answered from the index alone (an index-only scan) without reading the table rows.
+
 If the index contains **every column the query needs**, the engine answers from the index alone without touching the table: an **index-only scan**.
 
 ```sql
@@ -2196,6 +2418,10 @@ SELECT created_at, amount FROM orders WHERE customer_id = 7;
 No table lookups at all. Postgres supports `INCLUDE (col)` to add non-key payload columns to leaves.
 
 ## Selectivity and cardinality
+
+> [!DEF] Selectivity
+> The fraction of a table's rows that a condition matches; a highly selective condition matches few rows, which makes using an index worthwhile.
+> *Example:* `email = 'x'` matches one row in a million (very selective); `gender = 'F'` matches about half (not selective).
 
 - **Cardinality** of a column: number of distinct values.
 - **Selectivity** of a predicate: fraction of rows it matches. Low fraction = highly selective = good for an index.
@@ -2258,6 +2484,18 @@ An index on `gender` (2 values) usually does not help: matching 50% of rows via 
 > [!TLDR]
 > The query processor parses SQL, rewrites it, then a **cost-based optimizer** uses statistics to estimate row counts and pick the cheapest plan: access paths (seq scan, index scan, bitmap) and join algorithms (**nested loop**, **hash**, **sort-merge**). `EXPLAIN ANALYZE` shows the plan tree with estimated vs actual rows; a big mismatch is the root of most bad plans.
 
+> [!DEF] Execution plan (query plan)
+> The tree of physical operations (scans, joins, sorts, aggregations) that a database actually runs to answer a query, chosen by the optimizer from many equivalent alternatives.
+
+> [!DEF] Cardinality estimation
+> The optimizer's prediction of how many rows each step of a plan will produce, computed from stored statistics about the data; plan quality depends on it more than on anything else.
+
+> [!DEF] Nested loop join
+> A join algorithm that, for each row of the outer input, searches the inner input for matching rows, ideally through an index; cheap when the outer input is small.
+
+> [!DEF] Hash join
+> A join algorithm that builds an in-memory hash table on the join key of the smaller input, then scans the larger input once and looks up each row's key in it; linear time but equality conditions only.
+
 ## The problem
 
 SQL says what you want, not how. For a 3-table join there are many valid plans (join orders, index choices, algorithms) whose costs can differ by a factor of 10,000. The **query processor** turns text into the cheapest plan it can find.
@@ -2287,6 +2525,9 @@ Classic rewrites: **predicate pushdown** (filter as early as possible), **projec
 Most row stores use the **iterator (Volcano) model**: each operator exposes `next()`, pulling rows from its children. Rows stream upward, so `LIMIT 10` can stop early. Analytic engines often process **vectors** (batches of column values) instead.
 
 ## Access paths
+
+> [!DEF] Sequential scan (full table scan)
+> Reading every page of a table in physical order and testing each row against the query's conditions; efficient per page, but it touches the whole table.
 
 - **Sequential (full) scan**: read every page in order. Sequential I/O is fast per page; best when reading a large fraction of the table.
 - **Index scan**: traverse the index, then fetch each matching row from the table (random I/O per row). Best for few rows.
@@ -2327,6 +2568,9 @@ probe: for r in R: for s in H[r.key]: emit (r, s)
 - O(|R| + |S|). Equality joins only. Needs memory for the build side; if it does not fit, it partitions both inputs to disk (grace hash join).
 - Best for large unsorted inputs with equality conditions; the workhorse of analytics.
 
+> [!DEF] Sort-merge join
+> A join algorithm that sorts both inputs on the join key (unless they already arrive sorted) and then walks them in step, like merging two sorted lists, emitting pairs whose keys match.
+
 **3. Sort-merge join**: sort both inputs on the join key, then walk them together like merging two sorted lists.
 
 - O(|R| log |R| + |S| log |S|) for sorting, then O(|R| + |S|) merge; the sort is free if inputs already come sorted (from an index or earlier step).
@@ -2351,6 +2595,9 @@ probe: for r in R: for s in H[r.key]: emit (r, s)
 (MySQL historically had only nested-loop variants; it added hash join in 8.0.18.)
 
 ## Reading EXPLAIN
+
+> [!DEF] EXPLAIN
+> An SQL command that shows the execution plan the optimizer has chosen for a query, with estimated row counts and costs; `EXPLAIN ANALYZE` also runs the query and reports the actual rows and timings.
 
 ```sql
 EXPLAIN ANALYZE
@@ -2440,6 +2687,19 @@ Now `WHERE status = 'delivered'` matching 80% of rows: index scan would do ~8M r
 
 > [!TLDR]
 > A **transaction** groups statements into one unit with **ACID** guarantees: **A**tomicity (all or nothing, via undo), **C**onsistency (constraints and invariants hold, partly your job), **I**solation (concurrent transactions behave as if serial, via locks/MVCC) and **D**urability (committed means survives crashes, via WAL + fsync). Name the mechanism behind each letter, not just the word.
+
+> [!DEF] Transaction
+> A sequence of database operations that the system treats as one indivisible unit of work: either all of its changes take effect (commit) or none do (rollback), and concurrent transactions are kept from seeing each other's partial work.
+
+> [!DEF] ACID
+> The four guarantees a database gives a transaction: Atomicity (all or nothing), Consistency (it moves the data from one valid state to another), Isolation (concurrent transactions do not interfere) and Durability (once committed, changes survive crashes).
+
+> [!DEF] Serializability
+> The strongest isolation guarantee: the outcome of running transactions concurrently is the same as running them one at a time in some order.
+
+> [!DEF] Lost update
+> A concurrency bug in which two transactions read the same value, each computes a new value from it, and the later write silently overwrites the earlier one.
+> *Example:* two debits of 100 from a balance of 500 leave 400 instead of 300.
 
 ## The problem
 
@@ -2531,6 +2791,9 @@ After abort, the application may retry the transaction (useful for deadlocks and
 
 ## Savepoints
 
+> [!DEF] Savepoint
+> A named marker inside a transaction that you can roll back to, undoing only the changes made after it while keeping the transaction open.
+
 Partial rollback inside a transaction:
 
 ```sql
@@ -2544,12 +2807,18 @@ COMMIT;      -- order is kept, coupon change undone
 
 ## Autocommit
 
+> [!DEF] Autocommit
+> A client or session mode in which every SQL statement is automatically run as its own transaction and committed as soon as it succeeds, unless you explicitly start a transaction with `BEGIN`.
+
 > [!PITFALL] Autocommit splits your transfer in two
 > Most clients run in **autocommit** mode: each statement is its own transaction. The two-UPDATE transfer above without `BEGIN` would commit after the first UPDATE, which is exactly the bug ACID was meant to prevent. ORMs and frameworks (`@Transactional` in Spring) manage BEGIN/COMMIT for you; know where your boundaries are.
 
 ## Pitfalls
 
 - Long transactions hold locks (or old MVCC versions) and hurt concurrency. Never wait for user input or call a slow external API inside a transaction.
+
+> [!DEF] Transactional outbox
+> A design pattern in which a service records an outgoing message or event as a row in an "outbox" table inside the same database transaction as its data change; a separate worker later reads the table and delivers the message, so the two never disagree.
 
 > [!PITFALL] ROLLBACK cannot unsend an email
 > Calling an external system (sending an email, charging a card) inside a transaction is not undone by ROLLBACK. Use patterns like the **transactional outbox**: write an "event to send" row in the same transaction, and a separate worker sends it.
@@ -2562,7 +2831,7 @@ COMMIT;      -- order is kept, coupon change undone
 > [!DEEP] What "durable" and "atomic" really cost
 > - **Commit latency = one fsync** of the WAL. On a laptop SSD that is ~0.1–1 ms; on cloud network disks often 1–5 ms. **Group commit** batches many transactions' log records into one fsync, so throughput scales even though each commit still waits.
 > - **Relaxed durability knobs**: Postgres `synchronous_commit = off` acknowledges before the flush (a crash can lose the last ~3× `wal_writer_delay` of commits, but never corrupts); MySQL `innodb_flush_log_at_trx_commit = 2` writes to the OS cache per commit and fsyncs once a second. Both trade a small loss window for big throughput.
-> - **Hardware lies**: drives with volatile write caches that ignore flush commands, and the 2018 "fsyncgate" discovery that Linux could drop dirty pages after a failed fsync and report success on retry, made Postgres switch to PANIC on fsync failure (v12).
+> - **Hardware lies**: drives with volatile write caches that ignore flush commands, and the 2018 "fsyncgate" discovery that Linux could drop dirty pages after a failed fsync and report success on retry, made Postgres switch to PANIC on fsync failure (the February 2019 minor releases, e.g. 11.2).
 > - **Distributed atomicity** needs a protocol: two-phase commit (prepare, then commit) blocks if the coordinator dies after prepare; Sagas replace it with a sequence of local transactions plus compensating actions, trading isolation for availability.
 
 > [!REMEMBER]
@@ -2591,6 +2860,19 @@ COMMIT;      -- order is kept, coupon change undone
 
 > [!TLDR]
 > Isolation levels trade correctness for concurrency by allowing named **anomalies**: dirty read, non-repeatable read, phantom, lost update, write skew. Read Committed stops only dirty reads; snapshot isolation stops all but **write skew**; Serializable stops everything but aborts transactions you must retry. Defaults differ (Postgres RC, MySQL RR), and so do the meanings of the same level names.
+
+> [!DEF] Isolation level
+> A setting that chooses how strictly a database separates concurrent transactions, trading protection against specific anomalies for higher concurrency.
+> *Example:* Read Uncommitted, Read Committed, Repeatable Read, Serializable.
+
+> [!DEF] Dirty read
+> Reading a value written by another transaction that has not yet committed, and so might still be rolled back.
+
+> [!DEF] Non-repeatable read
+> Reading the same row twice within one transaction and getting different values, because another transaction committed a change to it in between.
+
+> [!DEF] Phantom read
+> Re-running a query with the same condition within one transaction and getting a different set of rows, because another transaction committed an insert or delete of rows matching that condition.
 
 ## The problem
 
@@ -2636,6 +2918,9 @@ T1: write stock = 9          T2: write stock = 9
 Two items sold, stock should be 8.
 ```
 
+> [!DEF] Write skew
+> An anomaly in which two concurrent transactions read overlapping data, each decides on a change based on what it read, and each writes a different row, so together they break a rule that neither would break alone.
+
 **Write skew**: two transactions read an **overlapping set** of data, each makes a decision based on what it read, and each writes a **different** row. Individually fine; together they violate an invariant.
 
 ```diagram
@@ -2669,6 +2954,9 @@ The standard defines levels by these three anomalies only, which turned out to b
 
 ## What real databases do
 
+> [!DEF] Snapshot isolation (SI)
+> An isolation scheme in which each transaction reads from a consistent snapshot of committed data taken when it starts, and a transaction fails if it tries to overwrite a row another transaction changed since that snapshot; it prevents most anomalies but not write skew.
+
 **PostgreSQL** (default: **Read Committed**)
 - Read Uncommitted behaves as Read Committed (never shows dirty data).
 - Read Committed: each **statement** sees a fresh snapshot of committed data.
@@ -2676,6 +2964,10 @@ The standard defines levels by these three anomalies only, which turned out to b
 - Serializable is **SSI** (Serializable Snapshot Isolation): snapshot isolation plus tracking of read/write dependencies; aborts one transaction when a dangerous pattern appears. Prevents write skew. Apps must retry on serialization failures.
 
 **MySQL InnoDB** (default: **Repeatable Read**)
+
+> [!DEF] Next-key lock
+> In MySQL InnoDB, a lock on an index record together with the gap just before it, which stops other transactions from inserting new rows into a range that has been scanned.
+
 - Plain `SELECT` is a consistent snapshot read (MVCC) for the whole transaction.
 - Locking reads (`SELECT ... FOR UPDATE`) and UPDATE/DELETE read the **latest committed** data and take **next-key locks** (row lock + gap lock before it), which block inserts into scanned ranges and so prevent phantoms for locking reads.
 - Lost updates are **not** automatically detected in InnoDB Repeatable Read: two transactions doing `SELECT` then `UPDATE stock = 9` from app-side values both succeed. Use `FOR UPDATE`, atomic `UPDATE stock = stock - 1`, or optimistic version checks.
@@ -2740,11 +3032,26 @@ The standard defines levels by these three anomalies only, which turned out to b
 > [!TLDR]
 > Concurrency control is the machinery behind isolation levels. **Locks** (S/X, plus intention locks for hierarchy) under **strict two-phase locking** give serializability but make readers and writers wait and can deadlock. **MVCC** keeps multiple row versions so readers read a snapshot and never block writers. In application code, choose **pessimistic** (`SELECT ... FOR UPDATE`) for hot contention and **optimistic** (version column) for rare conflicts.
 
+> [!DEF] Concurrency control
+> The part of a database engine that coordinates simultaneous transactions so the results obey the chosen isolation level, either by making transactions wait (locking) or by keeping versions and detecting conflicts.
+
+> [!DEF] Two-phase locking (2PL)
+> A locking protocol in which each transaction first only acquires locks (growing phase) and then only releases them (shrinking phase), never acquiring a lock after releasing one; this guarantees serializable results. Strict 2PL keeps write locks until commit.
+
+> [!DEF] Multi-version concurrency control (MVCC)
+> A concurrency-control technique that keeps several versions of each row, so each transaction reads the versions that were committed as of its snapshot while writers create new versions; readers and writers never block each other.
+
+> [!DEF] Optimistic locking
+> An application-level technique that takes no lock while reading, then makes the update conditional on the row being unchanged (typically by checking a version column), retrying if another writer got there first.
+
 ## The problem
 
 Isolation levels are promises. **Concurrency control** is the machinery that keeps them. Two families: **pessimistic** (prevent conflicts by locking before access) and **optimistic/multi-version** (let transactions proceed, detect or sidestep conflicts).
 
 ## Lock modes
+
+> [!DEF] Shared lock (S lock)
+> A lock taken for reading that many transactions may hold on the same item at once; it blocks only exclusive (X) locks, which are taken for writing and can be held by just one transaction, conflicting with every other lock.
 
 - **Shared (S) lock**: for reading. Many transactions can hold S on the same item.
 - **Exclusive (X) lock**: for writing. Only one holder; conflicts with S and X.
@@ -2768,6 +3075,9 @@ want X    no       no
 Locks can be on a row, page, or whole table. Fine (row) locks give more concurrency but more lock-management overhead; coarse (table) locks are cheap but block more. Some systems **escalate** many row locks into a table lock (SQL Server does; InnoDB does not).
 
 Problem: T1 holds X locks on some rows; T2 wants an X lock on the whole table. Checking every row lock is slow. Solution: **intention locks** at the table level.
+
+> [!DEF] Intention lock
+> A table-level lock (IS, IX, SIX) that announces a transaction holds or will take row-level locks inside the table, so a request to lock the whole table can detect conflicts with one check.
 
 - **IS** (intention shared): "I hold or will take S locks on some rows inside."
 - **IX** (intention exclusive): "I hold or will take X locks on some rows inside."
@@ -2863,6 +3173,9 @@ t4: new transaction T3 reads -> 400 (v2)
 
 **Pessimistic**: lock first, then work.
 
+> [!DEF] Pessimistic locking
+> An application-level technique that locks rows when reading them (for example with `SELECT ... FOR UPDATE`) so no other transaction can change them until this transaction ends.
+
 ```sql
 BEGIN;
 SELECT stock FROM item WHERE id = 5 FOR UPDATE;  -- X row lock, others wait
@@ -2937,6 +3250,18 @@ This works even across separate HTTP requests (a user edits a form for 5 minutes
 > [!TLDR]
 > Databases keep dirty pages in RAM and write them lazily (**steal + no-force**), so after a crash committed work may be missing and uncommitted work may be on disk. The **write-ahead log** fixes both: log before data, log flushed before commit is acknowledged. **ARIES** recovers in three passes: analysis, redo (repeat history), undo (roll back losers with CLRs).
 
+> [!DEF] Write-ahead logging (WAL)
+> A durability technique in which every change is first appended to a sequential log on stable storage, and the log is flushed before the commit is acknowledged and before the changed data pages are written, so after a crash the log can redo or undo work.
+
+> [!DEF] Crash recovery
+> The procedure a database runs on restart after an unclean shutdown, using its log to reapply committed changes missing from the data files and remove uncommitted ones, restoring a consistent state.
+
+> [!DEF] Checkpoint (database)
+> A periodic operation that flushes dirty pages and records in the log a position from which recovery can safely start, limiting how much log must be replayed after a crash and allowing older log to be recycled.
+
+> [!DEF] ARIES
+> The classic database recovery algorithm (IBM, 1992): after a crash it analyses the log, redoes all logged changes to recreate the exact pre-crash state, then undoes the changes of transactions that never committed.
+
 ## The problem
 
 The buffer pool keeps modified pages in RAM and writes them to disk later (writing every page at every commit would be far too slow, mostly random I/O). So at any moment:
@@ -2946,6 +3271,9 @@ The buffer pool keeps modified pages in RAM and writes them to disk later (writi
 Recovery must **redo** the first kind and **undo** the second.
 
 ## Buffer policies
+
+> [!DEF] Steal and no-force (buffer policies)
+> Steal: the buffer pool may write a page holding uncommitted changes to disk before the transaction ends. No-force: a commit does not require the transaction's changed data pages to be written to disk. Together they make runtime fast but require both undo and redo at recovery.
 
 - **Steal**: the buffer pool may write a page with uncommitted changes to disk (needed to evict pages when memory is full). Requires **undo** capability.
 - **No-force**: commit does not force data pages to disk. Requires **redo** capability.
@@ -2980,6 +3308,9 @@ Why this is fast: the log is **append-only sequential** writes, and one fsync ca
  "caption":"COMMIT returns after step 2. Step 3 can happen seconds or minutes later; a crash in between is repaired from the WAL."}
 ```
 
+> [!DEF] Log sequence number (LSN)
+> A steadily increasing number that identifies each record in a write-ahead log by its position; each data page also stores the LSN of the last change applied to it (its pageLSN).
+
 A log record typically holds: **LSN** (log sequence number, monotonically increasing), transaction id, page id, the **redo** information (new value or operation) and the **undo** information (old value), and a pointer to the transaction's previous record. Each data page stores the **pageLSN**: the LSN of the latest change applied to it.
 
 ## Checkpoints
@@ -3002,6 +3333,10 @@ Log:  ... [checkpoint] ... T1 update ... T2 update ... T1 COMMIT ... T2 update .
 ```
 
 Key ideas:
+
+> [!DEF] Compensation log record (CLR)
+> A log record written while undoing a change during rollback or recovery, describing the undo itself, so that if the system crashes again mid-recovery the same change is never undone twice.
+
 - **Repeating history**: redo everything (even losers), restoring the exact pre-crash state, then undo losers. This simplifies correctness.
 - **pageLSN check**: a change is redone only if the page does not already reflect it, so redo is **idempotent**.
 - **CLRs** make undo idempotent too: if the system crashes during recovery, it does not undo the same change twice.
@@ -3096,6 +3431,19 @@ Recovery:
 > [!TLDR]
 > The storage engine decides physical layout, and layout decides what is fast. **Row stores** suit OLTP (fetch/update whole rows); **column stores** suit OLAP (scan a few columns, compress well). **B+ trees** update pages in place (predictable reads, random writes); **LSM trees** buffer writes in memory and flush sorted immutable files merged by **compaction** (fast sequential writes, more read and compaction work).
 
+> [!DEF] Storage engine
+> The component of a database that decides how data and indexes are physically laid out in files and pages, and how they are read, written, locked and recovered.
+> *Example:* InnoDB and MyRocks are two storage engines for MySQL.
+
+> [!DEF] Column store
+> A storage layout that keeps all values of each column together, instead of all columns of each row together (a row store), so queries that scan a few columns over many rows read far less data and compress well.
+
+> [!DEF] Log-structured merge tree (LSM tree)
+> A write-optimized storage structure that collects writes in a sorted in-memory table, flushes it to disk as immutable sorted files, and merges those files in the background (compaction), so disk writes are always sequential.
+
+> [!DEF] Write amplification
+> The ratio of bytes a storage system physically writes to disk to the bytes the user logically wrote, caused by rewriting whole pages, logs, and background merges.
+
 ## The problem
 
 Everything so far assumed "rows on disk". How rows are laid out determines what is fast. A layout great for "update one order" is terrible for "sum revenue over 3 years", and a layout great for heavy writes may be slower for reads. The **storage engine** is the component that decides this.
@@ -3149,6 +3497,12 @@ Great for OLAP: `SELECT dept, AVG(salary) FROM emp GROUP BY dept` reads only two
   {"hl":[[0,2],[1,2]],"note":"Column values are similar and adjacent: Eng, Eng, HR, HR compresses to (Eng ×2, HR ×2) with run-length encoding."}]}
 ```
 
+> [!DEF] Online transaction processing (OLTP)
+> A workload of many short transactions that each read or change a few rows by key, such as placing an order or updating stock, where low latency per operation matters most.
+
+> [!DEF] Online analytical processing (OLAP)
+> A workload of fewer, large queries that scan and aggregate millions or billions of rows, such as revenue per region per month, where total scan throughput matters most.
+
 | | OLTP | OLAP |
 |---|---|---|
 | Workload | Many small reads/writes by key | Few huge scans and aggregations |
@@ -3199,6 +3553,10 @@ write --> WAL (append) + memtable (in-memory sorted tree, e.g. skiplist)
 
 - **Memtable**: sorted in-memory structure receiving all writes. Backed by a WAL for crash safety.
 - **SSTable** (sorted string table): immutable on-disk file of sorted key-value pairs, with a sparse index and usually a **Bloom filter**.
+
+> [!DEF] Bloom filter
+> A compact probabilistic data structure that answers "is this key in the set?" with either "definitely not" or "maybe", using a bit array and several hash functions; it never misses a present key but occasionally gives a false "maybe".
+
 - **Write path**: append to WAL, insert in memtable. Done. All disk writes are sequential.
 - **Read path**: check memtable, then SSTables from newest to oldest, stopping at the first hit. Bloom filters let you skip files that definitely do not contain the key ("maybe present" or "definitely absent").
 - **Deletes**: write a **tombstone** marker; the data is removed during compaction.
@@ -3283,6 +3641,21 @@ write --> WAL (append) + memtable (in-memory sorted tree, e.g. skiplist)
 > [!TLDR]
 > "NoSQL" is six different tools, each trading some relational features for scale, flexible schema or a specialized access pattern: **key-value** (Redis), **document** (MongoDB), **wide-column** (Cassandra), **graph** (Neo4j), **time-series** (InfluxDB) and **search** (Elasticsearch). The mindset flips: model the **queries** first, then shape the data to serve them.
 
+> [!DEF] NoSQL
+> An umbrella term ("not only SQL") for databases that do not use the relational table model, typically giving up some of joins, multi-row transactions or fixed schemas in exchange for horizontal scale, flexible data shapes or a specialized access pattern.
+
+> [!DEF] Key-value store
+> A database that stores values under unique keys and supports essentially only get, put and delete by key, like a giant distributed hash map; the value is opaque to the database.
+> *Example:* Redis, Memcached, DynamoDB.
+
+> [!DEF] Document store
+> A database that stores self-describing records (documents, usually JSON) that can contain nested objects and arrays, and can query and index fields inside them.
+> *Example:* MongoDB.
+
+> [!DEF] Wide-column store
+> A distributed database in which rows are grouped into partitions by a partition key, and rows inside a partition are kept sorted by a clustering key, so each query reads one contiguous range on one set of nodes.
+> *Example:* Cassandra, HBase, Bigtable.
+
 ## Why NoSQL appeared
 
 Around 2005-2010, web companies hit limits of single-node relational databases: write volumes beyond one machine, schemas changing weekly, data shapes that did not fit tables (graphs, documents), and a need for availability across data centres. "NoSQL" ("not only SQL") is an umbrella for stores that relax some relational features (joins, multi-row transactions, fixed schema) to gain **horizontal scale, flexible schemas, or specialized access patterns**.
@@ -3333,6 +3706,9 @@ Model: collections of self-describing documents (JSON/BSON) with nested objects 
 
 ## 3. Wide-column stores
 
+> [!DEF] Partition key
+> The column (or columns) whose value, usually hashed, decides which partition and therefore which nodes store a row in a distributed database; all rows with the same partition key live together.
+
 Model: rows identified by a **partition key**, each partition holding many rows sorted by a **clustering key**. Think "a distributed sorted map of maps". Data is placed on nodes by hashing the partition key.
 
 ```sql
@@ -3363,6 +3739,10 @@ Query "latest 50 messages in chat X" hits one partition on one replica set and r
 - Use for: messaging, time-ordered events, IoT ingest, activity feeds, write-heavy workloads at large scale.
 
 ## 4. Graph databases
+
+> [!DEF] Graph database
+> A database that stores data as nodes and the edges (relationships) between them, both with properties, and answers queries by following edges directly from node to node rather than by joining tables.
+> *Example:* Neo4j.
 
 Model: **nodes** and **edges** (relationships), both with properties. Traversing an edge is a pointer hop (index-free adjacency), not a join.
 
@@ -3400,6 +3780,9 @@ Model: measurements `(series/tags, timestamp, value)`, append-mostly, queried by
 - Use for: metrics, monitoring, IoT sensor data, financial ticks.
 
 ## 6. Search engines
+
+> [!DEF] Inverted index
+> An index that maps each word (term) to the list of documents containing it, often with positions and counts, so a text search looks up a few lists instead of scanning every document.
 
 Model: documents indexed into an **inverted index**: term → list of documents (postings) containing it, with positions and frequencies. Supports full-text relevance ranking (BM25), fuzzy matching, faceting, and aggregations.
 
@@ -3475,6 +3858,19 @@ query "fast laptop" -> intersect/union postings, score by relevance
 
 > [!TLDR]
 > "SQL or NoSQL?" is answered by requirements, not slogans: **invariants and transactions**, **how ad hoc the queries are**, **data shape**, **write scale**, and **team/operations**, in that order. Default to a relational database; reach for a specialized store when a specific access pattern or scale limit demands it, and often run both (polyglot persistence).
+
+> [!DEF] Schema-on-read
+> An approach in which the database accepts data of any shape and the application interprets its structure when reading it, as opposed to schema-on-write, where the database checks every write against a declared schema.
+
+> [!DEF] Polyglot persistence
+> Using several different kinds of datastore within one system, each for the workload it handles best, for example a relational database as the system of record plus a cache and a search engine.
+
+> [!DEF] Distributed SQL database
+> A relational database that automatically splits and replicates its tables across many machines while still offering SQL and multi-row ACID transactions.
+> *Example:* Google Spanner, CockroachDB, YugabyteDB.
+
+> [!DEF] JSONB
+> PostgreSQL's binary JSON column type: it stores parsed JSON documents that can be queried by field and indexed (typically with a GIN index), letting a relational table hold variable attributes.
 
 ## The problem
 
@@ -3562,6 +3958,9 @@ Team expertise, managed offerings available, tooling, cost. A boring, well-under
 
 ## Polyglot persistence
 
+> [!DEF] Change data capture (CDC)
+> A technique that reads a database's stream of committed changes (for example from its write-ahead log or binlog) and publishes each insert, update and delete as an event, so other systems can stay in sync.
+
 Large systems commonly use several stores, each for what it does best: Postgres as the system of record, Redis as a cache, Elasticsearch for search, a warehouse for analytics, Kafka moving changes between them. The cost is keeping them in sync (CDC, outbox pattern) and operational complexity.
 
 ## Pitfalls
@@ -3608,6 +4007,18 @@ Large systems commonly use several stores, each for what it does best: Postgres 
 
 > [!TLDR]
 > When replicas cannot talk (a **partition**), a store must either refuse some requests (**CP**, stay linearizable) or answer with possibly stale data (**AP**, stay available); that is all CAP says. **PACELC** adds that even without partitions, stronger consistency costs **latency**. Between "linearizable" and "eventual" sits a ladder of models (sequential, causal, session guarantees) that let you pay only for what correctness needs.
+
+> [!DEF] Network partition
+> A network failure that splits the machines of a distributed system into groups that can no longer exchange messages with each other, even though the machines themselves keep running.
+
+> [!DEF] CAP theorem
+> The result that a replicated data store cannot, while a network partition is in progress, both make every read see the latest write (linearizability) and have every working node answer every request (availability); it must give up one of them.
+
+> [!DEF] Linearizability (strong consistency)
+> A consistency guarantee that a replicated system behaves as if there were a single copy of the data: each operation takes effect at one instant between its start and finish, so once a write completes, every later read sees it.
+
+> [!DEF] Eventual consistency
+> A weak consistency guarantee that if no new writes arrive, all replicas will eventually hold the same value, with no promise about what reads return in the meantime.
 
 ## The problem
 
@@ -3659,6 +4070,9 @@ Common misconceptions:
 
 ## PACELC
 
+> [!DEF] PACELC
+> An extension of CAP: if there is a Partition, a system chooses Availability or Consistency; Else, in normal operation, it chooses lower Latency or stronger Consistency.
+
 CAP says nothing about normal operation. **PACELC**: if **P**artition, choose **A** or **C**; **E**lse (normal operation), choose **L**atency or **C**onsistency.
 
 Even without partitions, strong consistency requires coordination (waiting for replicas or a leader), which costs latency.
@@ -3692,11 +4106,18 @@ Causal is highlighted because it is (roughly) the strongest model a system can k
 
 **Sequential consistency**: all clients see operations in the **same total order**, consistent with each client's own program order, but that order need not match real time. A write may become visible to others "later" as long as everyone agrees on the order.
 
-**Causal consistency**: operations that are **causally related** (a reply after the post it answers; a write after reading a value) are seen by everyone in that order. Concurrent, unrelated operations may be seen in different orders by different clients. The strongest model that remains available under partitions.
+> [!DEF] Causal consistency
+> A consistency guarantee that operations related by cause and effect (a reply and the post it answers, a write made after reading a value) are seen by every client in that order, while unrelated concurrent operations may appear in different orders to different clients.
+
+**Causal consistency**: operations that are **causally related** (a reply after the post it answers; a write after reading a value) are seen by everyone in that order. Concurrent, unrelated operations may be seen in different orders by different clients. Roughly the strongest model that can remain available under partitions, if each client sticks to one replica.
 
 **Eventual consistency**: if writes stop, all replicas eventually converge to the same value. No guarantee about what you read in the meantime: you may read stale data or see values go "backwards" across reads.
 
 **Session guarantees** (client-centric, layered on weaker models):
+
+> [!DEF] Read-your-writes consistency
+> A session guarantee that after a client writes a value, that same client's later reads always reflect the write, even if other clients may still see older data.
+
 - **Read-your-writes**: after you write, your subsequent reads see that write. (Posting a comment then refreshing should show it.)
 - **Monotonic reads**: once you have seen a value, you never see an older one later (no going back in time between replicas).
 - **Monotonic writes**: your writes are applied in the order you issued them.
@@ -3767,6 +4188,18 @@ Asha posts, then Ravi comments on it.
 
 > [!TLDR]
 > Replication keeps copies of the same data on several machines for availability, read scale, latency and durability. Three designs: **single-leader** (one write path, failover risk), **multi-leader** (local writes, conflicts), and **leaderless** quorums (`R + W > N`, tunable). The hard parts are replication **lag** (stale reads) and **failover** (lost writes, split brain).
+
+> [!DEF] Replication
+> Keeping copies of the same data on several machines (replicas) and propagating every change to all of them, for availability, read capacity, lower latency and durability.
+
+> [!DEF] Single-leader replication (leader-follower)
+> A replication design in which one node, the leader or primary, accepts all writes and streams them in order to follower nodes (replicas), which apply them and can serve reads.
+
+> [!DEF] Replication lag
+> The delay between a write being applied on the leader and the same write being applied on a follower; while it lasts, reads from that follower return stale data.
+
+> [!DEF] Quorum (replication)
+> The minimum number of replicas that must acknowledge an operation for it to count: with N replicas, W write acknowledgements and R read responses, choosing R + W > N guarantees every read contacts at least one replica holding the latest acknowledged write.
 
 ## Why replicate
 
@@ -3839,12 +4272,19 @@ With async followers, reads from a follower can be stale (seconds, sometimes min
 
 ### Failover
 
+> [!DEF] Failover
+> The process of detecting that a leader (primary) has failed, promoting a follower to be the new leader, and redirecting clients and other replicas to it.
+
 When the leader fails:
 1. **Detect** failure, usually via heartbeat timeout. Too short a timeout causes unnecessary failovers under load; too long means longer downtime.
 2. **Choose** a new leader, ideally the most up-to-date follower (via consensus or an orchestrator such as Patroni or Orchestrator).
 3. **Reconfigure**: clients and other followers switch to the new leader.
 
 Dangers:
+
+> [!DEF] Split brain
+> A failure in which two nodes both believe they are the leader and both accept writes, so the copies of the data diverge.
+
 - **Lost writes**: with async replication, the new leader may lack the old leader's last writes. If the old leader returns, its extra writes conflict and are usually discarded. Worse if those IDs were already used elsewhere (e.g. in a cache or another system).
 - **Split brain**: two nodes both believe they are leader and accept writes, diverging data. Prevent with **fencing** (STONITH: shut the other node down, or fencing tokens with monotonically increasing epoch numbers that storage checks), and with majority-based election.
 
@@ -3856,6 +4296,10 @@ Several nodes accept writes, typically one leader per datacenter, replicating to
 - Cons: **write conflicts**. Two users edit the same record in different regions concurrently.
 
 Conflict resolution approaches:
+
+> [!DEF] Conflict-free replicated data type (CRDT)
+> A data structure, such as a counter or set, designed so that replicas updated independently can always be merged automatically into the same result, whatever order the updates arrive in.
+
 - **Avoid conflicts**: route all writes for a given record to the same "home" leader.
 - **Last write wins (LWW)**: keep the write with the highest timestamp. Simple but **silently drops** writes, and clock skew decides the winner.
 - **Merge**: application-specific merge, or **CRDTs** (conflict-free replicated data types such as counters and sets designed to merge deterministically).
@@ -3962,6 +4406,19 @@ Quorums are **not** full linearizability: concurrent writes, sloppy quorums, and
 
 > [!TLDR]
 > Sharding splits data so each node owns a subset, to scale beyond one machine's storage or write capacity. The core decisions are the **shard key** and the **strategy** (range, hash, directory); **consistent hashing** or fixed slots keep rebalancing cheap. Everything that crosses shards (secondary indexes, joins, transactions via 2PC) gets slower, so design to keep hot paths on one shard, and shard only after simpler options run out.
+
+> [!DEF] Sharding (horizontal partitioning)
+> Splitting a dataset's rows into disjoint subsets (partitions, or shards when placed on different servers), each owned by one node or replica group, so that storage and write load spread across machines.
+
+> [!DEF] Shard key
+> The column or columns whose value decides which shard a row belongs to; a good one has many distinct values, spreads load evenly and matches the main query pattern.
+
+> [!DEF] Consistent hashing
+> A way of assigning keys to nodes by placing both on a circular hash space, each key belonging to the next node clockwise, so adding or removing a node moves only the keys in the neighbouring arc (about 1/N of them).
+
+> [!DEF] Hotspot (hot key)
+> A shard, partition or single key that receives a disproportionate share of reads or writes, overloading one node while others sit idle.
+> *Example:* a celebrity's profile, or all new rows going to the last range of a timestamp-keyed table.
 
 ## The problem
 
@@ -4078,6 +4535,10 @@ The partition map itself is often kept in a coordination service such as ZooKeep
 Data is sharded by primary key (say `user_id`), but you query by `city`.
 
 **Local (document-partitioned) index**: each shard indexes only its own rows.
+
+> [!DEF] Scatter-gather
+> Executing a query by sending it to every shard in parallel and merging their partial results; its latency is set by the slowest shard.
+
 - Writes are simple (one shard).
 - Query by city must **scatter-gather** to all shards and merge: read latency is set by the slowest shard (tail latency).
 - Used by MongoDB, Cassandra secondary indexes, Elasticsearch.
@@ -4095,6 +4556,12 @@ Data is sharded by primary key (say `user_id`), but you query by `city`.
 ```
 
 ## Cross-shard queries and transactions
+
+> [!DEF] Two-phase commit (2PC)
+> A protocol for committing one transaction atomically across several nodes: a coordinator first asks every participant to prepare (durably promise it can commit), and only if all agree tells them all to commit; otherwise all abort.
+
+> [!DEF] Saga
+> A way to perform a multi-step business operation across services or shards as a sequence of local transactions, where each step has a compensating action that undoes it if a later step fails, instead of one distributed transaction.
 
 - **Joins across shards** are expensive. Design so that data queried together shares a shard key (co-location: shard `orders` and `order_items` both by `customer_id`). Replicate small reference tables (countries, currencies) to every shard.
 - **Aggregations** across shards use scatter-gather: each shard computes a partial result (partial sum and count), a coordinator merges.
@@ -4156,6 +4623,19 @@ Sharding adds major complexity. Exhaust simpler options first: better indexes an
 
 > [!TLDR]
 > Most production database incidents are not exotic: too many connections, ORM **N+1** queries, slow deep **OFFSET** pages, soft-delete leaks, and migrations that lock a hot table. The fixes are known: a small **connection pool** (plus PgBouncer), **eager/batch loading**, **keyset pagination**, **partial unique indexes**, and **expand-and-contract** migrations.
+
+> [!DEF] Connection pool
+> A set of already-open database connections kept by an application or proxy and lent to requests one at a time, so each request skips the cost of connecting and the database sees a bounded number of connections.
+
+> [!DEF] Object-relational mapper (ORM)
+> A library that maps database tables to classes in application code, so rows are loaded and saved as objects and most SQL is generated automatically.
+> *Example:* Django ORM, Hibernate/JPA, SQLAlchemy, ActiveRecord.
+
+> [!DEF] N+1 query problem
+> A performance bug, usually from an ORM's lazy loading, in which code runs one query to fetch a list of N items and then one more query per item to fetch related data, making N+1 round trips instead of one or two.
+
+> [!DEF] Keyset pagination (cursor pagination)
+> Paging through sorted results by remembering the sort key of the last row returned and asking for rows that come after it, so every page is a fast index seek instead of skipping rows with OFFSET.
 
 These topics come up in SDE-1/SDE-2 interviews because they cause real production incidents.
 
@@ -4260,11 +4740,19 @@ LIMIT 20;
 
 ## Soft deletes
 
+> [!DEF] Soft delete
+> Marking a row as deleted, typically by setting a `deleted_at` timestamp, instead of physically removing it, so it can be restored or audited; every query must then filter such rows out.
+
 Instead of `DELETE`, mark rows: `deleted_at TIMESTAMP NULL`.
 
 Benefits: undo/restore, audit trail, avoids breaking references, simpler sync to other systems.
 
 Costs and pitfalls:
+
+> [!DEF] Partial index
+> An index built over only the rows that satisfy a stated condition, making it smaller and letting a unique constraint apply to just that subset.
+> *Example:* `CREATE UNIQUE INDEX ON users (email) WHERE deleted_at IS NULL;`
+
 - **Every query** must add `WHERE deleted_at IS NULL`; forgetting it leaks deleted data. Use views, ORM default scopes, or Postgres row-level security.
 - **Unique constraints break**: a deleted user's email blocks re-registration. Fix with a **partial unique index**: `CREATE UNIQUE INDEX ON users (email) WHERE deleted_at IS NULL;` (MySQL lacks partial indexes; use a generated column trick or include a deletion marker in the unique key.)
 - Tables grow forever; indexes include dead rows. Use partial indexes and archive or purge periodically.
@@ -4272,6 +4760,9 @@ Costs and pitfalls:
 - FK cascades do not fire; children of soft-deleted parents need handling.
 
 ## Schema migrations
+
+> [!DEF] Schema migration
+> A versioned, scripted change to a database's structure (adding a column, index or table), applied in order by a migration tool so every environment ends up with the same schema.
 
 Schema changes are code: versioned, reviewed, applied in order by a tool (**Flyway**, **Liquibase**, Alembic, Rails/Django migrations). Each migration has an id; the tool records applied migrations in a table.
 
@@ -4357,6 +4848,19 @@ Operational hazards:
 > [!TLDR]
 > One-line answers to the DBMS questions interviewers ask most, grouped by topic, plus the classic traps. Say each answer aloud in under 30 seconds; if you cannot explain the **why** behind a line, revisit its lesson.
 
+> [!DEF] View
+> A named, stored query that can be selected from like a table; it holds no data of its own and its query runs each time the view is used.
+
+> [!DEF] Materialized view
+> A stored query whose result rows are saved like a table, making reads fast, but which must be refreshed to reflect later changes to the underlying tables.
+
+> [!DEF] Stored procedure
+> A named program stored inside the database and invoked with `CALL`, which can run many statements and, in some databases, control transactions; unlike a function, it is not used inside expressions in a query.
+
+> [!DEF] Trigger
+> A piece of code stored in the database that runs automatically when a specified event happens on a table, such as an INSERT, UPDATE or DELETE.
+> *Example:* writing a row to an audit table whenever a salary changes.
+
 Short answers to the questions that come up most. Read them aloud; each should take under 30 seconds to say.
 
 > [!KEY] The four-beat answer
@@ -4380,7 +4884,7 @@ Short answers to the questions that come up most. Read them aloud; each should t
 - **M:N mapping**: junction table with two FKs.
 - **Execution order**: FROM, WHERE, GROUP BY, HAVING, SELECT, ORDER BY, LIMIT.
 - **WHERE vs HAVING**: rows before grouping vs groups after aggregation.
-- **DELETE vs TRUNCATE vs DROP**: rows with WHERE and logging / all rows fast, resets identity / table removed.
+- **DELETE vs TRUNCATE vs DROP**: rows with WHERE and logging / all rows fast, usually resets identity / table removed.
 - **INNER vs LEFT JOIN**: matches only vs all left rows with NULL padding.
 - **NOT IN trap**: a NULL in the subquery makes it return nothing; use NOT EXISTS.
 - **RANK vs DENSE_RANK vs ROW_NUMBER**: gaps after ties / no gaps / unique numbers.

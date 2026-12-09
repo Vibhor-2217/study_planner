@@ -4,6 +4,19 @@
 > [!TLDR]
 > LLD (low-level design) asks how you structure the **code inside one service**: classes, ownership, interfaces and how the design survives new requirements. OOP is the vocabulary, SOLID the rules, design patterns the reusable shapes, and case studies the practice. Machine-coding rounds grade structure as much as correctness.
 
+> [!DEF] Low-level design (LLD)
+> The part of software design that decides how the code inside one component is organised: which classes and interfaces exist, what each one is responsible for, and how they depend on and talk to each other.
+> *Example:* deciding that a parking lot has `ParkingLot`, `Floor`, `Spot` and `Ticket` classes and that pricing sits behind a `PricingStrategy` interface.
+
+> [!DEF] High-level design (HLD)
+> The part of software design that decides how a whole system is split into services, databases, caches and queues, and how those pieces communicate, without going into the classes inside any one of them.
+
+> [!DEF] Object-oriented programming (OOP)
+> A style of programming that organises code around objects: bundles of data plus the functions allowed to act on that data. Its core ideas are encapsulation, abstraction, inheritance and polymorphism.
+
+> [!DEF] Machine-coding round
+> An interview round, usually 60 to 120 minutes, in which you design and write working, runnable code for a small system such as a parking lot, and are graded on code structure and extensibility as well as correctness.
+
 ## Why this track exists
 
 Product companies test design in two ways. High-level design (HLD) asks how services, databases and caches fit together. Low-level design (LLD) asks how you would structure the *code* inside one service: which classes exist, what they own, how they talk, and how the design survives new requirements.
@@ -76,6 +89,19 @@ All code is C++17. Case study code is deliberately compact: enough to show the s
 > [!TLDR]
 > A class bundles data with the operations allowed on it; an object is one instance with its own data. Member functions exist once in code and receive the object as a hidden `this` pointer. Constructors establish a valid state (members initialised in **declaration** order), destructors release resources in **reverse** order: the foundation of RAII.
 
+> [!DEF] Class
+> A user-defined type that bundles data members (the state) with member functions (the operations allowed on that state) and controls which of them outside code may access.
+> *Example:* `class Account { long long balance_; public: void deposit(long long); };`
+
+> [!DEF] Object
+> One concrete instance of a class, occupying its own memory with its own values for the class's data members, while sharing the class's member-function code with every other instance.
+
+> [!DEF] Constructor
+> A special member function, named after the class and with no return type, that runs automatically when an object is created and is responsible for putting it into a valid starting state.
+
+> [!DEF] Destructor
+> A special member function, written `~ClassName()`, that runs automatically when an object's lifetime ends and releases whatever the object holds, such as heap memory, file handles or locks.
+
 ## The problem
 
 Without classes, data and the functions that operate on it drift apart. A `balance` variable can be changed from anywhere, and nothing guarantees it is valid. Classes bundle data with the operations allowed on it, so the rules live next to the data.
@@ -146,6 +172,10 @@ int main() {
 
 A destructor `~T()` runs when an object's lifetime ends: when a stack object goes out of scope, or when `delete` is called on a heap object. It releases resources: memory, file handles, locks.
 
+> [!DEF] Resource Acquisition Is Initialization (RAII)
+> A C++ idiom in which a resource (memory, file, lock, socket) is acquired in an object's constructor and released in its destructor, so the resource's lifetime is tied to the object's scope and cleanup happens automatically, even when an exception is thrown.
+> *Example:* `std::lock_guard<std::mutex> g(m);` locks `m` and unlocks it when `g` goes out of scope.
+
 Destruction order is the reverse of construction. Members are destroyed in reverse declaration order; local objects are destroyed in reverse order of creation. This guarantee is the basis of RAII.
 
 ## Worked example: order of events
@@ -214,6 +244,21 @@ Common questions: "What is `this`?", "In what order are members initialized?", "
 
 > [!TLDR]
 > **Encapsulation** = keep data private and expose behaviour, so the class alone guards its **invariants** and can change its representation freely. **Abstraction** = present a simple model of *what* something does and hide *how*, usually via an interface. Getters and setters for every field are neither.
+
+> [!DEF] Encapsulation
+> The practice of bundling an object's data with the functions that operate on it and blocking direct outside access to that data, so the class alone can keep its state valid and can change how the data is stored without breaking callers.
+> *Example:* `balance_` is `private`; outside code can only call `withdraw()`, which refuses to go below zero.
+
+> [!DEF] Abstraction
+> A design technique of presenting only what something does through a small, simple interface while hiding how it does it, so callers depend on the idea rather than on the details.
+> *Example:* checkout code calls `gateway.charge(user, amount)` without knowing about HTTP calls, retries or tokens.
+
+> [!DEF] Class invariant
+> A condition on an object's data that must be true for every valid object whenever no member function is in the middle of running; the class's public functions are written to preserve it.
+> *Example:* "balance is never negative" or "size_ equals the number of stored elements".
+
+> [!DEF] Access specifier
+> A C++ keyword (`public`, `protected` or `private`) that sets which code may name a class member: anyone, the class plus its derived classes, or only the class itself (and its friends).
 
 ## The problem
 
@@ -338,6 +383,20 @@ The checkout code calls `charge` and knows nothing about HTTP calls, retries or 
 > [!TLDR]
 > Public inheritance models **is-a**: a derived object contains a base sub-object and can be used wherever the base is expected. Multiple inheritance from two classes with a common base creates the **diamond**: two copies of the base. `virtual` inheritance shares one copy, constructed by the most-derived class. Prefer shallow hierarchies; inherit for substitutability, not for code reuse.
 
+> [!DEF] Inheritance
+> A language mechanism by which a new class (the derived class) is built on an existing one (the base class), automatically containing the base's data and functions and able to add to or replace its behaviour. Public inheritance additionally lets a derived object be used wherever a base object is expected.
+> *Example:* `class Car : public Vehicle` gives every `Car` a plate number and lets a `Car` be passed to a function taking `Vehicle&`.
+
+> [!DEF] Multiple inheritance
+> A form of inheritance in which one class derives directly from two or more base classes at once, receiving the members of all of them. C++ allows it for classes; Java and C# allow it only for interfaces.
+
+> [!DEF] Diamond problem
+> The ambiguity that arises in multiple inheritance when two base classes share a common ancestor: the most-derived object ends up with two separate copies of that ancestor, so a name inherited from it is ambiguous and the copies can disagree.
+> *Example:* `Copier : Printer, Scanner`, where both inherit `Device`, holds two `Device::id` values.
+
+> [!DEF] Virtual inheritance
+> A C++ form of inheritance, written `class B : virtual A`, which tells the compiler that every path to `A` in a later multiple-inheritance hierarchy should share one single `A` sub-object; the most-derived class constructs that shared base.
+
 ## The problem
 
 Many types share structure and behaviour. A `Car` and a `Bike` both have a registration number and a size. Inheritance lets a derived class reuse and extend a base class, and, more importantly, lets code treat a `Car` *as* a `Vehicle`.
@@ -460,6 +519,9 @@ If both `Printer` and `Scanner` define `void start()`, calling `copier.start()` 
 > [!PITFALL]
 > **Missing virtual destructor**: `Vehicle* v = new Car(...); delete v;` is undefined behaviour unless `~Vehicle` is virtual.
 
+> [!DEF] Object slicing
+> The loss of a derived object's extra data and overridden behaviour that happens when it is copied by value into a variable of its base-class type; only the base part is copied.
+
 - **Object slicing**: `Vehicle v = car;` copies only the `Vehicle` part; the derived part and its overrides are lost. Pass polymorphic objects by reference or pointer.
 - **Inheritance for code reuse only**: if `Stack : public std::vector<int>`, users can call `insert` in the middle and break stack semantics. Use composition.
 - **Deep hierarchies** (more than 2-3 levels) become fragile; a change in a base ripples everywhere.
@@ -500,6 +562,20 @@ Expect: "What is the diamond problem and how does C++ solve it?", "Why does Java
 
 > [!TLDR]
 > Polymorphism lets one call do the right thing for many types. **Overloading** is chosen at compile time from argument types; **overriding** a `virtual` function is chosen at runtime from the object's real type. Under the hood each polymorphic class has a **vtable** (array of function pointers) and each object a hidden **vptr** to it; a virtual call is load vptr → load slot → indirect call.
+
+> [!DEF] Polymorphism
+> The ability of one piece of calling code to work with objects of many different types, with each type supplying its own behaviour for the same operation. In C++ it comes in a compile-time form (overloading, templates) and a runtime form (virtual functions).
+> *Example:* `shape->area()` computes a circle's area for a `Circle` and a rectangle's for a `Rect`.
+
+> [!DEF] Virtual function
+> A member function marked `virtual` in a base class, so that a call made through a base pointer or reference runs the version belonging to the object's actual (runtime) type rather than the pointer's declared type.
+
+> [!DEF] Function overloading
+> Declaring several functions with the same name in the same scope but different parameter lists; the compiler picks which one to call from the argument types at compile time.
+> *Example:* `area(int side)`, `area(int w, int h)` and `area(double radius)`.
+
+> [!DEF] Method overriding
+> A derived class supplying its own implementation of a base-class virtual function with the same name and parameters, so that runtime calls on derived objects use the new version.
 
 ## The problem
 
@@ -562,6 +638,12 @@ double total(const std::vector<std::unique_ptr<Shape>>& v) {
 ## How vtables and vptr work
 
 The standard does not mandate vtables, but every mainstream compiler uses them.
+
+> [!DEF] Virtual table (vtable)
+> A compiler-generated, read-only array of function pointers, one per class that has virtual functions, with one slot per virtual function pointing at that class's version of it.
+
+> [!DEF] Virtual pointer (vptr)
+> A hidden pointer stored inside every object of a class with virtual functions, set by the constructor to point at that class's vtable; virtual calls follow it to find the right function.
 
 1. For each class with virtual functions, the compiler builds one **vtable**: a static array of function pointers, one slot per virtual function.
 2. Each object of such a class gets a hidden pointer, the **vptr**, usually at offset 0, pointing to its class's vtable.
@@ -626,6 +708,9 @@ While `Base`'s constructor runs, the vptr points to `Base`'s vtable, because the
 
 ## Static vs dynamic binding
 
+> [!DEF] Dynamic dispatch
+> Choosing which function body to run at runtime, based on the actual type of the object, instead of at compile time from the declared type (static binding). In C++ it happens only for virtual calls made through a pointer or reference.
+
 Dispatch happens only when calling through a **pointer or reference**. Calling on an object by value (`Circle c; c.area();`) is resolved statically. A qualified call `p->Shape::area()` also bypasses dispatch.
 
 ## Pitfalls
@@ -673,6 +758,17 @@ Dispatch happens only when calling through a **pointer or reference**. Calling o
 
 > [!TLDR]
 > A class with at least one **pure virtual** function (`= 0`) is **abstract**: it cannot be instantiated, only derived from. C++ has no `interface` keyword; an interface is an abstract class with only pure virtual functions, a virtual destructor and no data. Use interfaces for capabilities and contracts, abstract classes when a family shares real state and code.
+
+> [!DEF] Pure virtual function
+> A virtual function declared with `= 0`, meaning the base class provides no usable default and every concrete derived class must override it.
+> *Example:* `virtual double area() const = 0;`
+
+> [!DEF] Abstract class
+> A class that cannot be instantiated on its own because it has at least one pure virtual function; it exists to be derived from, and may still hold data and implemented methods that subclasses share.
+
+> [!DEF] Interface
+> A type that lists only the operations an implementer must provide, with no data and no implementation. C++ has no keyword for it; by convention it is an abstract class containing only pure virtual functions and a virtual destructor.
+> *Example:* `Notifier` with just `send(to, msg) = 0`, implemented by `EmailNotifier` and `SmsNotifier`.
 
 ## The problem
 
@@ -815,6 +911,22 @@ public:
 > [!TLDR]
 > Inheritance says "I **am** one of these"; composition says "I **have** one and delegate to it". Relationships range from dependency (temporary use) through association and aggregation (independent lifetimes) to composition (parts die with the whole). Composition usually wins: swappable at runtime, no class explosion, no fragile base class.
 
+> [!DEF] Composition
+> The strongest has-a relationship between classes: the whole owns its parts, creates or receives them, and destroys them when it is destroyed, so a part never outlives its whole.
+> *Example:* a `House` holding `std::vector<Room>`; the rooms go when the house goes.
+
+> [!DEF] Aggregation
+> A has-a relationship in which the whole refers to its parts but does not own them, so the parts have their own independent lifetime and can exist without, or be shared beyond, the whole.
+> *Example:* a `Team` holding pointers to `Player` objects that still exist after the team is disbanded.
+
+> [!DEF] Association
+> A long-lived "knows about" link between two classes in which neither owns the other; each just keeps a reference to the other so it can call it.
+> *Example:* a `Teacher` keeps a list of the `Student`s they mentor, and students keep their teacher.
+
+> [!DEF] Delegation
+> A technique in which an object handles a request by forwarding it to another object it holds, instead of inheriting the behaviour from a base class.
+> *Example:* `Car::start()` simply calls `engine_->start()`.
+
 ## The problem
 
 New engineers reach for inheritance to reuse code. Then requirements change: a `FlyingCar` needs both `Car` and `Plane` behaviour, a `RubberDuck` inherits `fly()` it cannot do, and the hierarchy turns into a tangle. "Favor composition over inheritance" is one of the most quoted design rules for this reason.
@@ -825,6 +937,9 @@ New engineers reach for inheritance to reuse code. Then requirements change: a `
 > Inheritance says "I *am* one of these". Composition says "I *have* one of these and delegate to it". A car does not inherit from Engine; it has an engine. Swapping a petrol engine for an electric one should not require a new car class.
 
 ## Relationship vocabulary
+
+> [!DEF] Dependency (class relationship)
+> The weakest relationship between two classes: one uses the other only briefly, for example as a function parameter or local variable, and keeps no lasting reference to it.
 
 From weakest to strongest coupling:
 
@@ -872,6 +987,9 @@ public:
  "edges":[{"from":"car","to":"e","label":"has-a (unique_ptr)"},{"from":"p","to":"e","label":"implements","style":"dashed"},{"from":"el","to":"e","label":"implements","style":"dashed"},{"from":"h","to":"e","label":"implements","style":"dashed"},{"from":"d","to":"car","label":"uses","style":"dashed","bend":-30}],
  "caption":"Car owns one Engine through an interface. New engine = new class; Car never changes, and the engine can be swapped at runtime."}
 ```
+
+> [!DEF] Fragile base class problem
+> The risk that an innocent-looking change to a base class's internal code breaks its subclasses, because subclasses depend on base-class details (such as which method calls which) rather than only on its public contract.
 
 1. **Runtime flexibility**: you can swap the part (`setEngine`) at runtime. A base class is fixed at compile time.
 2. **No combinatorial explosion**: with inheritance, 3 engine types times 3 body types needs 9 classes. With composition, 3 + 3 classes combined freely.
@@ -953,6 +1071,13 @@ This is exactly the Strategy pattern. Behaviours become pluggable objects instea
 > [!TLDR]
 > **Single Responsibility**: a class should have only **one reason to change**, meaning it answers to one actor (finance, design, ops...). Split classes along lines of change, not along line counts: an `Invoice` should not also compute tax, render PDFs, write SQL and send email.
 
+> [!DEF] SOLID
+> An acronym for five object-oriented design principles collected by Robert C. Martin: Single responsibility, Open/closed, Liskov substitution, Interface segregation and Dependency inversion. Together they aim to keep code easy to change, test and extend.
+
+> [!DEF] Single Responsibility Principle (SRP)
+> The SOLID principle that a class or module should have only one reason to change, meaning it should serve a single actor: one group of people whose requests can change it.
+> *Example:* tax rules live in `TaxCalculator` (finance asks for changes) and PDF layout in `InvoicePdfRenderer` (design asks for changes), not both in `Invoice`.
+
 ## The problem
 
 A class that does many things changes for many reasons. When the tax rule changes, you edit `Invoice`. When the PDF layout changes, you edit `Invoice`. When the database moves, you edit `Invoice`. Every edit risks breaking the unrelated parts, and three teams fight over one file.
@@ -1013,6 +1138,9 @@ class InvoiceMailer      { public: void send(const Invoice&, const std::string&)
 
 Now a change to PDF layout touches only `InvoicePdfRenderer`. Each class is small, testable in isolation, and owned by one actor.
 
+> [!DEF] God class
+> A class that has accumulated too many unrelated responsibilities, knowing and doing so much that most changes to the program touch it; the classic sign that SRP has been ignored.
+
 ```diagram
 {"type":"compare","title":"Invoice: before and after SRP","cols":[
  {"title":"Before: one god class","points":["Invoice::total() — finance edits it","Invoice::toPdf() — design edits it","Invoice::saveToDb() — DBA edits it","Invoice::emailTo() — ops edits it","Testing total() drags in SQL and SMTP"],"verdict":"4 reasons to change"},
@@ -1050,7 +1178,7 @@ Now a change to PDF layout touches only `InvoicePdfRenderer`. Each class is smal
 - Confusing SRP with "a function should do one thing". That is a related but separate guideline for functions.
 
 > [!DEEP] SRP as cohesion, measured
-> - SRP is the class-level form of **high cohesion**. A practical metric is **LCOM** (lack of cohesion of methods): build a graph where methods are linked if they touch a common field; more than one connected component suggests the class holds several responsibilities. In the god `Invoice`, `toPdf` and `saveToDb` share only `items_` and nothing else in common with SMTP config.
+> - SRP is the class-level form of **high cohesion**. A practical metric is **LCOM** (lack of cohesion of methods): build a graph where methods are linked if they touch a common field; more than one connected component suggests the class holds several responsibilities. In the god `Invoice`, `toPdf`, `saveToDb` and `emailTo` share only `items_`; the layout, SQL and SMTP code otherwise touch nothing in common.
 > - **Actors, not tasks**: Martin's example (*Clean Architecture*, 2017) is an `Employee` with `calculatePay()` (CFO), `reportHours()` (COO) and `save()` (CTO). If pay and hours share a helper `regularHours()`, a change requested by the CFO silently changes the COO's report. Splitting by actor prevents that cross-talk.
 > - **Facade to keep callers simple**: after splitting, an `InvoiceService` facade can offer `finalize(inv)` that calls the calculator, renderer, repository and mailer, so callers do not need to know about five classes.
 > - **The same principle at larger scale** is the Common Closure Principle for packages and the motivation for service boundaries in microservices: group things that change together.
@@ -1080,6 +1208,13 @@ In machine-coding rounds, SRP shows up as separating entities (`Ticket`, `Spot`)
 
 > [!TLDR]
 > **Open/Closed**: add new behaviour by adding new code, not by editing working code. Put an interface at the point of variation (pricing, payment type, vehicle type), let new variants implement it, and keep the one remaining "which variant?" decision in a single factory or config map.
+
+> [!DEF] Open/Closed Principle (OCP)
+> The SOLID principle that classes and modules should be open for extension but closed for modification: new behaviour is added by writing new code, such as a new class implementing an existing interface, rather than by editing code that already works.
+> *Example:* adding `StudentDiscount` as a new `DiscountPolicy` class without touching `Checkout`.
+
+> [!DEF] Point of variation
+> A place in a design where requirements are expected to differ or grow over time (pricing rule, payment method, vehicle type), and which is therefore hidden behind an interface so variants can be added independently.
 
 ## The problem
 
@@ -1193,6 +1328,18 @@ LLD prompts often include "design so that new vehicle types / payment methods / 
 
 > [!TLDR]
 > **Liskov Substitution**: a subtype must be usable anywhere its base is expected **without surprising the caller**. It is about behaviour, not signatures: overrides may not demand more (stronger preconditions), promise less (weaker postconditions) or break invariants. Rectangle/Square and Bird/Penguin are the classic violations.
+
+> [!DEF] Liskov Substitution Principle (LSP)
+> The SOLID principle that an object of a derived type must be usable anywhere its base type is expected without the program behaving incorrectly; the subtype must keep every behavioural promise of the base, not just match its method signatures.
+> *Example:* a mutable `Square` that also changes height when you set its width breaks code written for `Rectangle`.
+
+> [!DEF] Precondition
+> A condition that must be true before a function is called, which the caller is responsible for ensuring.
+> *Example:* "amount is positive" for `withdraw(amount)`.
+
+> [!DEF] Postcondition
+> A condition that a function guarantees will be true after it returns, provided its preconditions were met.
+> *Example:* after `setWidth(5)`, width is 5 and height is unchanged.
 
 ## The problem
 
@@ -1340,6 +1487,16 @@ Rectangle/Square and Bird/Penguin are the expected examples. Strong answers ment
 > [!TLDR]
 > **Interface Segregation**: clients should not depend on methods they do not use. Split fat interfaces into small role interfaces (`Printer`, `Scanner`, `Fax`), let a class implement several, and make functions accept the narrowest one they need. Throwing "not supported" overrides are the tell-tale smell.
 
+> [!DEF] Interface Segregation Principle (ISP)
+> The SOLID principle that no client should be forced to depend on methods it does not use; instead of one large interface, offer several small ones, each shaped around what one kind of client needs.
+
+> [!DEF] Fat interface
+> An interface that bundles many loosely related operations, so most implementers must stub out methods they cannot support and most clients see far more than they call.
+> *Example:* a `Machine` interface with `print()`, `scan()` and `fax()` that a basic printer must implement.
+
+> [!DEF] Role interface
+> A small interface defined by one role a client needs from an object, such as `Printer` with just `print()`; a single class may implement several role interfaces.
+
 ## The problem
 
 A fat interface forces every implementer to write methods it does not need. A basic printer must implement `fax()` and `scan()` by throwing exceptions, which also breaks Liskov. Clients that only print still recompile when the fax method changes.
@@ -1458,6 +1615,20 @@ In LLD, ISP appears as capability interfaces: `Payable`, `Refundable`, `Cancella
 > [!TLDR]
 > **Dependency Inversion**: business logic should depend on an **interface it owns** (`OrderRepository`), and the low-level detail (`MySqlOrderRepository`) implements it. Dependencies are passed in from outside (**dependency injection**, preferably via the constructor). The result: swap MySQL for Postgres or an in-memory fake without touching `OrderService`.
 
+> [!DEF] Dependency Inversion Principle (DIP)
+> The SOLID principle that high-level business code and low-level technical code should both depend on an abstraction (an interface) rather than on each other, and that the interface should be shaped by and owned by the high-level side.
+> *Example:* `OrderService` depends on its own `OrderRepository` interface; `MySqlOrderRepository` implements it.
+
+> [!DEF] High-level module
+> Code that expresses the business rules and policy of an application (what should happen), as opposed to a low-level module, which handles technical details such as databases, network calls or file formats (how it happens).
+
+> [!DEF] Dependency injection (DI)
+> A technique in which an object receives the objects it needs (its dependencies) from outside, through its constructor, a setter or a method parameter, instead of creating them itself.
+> *Example:* `OrderService svc(repo);` hands the repository in, so a test can pass an in-memory fake.
+
+> [!DEF] Inversion of control (IoC)
+> A design idea in which a class no longer decides which concrete objects it works with or when it is called; an outside party, such as a framework or the program's start-up code, makes those decisions and wires the objects together.
+
 ## The problem
 
 A `NotificationService` that creates `SmtpEmailSender` inside itself is welded to SMTP. Switching to SMS, or testing without sending real emails, requires editing the service. High-level business logic is held hostage by a low-level detail.
@@ -1474,6 +1645,9 @@ A `NotificationService` that creates `SmtpEmailSender` inside itself is welded t
 > 2. **Abstractions should not depend on details. Details should depend on abstractions.**
 
 "Inversion" refers to the direction of the source-code dependency. Normally high-level code calls and imports low-level code. With DIP, the low-level class imports and implements an interface owned by the high-level side.
+
+> [!DEF] Composition root
+> The single place in a program, usually in or near `main()` or a test's setup, where concrete classes are created and connected to each other; all other code just receives its dependencies.
 
 ```diagram
 {"type":"flow","title":"The dependency arrow flips","gap":[185,100],"nodes":[
@@ -1613,6 +1787,20 @@ Expect "Explain DIP vs DI". Then use DIP in every LLD: services take repositorie
 > [!TLDR]
 > **DRY** keeps each piece of *knowledge* in one place, **KISS** picks the simplest design that works, and **YAGNI** refuses abstractions nobody needs yet. Underneath them all are two dials: **low coupling** (modules know little about each other) and **high cohesion** (each module does one focused job).
 
+> [!DEF] Don't Repeat Yourself (DRY)
+> A design principle that every piece of knowledge, such as a business rule, constant or algorithm, should have exactly one authoritative place in the code, so changing it means editing one spot. It is about duplicated knowledge, not merely similar-looking text.
+> *Example:* the GST rate lives in one `kGstRate` constant rather than as `1.18` in five files.
+
+> [!DEF] You Aren't Gonna Need It (YAGNI)
+> A design principle that you should not build features, options or abstractions until a real, current requirement needs them, because speculative generality costs time and clarity now for a benefit that may never come.
+
+> [!DEF] Coupling
+> The degree to which one module depends on the internal details of another; with low coupling, one module can change without forcing changes in the other.
+
+> [!DEF] Cohesion
+> The degree to which everything inside one module (its methods and data) serves a single, focused purpose; high cohesion means the parts clearly belong together.
+> *Example:* a `Matrix` class whose every method works on its rows and columns is highly cohesive; a `Utils` class with `sqrt` and `sendEmail` is not.
+
 ## The problem
 
 SOLID tells you how to structure classes. These smaller principles keep you from two opposite failures: duplicated, tangled code on one side and over-engineered, abstract-everything code on the other. Interviewers want to see balance.
@@ -1640,6 +1828,9 @@ DRY is about *knowledge*, not text. Two functions that look alike today but repr
 > Ask "if this rule changes, how many places must I edit?" The answer should be one. If two snippets would change for *different* reasons, they are not duplicates, however alike they look.
 
 ## KISS: Keep It Simple
+
+> [!DEF] Keep It Simple (KISS)
+> A design principle that, among designs that meet the requirements, you should pick the simplest one to read and reason about, avoiding cleverness and machinery the problem does not demand.
 
 **Prefer the simplest design that meets the requirements.** A `std::unordered_map` beats a custom hash table; a function beats a class hierarchy when there is one behaviour. Simple code is easier to read under interview time pressure, and easier to extend correctly.
 
@@ -1688,6 +1879,9 @@ SRP raises cohesion. DIP and ISP lower coupling. Most of design is pushing these
 ```
 
 ## Law of Demeter (bonus)
+
+> [!DEF] Law of Demeter
+> A design guideline that a method should call only its own object, its parameters, objects it creates and objects it directly holds, and should not reach through them into their internals with chains like `a.getB().getC().doX()`.
 
 "Talk only to your immediate friends." Avoid chains like `order.getCustomer().getAddress().getCity()`; the caller now depends on three classes' structure. Prefer `order.shippingCity()`.
 
@@ -1749,6 +1943,20 @@ Asked directly ("What is coupling vs cohesion?") or indirectly when reviewing yo
 
 > [!TLDR]
 > Creational patterns take `new Concrete(...)` out of business code. **Singleton**: one instance (Meyers static, thread-safe since C++11). **Factory**: pick a subtype at runtime. **Abstract Factory**: a matching family of products. **Builder**: readable, validated construction with many optional parts. **Prototype**: copy through a base pointer with virtual `clone()`.
+
+> [!DEF] Design pattern
+> A named, reusable template for solving a design problem that keeps recurring, describing which classes or objects take part, how they relate, and the trade-offs, rather than being finished code you can paste.
+> *Example:* Strategy, Observer and Factory, catalogued in the 1994 "Gang of Four" book *Design Patterns*.
+
+> [!DEF] Creational pattern
+> A design pattern that controls how objects are created, moving the decision of which concrete class to build, and how to build it, out of the code that uses the object.
+
+> [!DEF] Singleton pattern
+> A creational pattern that guarantees a class has exactly one instance and gives the whole program a single access point to it.
+> *Example:* `Logger::instance()` always returns the same `Logger`.
+
+> [!DEF] Factory pattern
+> A creational pattern in which a dedicated function or class creates objects and returns them through a common interface, so callers ask for "a vehicle of type car" without naming the concrete class. The Factory Method variant makes that creation function virtual so subclasses decide what to create.
 
 ## Why creational patterns exist
 
@@ -1866,6 +2074,9 @@ std::unique_ptr<Vehicle> make(const std::string& type) {
 
 ## Abstract Factory
 
+> [!DEF] Abstract Factory pattern
+> A creational pattern that provides one interface for creating a whole family of related objects, with one concrete factory per family, so a client that is handed one factory can never mix products from different families.
+
 **Problem**: create *families* of related objects that must match, like light-theme or dark-theme widgets.
 
 ```cpp
@@ -1895,6 +2106,10 @@ The client receives one `UIFactory&` and cannot accidentally mix a dark button w
 ```
 
 ## Builder
+
+> [!DEF] Builder pattern
+> A creational pattern that constructs a complex object step by step through a separate builder object with readable named setters, and produces the finished object only at the end, after checking that the combination of settings is valid.
+> *Example:* `RequestBuilder(url).method("POST").body("{}").build()`.
 
 **Problem**: an object has many optional parameters. Constructors with 8 arguments are unreadable (`Pizza(true, false, 2, "", true...)`) and "telescoping constructors" multiply.
 
@@ -1935,6 +2150,9 @@ Returning `*this` enables chaining. `build()` is the place to validate the combi
 ```
 
 ## Prototype
+
+> [!DEF] Prototype pattern
+> A creational pattern that makes new objects by copying an existing, already configured object through a virtual `clone()` method, so you can duplicate it even when you only hold a base-class pointer and do not know its concrete type.
 
 **Problem**: create new objects by copying an existing configured one, especially when you only have a base pointer and do not know the concrete type.
 
@@ -2007,6 +2225,20 @@ A copy constructor cannot be virtual, so a virtual `clone()` is the C++ way to c
 
 > [!TLDR]
 > Structural patterns wrap and combine objects. **Adapter** converts an interface, **Decorator** adds behaviour behind the same interface (stackable), **Proxy** controls access behind the same interface, **Facade** puts one simple front on a subsystem, and **Composite** lets a group be used exactly like a single item. Same shapes, different *intent*: name them by intent.
+
+> [!DEF] Structural pattern
+> A design pattern about how classes and objects are wrapped and combined into larger structures, typically one object holding another and forwarding calls to it for a specific purpose.
+
+> [!DEF] Adapter pattern
+> A structural pattern in which a wrapper class implements the interface your code expects and translates each call into the different interface of an existing class you cannot or should not change.
+> *Example:* `StripeAdapter::pay(user, paise)` calls the vendor's `makeCharge(rupees, id)`.
+
+> [!DEF] Decorator pattern
+> A structural pattern that adds behaviour to an object at runtime by wrapping it in another object with the same interface, which does its extra work and forwards to the wrapped one; wrappers can be stacked in any order.
+> *Example:* `Caramel(Milk(Espresso))` costs 100 + 20 + 30.
+
+> [!DEF] Facade pattern
+> A structural pattern that puts one simple class in front of a group of subsystem classes, offering a few high-level operations so clients do not have to coordinate the subsystem themselves.
 
 ## Why structural patterns exist
 
@@ -2142,6 +2374,9 @@ The subsystem classes still exist for advanced users. Facade reduces coupling be
 
 ## Proxy
 
+> [!DEF] Proxy pattern
+> A structural pattern in which a stand-in object with the same interface as a real object sits in front of it and controls access to it, for example by creating it lazily, checking permissions, caching results or hiding a network call.
+
 **Intent**: a stand-in with the *same* interface that *controls access* to the real object.
 
 - **Virtual proxy**: lazy-load an expensive object on first use.
@@ -2186,6 +2421,10 @@ public:
 > `if (!real_) real_ = ...` races if two threads call `show()` first at the same time: both load, one leaks or is destroyed mid-use. Guard it with `std::call_once` or a mutex when the proxy is shared.
 
 ## Composite
+
+> [!DEF] Composite pattern
+> A structural pattern that arranges objects into a tree where single items (leaves) and groups of items (composites) share one interface, so client code can treat one item and a whole group in exactly the same way.
+> *Example:* calling `size()` on a `File` or on a `Folder`, which sums its children.
 
 **Intent**: treat individual objects and groups of objects uniformly through a tree.
 
@@ -2275,6 +2514,20 @@ The most common trap is "Decorator vs Proxy vs Adapter". Answer with intent: ada
 
 > [!TLDR]
 > Behavioral patterns turn behaviour into objects. **Strategy**: swap an algorithm behind one interface. **Observer**: a subject notifies many subscribers without knowing them. **Command**: a request becomes an object you can queue, log, retry or undo. Together they cover "which algorithm?", "who needs to know?" and "how do I undo?" in almost every LLD round.
+
+> [!DEF] Behavioral pattern
+> A design pattern about how objects share responsibilities and communicate, usually by turning a piece of behaviour (an algorithm, a notification, a request) into its own object so it can be swapped, queued or extended.
+
+> [!DEF] Strategy pattern
+> A behavioral pattern that puts each of several interchangeable algorithms in its own class behind one common interface, so the object that uses an algorithm can be given or switched to any of them at runtime.
+> *Example:* a parking fee calculator holding a `PricingStrategy` that may be `HourlyPricing` or `WeekendPricing`.
+
+> [!DEF] Observer pattern
+> A behavioral pattern in which a subject keeps a list of subscribed observer objects and automatically calls each of them when its state changes, without knowing what the observers do. Also called in-process publish-subscribe.
+> *Example:* a stock ticker notifying an alert service and a dashboard on every price change.
+
+> [!DEF] Command pattern
+> A behavioral pattern that packages a request (what to do, on which object, with which arguments) into an object with an `execute()` method, so requests can be queued, logged, retried or undone.
 
 ## Why behavioral patterns exist
 
@@ -2483,6 +2736,20 @@ Strategy appears in nearly every LLD (pricing, payment, spot allocation). Observ
 > [!TLDR]
 > **State**: an object delegates to a state object, and states trigger their own transitions, so `switch(state)` disappears. **Chain of Responsibility**: a request walks a chain of handlers until one takes it (middleware, approvals). **Template Method**: the base fixes the algorithm's order, subclasses fill in steps (NVI). **Iterator**: traverse without exposing internals; STL iterators are the pattern.
 
+> [!DEF] State pattern
+> A behavioral pattern in which an object delegates its behaviour to a separate state object, one class per state, and the state objects themselves switch the owner to the next state; this replaces `switch(state)` blocks in every method.
+> *Example:* a vending machine whose `insertCoin()` does different things in `Idle`, `HasCoin` and `SoldOut`.
+
+> [!DEF] Chain of Responsibility pattern
+> A behavioral pattern that passes a request along a linked sequence of handler objects; each handler either deals with the request or forwards it to the next, so the sender does not need to know which handler will act.
+> *Example:* an expense claim going team lead, then manager, then director until someone has authority to approve it.
+
+> [!DEF] Template Method pattern
+> A behavioral pattern in which a base class defines the fixed order of an algorithm's steps in one non-virtual method, and subclasses override only the individual steps, never the order.
+
+> [!DEF] Iterator pattern
+> A behavioral pattern that provides a separate object for visiting the elements of a collection one by one, so callers can traverse it without knowing how it is stored. C++ STL iterators are this pattern.
+
 ## State
 
 **Intent**: let an object change its behaviour when its internal state changes, by delegating to a state object. It looks as if the object changed class.
@@ -2624,6 +2891,9 @@ protected:
 };
 ```
 
+> [!DEF] Non-Virtual Interface idiom (NVI)
+> A C++ idiom in which a class's public functions are non-virtual and call private or protected virtual functions for the customisable steps, so the base class always controls the order, checks and logging around every override.
+
 This is the Non-Virtual Interface (NVI) idiom: public non-virtual entry point, private or protected virtual steps. The base controls order and invariants.
 
 ```diagram
@@ -2710,9 +2980,25 @@ State is central in Elevator, Vending Machine and ATM designs. Chain of Responsi
 > [!TLDR]
 > A UML class diagram shows which classes exist and how they relate, using about ten symbols: boxes with `+`/`-`/`#` members, a hollow triangle for inheritance (dashed for implementing an interface), diamonds on the *whole* for aggregation (hollow) and composition (filled), and multiplicities like `1..*`. In interviews, clarity beats notation purity.
 
+> [!DEF] Unified Modeling Language (UML)
+> A standard visual notation for describing software designs, with separate diagram types for structure (such as class diagrams) and behaviour (such as sequence and state diagrams).
+
+> [!DEF] Class diagram
+> A UML diagram that shows a design's classes and interfaces as boxes listing their attributes and operations, connected by lines whose ends (triangles, diamonds, arrows) say how the classes relate.
+
+> [!DEF] Realization
+> The UML relationship between a class and an interface it implements, drawn as a dashed line ending in a hollow triangle at the interface.
+
+> [!DEF] Multiplicity
+> A number or range written at the end of a relationship line in UML that says how many objects on that side can be linked to one object on the other side.
+> *Example:* `1..*` means "one or more"; `0..1` means "none or one".
+
 ## Why it matters
 
 In an LLD interview you have minutes to communicate a design. A class diagram is the shared language for "which classes exist and how they relate". You do not need full UML; you need about ten symbols drawn consistently.
+
+> [!DEF] Sequence diagram
+> A UML diagram that shows one scenario as messages passed between objects over time, with each object as a vertical lifeline and time flowing downward.
 
 > [!ANALOGY]
 > A class diagram is a city map, not a street-view video. It shows which buildings exist and which roads connect them; it says nothing about the traffic at 9 a.m. (that is what sequence diagrams are for).
@@ -2850,6 +3136,22 @@ You are rarely asked to "draw UML" explicitly, but drawing a quick class diagram
 > [!TLDR]
 > Pass LLD rounds with a fixed seven-step process: **requirements → entities → relationships → classes/interfaces → patterns → code → extensibility review**. Clarify and scope first, put interfaces only at stated variation points, get a runnable happy path early, and finish by showing that new requirements mean *adding* a class, not editing five.
 
+> [!DEF] Functional requirement
+> A statement of something the system must do, an observable behaviour or feature.
+> *Example:* "a driver can park a car and receive a ticket".
+
+> [!DEF] Non-functional requirement
+> A statement of a quality the system must have rather than a feature it offers, such as speed, thread safety, scalability or extensibility.
+> *Example:* "two gates must never assign the same spot".
+
+> [!DEF] Entity (domain model)
+> A class that represents a real thing or record in the problem domain, holds its data and enforces its rules, as opposed to a service class that coordinates work across several entities.
+> *Example:* `Spot`, `Ticket` and `Vehicle` in a parking lot.
+
+> [!DEF] Happy path
+> The main, error-free flow through a use case, in which every input is valid and every step succeeds.
+> *Example:* a car arrives, a spot is free, the car parks, later leaves and pays.
+
 ## The problem
 
 Candidates fail LLD rounds less from lack of knowledge than from lack of process: jumping into code, building a god class, or running out of time with nothing runnable. A fixed framework keeps you calm and visibly structured.
@@ -2912,6 +3214,10 @@ For each class, one line of responsibility. Separate:
 - **Services/managers**: orchestrate use cases (`ParkingService`).
 - **Strategies**: interchangeable rules (`PricingStrategy`, `SpotAllocationStrategy`).
 - **Repositories**: storage (in-memory maps are fine in interviews).
+
+> [!DEF] Repository (data access)
+> A class, usually behind an interface, whose only job is to store and fetch one kind of entity, hiding whether the data lives in a database, a file or an in-memory map.
+> *Example:* `TicketRepository` with `save(ticket)` and `findById(id)`.
 
 Identify **variation points**: anything the interviewer said "may change" or "more types". Put an interface there.
 
@@ -3000,6 +3306,20 @@ Interviewers often add a requirement mid-way ("now support monthly passes"). Thi
 
 > [!TLDR]
 > A parking lot is the canonical LLD warm-up: a `Vehicle` hierarchy, `Floor`s owning `Spot`s, `Ticket`s, and a `ParkingService` that injects a **spot-allocation strategy** and a **pricing strategy**. The one concurrency fact to nail: *find a free spot* and *mark it occupied* must happen in one critical section, or two gates can grab the same spot.
+
+> [!DEF] Race condition
+> A bug in which a program's result depends on the unpredictable timing of two or more threads that access the same data, at least one of them writing, without proper coordination.
+> *Example:* two gates both see spot M1 free and both assign it.
+
+> [!DEF] Mutex
+> Short for "mutual exclusion": a lock object that at most one thread can hold at a time; other threads that try to take it wait until it is released.
+> *Example:* `std::lock_guard<std::mutex> g(mu_);` holds `mu_` until the end of the scope.
+
+> [!DEF] Critical section
+> A stretch of code that touches shared data and must run as one indivisible step, with no other thread able to run it (or interfere with that data) at the same time; usually guarded by a mutex.
+
+> [!DEF] Check-then-act race
+> A race condition in which a thread checks a condition ("is the spot free?") and later acts on it ("mark it occupied"), but another thread changes the data in between, so the action is based on a stale check.
 
 > [!ANALOGY]
 > Think of the attendant at a real garage: one clipboard of free spots, one rule card for where to send each vehicle, one price chart at the exit. The clipboard is `ParkingService`'s state, the rule card is the allocation strategy, the price chart is the pricing strategy, and only one attendant may write on the clipboard at a time (the mutex).
@@ -3214,6 +3534,9 @@ int main() {
 - Checking `fits` and setting `occupied` in separate critical sections: two gates can both see the spot free (check-then-act race).
 - A `switch` on vehicle type inside the service.
 
+> [!DEF] Compare-and-swap (CAS)
+> An atomic CPU operation that changes a memory location to a new value only if it still holds an expected value, and reports whether it succeeded; it lets threads claim something without a lock. In C++ it is `std::atomic::compare_exchange_strong`.
+
 > [!PITFALL] Locking only half the operation
 > A `std::atomic<bool> occupied` on each spot does not fix the race by itself: two threads can both read `false` and both write `true`. Either hold the mutex across find-and-occupy, or claim with `compare_exchange_strong(expected=false, true)` and move on to the next candidate if it fails.
 
@@ -3254,6 +3577,16 @@ The interviewer usually extends one axis: new vehicle type, new pricing or multi
 
 > [!TLDR]
 > An LRU cache evicts the entry used longest ago, with **O(1)** `get` and `put`. The trick is two structures working together: a **hash map** from key to a node, and a **doubly linked list** kept in recency order. In C++, `std::list::splice` moves a node to the front in O(1); in an LLD round, add an eviction-policy Strategy, a mutex (or shards), and TTL.
+
+> [!DEF] Cache
+> A small, fast store that keeps copies of recently or frequently used data so later requests can be answered without redoing an expensive computation or a slow fetch.
+
+> [!DEF] Eviction policy
+> The rule a full cache uses to decide which existing entry to remove to make room for a new one.
+> *Example:* LRU, LFU (least frequently used) or FIFO (oldest inserted).
+
+> [!DEF] Least recently used (LRU)
+> An eviction policy that removes the entry whose last access (read or write) is furthest in the past, on the bet that data used recently will be used again soon.
 
 ## The problem
 
@@ -3367,6 +3700,16 @@ put(1,z)  update, move to front; list: (1,z) (3,c)
 
 ## Making it an LLD answer
 
+> [!DEF] Time to live (TTL)
+> A lifetime attached to a stored entry, after which the entry counts as expired and is treated as missing even if it has not been evicted yet.
+> *Example:* a session token cached with a TTL of 15 minutes.
+
+> [!DEF] Reader-writer lock
+> A lock that lets many threads hold it at once for reading, but only one thread at a time for writing, and never readers and a writer together. C++ offers it as `std::shared_mutex`.
+
+> [!DEF] Sharding
+> Splitting one data structure or dataset into N independent pieces (shards), each holding the keys whose hash maps to it, so operations on different shards do not contend for the same lock or machine.
+
 Interviewers often want this as a design, not just a LeetCode function:
 
 - **Eviction policy as Strategy**: `EvictionPolicy` interface with `keyAccessed(k)`, `keyAdded(k)`, `evict()`. LRU, LFU and FIFO become implementations; `Cache` holds a `Storage` and a policy (DIP).
@@ -3450,11 +3793,27 @@ Asked both in DSA rounds (LeetCode 146) and LLD rounds. In LLD, add the eviction
 > [!TLDR]
 > A token bucket allows bursts up to **capacity** while capping the long-run rate at the **refill rate**. Refill lazily on each request (`tokens = min(cap, tokens + elapsed × rate)`), so no timer thread is needed. The LLD wraps it in a `RateLimiter` interface, keeps one bucket per client, and uses a short map lock plus a per-bucket lock so clients never contend with each other.
 
+> [!DEF] Rate limiter
+> A component that counts each client's requests over time and rejects (or delays) requests beyond an agreed limit, protecting a service from abuse and overload. Web APIs usually answer a rejected request with HTTP 429 Too Many Requests.
+
+> [!DEF] Token bucket
+> A rate-limiting algorithm in which each client has a bucket holding up to a fixed capacity of tokens that refill at a steady rate; each request spends a token and is rejected when the bucket is empty, so short bursts up to the capacity are allowed but the long-run rate cannot exceed the refill rate.
+> *Example:* capacity 5, refill 1 per second: 5 requests at once succeed, then about one per second.
+
+> [!DEF] Leaky bucket
+> A rate-limiting algorithm that puts incoming requests in a queue and lets them out at a fixed rate, like water dripping from a hole, smoothing traffic completely but allowing no bursts and adding waiting time.
+
+> [!DEF] Fixed window counter
+> A rate-limiting algorithm that counts a client's requests in fixed clock intervals (for example each whole second) and rejects requests once the count hits the limit, resetting at each interval boundary.
+
 ## The problem
 
 An API must protect itself from abuse and overload: "each user may make at most 10 requests per second, with short bursts allowed". A rate limiter decides, per request, allow or reject (HTTP 429).
 
 ## Algorithms at a glance
+
+> [!DEF] Sliding window rate limiting
+> A family of rate-limiting algorithms that count requests in the last T seconds measured back from now, rather than in fixed clock intervals: the log version stores every request timestamp (exact), the counter version estimates from the current and previous window counts (approximate, cheap).
 
 | Algorithm | Idea | Pros | Cons |
 |---|---|---|---|
@@ -3605,6 +3964,9 @@ The raw `TokenBucket*` stays valid after releasing `mapMu_` because buckets are 
 
 ## Design notes
 
+> [!DEF] Monotonic clock
+> A clock that only ever moves forward at a steady pace and is never adjusted to match wall-clock time, which makes it the right choice for measuring elapsed durations. C++ provides it as `std::chrono::steady_clock`.
+
 - **Two-level locking**: one short lock on the map, then a per-bucket lock. Users do not contend with each other.
 - **Steady clock**: `steady_clock` never jumps backwards, unlike `system_clock` when the wall clock is adjusted.
 - **Testability**: in a full design, inject a `Clock` interface so tests advance time deterministically. Here `tryConsume` accepts `now` for the same reason.
@@ -3662,6 +4024,19 @@ Expect to compare algorithms (fixed window boundary burst is the classic follow-
 > [!TLDR]
 > An elevator system is three patterns working together: **State** for each car's lifecycle (Idle, MovingUp, MovingDown, Maintenance), **Strategy** for dispatching hall calls (a cost of distance, direction and load), and **Observer** for displays. Each car serves stops with the **LOOK** algorithm, using two ordered sets (stops above, stops below) so it never zig-zags.
 
+> [!DEF] Hall call
+> An elevator request made from a landing by pressing Up or Down; it says where someone is waiting and which way they want to go, and the system must decide which car answers it.
+
+> [!DEF] Car call
+> An elevator request made inside a specific car by pressing a destination floor; it is already tied to that car and needs no dispatching.
+
+> [!DEF] SCAN algorithm
+> A scheduling rule, first used for disk heads, in which the mover travels in one direction serving every request on the way until it reaches the very end, then reverses and does the same in the other direction.
+
+> [!DEF] LOOK algorithm
+> A variant of SCAN that reverses as soon as there are no more requests ahead in the current direction, instead of travelling all the way to the end.
+> *Example:* a car at floor 2 going up with stops at 5 and 1 serves 5, then turns and serves 1, never visiting the top floor.
+
 ## Requirements (agreed)
 
 - A building with N floors and M elevators.
@@ -3673,7 +4048,10 @@ Expect to compare algorithms (fixed window boundary burst is the classic follow-
 
 ## Intuition: the LOOK algorithm
 
-Like a disk head or a bus on a line: an elevator going up serves every requested floor above it in order, then turns around and serves the floors below. It never zig-zags for each new request, which would starve people and waste travel. SCAN goes all the way to the end before reversing; LOOK reverses at the last requested stop.
+> [!DEF] Starvation
+> A scheduling failure in which some request waits indefinitely, or far longer than others, because the scheduler keeps choosing other requests ahead of it.
+
+Like a disk head or a bus on a line: an elevator going up serves every requested floor above it in order, then turns around and serves the floors below. It does not zig-zag to chase each new request; zig-zagging would starve people far from the car and waste travel. SCAN goes all the way to the end before reversing; LOOK reverses at the last requested stop.
 
 > [!KEY]
 > Separate the two decisions. *Which car?* is a building-wide choice made once per hall call (dispatch Strategy). *Which floor next?* is a per-car choice made every tick (LOOK over two sorted sets). Mixing them produces the god class interviewers look for.
@@ -3701,6 +4079,10 @@ Like a disk head or a bus on a line: an elevator going up serves every requested
  {"from":"ns","to":"ds","label":"implements","style":"dashed"},{"from":"el","to":"st","label":"has-a"},{"from":"dp","to":"obs","label":"implements","style":"dashed"}],
  "caption":"Strategy chooses the car, State governs each car, Observer feeds the displays."}
 ```
+
+> [!DEF] Finite state machine (FSM)
+> A model of something that is always in exactly one of a fixed set of states, and moves between states only along defined transitions triggered by events.
+> *Example:* an elevator moving Idle → MovingUp when a stop above is requested.
 
 State is modelled as `Idle`, `MovingUp`, `MovingDown`, `Maintenance`. For a small system an enum with clear transitions is fine; with richer behaviour per state (doors, overload), use the State pattern.
 
@@ -3899,6 +4281,16 @@ Interviewers probe the scheduling rule (FIFO vs SCAN/LOOK), the dispatch cost fu
 > [!TLDR]
 > Movie booking is a concurrency problem dressed as LLD. Never hold a mutex across payment; instead take a **temporary seat hold with a TTL**, acquired **all-or-nothing** for every requested seat, then **confirm** only if the hold is still yours. Hide the hold behind a `SeatLockProvider` interface (in-memory now, Redis or database row locks in production), and back it with a unique constraint so double booking is impossible.
 
+> [!DEF] Seat hold
+> A temporary, time-limited reservation of specific seats for one user, recorded as data with an expiry time rather than as a held lock, so the seats are blocked for everyone else while that user pays and are released automatically if they do not finish in time.
+
+> [!DEF] Atomic operation
+> An operation that happens entirely or not at all, and that no other thread can observe half-done; for a multi-seat hold, either every requested seat is held or none is.
+
+> [!DEF] Unique constraint
+> A database rule that no two rows in a table may have the same value in a given column or combination of columns; the database rejects any insert that would break it, regardless of what the application code does.
+> *Example:* a unique constraint on `(show_id, seat_id)` in the bookings table.
+
 > [!ANALOGY]
 > A shop assistant puts the jacket you like behind the counter with your name and "back in 10 minutes" on a tag. Nobody else can buy it while the tag is valid; if you do not return in time, it goes back on the rack. The tag is the TTL hold; the till is `confirm`.
 
@@ -4083,6 +4475,12 @@ int main() {
 
 ## In a real database
 
+> [!DEF] Pessimistic locking
+> A concurrency strategy that assumes conflicts are likely, so it locks the data before reading and changing it and makes every other writer wait until the lock is released.
+
+> [!DEF] Optimistic locking
+> A concurrency strategy that assumes conflicts are rare, so it does not lock while working; instead the final write succeeds only if the data is unchanged since it was read (checked with a version number or status), and the loser retries or gives up.
+
 - **Pessimistic**: `SELECT ... FROM show_seats WHERE show_id=? AND seat_id IN (...) FOR UPDATE`, check status, update to HELD with expiry, commit.
 - **Optimistic**: `UPDATE show_seats SET status='HELD', user=?, version=version+1 WHERE show_id=? AND seat_id=? AND status='FREE'`; if affected rows is less than requested, roll back.
 - **Safety net**: a unique constraint on `(show_id, seat_id)` in the confirmed bookings table makes double booking impossible even if application logic has a bug.
@@ -4093,6 +4491,10 @@ int main() {
 - Holding a mutex across the payment call.
 - Trusting the client's view of seat availability.
 - Using one global mutex at scale: mention per-show locks (a `map<showId, mutex>`) or sharding by show.
+
+> [!DEF] Deadlock
+> A state in which two or more threads each hold a lock the other needs and wait for each other forever, so none can make progress.
+> *Example:* thread 1 holds seat A1's lock and waits for A2, while thread 2 holds A2 and waits for A1.
 
 > [!PITFALL] Locking seats one at a time
 > If `hold` locks A1, then A2, a concurrent request locking A2 then A1 can interleave so each user gets one seat of the pair (and with real per-seat mutexes, the opposite orders deadlock). Check-all-then-take-all under one lock, or acquire per-seat locks in sorted seat order.
@@ -4135,6 +4537,20 @@ This problem exists to test concurrency. Lead with the hold-with-TTL idea, show 
 
 > [!TLDR]
 > Splitwise reduces to three ideas: **integer money** (paise, with remainders assigned deterministically), **split types as Strategies** chosen by a Factory (Equal, Exact, Percent, and anything new is one class), and **net balances** that always sum to zero. "Simplify debts" greedily matches the largest debtor with the largest creditor: at most \( n - 1 \) payments, while the true minimum is NP-hard.
+
+> [!DEF] Minor currency unit
+> The smallest unit of a currency, such as the paisa (1/100 rupee) or the cent; storing money as a whole number of minor units in an integer avoids the rounding errors of floating-point types like `double`.
+> *Example:* ₹30.00 is stored as `3000` paise.
+
+> [!DEF] Net balance
+> One signed number per user equal to everything they paid for the group minus everything they consumed: positive means the group owes them, negative means they owe the group. Across a group, net balances always sum to zero.
+
+> [!DEF] Debt simplification
+> Turning a group's net balances into a short list of payments that settles everyone, possibly having people pay someone they never shared an expense with.
+> *Example:* P owes Q 500 and Q owes R 500 becomes a single payment, P pays R 500.
+
+> [!DEF] NP-hard
+> A label for problems at least as hard as a large family of famous problems (such as subset-sum or the travelling salesman problem) for which nobody knows an algorithm that always finds the exact answer in polynomial time (time like \( n^2 \) or \( n^3 \)); known exact methods take exponential time, so large instances are solved with heuristics.
 
 ## Requirements (agreed)
 
@@ -4363,6 +4779,20 @@ Key discussion points: Strategy plus Factory for split types (adding "by shares"
 > [!TLDR]
 > Board-game prompts test pure modelling. **Snake and Ladder**: snakes and ladders are both just jumps, so one `map<int,int>` handles them; turns rotate through a `deque`; the `Dice` is injected so tests are deterministic. **Tic-Tac-Toe**: keep +1/−1 counters per row, column and both diagonals, and a win is any touched counter reaching \( \pm N \): O(1) per move.
 
+> [!DEF] Round-robin
+> A turn-taking scheme in which participants are served one after another in a fixed cyclic order, and whoever just had a turn goes to the back of the line.
+> *Example:* players asha, ravi, asha, ravi... taken from the front of a `deque` and pushed to its back.
+
+> [!DEF] Pseudo-random number generator (PRNG)
+> An algorithm that produces a long sequence of numbers that look random but are completely determined by a starting value called the seed, so the same seed always gives the same sequence. C++'s `std::mt19937` is one.
+
+> [!DEF] Test double
+> A stand-in object used in tests in place of a real dependency, implementing the same interface but behaving predictably, so the code under test can be checked deterministically.
+> *Example:* a `LoadedDice` that returns a fixed sequence of rolls.
+
+> [!DEF] Anti-diagonal
+> The diagonal of a square grid that runs from the top-right corner to the bottom-left; in an \( N \times N \) grid with rows and columns numbered from 0, it is the cells where row + column = \( N - 1 \).
+
 ## Why games are asked
 
 Board games are popular machine-coding prompts because rules are familiar, so the interview focuses purely on modelling: board, players, turns, rules, win detection, and extensibility (new dice, bigger boards, more players).
@@ -4590,6 +5020,19 @@ Expect extensions: "support 3 dice", "add a bot", "make win detection O(1)", "bo
 
 > [!TLDR]
 > Thirty-second answers to the OOP, SOLID, pattern and LLD questions interviewers ask most, plus a pattern-selection map. Answer each aloud before reading it; the expert section adds the C++ follow-ups (slicing, CRTP, devirtualisation, memory model, SBO) that separate a good answer from the best one in the room.
+
+> [!DEF] Four pillars of OOP
+> The four ideas usually named as the foundation of object-oriented programming: encapsulation (guard data behind methods), abstraction (expose what, hide how), inheritance (build new classes on existing ones) and polymorphism (one call, behaviour chosen by the object's type).
+
+> [!DEF] Curiously recurring template pattern (CRTP)
+> A C++ idiom in which a class derives from a class template instantiated with itself, `struct Derived : Base<Derived>`, so the base can call the derived class's functions through a compile-time cast; it gives polymorphism-like customisation with no vtable and full inlining.
+
+> [!DEF] Devirtualization
+> A compiler optimisation that replaces a virtual call with a direct call (which can then be inlined) when the compiler can prove the object's exact runtime type, for example because the class is marked `final`.
+
+> [!DEF] Small buffer optimization (SBO)
+> A technique in which a type that would normally allocate heap memory stores small contents directly inside the object instead, avoiding an allocation; used by `std::string`, `std::function` and `std::any`.
+> *Example:* a short `std::string` like "hello" needs no heap allocation in mainstream standard libraries.
 
 ## How to use this lesson
 

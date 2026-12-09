@@ -1,6 +1,6 @@
 // Validates content/*.md against content/FORMAT.md.
 // Usage: node tools/validate.js [--strict] [file...]
-//   --strict also requires a > [!TLDR] callout and at least one ```diagram per lesson
+//   --strict also requires a > [!TLDR] callout, at least one > [!DEF] definition and at least one ```diagram per lesson
 //   (lessons whose title contains "rapid-fire", "rapid fire" or "drill" are exempt from the diagram rule).
 const fs = require('fs');
 const path = require('path');
@@ -16,7 +16,7 @@ const files = fileArgs.length
   ? fileArgs.map((f) => path.resolve(f))
   : fs.readdirSync(dir).filter((f) => f.endsWith('.md') && f !== 'FORMAT.md').map((f) => path.join(dir, f));
 
-const CALLOUTS = new Set(['TLDR', 'KEY', 'WHY', 'ANALOGY', 'EXAMPLE', 'PITFALL', 'REMEMBER', 'DEEP', 'MATH', 'INTERVIEW', 'TRY', 'CODE']);
+const CALLOUTS = new Set(['TLDR', 'DEF', 'KEY', 'WHY', 'ANALOGY', 'EXAMPLE', 'PITFALL', 'REMEMBER', 'DEEP', 'MATH', 'INTERVIEW', 'TRY', 'CODE']);
 let errors = 0;
 let totals = { lessons: 0, cards: 0, diagrams: 0, math: 0 };
 
@@ -75,8 +75,21 @@ for (const file of files) {
     if (fi < 0) fail(`"${l.title}" (line ${l.line}) missing "### Flashcards"`);
     if (ci >= 0 && fi >= 0 && fi < ci) fail(`"${l.title}" Flashcards must come after Check yourself`);
     for (const m of text.matchAll(/^>\s*\[!([A-Za-z]+)\]/gm)) if (!CALLOUTS.has(m[1])) fail(`"${l.title}" unknown callout [!${m[1]}]`);
+    // DEF: "> [!DEF] Term" then 1–4 body lines; the term is what the glossary and search index.
+    let defs = 0;
+    for (const m of text.matchAll(/^>\s*\[!DEF\][ \t]*(.*)\n((?:>.*\n?)*)/gm)) {
+      defs++;
+      const term = m[1].trim(); const body = m[2].split('\n').map((s) => s.replace(/^>\s?/, '')).join(' ').trim();
+      if (!term) fail(`"${l.title}" DEF needs a term on its first line: > [!DEF] Term`);
+      else if (term.length > 70) fail(`"${l.title}" DEF term too long (${term.length} chars): ${term.slice(0, 60)}`);
+      if (!body) fail(`"${l.title}" DEF "${term}" has no definition text`);
+      else if (/\[![A-Z]+\]/.test(body)) fail(`"${l.title}" DEF "${term}" runs into another callout; put a blank line between callouts`);
+      else if (body.length > 700) fail(`"${l.title}" DEF "${term}" is ${body.length} chars; keep definitions under 700`);
+    }
+    totals.defs = (totals.defs || 0) + defs;
     if (strict) {
       if (!/^>\s*\[!TLDR\]/m.test(text)) fail(`"${l.title}" (line ${l.line}) has no > [!TLDR] callout`);
+      if (!defs) fail(`"${l.title}" (line ${l.line}) has no > [!DEF] definition`);
       if (!l.diagrams && !/rapid.?fire|drill/i.test(l.title)) fail(`"${l.title}" (line ${l.line}) has no diagram`);
     }
     const section = (start) => {
@@ -98,5 +111,5 @@ for (const file of files) {
   totals.lessons += lessons.length; totals.cards += cards;
   console.log(`${name}: ${lessons.length} lessons, ${cards} flashcards, ${diagrams.length} diagrams`);
 }
-console.log(`\nTotal: ${totals.lessons} lessons, ${totals.cards} flashcards, ${totals.diagrams} diagrams, ${totals.math} formulas, ${errors} errors`);
+console.log(`\nTotal: ${totals.lessons} lessons, ${totals.cards} flashcards, ${totals.defs || 0} definitions, ${totals.diagrams} diagrams, ${totals.math} formulas, ${errors} errors`);
 process.exit(errors ? 1 : 0);

@@ -4,6 +4,20 @@
 > [!TLDR]
 > Machine learning is "pick a function with adjustable numbers, score it with one number (the loss), and nudge the numbers to lower the score". Four branches of maths power that sentence: linear algebra (data and models), calculus (nudging), probability and statistics (uncertainty and where losses come from), and information theory (the classification loss). Every formula you meet translates into a line of NumPy.
 
+> [!DEF] Machine learning (ML)
+> A way of building programs in which, instead of writing the rules by hand, you choose a flexible function with adjustable numbers and let an algorithm set those numbers from example data so the function's outputs match the examples well.
+
+> [!DEF] Model
+> In ML, the function that maps an input to a prediction, written \( f_\theta(x) \); its form is fixed by you (for example "a weighted sum of the inputs"), while its parameters \( \theta \) are learned.
+
+> [!DEF] Parameter
+> One of the adjustable numbers inside a model, such as a weight or a bias, whose value is set by training rather than by hand.
+> *Example:* in \( \hat{y} = 2.5x + 1 \), the parameters are 2.5 (weight) and 1 (bias).
+
+> [!DEF] Loss function
+> A function that turns a model's prediction and the true answer into a single number measuring how wrong the prediction is, with 0 or lower being better; training adjusts the parameters to make the average loss small.
+> *Example:* squared error \( (y - \hat{y})^2 \): predicting 2 when the answer is 3 gives loss 1.
+
 ## The problem
 
 Open any ML paper or library docstring and you meet symbols: \( \sum \), \( \partial L / \partial w \), \( \mathbb{E}[x] \), \( \operatorname{softmax}(Wx + b) \). Without a way to read them, ML stays a black box you can only copy-paste.
@@ -89,6 +103,9 @@ Indexing note: math usually counts from 1, code from 0.
 > Notation is a programming language optimised for whiteboards: \( \sum \) is a `for` loop with an accumulator, a subscript is an index, a hat means "the model's guess", and \( \arg\min \) is "the input that made the smallest output". You already know the semantics; you are learning the syntax.
 
 ## Worked example: reading a formula as code
+
+> [!DEF] Mean squared error (MSE)
+> A loss for predicting numbers: the average, over all samples, of the squared difference between the true value and the prediction. Squaring makes every error positive and punishes large errors much more than small ones.
 
 Mean squared error:
 
@@ -184,7 +201,25 @@ This is the general skill: **every \( \sum \) is a loop or a `.sum()`; every sub
 > [!TLDR]
 > A vector is both a list of numbers (code view) and an arrow (geometry view). Its norm is its length; the dot product \( a \cdot b = \sum_i a_i b_i = \lVert a \rVert \lVert b \rVert \cos\theta \) measures how much two arrows point the same way. Cosine similarity divides out the lengths and keeps only direction, which is how embeddings are compared in search and RAG.
 
+> [!DEF] Vector
+> An ordered list of numbers, which can also be pictured as an arrow from the origin to the point those numbers give; in ML each sample, word or image is usually represented as one vector.
+> *Example:* a house as `[area, rooms, age] = [120, 3, 10]`, a vector in \( \mathbb{R}^3 \).
+
+> [!DEF] Norm
+> A function that gives a vector's length or size as a single non-negative number, zero only for the all-zero vector. The usual one is the L2 (Euclidean) norm, the square root of the sum of squared entries.
+> *Example:* \( \lVert [3, 4] \rVert_2 = \sqrt{9 + 16} = 5 \).
+
+> [!DEF] Dot product
+> An operation that takes two vectors of equal length, multiplies matching entries and adds the results, giving one number; it equals the product of their lengths times the cosine of the angle between them, so it measures how much they point the same way.
+> *Example:* \( [1, 2, 3] \cdot [4, 5, 6] = 4 + 10 + 18 = 32 \).
+
+> [!DEF] Cosine similarity
+> A similarity score between two non-zero vectors equal to their dot product divided by the product of their lengths, which is the cosine of the angle between them: 1 for the same direction, 0 for perpendicular, −1 for opposite. It ignores length and compares direction only.
+
 ## Why this exists
+
+> [!DEF] Embedding
+> A learned vector of numbers that represents an item such as a word, sentence, image or user, arranged so that items with similar meaning get vectors pointing in similar directions.
 
 ML represents everything as vectors: a house is `[area, rooms, age]`, an image is a long list of pixel values, a word in an LLM is a vector of thousands of numbers (an embedding). To compare things, combine them, or feed them to a model, you need vector operations. The dot product in particular is the single most important operation in ML.
 
@@ -231,6 +266,9 @@ The L1 norm sums absolute values: \( \lVert [3, -4] \rVert_1 = 3 + 4 = 7 \) ("ta
 
 Distance between two points is the norm of their difference: \( \operatorname{dist}(a, b) = \lVert a - b \rVert \). kNN and k-means are built on this.
 
+> [!DEF] Unit vector
+> A vector whose length (L2 norm) is exactly 1, so it represents a pure direction; any non-zero vector becomes one when divided by its own length.
+
 A **unit vector** has length 1. Normalising: \( v / \lVert v \rVert \). For example \( [3, 4] / 5 = [0.6, 0.8] \).
 
 Where norms show up: L2 regularisation penalises \( \lVert w \rVert^2 \); L1 regularisation penalises \( \lVert w \rVert_1 \); gradient clipping caps \( \lVert \nabla L \rVert \).
@@ -258,6 +296,10 @@ So the dot product is large and positive when the vectors point the same way, ze
 | \( [1, 0] \cdot [-2, 0] \) | -2 | 180° | -1 |
 
 Note \( v \cdot v = \lVert v \rVert^2 \).
+
+> [!DEF] Projection
+> The part of one vector that lies along another vector's direction: the point on that direction's line closest to the first vector's tip, like a shadow cast straight down onto the line.
+> *Example:* projecting \( (2, 3) \) onto the x-axis gives \( (2, 0) \).
 
 Rotate \( b \) around a fixed \( a = (4, 1) \) and watch the sign. The dashed segment drops from the tip of \( b \) straight onto the line of \( a \): the foot of that segment is \( b \)'s **shadow** (projection) on \( a \).
 
@@ -361,7 +403,7 @@ For \( a = (4, 1) \), \( b = (2, 3) \): \( \frac{11}{17}(4, 1) \approx (2.59, 0.
 
 > [!DEEP] High dimensions, inner products and why attention divides by the square root of d
 > - **Cauchy–Schwarz** \( |a \cdot b| \le \lVert a \rVert \lVert b \rVert \) is what guarantees cosine similarity lies in \([-1, 1]\), and it holds for any inner product, including over functions.
-> - **Random vectors are nearly orthogonal in high dimensions.** For independent random vectors with i.i.d. zero-mean, unit-variance entries in \( \mathbb{R}^d \), the dot product has mean 0 and variance \( d \), so its standard deviation grows like \( \sqrt{d} \) while the norms grow like \( \sqrt{d} \) too: the cosine concentrates around 0 with spread \( 1/\sqrt{d} \). This is why embedding spaces can pack huge numbers of almost-unrelated concepts, and why the transformer divides \( q \cdot k \) by \( \sqrt{d_k} \) (Vaswani et al., 2017): it keeps logits at unit scale so softmax does not saturate.
+> - **Random vectors are nearly orthogonal in high dimensions.** For independent random vectors with i.i.d. zero-mean, unit-variance entries in \( \mathbb{R}^d \), the dot product has mean 0 and variance \( d \), so its standard deviation grows like \( \sqrt{d} \), while the product of the two norms grows like \( d \) (each norm is about \( \sqrt{d} \)): the cosine concentrates around 0 with spread \( 1/\sqrt{d} \). This is why embedding spaces can pack huge numbers of almost-unrelated concepts, and why the transformer divides \( q \cdot k \) by \( \sqrt{d_k} \) (Vaswani et al., 2017): it keeps logits at unit scale so softmax does not saturate.
 > - **Norms are a family.** \( \lVert v \rVert_p = (\sum_i |v_i|^p)^{1/p} \); \( p = \infty \) gives \( \max_i |v_i| \). L1 balls have corners on the axes, which is the geometric reason L1 regularisation produces exactly-zero weights (sparsity) while L2 only shrinks them.
 > - **Maximum inner product search.** Vector databases (FAISS, HNSW indexes) find the top-k dot products among billions of vectors approximately, because exact search is \( O(nd) \) per query. Normalising vectors turns cosine search into dot-product search and makes Euclidean and cosine rankings agree: \( \lVert a - b \rVert^2 = 2 - 2\cos(a, b) \) for unit vectors.
 
@@ -392,6 +434,19 @@ For \( a = (4, 1) \), \( b = (2, 3) \): \( \frac{11}{17}(4, 1) \approx (2.59, 0.
 
 > [!TLDR]
 > A matrix is two things at once: a data table (rows = samples, columns = features) and a linear transformation that moves every vector in space. Its columns tell you where the basis vectors land. Multiplying matrices composes transformations; the shape rule \( (m, n)(n, p) \to (m, p) \) predicts every layer's output, and the determinant tells you whether the transformation can be undone.
+
+> [!DEF] Matrix
+> A rectangular grid of numbers with a fixed number of rows and columns, written as shape \( (m, n) \). In ML it serves both as a data table (one row per sample) and as a linear transformation that turns n-vectors into m-vectors.
+
+> [!DEF] Linear transformation
+> A function from vectors to vectors that preserves addition and scaling, \( A(x + z) = Ax + Az \) and \( A(cx) = c\,Ax \); geometrically it keeps grid lines straight, parallel and evenly spaced, and every one can be written as multiplication by a matrix.
+
+> [!DEF] Matrix multiplication
+> The operation that combines an \( (m, n) \) matrix \( A \) and an \( (n, p) \) matrix \( B \) into an \( (m, p) \) matrix whose entry in row \( i \), column \( j \) is the dot product of row \( i \) of \( A \) with column \( j \) of \( B \); as transformations, \( AB \) means "apply \( B \), then \( A \)".
+
+> [!DEF] Determinant
+> A single number computed from a square matrix that tells you the factor by which the transformation scales areas (volumes in higher dimensions); 0 means space is flattened and the matrix cannot be undone, and a negative sign means the space is mirrored.
+> *Example:* \( \det \begin{bmatrix} 2 & 0 \\ 0 & 1 \end{bmatrix} = 2 \): it doubles areas.
 
 ## Why this exists
 
@@ -506,9 +561,15 @@ Note on conventions: textbooks write \( y = Wx \) with column vectors (\( W \) i
 
 ## Identity
 
+> [!DEF] Identity matrix
+> The square matrix with 1s on its main diagonal and 0s everywhere else, written \( I \); multiplying by it leaves any vector or matrix unchanged, like multiplying a number by 1.
+
 The identity matrix \( I \) has 1s on the diagonal, 0s elsewhere. \( Ix = x \) and \( AI = A \), like multiplying by 1. In NumPy: `np.eye(n)`.
 
 ## Inverse and determinant: undoing a transformation
+
+> [!DEF] Inverse matrix
+> For a square matrix \( A \), the matrix \( A^{-1} \) that undoes it, so that \( A^{-1}A = AA^{-1} = I \); it exists only when \( A \) does not flatten space, that is when its determinant is non-zero.
 
 If \( A \) maps \( x \) to \( y \), the inverse \( A^{-1} \) maps \( y \) back to \( x \): \( A^{-1}A = I \). Only square matrices can have one, and only if \( A \) does not squash space into a lower dimension.
 
@@ -520,6 +581,9 @@ $$
 \det \begin{bmatrix} a & b \\ c & d \end{bmatrix} = ad - bc, \qquad
 \begin{bmatrix} a & b \\ c & d \end{bmatrix}^{-1} = \frac{1}{ad - bc}\begin{bmatrix} d & -b \\ -c & a \end{bmatrix}
 $$
+
+> [!DEF] Singular matrix
+> A square matrix that squashes space into fewer dimensions, so different inputs land on the same output and it has no inverse; equivalently, its determinant is 0.
 
 Counter-example: \( \begin{bmatrix} 1 & 2 \\ 2 & 4 \end{bmatrix} \) maps every vector onto the line \( y = 2x \) (the second row is twice the first). Information is lost, so there is no inverse. Such a matrix is **singular**; its determinant is \( 1 \cdot 4 - 2 \cdot 2 = 0 \). The determinant measures how much the matrix scales area (volume in higher dimensions); zero means space is flattened, and a negative sign means orientation is flipped (a mirror image).
 
@@ -608,6 +672,21 @@ The rank is the number of independent directions the output can span. \( \begin{
 > [!TLDR]
 > The outputs a matrix can produce form a subspace (its column space); its rank is that subspace's dimension. When \( Ax = b \) has no exact solution (more data points than parameters), the best you can do is project \( b \) onto the column space. That projection is least squares, and the condition "residual is perpendicular to every column" gives the normal equations \( A^\top A \hat{x} = A^\top b \), the closed-form solution of linear regression.
 
+> [!DEF] Span
+> The set of every vector you can make by scaling a given set of vectors and adding the results (all their linear combinations).
+> *Example:* the span of \( (1, 0) \) and \( (0, 1) \) is the whole plane; the span of \( (1, 2) \) alone is a line.
+
+> [!DEF] Linear independence
+> A property of a set of vectors meaning none of them can be built from the others by scaling and adding, so each one adds a genuinely new direction.
+> *Example:* \( (1, 2) \) and \( (2, 4) \) are dependent, because the second is twice the first.
+
+> [!DEF] Basis
+> A set of linearly independent vectors whose span is the whole space, so every vector in the space can be written as a combination of them in exactly one way; the number of vectors in a basis is the space's dimension.
+
+> [!DEF] Rank
+> The number of genuinely independent directions among a matrix's outputs: the dimension of its column space (the set of all possible \( Ax \)), which always equals the number of independent rows as well.
+> *Example:* \( \begin{bmatrix} 1 & 2 \\ 2 & 4 \end{bmatrix} \) has rank 1, since every output lies on one line.
+
 ## The problem
 
 You have 100 houses and 3 features, and you want weights \( w \) with \( Xw = y \). That is 100 equations in 3 unknowns. Almost surely no \( w \) satisfies all of them: real data is noisy. So "solve" must mean "come as close as possible". To make that precise you need four ideas: span, rank, orthogonality and projection.
@@ -625,6 +704,9 @@ Vectors are **linearly independent** if none is a combination of the others; equ
 > A basis is a set of independent ingredients. Span is every dish you can cook from them. A dependent ingredient (a pre-made mix of two others) gives you no new dishes; it only creates multiple recipes for the same dish, which is exactly the "many solutions" problem below.
 
 ## Column space, null space, rank
+
+> [!DEF] Null space
+> The set of all input vectors that a matrix sends to the zero vector, \( \{x : Ax = 0\} \): the directions the matrix completely destroys.
 
 For \( A \) of shape \( (m, n) \):
 
@@ -644,6 +726,9 @@ Worked: \( A = \begin{bmatrix} 1 & 2 \\ 2 & 4 \end{bmatrix} \). Columns \( (1, 2
 > Rank counts genuinely different directions. If a data matrix has a duplicated feature (price in rupees and price in dollars), its rank drops, its null space becomes non-trivial, and any weight vector can be shifted along that null direction without changing predictions: the weights are no longer unique. That is multicollinearity.
 
 ## Orthogonal and orthonormal bases
+
+> [!DEF] Orthonormal vectors
+> A set of vectors that each have length 1 and are all mutually perpendicular (every pair has dot product 0); stacked as the columns of a matrix \( Q \), they satisfy \( Q^\top Q = I \).
 
 Vectors are **orthonormal** if each has length 1 and every pair is perpendicular. Stack them as columns of \( Q \) and
 
@@ -675,6 +760,9 @@ Here \( \hat{b} \) is the closest point to \( b \) on the line and \( r \) is th
 ```
 
 ## Projection onto a column space: least squares
+
+> [!DEF] Least squares
+> A method for choosing the parameters of a model so that the sum of the squared differences between its predictions and the observed values is as small as possible; for a linear model it means projecting the target vector onto the column space of the data matrix.
 
 Now replace the line by the column space of \( A \) (shape \( (m, n) \), \( m > n \)). We want the \( \hat{x} \) whose output \( A\hat{x} \) is closest to \( b \):
 
@@ -802,6 +890,19 @@ print(A.T @ r)                                     # ~[0, 0]: residual is orthog
 > [!TLDR]
 > An eigenvector is a direction a matrix only stretches, never turns: \( Av = \lambda v \). For a covariance matrix the eigenvectors are the directions of greatest variance and the eigenvalues are those variances: that is PCA. The SVD \( X = U\Sigma V^\top \) generalises this to any matrix (rotate, scale, rotate), and keeping its top \( k \) singular values gives the best possible rank-\( k \) approximation.
 
+> [!DEF] Eigenvector
+> A non-zero vector whose direction a square matrix leaves unchanged: multiplying by the matrix only stretches, shrinks or flips it, \( Av = \lambda v \).
+> *Example:* \( (1, 1) \) for \( \begin{bmatrix} 2 & 1 \\ 1 & 2 \end{bmatrix} \), which sends it to \( (3, 3) \).
+
+> [!DEF] Eigenvalue
+> The number \( \lambda \) by which a matrix scales one of its eigenvectors; negative means the vector is flipped, and 0 means that direction is squashed to nothing.
+
+> [!DEF] Principal component analysis (PCA)
+> A technique that finds the perpendicular directions along which a dataset varies most (the principal components, which are the eigenvectors of its covariance matrix) and re-expresses each sample by its coordinates along the top few, compressing the data while keeping as much of its spread as possible.
+
+> [!DEF] Singular value decomposition (SVD)
+> A factorisation of any matrix \( X \) into \( U\Sigma V^\top \): two matrices with orthonormal columns and, between them, a diagonal matrix of non-negative "singular values". Geometrically, every linear map is a rotation, then a stretch along the axes, then another rotation.
+
 ## Why this exists
 
 Suppose your data has 100 features, but most of the variation lies along a few hidden directions (height and weight move together; many pixels move together). Finding those directions lets you compress, denoise and visualise data. That is Principal Component Analysis (PCA), and the maths underneath is eigenvectors and the Singular Value Decomposition (SVD).
@@ -856,6 +957,9 @@ If \( A = A^\top \) (symmetric), the **spectral theorem** guarantees:
 Covariance matrices are always symmetric, which is why PCA produces perpendicular directions.
 
 ## The covariance matrix
+
+> [!DEF] Covariance matrix
+> For data with \( d \) features, the \( d \times d \) symmetric matrix whose diagonal entries are each feature's variance (average squared distance from its mean) and whose off-diagonal entry \( (j, k) \) is the covariance of features \( j \) and \( k \): positive when they tend to rise together, negative when one rises as the other falls.
 
 For centred data \( X \) (each column has mean 0), shape \( (n, d) \):
 
@@ -917,6 +1021,9 @@ So the columns of \( V \) are the eigenvectors of \( X^\top X \) (the principal 
 In practice libraries (including scikit-learn's PCA) compute PCA through the SVD of the centred data, because it is more numerically stable than forming \( X^\top X \).
 
 ## Low-rank approximation
+
+> [!DEF] Low-rank approximation
+> Replacing a matrix by a simpler matrix of small rank \( k \) that is as close to it as possible, so it can be stored as a few vectors instead of a full grid; the truncated SVD gives the best one.
 
 Keeping only the top \( k \) singular values gives the best rank-\( k \) approximation of \( X \):
 
@@ -1011,6 +1118,20 @@ Uses: image compression, denoising, recommender systems (matrix factorisation), 
 > [!TLDR]
 > The derivative \( f'(x) \) is the slope of a function at a point: how much the output changes per tiny change in the input. It gives the best local straight-line approximation \( f(x + \Delta) \approx f(x) + f'(x)\Delta \), its sign says which way is downhill, and a handful of rules (power, product, chain, exp, log) compute it for every function used in ML.
 
+> [!DEF] Derivative
+> For a function of one variable, the rate at which its output changes per unit change of its input at a given point, defined as the limit of (change in output)/(change in input) as the input change shrinks to zero; geometrically, the slope of the curve at that point.
+> *Example:* for \( f(x) = x^2 \), \( f'(x) = 2x \), so the slope at \( x = 3 \) is 6.
+
+> [!DEF] Secant line
+> A straight line through two points on a curve; its slope is the average rate of change of the function between those two points.
+
+> [!DEF] Tangent line
+> The straight line that touches a smooth curve at one point and has the same slope as the curve there; it is what a secant line becomes as its two points move together.
+
+> [!DEF] Linear approximation
+> Estimating a function near a point by its tangent line, \( f(x + \Delta) \approx f(x) + f'(x)\Delta \), which is accurate when the step \( \Delta \) is small.
+> *Example:* \( 3.01^2 \approx 9 + 6 \times 0.01 = 9.06 \) (exact: 9.0601).
+
 ## Why this exists
 
 Training a model means changing its parameters to reduce the loss. The question at every step is: "if I nudge this parameter up a little, does the loss go up or down, and by how much?" That ratio is the derivative. Everything in deep learning optimisation is built on it.
@@ -1090,6 +1211,13 @@ Near \( x = 1 \), \( f \) rises 8 units per unit of \( x \). Check: \( f(1) = 6 
 
 ## Derivatives of the activation functions you will meet
 
+> [!DEF] Activation function
+> A simple non-linear function applied to each number output by a neural-network layer; without it, a stack of layers would collapse into a single linear transformation.
+> *Example:* ReLU, \( \max(0, x) \), turns negative values into 0.
+
+> [!DEF] Sigmoid function
+> The S-shaped function \( \sigma(x) = 1/(1 + e^{-x}) \), which squashes any real number into the range 0 to 1, passing through 0.5 at \( x = 0 \); used to turn a score into a probability.
+
 **Sigmoid** \( \sigma(x) = \frac{1}{1 + e^{-x}} \) squashes any number into \( (0, 1) \). Its derivative has a neat form:
 
 > [!MATH] Deriving the sigmoid derivative
@@ -1121,6 +1249,9 @@ At a minimum or maximum of a smooth function, the curve is flat: \( f'(x) = 0 \)
 Worked: \( f(x) = (x - 3)^2 + 1 \). \( f'(x) = 2(x - 3) \). Setting it to zero gives \( x = 3 \), where \( f = 1 \) is the minimum.
 
 The sign tells direction: for \( x < 3 \), \( f' < 0 \) (the function is decreasing; move right to go down). For \( x > 3 \), \( f' > 0 \) (move left). Gradient descent follows exactly this rule: move opposite to the sign of the derivative.
+
+> [!DEF] Second derivative
+> The derivative of the derivative, written \( f'' \): how fast the slope itself is changing, which measures the curve's bending (curvature). Positive means it curves up like a bowl, negative like a cap.
 
 The **second derivative** \( f'' \) is the slope of the slope: curvature. \( f'' > 0 \) means a bowl (a flat point is a minimum), \( f'' < 0 \) a cap (a maximum).
 
@@ -1206,6 +1337,17 @@ It is used to verify hand-written gradients ("gradient checking"). Too large an 
 
 > [!TLDR]
 > With many parameters you take one derivative per parameter, holding the others fixed: partial derivatives. Stacked into a vector they form the gradient \( \nabla f \), which points in the direction of steepest increase and is perpendicular to the contour lines. Training steps against it. The gradient with respect to a parameter always has that parameter's shape.
+
+> [!DEF] Partial derivative
+> For a function of several variables, the derivative with respect to one of them while all the others are held fixed at their current values, written \( \partial f / \partial x \).
+> *Example:* for \( f(x, y) = x^2 y + 3y \), \( \partial f / \partial x = 2xy \).
+
+> [!DEF] Gradient
+> The vector of all partial derivatives of a scalar function, written \( \nabla f \); it points in the direction in which the function increases fastest, and its length is how steep that increase is.
+> *Example:* for \( f(x, y) = x^2 + 4y^2 \), \( \nabla f = (2x, 8y) \).
+
+> [!DEF] Contour line
+> A curve on which a function of two variables has the same value everywhere, like a line of equal height on a hiking map; also called a level set. The gradient is always perpendicular to it.
 
 ## Why this exists
 
@@ -1377,6 +1519,19 @@ When a function outputs a vector (not a scalar), its derivatives form a matrix: 
 > [!TLDR]
 > When inputs and outputs are vectors, the derivative is a matrix: the Jacobian \( J_{ij} = \partial y_i / \partial x_j \), the best local linear map. Jacobians compose by matrix multiplication (the chain rule), and a handful of identities, such as \( \nabla_x(a^\top x) = a \), \( \nabla_x(x^\top A x) = (A + A^\top)x \) and \( \partial L/\partial W = X^\top G \) for \( Y = XW \), cover almost every gradient in deep learning. Backprop never builds full Jacobians; it multiplies vectors by them.
 
+> [!DEF] Jacobian
+> For a function that maps a vector of \( n \) inputs to a vector of \( m \) outputs, the \( m \times n \) matrix of all partial derivatives, with entry \( (i, j) \) equal to \( \partial y_i / \partial x_j \); it is the matrix that best approximates the function near a point.
+
+> [!DEF] Matrix calculus
+> The rules and notation for differentiating functions whose inputs or outputs are vectors or matrices, so a whole block of partial derivatives (for example, the gradient of the loss with respect to a weight matrix) can be derived and written at once.
+
+> [!DEF] Upstream gradient
+> When gradients are computed backwards through a network one layer at a time, the gradient of the loss with respect to a layer's output, handed down from the layers above; the layer uses it to compute the gradients for its own inputs and parameters.
+
+> [!DEF] Vector-Jacobian product (VJP)
+> The product of a row vector with a Jacobian, \( g^\top J \), computed directly from the operation's formula without ever building \( J \); it is exactly what each layer's backward pass computes.
+> *Example:* for an elementwise ReLU the VJP is \( g \odot \mathbf{1}[z > 0] \), costing \( n \) multiplications instead of an \( n \times n \) matrix.
+
 ## The problem
 
 A layer computes \( Y = XW + b \) with \( X \) of shape \( (n, d) \) and \( W \) of shape \( (d, k) \). The loss is one number. You need \( \partial L / \partial W \): \( d \times k \) partial derivatives. Deriving them one scalar at a time is slow and error-prone.
@@ -1453,6 +1608,10 @@ Read one entry: \( \partial L / \partial W_{10} = 4 \) collects "feature 1 times
 
 ## Softmax and the famous \( s - y \)
 
+> [!DEF] Softmax
+> A function that turns a vector of arbitrary real scores (logits) into a probability distribution: exponentiate each score and divide by the sum of all the exponentials, so every output is positive, they sum to 1, and larger scores get larger shares.
+> *Example:* \( \operatorname{softmax}(2, 1, 0) \approx (0.665, 0.245, 0.090) \).
+
 For \( s = \operatorname{softmax}(z) \), \( s_i = e^{z_i} / \sum_k e^{z_k} \), the Jacobian is
 
 $$
@@ -1464,6 +1623,10 @@ where \( \delta_{ij} \) is 1 if \( i = j \) and 0 otherwise.
 ```diagram
 {"type":"matrix","title":"Softmax Jacobian at z = (2, 1, 0)","rows":["s₁","s₂","s₃"],"cols":["z₁","z₂","z₃"],"scale":"heat","digits":3,"values":[[0.223,-0.163,-0.06],[-0.163,0.185,-0.022],[-0.06,-0.022,0.082]],"hl":[[0,0]],"caption":"diag(s) − ssᵀ: positive on the diagonal (raising your own logit raises your probability), negative elsewhere; every row sums to 0."}
 ```
+
+> [!DEF] One-hot vector
+> A vector that is 0 everywhere except for a single 1 at the position of the correct class; it is the usual way to write a classification label as a target probability distribution.
+> *Example:* the label "class 0 of 3" is \( (1, 0, 0) \).
 
 Chain it with cross-entropy \( L = -\sum_i y_i \log s_i \) (one-hot \( y \)): \( \partial L/\partial s_i = -y_i / s_i \), so
 
@@ -1557,6 +1720,19 @@ Backprop evaluates this **left to right**: a row vector times a matrix, again an
 
 > [!TLDR]
 > Rates along a pipeline multiply: \( \frac{dy}{dx} = \frac{dy}{du}\frac{du}{dx} \). Backpropagation is this chain rule applied to a computation graph from the loss backwards, reusing each intermediate gradient, so one backward pass (costing about one or two forward passes) yields the gradient for every parameter. It is the algorithm that makes deep learning trainable.
+
+> [!DEF] Chain rule
+> The calculus rule for differentiating a function of a function: the rate of change through a pipeline is the product of the rates of each stage, \( \frac{dy}{dx} = \frac{dy}{du}\frac{du}{dx} \); when a variable reaches the output by several paths, the contributions of the paths are added.
+> *Example:* \( y = (3x + 1)^2 \) has \( dy/dx = 2(3x + 1) \cdot 3 \).
+
+> [!DEF] Computation graph
+> A diagram of a calculation as a network of tiny operations (add, multiply, ReLU...) connected by the values flowing between them; each node needs to know only its own local derivative.
+
+> [!DEF] Forward pass
+> Running a model's computation from inputs to output (and loss), storing the intermediate values along the way because the gradient computation will need them.
+
+> [!DEF] Backpropagation
+> The algorithm that computes the gradient of the loss with respect to every parameter by applying the chain rule to the computation graph from the loss backwards, reusing each intermediate gradient, so one backward pass costs only about as much as one or two forward passes.
 
 ## Why this exists
 
@@ -1674,9 +1850,18 @@ This is why PyTorch *accumulates* into `.grad`: contributions from different pat
 
 ## Why backprop is efficient
 
+> [!DEF] Automatic differentiation (autodiff)
+> A technique in which software computes exact derivatives of a program by recording the elementary operations it executes and applying the chain rule to them; reverse-mode autodiff, which works backwards from the output, is backpropagation. PyTorch's version is called autograd.
+
 Computing each of a million partial derivatives separately by nudging would need a million forward passes. Backprop gets **all** of them in one backward pass that costs about as much as one or two forward passes. This algorithm (reverse-mode automatic differentiation) is what makes training billion-parameter models feasible.
 
 ## Vanishing and exploding gradients
+
+> [!DEF] Vanishing gradient
+> A training problem in deep networks where the gradients reaching the early layers become tiny, because they are products of many local derivatives smaller than 1, so those layers learn extremely slowly or not at all.
+
+> [!DEF] Exploding gradient
+> The opposite of a vanishing gradient: the product of many local derivatives larger than 1 makes gradients grow exponentially with depth, causing huge, unstable parameter updates and often `nan` losses.
 
 In a deep network the gradient for an early layer is a product of many local derivatives. If each factor is small (the sigmoid's derivative is at most 0.25), the product shrinks exponentially: \( 0.25^{10} \approx 9.5 \times 10^{-7} \). Early layers barely learn: **vanishing gradients**. If factors are larger than 1, the product blows up: **exploding gradients**.
 
@@ -1780,6 +1965,19 @@ print(Lt.item(), wt.grad.item(), bt.grad.item(), xt.grad.item())  # 4.0 8.0 4.0 
 > [!TLDR]
 > Gradient descent trains almost every model: repeatedly step against the gradient, \( \theta \leftarrow \theta - \eta \nabla L(\theta) \). The learning rate \( \eta \) decides everything: too small crawls, too large oscillates or diverges to `nan`. In practice the gradient comes from a random mini-batch (SGD), and momentum or Adam smooth the path.
 
+> [!DEF] Gradient descent
+> An iterative method for minimising a function: compute the gradient of the loss at the current parameters and take a small step in the opposite direction, repeating until the loss stops falling.
+> *Example:* to minimise \( f(w) = w^2 \) from \( w = 4 \) with step 0.1, the next \( w \) is \( 4 - 0.1 \cdot 8 = 3.2 \).
+
+> [!DEF] Learning rate
+> The positive number \( \eta \) that multiplies the gradient in each gradient-descent step, setting how far the parameters move; too small makes training crawl, too large makes it oscillate or blow up.
+
+> [!DEF] Mini-batch
+> A small random subset of the training examples (typically 32 to 1024) used to estimate the gradient for one update step, instead of using the whole dataset.
+
+> [!DEF] Stochastic gradient descent (SGD)
+> Gradient descent in which each step uses a gradient computed from one randomly chosen example or, in common usage, one random mini-batch; the estimate is noisy but correct on average, and far cheaper than a full-dataset gradient.
+
 ## Why this exists
 
 You now have the gradient: the direction of steepest increase of the loss. Gradient descent is the simple algorithm that uses it to train almost every ML model: repeatedly take a small step in the opposite direction. Understanding its behaviour (learning rate, convergence, failure modes) explains most "my model won't train" problems.
@@ -1851,6 +2049,10 @@ Same function, different \( \eta \):
 {"type":"plot","title":"Distance to the minimum, |w_t − 3| = 3|1 − 2η|ᵗ","x":[0,30],"y":[0,4],"xlabel":"step t","ylabel":"distance","series":[{"label":"η = 0.01 (too small)","fn":"3*0.98^x"},{"label":"η = 0.1","fn":"3*0.8^x"},{"label":"η = 0.4 (fast)","fn":"3*0.2^x"},{"label":"η = 1.05 (diverges)","fn":"3*1.1^x","style":"dashed"}],"caption":"Geometric convergence when |1 − 2η| < 1; the base of the exponent is everything."}
 ```
 
+> [!DEF] Hyperparameter
+> A setting chosen by you before or during training, rather than learned from the data by gradient descent, that controls how the model is built or trained.
+> *Example:* the learning rate, the batch size or the number of layers.
+
 > [!KEY]
 > Symptoms in practice: loss decreasing extremely slowly means \( \eta \) may be too small; loss becoming `nan` or jumping up means \( \eta \) is too large. The learning rate is the first hyperparameter to tune, usually on a log scale (\( 10^{-4}, 3 \times 10^{-4}, 10^{-3}, \dots \)).
 
@@ -1865,6 +2067,9 @@ The loss is an average over training examples, \( L(\theta) = \frac{1}{n}\sum_{i
 $$
 g_B = \frac{1}{\lvert B \rvert} \sum_{i \in B} \nabla \ell_i(\theta), \qquad \mathbb{E}[g_B] = \nabla L(\theta)
 $$
+
+> [!DEF] Epoch
+> One complete pass of the training loop over the entire training dataset; with \( n \) examples and batch size \( B \), it contains about \( n/B \) update steps.
 
 An **epoch** is one full pass through the training data. With 10,000 examples and batch size 100, one epoch is 100 update steps.
 
@@ -1881,6 +2086,9 @@ For a convex loss (a single bowl, like linear regression's MSE), gradient descen
 ```diagram
 {"type":"plot","title":"A non-convex loss in one dimension","x":[-3.2,3.2],"y":[-1,4.5],"xlabel":"θ","ylabel":"loss","series":[{"label":"L(θ) = 0.1θ⁴ − θ² + 0.5θ + 3","fn":"0.1*x^4 - x^2 + 0.5*x + 3"}],"marks":[{"at":[-2.35,-0.65],"label":"global min"},{"at":[2.1,1.58],"label":"local min"},{"at":[0.25,3.06],"label":"local max"}],"caption":"GD started right of the bump slides into the worse, local minimum; where you start matters for non-convex losses."}
 ```
+
+> [!DEF] Local minimum
+> A point where a function's value is lower than at every nearby point, though possibly not the lowest anywhere; the lowest value over the whole domain is the global minimum.
 
 A **local minimum** is lower than its neighbours but not lowest overall; the **global minimum** is lowest overall.
 
@@ -1985,6 +2193,20 @@ All are variations on "step against the gradient".
 > [!TLDR]
 > The shape of the loss surface decides how training behaves. Convex losses have one basin, so every local minimum is global. At a point where the gradient is zero, the eigenvalues of the Hessian (the matrix of second derivatives) tell a minimum, maximum and saddle apart. Their spread, the condition number \( \kappa = \lambda_{\max}/\lambda_{\min} \), sets how many steps gradient descent needs: about \( \kappa \).
 
+> [!DEF] Convex function
+> A function whose graph never rises above the straight line (chord) joining any two of its points, so it has a single basin: every local minimum is also the global minimum.
+> *Example:* \( f(x) = x^2 \) is convex; \( x^4/4 - x^2 \), with two dips and a bump, is not.
+
+> [!DEF] Hessian
+> For a function of several variables, the square matrix of all its second partial derivatives, \( H_{ij} = \partial^2 f / \partial x_i \partial x_j \); it describes the curvature of the surface in every direction.
+
+> [!DEF] Saddle point
+> A point where the gradient is zero but the function curves up in some directions and down in others, so it is neither a minimum nor a maximum, like the centre of a horse saddle or a mountain pass.
+> *Example:* \( f(x, y) = x^2 - y^2 \) at the origin.
+
+> [!DEF] Condition number
+> For the Hessian at a minimum, the ratio of its largest to its smallest eigenvalue, \( \kappa = \lambda_{\max}/\lambda_{\min} \): how much more sharply the surface curves in its steepest direction than in its flattest; large values mean long narrow valleys and slow gradient descent.
+
 ## The problem
 
 Gradient descent only sees the local slope. Whether it reaches a good answer, and how fast, depends on the terrain: one smooth bowl, many basins, flat saddles, or a long narrow canyon.
@@ -2019,6 +2241,9 @@ $$
 f(tx + (1 - t)y) \le t f(x) + (1 - t) f(y)
 $$
 
+> [!DEF] Positive semidefinite matrix (PSD)
+> A symmetric matrix \( H \) for which \( v^\top H v \ge 0 \) for every vector \( v \); equivalently, all its eigenvalues are zero or positive, so the quadratic surface it describes never curves downward.
+
 The left side is the function between the points; the right side is the chord. Two equivalent tests for smooth functions:
 
 - **First order:** \( f(y) \ge f(x) + \nabla f(x)^\top (y - x) \). Every tangent plane lies below the graph, so a point with \( \nabla f = 0 \) is a global minimum.
@@ -2030,6 +2255,9 @@ Convex in ML: linear regression with MSE, logistic regression with cross-entropy
 > Convex means "every local minimum is global": no bad basins to get stuck in. Non-convex means the answer can depend on initialisation, learning rate and noise.
 
 ### Classifying critical points with the Hessian
+
+> [!DEF] Critical point
+> A point where a function's gradient is the zero vector, so the surface is flat there; it may be a minimum, a maximum or a saddle point.
 
 A **critical point** has \( \nabla f = 0 \). Near it, the second-order Taylor expansion is all that matters:
 
@@ -2173,6 +2401,19 @@ Start gradient descent exactly at \( (1, 0) \): the \( y \)-gradient \( y^3 - y 
 > [!TLDR]
 > A random variable is a number produced by chance; its distribution says how likely each value is (a PMF for discrete values, a density for continuous ones, where only areas are probabilities). Three distributions cover most of ML: Bernoulli (what a sigmoid predicts), categorical (what softmax predicts) and Gaussian (noise, initialisation, sums of many effects). Expectation and variance summarise the centre and the spread.
 
+> [!DEF] Random variable
+> A quantity whose value is determined by chance, described by how likely each of its possible values is; discrete ones take countable values (a die roll, a class label), continuous ones any real number in a range (a height).
+
+> [!DEF] Probability distribution
+> A rule assigning likelihood to every possible value of a random variable: for discrete values, probabilities between 0 and 1 that sum to 1 (a probability mass function); for continuous values, a density curve whose total area is 1.
+
+> [!DEF] Expected value
+> The probability-weighted average of all values a random variable can take, written \( \mathbb{E}[X] \): the long-run average you would get from many independent draws.
+> *Example:* a fair die has \( \mathbb{E}[X] = (1 + 2 + \dots + 6)/6 = 3.5 \).
+
+> [!DEF] Variance
+> The expected squared distance of a random variable from its mean, \( \operatorname{Var}(X) = \mathbb{E}[(X - \mu)^2] \), measuring how spread out its values are; its square root, the standard deviation, is in the same units as the variable.
+
 ## Why this exists
 
 ML models rarely output certainties. A classifier says "cat with probability 0.92". A language model outputs a probability for every possible next token. Data is noisy, samples are random, and losses are derived from probabilities. Probability is the language for all of this.
@@ -2183,6 +2424,9 @@ A random variable is a quantity whose value is determined by chance. Code view: 
 
 - **Discrete**: countable values. A die roll (1 to 6), a class label, a token id.
 - **Continuous**: any real number in a range. Height, temperature, a measurement error.
+
+> [!DEF] Probability density function (PDF)
+> For a continuous random variable, a non-negative curve whose area over any interval is the probability that the variable falls in that interval; the total area is 1, and the curve's height is a density, not a probability, so it can exceed 1.
 
 A **distribution** describes how likely each value is.
 
@@ -2218,6 +2462,9 @@ A binary classifier with a sigmoid output is predicting the \( p \) of a Bernoul
 
 ## Gaussian (normal): the bell curve
 
+> [!DEF] Gaussian distribution
+> The bell-shaped continuous distribution, also called the normal distribution, written \( \mathcal{N}(\mu, \sigma^2) \), fully described by its mean \( \mu \) (centre) and standard deviation \( \sigma \) (spread); about 68% of its values lie within one \( \sigma \) of the mean.
+
 Continuous, parameterised by mean \( \mu \) (centre) and standard deviation \( \sigma \) (spread):
 
 $$
@@ -2237,6 +2484,9 @@ The exponent penalises the squared distance from \( \mu \), measured in units of
 ```diagram
 {"type":"plot","title":"Changing μ and σ","x":[-4,5],"y":[0,1.4],"xlabel":"x","ylabel":"density","series":[{"label":"N(0, 1)","fn":"exp(-(x^2)/2)/sqrt(2*PI)"},{"label":"N(2, 1): shifted","fn":"exp(-((x-2)^2)/2)/sqrt(2*PI)","style":"dashed"},{"label":"N(0, 0.3²): narrow","fn":"exp(-(x^2)/(2*0.09))/(0.3*sqrt(2*PI))"}],"marks":[{"at":[0,1.33],"label":"density 1.33 > 1"}],"caption":"μ slides the bell, σ squeezes it; a narrow density exceeds 1, yet its area is still exactly 1."}
 ```
+
+> [!DEF] Central limit theorem (CLT)
+> The result that the average of many independent random values drawn from the same distribution with finite variance is approximately Gaussian, whatever the original distribution looks like, with a spread that shrinks like \( 1/\sqrt{n} \).
 
 Why it is everywhere: the **central limit theorem** says sums and averages of many independent random effects tend to be Gaussian, whatever the individual effects look like. Measurement noise is usually modelled as Gaussian. Neural network weights are initialised from Gaussians.
 
@@ -2369,6 +2619,18 @@ Many ML methods assume training examples are **i.i.d.**: independent and identic
 > [!TLDR]
 > A vector of features is described by its mean vector \( \mu \) and covariance matrix \( \Sigma \): variances on the diagonal, co-movements off it. The multivariate Gaussian \( \mathcal{N}(\mu, \Sigma) \) has elliptical contours whose axes are the eigenvectors of \( \Sigma \). You sample it as \( \mu + Lz \) with \( LL^\top = \Sigma \), its marginals and conditionals are again Gaussian, and it powers VAEs, diffusion models, Gaussian processes and anomaly detection.
 
+> [!DEF] Covariance
+> A measure of how two random variables vary together: the expected product of their deviations from their means, \( \mathbb{E}[(X - \mu_X)(Y - \mu_Y)] \); positive when they tend to be above (or below) their means together, negative when one tends to be high while the other is low.
+
+> [!DEF] Correlation coefficient
+> Covariance divided by the product of the two standard deviations, \( \rho \), a unit-free number between −1 and 1 that measures how close two variables are to a straight-line relationship: ±1 is a perfect line, 0 means no linear relationship.
+
+> [!DEF] Multivariate Gaussian distribution
+> The extension of the bell curve to random vectors, \( \mathcal{N}(\mu, \Sigma) \), described by a mean vector \( \mu \) and a covariance matrix \( \Sigma \); its contours of equal density are ellipses (ellipsoids) whose axes point along the eigenvectors of \( \Sigma \).
+
+> [!DEF] Mahalanobis distance
+> A distance from a point to the centre of a distribution measured in standard deviations along each principal direction, \( \sqrt{(x - \mu)^\top \Sigma^{-1} (x - \mu)} \), so a step against the data's correlation counts for more than the same-length step along it.
+
 ## The problem
 
 One feature at a time is not enough. Height and weight rise together; pixel neighbours are nearly equal; the dimensions of an embedding interact. A list of separate means and variances throws that structure away.
@@ -2445,11 +2707,17 @@ which measures distance in units of standard deviations along each principal dir
 
 ### Sampling and linear transformations
 
+> [!DEF] Cholesky decomposition
+> A factorisation of a symmetric positive-definite matrix \( \Sigma \) into \( LL^\top \), where \( L \) is lower-triangular (all zeros above the diagonal); it acts like a matrix square root and is the standard way to sample from, or solve with, a covariance matrix.
+
 If \( z \sim \mathcal{N}(0, I) \) and \( x = \mu + Lz \), then \( x \sim \mathcal{N}(\mu, LL^\top) \). The usual choice of \( L \) is the Cholesky factor (lower-triangular, \( LL^\top = \Sigma \)). More generally, linear maps keep Gaussians Gaussian:
 
 $$
 x \sim \mathcal{N}(\mu, \Sigma) \;\Rightarrow\; Ax + b \sim \mathcal{N}(A\mu + b,\; A\Sigma A^\top)
 $$
+
+> [!DEF] Reparameterisation trick
+> Writing a random sample as a deterministic function of the distribution's parameters plus independent fixed noise, such as \( \mu + \sigma \varepsilon \) with \( \varepsilon \sim \mathcal{N}(0, 1) \), so that gradients can flow back into \( \mu \) and \( \sigma \) during training.
 
 This is the **reparameterisation trick** of variational autoencoders (Kingma and Welling, 2014): write a sample as \( \mu + \sigma \odot \varepsilon \) with \( \varepsilon \sim \mathcal{N}(0, I) \), so gradients flow into \( \mu \) and \( \sigma \). Diffusion models use the same form for their noising step, \( x_t = \sqrt{\bar\alpha_t}\, x_0 + \sqrt{1 - \bar\alpha_t}\, \varepsilon \).
 
@@ -2555,6 +2823,19 @@ So \( D(a) \approx 0.75 \) and \( D(b) \approx 2.24 \). Point \( b \) goes again
 > [!TLDR]
 > \( P(A \mid B) \) restricts the world to cases where \( B \) happened. Bayes' theorem flips a conditional around: posterior \( \propto \) likelihood \( \times \) prior, \( P(H \mid E) = P(E \mid H)P(H)/P(E) \). Ignoring the prior (the base rate) is the classic error, and it is exactly why precision collapses on rare classes.
 
+> [!DEF] Conditional probability
+> The probability that event \( A \) happens given that event \( B \) is known to have happened, written \( P(A \mid B) = P(A \cap B)/P(B) \): restrict attention to the cases where \( B \) occurred and ask how often \( A \) occurs among them.
+
+> [!DEF] Bayes' theorem
+> The rule for reversing a conditional probability: \( P(H \mid E) = P(E \mid H)\,P(H) / P(E) \), which updates the belief in a hypothesis \( H \) after seeing evidence \( E \).
+> *Example:* with a 1% disease rate, a test that is 90% sensitive with 5% false positives gives \( P(\text{disease} \mid +) \approx 15\% \).
+
+> [!DEF] Prior probability
+> The probability you assign to a hypothesis before looking at the current evidence, often the base rate of how common it is.
+
+> [!DEF] Posterior probability
+> The updated probability of a hypothesis after taking the evidence into account, computed with Bayes' theorem as proportional to likelihood times prior.
+
 ## Why this exists
 
 Most ML questions are conditional: "what is the probability this email is spam, *given* these words?", "what is the probability of this token, *given* the previous tokens?". A classifier is a model of \( P(\text{label} \mid \text{input}) \). Bayes' theorem lets you flip a conditional around, and it underlies Naive Bayes, Bayesian reasoning about evidence, and the interpretation of many losses.
@@ -2588,6 +2869,9 @@ Set the two forms of the product rule equal and divide by \( P(E) \):
 $$
 P(H \mid E) = \frac{P(E \mid H)\, P(H)}{P(E)}, \qquad P(E) = P(E \mid H)P(H) + P(E \mid \neg H)P(\neg H)
 $$
+
+> [!DEF] Likelihood
+> How probable the observed evidence or data would be if a particular hypothesis or parameter value were true, \( P(E \mid H) \); viewed as a function of the hypothesis with the data fixed, it is not itself a probability distribution over hypotheses.
 
 | Term | Name | Meaning |
 |---|---|---|
@@ -2628,11 +2912,18 @@ Imagine 10,000 people and press Next:
   {"hl":["tp","fp"],"ok":["tp"],"dim":["fn","tn"],"note":"Keep only positives: 90 + 495 = 585. Sick among them: 90 / 585 ≈ 15.4%."}]}
 ```
 
+> [!DEF] Base-rate fallacy
+> The reasoning error of judging how likely something is from the strength of the evidence alone while ignoring how common it was to begin with (the prior), which badly overestimates rare events.
+
 The false positives from the huge healthy group swamp the true positives from the small sick group. Ignoring the prior is called the **base-rate fallacy**.
 
 ```diagram
 {"type":"plot","title":"Posterior P(D | +) as a function of the prior","x":[0,0.3],"y":[0,1],"xlabel":"prior P(D)","ylabel":"posterior","series":[{"label":"FPR 5%","fn":"0.9*x/(0.9*x + 0.05*(1 - x))"},{"label":"FPR 1%","fn":"0.9*x/(0.9*x + 0.01*(1 - x))","style":"dashed"}],"marks":[{"at":[0.01,0.154],"label":"1% → 15%"}],"caption":"Same test, different populations: rare conditions need very low false-positive rates."}
 ```
+
+> [!DEF] Precision
+> For a classifier, the fraction of the items it flags as positive that really are positive; it differs from recall, the fraction of all real positives that the classifier manages to flag.
+> *Example:* flag 100 transactions, 9 of them truly fraud: precision 9%.
 
 > [!KEY] Base rates and ML metrics
 > This is exactly why **precision** collapses on imbalanced data. Precision is \( P(\text{fraud} \mid \text{flagged}) \), a posterior. A fraud model with 99% recall and a 1% false positive rate, on data with 0.1% fraud, has precision \( \frac{0.99 \cdot 0.001}{0.99 \cdot 0.001 + 0.01 \cdot 0.999} \approx 9\% \): about 10 legitimate transactions flagged for every fraud.
@@ -2700,7 +2991,7 @@ Frequentists treat parameters as fixed unknowns and probability as long-run freq
 
 > [!DEEP] Sequential updating, conjugate priors, MAP and the L2 connection
 > - **Sequential updating.** With conditionally independent evidence, today's posterior is tomorrow's prior: two positive tests take the 1% patient to about 77%. Order does not matter; in log-odds each test adds \( \log 18 \approx 2.89 \).
-> - **Conjugate priors.** For a coin with unknown \( p \), a Beta\( (\alpha, \beta) \) prior and \( h \) heads in \( n \) flips give a Beta\( (\alpha + h, \beta + n - h) \) posterior: the prior acts like \( \alpha - 1 \) imaginary heads and \( \beta - 1 \) imaginary tails. Laplace smoothing in Naive Bayes is the posterior mean under a uniform Beta(1, 1) prior: \( (h + 1)/(n + 2) \).
+> - **Conjugate priors.** For a coin with unknown \( p \), a Beta\( (\alpha, \beta) \) prior and \( h \) heads in \( n \) flips give a Beta\( (\alpha + h, \beta + n - h) \) posterior, so the prior acts like extra imaginary flips. How many depends on which estimate you read off: the posterior **mode** (MAP) \( (h + \alpha - 1)/(n + \alpha + \beta - 2) \) counts \( \alpha - 1 \) imaginary heads and \( \beta - 1 \) tails, while the posterior **mean** \( (h + \alpha)/(n + \alpha + \beta) \) counts \( \alpha \) and \( \beta \). Laplace smoothing in Naive Bayes is the posterior mean under a uniform Beta(1, 1) prior: \( (h + 1)/(n + 2) \).
 > - **MAP estimation.** The maximum a posteriori estimate maximises \( \log P(\text{data} \mid \theta) + \log P(\theta) \). With a Gaussian prior \( \theta \sim \mathcal{N}(0, \tau^2 I) \), \( \log P(\theta) = -\lVert\theta\rVert^2/(2\tau^2) + \text{const} \): MAP is maximum likelihood plus an L2 penalty with \( \lambda = 1/(2\tau^2) \) (per dataset, relative to the noise scale). A Laplace prior gives L1 (the lasso).
 > - **Full Bayesian prediction** averages over the posterior instead of picking one \( \theta \): \( p(y \mid x, D) = \int p(y \mid x, \theta)\, p(\theta \mid D)\, d\theta \). Exact for Gaussian processes; approximated in deep learning by ensembles (Lakshminarayanan et al., 2017), MC dropout (Gal and Ghahramani, 2016) or Laplace approximations.
 > - **Calibration.** A classifier's output equals \( P(y \mid x) \) only if it is calibrated; modern deep nets tend to be over-confident (Guo et al., 2017), and temperature scaling is the usual fix. A model trained on balanced data must have its prior corrected (multiply by the new class frequencies and renormalise) before deployment on skewed data.
@@ -2734,6 +3025,21 @@ Frequentists treat parameters as fixed unknowns and probability as long-run freq
 > [!TLDR]
 > Statistics runs probability backwards: from data to the parameters that produced it. Maximum likelihood picks the parameters under which the observed data is most probable, and minimising the negative log-likelihood is where the standard losses come from: Gaussian noise gives MSE, Laplace gives MAE, Bernoulli gives binary cross-entropy, categorical gives cross-entropy. Every estimate (including a test accuracy) carries a standard error that shrinks like \( 1/\sqrt{n} \).
 
+> [!DEF] Estimator
+> A rule for computing, from a sample of data, a best guess (an estimate) of an unknown quantity of the whole population or of the process that generated the data.
+> *Example:* the sample mean is an estimator of the population mean; a test-set accuracy estimates the model's true accuracy.
+
+> [!DEF] Standard error (SE)
+> The standard deviation of an estimate across hypothetical repeated samples: the typical distance between the estimate and the true value. For a sample mean it is \( \sigma/\sqrt{n} \).
+> *Example:* 90% accuracy on 100 test examples has SE \( \sqrt{0.9 \cdot 0.1 / 100} = 0.03 \).
+
+> [!DEF] Maximum likelihood estimation (MLE)
+> A method of fitting parameters by choosing the values under which the observed data would have been most probable, that is, the values that maximise the likelihood (in practice, the log-likelihood).
+> *Example:* after 7 heads in 10 flips, the MLE of the heads probability is 0.7.
+
+> [!DEF] Negative log-likelihood (NLL)
+> The negative of the logarithm of the probability a model assigns to the observed data; minimising it is the same as maximum likelihood, and most standard loss functions (MSE, cross-entropy) are NLLs under some noise assumption.
+
 ## Why this exists
 
 Probability goes from a known distribution to data ("given a fair die, what will I see?"). Statistics goes the other way: from data to the distribution ("given these rolls, is the die fair?"). Training a model is a statistics problem: infer parameters from samples. And the most important idea here, **maximum likelihood**, explains where the standard loss functions come from.
@@ -2742,11 +3048,17 @@ Probability goes from a known distribution to data ("given a fair die, what will
 
 **Mean** \( \bar{x} = \frac{1}{n}\sum_{i=1}^{n} x_i \): the balance point. Sensitive to outliers.
 
+> [!DEF] Median
+> The middle value of a dataset once it is sorted (the average of the two middle values when the count is even); unlike the mean, it barely moves when a few extreme values are added.
+
 **Median**: the middle value when sorted. Robust to outliers.
 
 ```diagram
 {"type":"array","title":"Salaries (thousands): one outlier","rows":[{"label":"x","cells":[30,32,35,38,500],"bad":[4],"ok":[2],"marks":{"2":"median 35"}}],"caption":"Mean = 635 / 5 = 127, far from every typical value; the median, 35, does not care."}
 ```
+
+> [!DEF] Mean absolute error (MAE)
+> A loss for predicting numbers: the average, over all samples, of the absolute difference between the true value and the prediction; because errors count linearly rather than squared, outliers influence it far less than MSE.
 
 Worked: salaries \( [30, 32, 35, 38, 500] \) (in thousands). Mean \( = 635/5 = 127 \). Median \( = 35 \). One outlier moves the mean far away from every typical value. This is also why MAE (median-like) is more robust than MSE (mean-like) as a loss.
 
@@ -2842,6 +3154,10 @@ With \( \sigma \) fixed, minimising NLL is exactly minimising the sum of squared
 ```
 
 ## Cross-entropy comes from Bernoulli/categorical likelihood
+
+> [!DEF] Binary cross-entropy (BCE)
+> The loss for yes/no classification: minus the log of the probability the model gave to the true label, \( -[y\log p + (1 - y)\log(1 - p)] \) for label \( y \in \{0, 1\} \) and predicted probability \( p \) of class 1; it is the negative log-likelihood of a Bernoulli label.
+> *Example:* true label 1 and \( p = 0.9 \) gives \( -\ln 0.9 \approx 0.105 \).
 
 Binary classification: the model outputs \( p = P(y = 1 \mid x) \). The Bernoulli probability of the observed label \( y \in \{0, 1\} \) can be written in one line (\( y = 1 \) gives \( p \); \( y = 0 \) gives \( 1 - p \)):
 
@@ -2944,6 +3260,20 @@ When you see an unfamiliar loss in a paper, ask: "what likelihood is this the ne
 > [!TLDR]
 > Surprise is \( -\log p \). Entropy is average surprise (uncertainty), cross-entropy is average surprise when you predict with the wrong distribution \( q \), and KL divergence is the gap between them: \( H(p, q) = H(p) + \mathrm{KL}(p \Vert q) \). With one-hot labels, cross-entropy is \( -\log q_{\text{correct}} \), the loss of virtually every classifier and LLM; softmax turns logits into \( q \), and the gradient with respect to the logits is simply \( q - p \).
 
+> [!DEF] Surprise (self-information)
+> The amount of information carried by observing an event of probability \( p \), defined as \( -\log p \): zero for a certain event and larger the rarer the event; measured in bits with log base 2, or nats with the natural log.
+> *Example:* an event with probability 0.25 carries \( -\log_2 0.25 = 2 \) bits.
+
+> [!DEF] Entropy
+> The average surprise of outcomes drawn from a probability distribution, \( H(p) = -\sum_k p_k \log p_k \): a measure of how uncertain the outcome is, and the minimum average number of bits needed to encode it.
+> *Example:* a fair coin has entropy 1 bit; a coin that always lands heads has 0.
+
+> [!DEF] Cross-entropy
+> The average surprise when outcomes come from a true distribution \( p \) but you score them with a predicted distribution \( q \), \( H(p, q) = -\sum_k p_k \log q_k \); with a one-hot true label it reduces to minus the log of the probability the model gave the correct class, the standard classification loss.
+
+> [!DEF] Kullback-Leibler divergence (KL divergence)
+> A measure of how much a predicted distribution \( q \) differs from a true distribution \( p \): the extra average surprise from using \( q \) instead of \( p \), \( \mathrm{KL}(p \Vert q) = H(p, q) - H(p) \). It is never negative, is 0 only when \( q = p \), and is not symmetric.
+
 ## Why this exists
 
 Cross-entropy is the loss function for virtually every classifier and every large language model. When an LLM paper reports "loss 2.1" or "perplexity 8", it is speaking information theory. This lesson builds the three key quantities from one idea: surprise.
@@ -3043,6 +3373,9 @@ Since \( H(p) \) does not depend on the model, minimising cross-entropy and mini
 
 ## Softmax: turning scores into a distribution
 
+> [!DEF] Logit
+> A raw, unbounded real-valued score that a classifier outputs for a class before any conversion to probability; a softmax (or, for two classes, a sigmoid) turns logits into probabilities.
+
 A network's last layer outputs arbitrary real numbers, **logits**. Softmax converts them to probabilities: exponentiate (making everything positive) and normalise (making them sum to 1).
 
 $$
@@ -3054,6 +3387,9 @@ Worked: \( z = (2, 1, 0) \). The exponentials are \( e^2 = 7.389 \), \( e^1 = 2.
 Properties: the largest logit gets the largest probability; adding a constant to all logits changes nothing; it is a "soft" version of argmax.
 
 **Numerical stability**: \( e^{1000} \) overflows. Since adding a constant is harmless, subtract the maximum first: \( \operatorname{softmax}(z - \max z) \). Libraries do this for you, and combine log and softmax into a stable `log_softmax`. That is why PyTorch's `CrossEntropyLoss` takes raw logits: never apply softmax yourself before it. The numerical-stability lesson covers the details.
+
+> [!DEF] Softmax temperature
+> A positive number \( T \) that divides the logits before softmax, \( \operatorname{softmax}(z/T) \): \( T < 1 \) makes the distribution sharper and more confident, \( T > 1 \) makes it flatter and more random.
 
 **Temperature**: \( \operatorname{softmax}(z/T) \). \( T < 1 \) sharpens the distribution (more confident, greedier LLM sampling); \( T > 1 \) flattens it (more random).
 
@@ -3088,6 +3424,10 @@ Cross-entropy is about 75 times stronger: it learns fastest exactly when the mod
 ```
 
 ## LLMs speak cross-entropy
+
+> [!DEF] Perplexity
+> The exponential of a language model's average per-token cross-entropy (in nats): roughly the number of equally likely tokens the model is effectively choosing between at each step; lower is better.
+> *Example:* a loss of 2.0 nats means perplexity \( e^2 \approx 7.4 \).
 
 A language model predicts a categorical distribution over its vocabulary for the next token. Its training loss is the average cross-entropy, \( -\log q(\text{actual next token}) \), over all positions. **Perplexity** is
 
@@ -3179,6 +3519,22 @@ the effective number of tokens the model is choosing between. A loss of 2.0 nats
 > [!TLDR]
 > Computers store reals as floating point: about 7 significant digits in float32, 3 in float16, 2 to 3 in bfloat16, with hard limits on size. Naive formulas overflow (\( e^{1000} = \infty \)), underflow (\( \log 0 = -\infty \)) or cancel (\( (1 + 10^{-8}) - 1 = 0 \)). The cure is algebra that is exact on paper but safe in hardware: subtract the max (log-sum-exp), work in log space, fuse softmax with cross-entropy, and keep sensitive accumulations in float32.
 
+> [!DEF] Floating-point number
+> The way computers store real numbers: a sign, a fixed number of significant binary digits (the mantissa) and a power-of-two scale (the exponent), like scientific notation in base 2. This gives a huge range but limited precision, so most real numbers are rounded to the nearest representable value.
+> *Example:* float32 keeps about 7 significant decimal digits and reaches about \( 3.4 \times 10^{38} \).
+
+> [!DEF] Machine epsilon
+> The gap between 1 and the next larger number a floating-point format can represent; it sets the format's relative precision, since any result is rounded with a relative error of at most half of it.
+> *Example:* about \( 1.2 \times 10^{-7} \) for float32, so \( 1 + 10^{-8} \) rounds back to exactly 1.
+
+> [!DEF] Overflow
+> A numerical failure in which a computed result is larger in magnitude than the largest finite value the format can hold, so it becomes infinity.
+> *Example:* \( e^{1000} \) gives `inf` in float32 and float64.
+
+> [!DEF] Underflow
+> A numerical failure in which a computed result is closer to zero than the smallest value the format can represent, so it is rounded to exactly 0.
+> *Example:* multiplying a thousand probabilities of 0.01 gives \( 10^{-2000} \), which becomes 0.
+
 ## The problem
 
 The formulas in the previous lessons are correct mathematics. Typed directly into code, several of them fail:
@@ -3208,6 +3564,9 @@ The spacing between 1 and the next representable number is **machine epsilon** \
 
 ## How it works: the three failure modes
 
+> [!DEF] Catastrophic cancellation
+> The loss of almost all significant digits that happens when two nearly equal floating-point numbers are subtracted: their matching leading digits cancel, leaving mostly the rounding errors they carried.
+
 | Failure | What happens | Classic example |
 |---|---|---|
 | Overflow | result exceeds the largest finite value, becomes `inf` | \( e^{89} \) in float32 (limit \( \approx 3.4 \times 10^{38} \), i.e. \( e^{88.7} \)); \( e^{710} \) in float64 |
@@ -3217,6 +3576,9 @@ The spacing between 1 and the next representable number is **machine epsilon** \
 Then `inf - inf`, `0 * inf`, `0 / 0` and `log(negative)` produce `nan`, and `nan` spreads through every later operation.
 
 ### Log-sum-exp
+
+> [!DEF] Log-sum-exp trick
+> A rewrite for computing \( \log \sum_i e^{z_i} \) safely: subtract the largest value \( m \) before exponentiating and add it back afterwards, \( m + \log \sum_i e^{z_i - m} \). It is mathematically identical but never overflows and never takes the log of 0.
 
 Softmax, log-likelihoods of mixtures, attention and cross-entropy all need
 
@@ -3296,6 +3658,9 @@ Logits \( z = (1000, 999, 998) \), true class 2.
 > Adam's default \( \epsilon = 10^{-8} \) is below float16's smallest positive value (about \( 6 \times 10^{-8} \)), so in pure float16 it rounds to 0 and \( m/(\sqrt{v} + \epsilon) \) can divide by zero. Similar traps: `sqrt(x)` has an infinite gradient at \( x = 0 \) (use `sqrt(x + eps)` for norms), and LayerNorm needs its \( \epsilon \) (typically \( 10^{-5} \)) inside the square root of the variance.
 
 ## Mixed precision in practice
+
+> [!DEF] Mixed precision training
+> Training a neural network with the bulk of the arithmetic (especially matrix multiplies) in a 16-bit floating-point format for speed and memory, while keeping numerically sensitive parts, such as sums, losses and a master copy of the weights, in float32.
 
 Modern training runs matrix multiplies in 16-bit (2 to 8 times faster on tensor cores, half the memory) and keeps sensitive parts in float32 (Micikevicius et al., 2018):
 

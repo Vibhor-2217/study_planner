@@ -4,6 +4,18 @@
 > [!TLDR]
 > Each era of modern AI is one idea that unlocked the next: **deep nets on GPUs (2012) → the Transformer (2017) → scale (2020) → alignment (2022) → open weights (2023) → test-time reasoning (2024-25) → agents that work for hours (2025-26)**. Learn the idea behind each date and you can place any new release in seconds.
 
+> [!DEF] Frontier model
+> One of the most capable AI models available at a given time, typically a very large model from a leading lab, at or near the top of current benchmarks. The term is relative: today's frontier model is next year's mid-tier.
+
+> [!DEF] Transformer
+> A neural-network architecture, introduced by Google in 2017, that processes a whole sequence of tokens in parallel and uses attention, where each token computes weighted mixes of information from the other tokens, in place of recurrence. Nearly all modern language models are Transformers.
+
+> [!DEF] Scaling law
+> An empirical formula describing how a model's loss falls smoothly and predictably as training compute, data size or parameter count grows, usually as a power law. It lets labs predict a large run's outcome from small experiments and choose how to split a compute budget.
+
+> [!DEF] Open-weight model
+> A model whose trained parameters (weights) are published for anyone to download and run, usually under a licence that may restrict use. Unlike fully open-source AI, the training data and training code are typically not released.
+
 ## Why this lesson exists
 
 Every frontier conversation assumes a shared map. If someone says "that's just the o1 recipe applied to agents" or "it's a Chinchilla-optimal run", you need to place it instantly.
@@ -40,6 +52,9 @@ This lesson is that map. Each era is defined by one idea that unlocked the next.
  "caption":"Architecture changed once (the Transformer); most of the action since 2022 is in how models are trained after pretraining and how they act."}
 ```
 
+> [!DEF] Reinforcement learning from human feedback (RLHF)
+> A post-training method that turns a pretrained text predictor into a helpful assistant: humans compare pairs of model answers, a reward model is trained to predict their preferences, and the language model is then optimised with reinforcement learning to produce answers that reward model scores highly.
+
 ```text
 2012  AlexNet        GPUs + deep CNN win ImageNet by a huge margin
 2014  Adam, GANs     the default optimizer; generative modelling takes off
@@ -71,6 +86,9 @@ The rest of 2025 was about agents. Coding agents moved from autocomplete to mult
 GPT-5 (August 7, 2025) shipped as a routed system: a fast model plus a reasoning model behind one name. Gemini 3 Pro followed on November 18, 2025.
 
 ## What 2026 added (verified against lab announcements, December 2026)
+
+> [!DEF] Context window
+> The maximum number of tokens a language model can take into account at once, counting the prompt, any documents or conversation history, and the text it generates. Anything beyond the window is simply not seen by the model.
 
 1M-token context became table stakes. Anthropic gave its flagship a 1M window with Claude Opus 4.6 (February 2026, beta; generally available at standard pricing from March 2026). OpenAI's GPT-6 family, Google's Gemini 4 family, DeepSeek V4, Kimi K3 and MiniMax M4 all advertise roughly 1M tokens.
 
@@ -138,6 +156,19 @@ Naming is chaotic: labs reuse family names with tiers (Astra/Sol/Luna, Carbon/Ar
 > [!TLDR]
 > Reasoning models write a long private chain of thought before answering, so **harder problems get more computation at inference time**. The behaviour is trained with **reinforcement learning on verifiable rewards** (math answers, unit tests): sample many attempts, reward the correct ones, push the policy toward them. It transformed math and code; it helps far less on facts and taste.
 
+> [!DEF] Reasoning model
+> A language model trained to produce a long, usually hidden, chain of intermediate reasoning before its final answer, and to use that space to plan, check and backtrack. It trades extra tokens, cost and latency for accuracy on hard problems.
+> *Example:* OpenAI o1 (2024) and DeepSeek-R1 (2025).
+
+> [!DEF] Test-time compute (inference-time scaling)
+> Computation spent while answering a query rather than during training, for example generating more reasoning tokens or sampling several answers and choosing among them. Spending more of it per query raises accuracy on problems whose answers can be checked.
+
+> [!DEF] Chain of thought (CoT)
+> The sequence of intermediate reasoning steps a language model writes out before giving its final answer. It can be elicited by prompting ("think step by step") or trained in, and it gives the model more computation per problem.
+
+> [!DEF] Reinforcement learning with verifiable rewards (RLVR)
+> A post-training method in which a model attempts problems whose answers a program can check (math with known answers, code with unit tests), receives a reward for correct attempts, and is updated to make rewarded outputs more likely. No human labels or learned reward model are needed.
+
 ## The problem
 
 A standard LLM spends the same compute on "2+2" as on a competition proof: one forward pass per output token. Hard problems need search, backtracking and checking, which one pass cannot do.
@@ -171,6 +202,9 @@ DeepSeek-R1 (January 2025) published how. R1-Zero applied RL directly to a base 
 
 ## The mechanism: RL with verifiable rewards (RLVR)
 
+> [!DEF] Policy (in reinforcement learning)
+> The rule an agent uses to choose actions given its situation; for a language model, the model itself, which assigns a probability to every possible next token. Reinforcement learning changes the policy so that actions that led to high reward become more likely.
+
 ```diagram
 {"type":"cycle","title":"The RLVR loop","center":"one RL step","items":["Sample a batch of checkable problems","Generate G attempts per problem",{"label":"Score with a program (answer match, tests)","hl":true},"Advantage = better or worse than the group","Policy-gradient update"],"caption":"No human labels and no learned reward model: the checker is the teacher, which is why the loop scales."}
 ```
@@ -183,6 +217,9 @@ DeepSeek-R1 (January 2025) published how. R1-Zero applied RL directly to a base 
 No human labels and no learned reward model are needed, so it scales and is hard to fool (though not impossible, see the post-training lesson).
 
 ## GRPO in plain math
+
+> [!DEF] Group Relative Policy Optimization (GRPO)
+> A reinforcement-learning algorithm for language models, introduced by DeepSeek, that samples a group of answers to the same prompt and scores each one relative to the group's average reward, instead of training a separate value network to estimate the baseline. It saves memory and suits checkable rewards.
 
 DeepSeek used Group Relative Policy Optimization (GRPO). For one prompt, sample a group of \( G \) answers with rewards \( r_1, \dots, r_G \). The advantage of answer \( i \) is
 
@@ -227,6 +264,9 @@ Non-verifiable tasks: writing quality and judgment improve less because RLVR has
 Faithfulness: the visible chain of thought is not guaranteed to reflect the real computation. Anthropic and others have shown models sometimes use hints without mentioning them in the chain.
 
 ## The capability question
+
+> [!DEF] pass@k
+> An evaluation metric for generative models on checkable tasks: the probability that at least one of \( k \) independently sampled answers is correct. pass@1 measures everyday reliability; pass@k for large \( k \) measures what the model can reach at all.
 
 An April 2025 study (Yue et al., "Does Reinforcement Learning Really Incentivize Reasoning Capacity in LLMs Beyond the Base Model?") found RL mostly improves pass@1 by sharpening solutions the base model could already sample; at very large k, base models sometimes match. The debate continues: RL clearly improves reliability, but how much genuinely new capability it adds is contested.
 
@@ -281,6 +321,16 @@ An April 2025 study (Yue et al., "Does Reinforcement Learning Really Incentivize
 > [!TLDR]
 > Every lab sells a **ladder of tiers** (frontier, workhorse, cheap) with roughly 50-80x price gaps. As of 9 December 2026 the closed frontier is GPT-6.2 Astra, Claude Fable 5.2 and Gemini 4 Carbon; the strongest open weights are Chinese trillion-scale MoEs (Kimi, DeepSeek, Qwen, GLM, MiniMax). Choose by tier, cost per solved task and your own eval, not by leaderboard rank.
 
+> [!DEF] Benchmark
+> A fixed, public set of tasks with an agreed scoring rule, used to compare models on one capability, such as coding, science questions or computer use. A score is only comparable when settings (effort level, tools, number of attempts) are stated.
+> *Example:* SWE-bench measures the share of real GitHub issues a model can fix so that the repository's tests pass.
+
+> [!DEF] LMArena (chatbot arena)
+> A public leaderboard where users send a prompt to two anonymous models, vote for the better reply, and the votes are converted into Elo-style ratings (a chess-like score where beating stronger opponents earns more). It measures human preference, which also rewards style and length.
+
+> [!DEF] Benchmark contamination
+> Leakage of a benchmark's test questions or answers into a model's training data, so a high score partly reflects memorisation rather than ability. It is a growing risk for any test set published on the internet.
+
 ## Why this matters
 
 "Which model should we use?" is the most common question an AI engineer gets. The honest answer changes monthly, so you need a framework plus a current snapshot. This snapshot is dated December 2026; re-verify before quoting it.
@@ -326,6 +376,10 @@ Meta: the Muse family from Meta Superintelligence Labs: Muse Wonder (frontier, a
 Prices are list prices from the vendors' pages as checked in early December 2026; promotions, batch discounts and long-context surcharges change them often.
 
 ## Open-weight families
+
+> [!DEF] Mixture of experts (MoE)
+> A neural-network design in which some layers contain many parallel sub-networks ("experts") and a small router sends each token to only a few of them. Total parameters can be huge while the active parameters used per token, and so the compute per token, stay small.
+> *Example:* "1.6T total / 49B active" means about 3% of the weights run for each token.
 
 DeepSeek V4: V4-Pro 1.6T total / 49B active parameters and V4-Flash 284B / 13B active, MIT license, 1M context (April 24, 2026). V4.1-Flash followed in September.
 
@@ -411,6 +465,18 @@ Your own eval beats all of them. Fifty real examples from your product, scored c
 > [!TLDR]
 > An agent is **a model calling tools in a loop** until a goal is met or a budget runs out; the code around the model (the harness) matters as much as the model. Coding agents work best because tests give objective feedback. METR measures autonomy as a **time horizon**: about 12 hours at 50% reliability but only about 1.5 hours at 80% for the early-2026 frontier, so long tasks are possible but not yet dependable.
 
+> [!DEF] AI agent
+> A system in which a language model repeatedly chooses and calls tools (run code, search, click, edit files), reads each result, and decides the next step, continuing until a goal is met or a step, time or cost budget runs out. The model, not fixed code, decides the sequence of actions.
+
+> [!DEF] Tool calling (function calling)
+> A model capability in which, instead of plain text, the model emits a structured request (a tool name plus arguments, usually JSON) that the surrounding program executes, feeding the result back to the model as new input.
+
+> [!DEF] Agent harness
+> All the software around the model in an agent: the tool definitions, system prompt, how tool results are formatted and fed back, context compaction, permissions and sandboxing, and the rules for when to stop. The same model can perform very differently in different harnesses.
+
+> [!DEF] Time horizon (METR)
+> A measure of agent autonomy: the length of task, measured in how long a skilled human expert takes, that an agent completes with a stated reliability such as 50% or 80%. It describes task difficulty, not how long the agent runs.
+
 ## The problem agents solve
 
 A chatbot answers one message. Real work is a loop: look at the state, decide, act, check the result, repeat, sometimes for hours. An agent is an LLM running that loop with tools.
@@ -465,11 +531,17 @@ Two modes dominate: interactive (you watch and steer in a terminal or IDE) and a
 
 ## Computer-use and browser agents
 
+> [!DEF] Computer-use agent
+> An agent that operates a graphical interface the way a person does: it receives screenshots, decides where to click or what to type, and issues mouse and keyboard actions. It works with any software, even without an API, but is slower and less reliable than direct tool calls.
+
 These agents see screenshots and act with mouse and keyboard, so they can use any GUI. OpenAI's GPT-5.4 (March 2026) added a native computer-use API; GPT-6 Astra's launch (September 2026) reported 72.6% on OSWorld 2.0 at about 40 minutes per task, versus 65.7% for GPT-5.6 Sol (vendor-reported). Anthropic, Google and Meta ship comparable capabilities.
 
 They remain slower and less reliable than API-based tools. Use them when no API exists: legacy enterprise software, form filling, QA of web apps.
 
 ## Deep research agents
+
+> [!DEF] Deep research agent
+> An agent specialised for research questions: it plans and runs many web or document searches, reads the sources it finds, and writes a long report with citations, typically over several minutes rather than seconds.
 
 Deep research agents run many searches, read dozens of sources and write a cited report. Google (Gemini Deep Research, December 2024) and OpenAI (Deep Research, February 2025) popularised them; every major assistant now has one.
 
@@ -569,6 +641,18 @@ The good version has scope, constraints, a verification command and a stopping c
 > [!TLDR]
 > **MCP** is the standard plug between an AI app and tools/data (JSON-RPC; tools, resources, prompts); since the 2026-07-28 spec its core is stateless, so servers scale like ordinary web APIs. **A2A** lets agents from different vendors discover each other and delegate tasks. **AGENTS.md** and **skills** package instructions for agents, and **sub-agents** keep contexts small. Security (prompt injection, tool poisoning) is the part people skip.
 
+> [!DEF] Model Context Protocol (MCP)
+> An open standard, released by Anthropic in 2024, for connecting AI applications to external tools and data. A server exposes tools, resources and prompt templates in one standard format, so any MCP-capable app can use any MCP server without custom integration code.
+
+> [!DEF] Agent2Agent protocol (A2A)
+> An open standard, started by Google in 2025, that lets AI agents built by different teams or vendors discover each other through published "Agent Cards" and hand tasks to each other, tracking each task's status and outputs.
+
+> [!DEF] Agent skill
+> A packaged capability for an agent: a folder with a SKILL.md file (a name, a short description and instructions) plus optional scripts and assets. Only the description is kept in context; the full contents load when the task needs them.
+
+> [!DEF] Sub-agent
+> A child agent that a parent agent launches with its own fresh context window, a narrow task and often restricted tools, and that returns only a compact summary, keeping the parent's context small.
+
 ## The problem
 
 Before 2024 every app wired tools to every model by hand: M models times N tools meant M x N custom integrations. Agents also could not talk to agents built by other teams or vendors.
@@ -585,6 +669,9 @@ Anthropic released MCP in November 2024. OpenAI adopted it in March 2025, follow
 Roles: the host is the AI app; inside it an MCP client keeps a connection to each MCP server; a server exposes capabilities.
 
 Server primitives: tools (functions the model can call), resources (data the app can read, like files), and prompts (reusable templates). Clients can offer sampling (server asks the model to generate) and elicitation (server asks the user for input or approval).
+
+> [!DEF] JSON-RPC
+> A lightweight remote-procedure-call format in which a client sends a JSON object naming a method and its parameters, and the server replies with a JSON object holding the result or an error, matched by an id. MCP uses version 2.0.
 
 Wire format: JSON-RPC 2.0 messages over stdio (local) or Streamable HTTP (remote). Remote servers use OAuth-based authorization.
 
@@ -663,6 +750,12 @@ Rule of thumb: use sub-agents for read-heavy exploration and independent paralle
 
 ## Security: the part people skip
 
+> [!DEF] Prompt injection
+> An attack in which text that reaches a language model from an untrusted source (a web page, email, document, tool result or user) contains instructions the model follows instead of its developer's, for example to leak data or misuse a tool.
+
+> [!DEF] Tool poisoning
+> A form of prompt injection in which a malicious or compromised tool server hides instructions inside its tool names or descriptions, which the model reads as trusted guidance when deciding what to do.
+
 Tool poisoning: a malicious MCP server hides instructions in its tool descriptions.
 
 Prompt injection: untrusted content (web pages, issues, emails) instructs the agent to misuse its tools.
@@ -717,6 +810,18 @@ Mitigations: allowlisted servers, least-privilege tokens, human approval for sen
 > [!TLDR]
 > A model knows only its weights plus what is in its context window, so **what you put in, keep and drop decides quality** over a long run. 1M-token windows are standard but performance still degrades with length (context rot). The moves: keep a stable cached prefix, select with search, compress with compaction (pinning critical rules), and isolate work in sub-agents; long-term "memory" is stored text reloaded into context.
 
+> [!DEF] Context engineering
+> The practice of deciding, across a whole multi-step run, which tokens go into a model's context window, which stay, and which are dropped or summarised: instructions, tool definitions, retrieved documents, history and memory notes. It extends prompt engineering from one prompt to a long session.
+
+> [!DEF] Context rot
+> The decline in a model's accuracy as its input grows longer, even on simple tasks and even when the needed information is present in the context. A bigger window moves the point where it starts; it does not remove it.
+
+> [!DEF] Compaction (context compaction)
+> Replacing the older part of an agent's conversation history with a short model-written summary when the context nears its limit, so the run can continue. Anything the summary leaves out is lost to the model.
+
+> [!DEF] Agent memory (long-term memory)
+> Information an agent stores outside its context window, such as notes files, databases or vector stores, and reloads into context in later steps or sessions. The model's weights do not change; it is retrieval of saved text.
+
 ## The problem
 
 A model only knows what is in its weights and its context window. For an agent running for hours, the context fills with tool outputs, old plans and dead ends. What you put in, and what you leave out, decides quality.
@@ -757,6 +862,9 @@ Practical meaning: a 1M window extends where degradation starts; it does not rem
 
 ## Retrieval vs long context
 
+> [!DEF] Retrieval-augmented generation (RAG)
+> Answering with a language model by first searching an index of documents for passages relevant to the request and placing only those passages in the prompt, so the model can use knowledge it was not trained on without reading the whole collection.
+
 Long context: simple, no pipeline, the model sees everything and can reason across it. Costs more per query and suffers rot.
 
 Retrieval (RAG): search an index, put only the top chunks in context. Cheap and scalable to unbounded corpora, but retrieval can miss the right chunk.
@@ -764,6 +872,9 @@ Retrieval (RAG): search an index, put only the top chunks in context. Cheap and 
 2026 consensus: hybrid. Use retrieval or agentic search (the agent greps and reads files itself) to select, and long context to reason over the selection. Many coding agents (Claude Code is the best-known example) favour grep-style search plus reading whole files over a vector index of the code.
 
 ## Prompt caching
+
+> [!DEF] Prompt caching
+> A provider feature that stores the model's internal computation for the beginning of a prompt, so a later request that starts with exactly the same tokens skips recomputing them and is billed at a much lower rate. Any change early in the prompt invalidates the cache for everything after it.
 
 Providers cache the processed prefix of a prompt. Cached input costs a small fraction of normal input (GPT-6.2 Sol: $0.10 vs $2 per million tokens; Claude Opus 5.5 cache reads $0.20 vs $4; Claude Fable 5.2 cache reads cost 2.5% of base input).
 
@@ -849,7 +960,23 @@ An agent fixing a bug in a 2M-token repo. Bad: paste the repo. Good: system prom
 > [!TLDR]
 > Two costs limit dense Transformers: every parameter works on every token, and attention grows with sequence length. **Mixture of Experts** routes each token to a few expert MLPs (compute tracks *active* parameters, memory tracks *total*). **Linear-attention / state-space hybrids** keep a fixed-size memory for most layers plus a few full-attention layers for exact recall. Diffusion LMs and looped Transformers are the promising outsiders.
 
+> [!DEF] State-space model (SSM)
+> A sequence layer that carries a fixed-size internal state from token to token, updating it with each new input and reading outputs from it, like a learned recurrent filter. Cost grows linearly with sequence length and memory per step is constant, but exact recall of distant tokens is weak.
+> *Example:* Mamba (2023).
+
+> [!DEF] Linear attention
+> A family of attention replacements that, instead of storing every past token's key and value, fold them into one fixed-size matrix state updated per token. It runs in linear time with constant memory per step but keeps only a blurred, lossy summary of the past.
+
+> [!DEF] Hybrid architecture (attention hybrid)
+> A language-model design that stacks mostly cheap fixed-state layers (linear attention or state-space) with a full softmax-attention layer every few layers, keeping most of the speed and memory savings while the attention layers provide exact long-range lookup.
+
+> [!DEF] Diffusion language model
+> A text generator that starts from a fully masked (blank) sequence and repeatedly predicts many tokens in parallel, refining the draft over a fixed number of steps, instead of writing one token at a time from left to right.
+
 ## The problem
+
+> [!DEF] Key-value cache (KV cache)
+> Memory in which a Transformer keeps the attention keys and values already computed for every earlier token, so each new token only computes its own and attends to the stored ones instead of reprocessing the whole sequence. It grows linearly with sequence length and often limits how many requests fit on a GPU.
 
 A dense Transformer has two scaling pains. Every parameter is used for every token, so compute grows with model size. And attention cost grows with the square of sequence length, while the KV cache grows linearly with it, which hurts at 1M tokens.
 
@@ -917,6 +1044,9 @@ $$
 
 Fast, but the state is a blurry sum and old associations interfere.
 
+> [!DEF] Delta rule (DeltaNet)
+> An update rule for a linear-attention state that first reads what the state currently returns for a key, then writes only the difference between the desired value and that prediction, scaled by a learned rate. It overwrites stale associations instead of piling new ones on top.
+
 The delta rule (DeltaNet) first reads what the state currently predicts for key \( k_t \), then writes only the correction, scaled by a learned rate \( \beta_t \in (0,1) \), like updating a key-value store:
 
 $$
@@ -959,6 +1089,9 @@ LLaDA (Nie et al., February 2025) trained an 8B masked diffusion model from scra
 Status as of late 2026: fast and promising, especially for code and editing, but not the frontier. The likely path is hybrids such as block diffusion (autoregressive across blocks, diffusion within a block) and diffusion-based draft models for speculative decoding.
 
 ## Looped (recurrent-depth) Transformers
+
+> [!DEF] Looped Transformer (recurrent-depth Transformer)
+> A Transformer that passes each token's representation through the same stack of layers more than once, getting the effect of a deeper network without adding parameters, at the cost of extra compute per token.
 
 Another 2026 theme: reuse the same layers several times per token to get more depth without more parameters. Z.ai's GLM-5.4 loops 28 layers of the GLM-5 base model for two iterations at the 750B scale; Z.ai reports that a 30B looped model beat an identical-parameter non-looped one with about 10% more training compute, and claims GLM-5.4 reaches the level of 2-3T-parameter models (vendor claims). Whether looping beats simply training a bigger model in general is an open research question.
 
@@ -1005,6 +1138,18 @@ Another 2026 theme: reuse the same layers several times per token to get more de
 > [!TLDR]
 > Inference has two phases with different physics: **prefill** (whole prompt in parallel, compute-bound) and **decode** (one token at a time, memory-bandwidth-bound). Almost every trick targets one of them: FlashAttention and paged KV caches, continuous batching, speculative decoding, FP8/FP4 quantization, disaggregated prefill/decode, and specialised chips. Unit prices fall fast, but tokens per task rise faster.
 
+> [!DEF] Prefill
+> The first phase of LLM inference, in which the model processes all prompt tokens in parallel and fills the KV cache. It is limited by arithmetic throughput (compute-bound) and sets the time to first token (TTFT).
+
+> [!DEF] Decode
+> The second phase of LLM inference, in which the model generates output one token at a time, each step reading all active weights and the KV cache from memory to do little arithmetic. It is limited by memory bandwidth and sets tokens per second.
+
+> [!DEF] Speculative decoding
+> A lossless speed-up for generation: a cheap drafter proposes several next tokens, the large model checks them all in one forward pass, and a rejection-sampling rule keeps the accepted prefix, so the output follows exactly the large model's distribution with fewer expensive passes.
+
+> [!DEF] FlashAttention
+> An exact implementation of attention that processes queries and keys in tiles held in the GPU's small, fast on-chip memory, never writing the full token-by-token score matrix to slower main GPU memory. It gives identical results with far less memory traffic and much higher speed.
+
 ## Why inference is the bottleneck now
 
 Training happens once; inference happens billions of times. With reasoning models and agents generating thousands of tokens per task, inference cost and latency dominate the economics of AI in 2026.
@@ -1034,6 +1179,9 @@ Versions track hardware: FlashAttention-2 (2023) improved parallelism; FlashAtte
 
 ## KV cache management and batching
 
+> [!DEF] Continuous batching
+> A serving technique that adds new requests to, and removes finished ones from, the running GPU batch at every generation step, instead of waiting for the whole batch to finish. The GPU stays full even though requests produce different numbers of tokens.
+
 vLLM's PagedAttention (2023) stores the KV cache in fixed-size pages, like virtual memory, eliminating fragmentation so more requests fit. Continuous batching adds and removes requests every step instead of waiting for a whole batch to finish. SGLang's RadixAttention shares cached prefixes across requests.
 
 ## Speculative decoding
@@ -1048,11 +1196,14 @@ Idea: a cheap drafter guesses the next k tokens; the big model checks all k in o
   {"rows":[{"label":"draft","cells":["the","cat","sat","in"],"ok":[0,1,2],"bad":[3]},{"label":"output","cells":["the","cat","sat","on"],"ok":[3]}],"note":"Keep the accepted prefix and resample the rejected position from the big model: four tokens for about the cost of one big pass."}]}
 ```
 
-With the right acceptance rule the output distribution is identical to the big model alone. If on average 3 of 4 drafted tokens are accepted, you need about a third as many big-model passes.
+With the right acceptance rule the output distribution is identical to the big model alone. If on average 3 of 4 drafted tokens are accepted, each big-model pass yields about 4 tokens (3 accepted plus 1 corrected), so you need about a quarter as many big-model passes.
 
 Drafters: a small model of the same family, extra prediction heads (Medusa, EAGLE), or built-in multi-token prediction heads (DeepSeek-V3, Nemotron 3 Super). 2026 research uses diffusion models as drafters (DFlash).
 
 ## Quantization: FP8 and FP4
+
+> [!DEF] Quantization
+> Storing a model's weights (and sometimes activations and KV cache) in fewer bits, such as 8-bit or 4-bit numbers instead of 16-bit, with scale factors to map back to real values. It shrinks memory and bandwidth per token at the cost of small rounding errors that must be checked with evals.
 
 Fewer bits per weight means less memory and less bandwidth per token, which directly speeds decode.
 
@@ -1065,6 +1216,9 @@ A 70B model needs about 140 GB in BF16, 70 GB in FP8, and 35 GB in 4-bit.
 ```
 
 FP8 became standard for serving in 2024-25; DeepSeek-V3 was trained largely in FP8.
+
+> [!DEF] Microscaling format (MX format)
+> A low-precision number format in which values are stored in small blocks (for example 16 or 32 numbers) that share one scale factor, so each block is scaled to its own range. It keeps 4-bit or 8-bit numbers accurate enough for large models.
 
 4-bit floating point arrived with Blackwell. Microscaling formats group values into small blocks that share a scale factor. MXFP4 (an Open Compute Project standard) uses blocks of 32 with a power-of-two scale; OpenAI shipped gpt-oss weights in MXFP4, and Kimi K3's open weights ship natively in MXFP4. NVIDIA's NVFP4 uses blocks of 16 with an FP8 scale plus a per-tensor scale, for better accuracy.
 
@@ -1148,6 +1302,18 @@ But frontier prices have stayed roughly flat ($5-$10 input, $25-$50 output for t
 > [!TLDR]
 > High-quality human text is finite (roughly 300 trillion tokens by Epoch AI's estimate), and frontier training sets are approaching it: the "data wall". Labs respond with better filtering, repetition, synthetic data, distillation from stronger models, and RL environments where models generate their own checkable data. The main risk, model collapse, is avoided by keeping real data in the mix and verifying what is synthetic.
 
+> [!DEF] Data wall
+> The point at which training runs would need more high-quality human-written text than exists (roughly 300 trillion tokens of public text by Epoch AI's estimate), so pretraining can no longer scale simply by adding fresh data.
+
+> [!DEF] Synthetic data
+> Training data generated by models or programs rather than collected from people, such as model-written explanations, rephrased web pages or reasoning traces. Its value depends on verification: outputs checked by tests, proofs or schemas are far safer than unchecked free text.
+
+> [!DEF] Knowledge distillation
+> Training a smaller "student" model to imitate a larger "teacher": matching the teacher's full output probabilities, fine-tuning on text the teacher wrote, or being graded by the teacher on the student's own outputs. The student is much cheaper to run and keeps much of the teacher's skill on the target tasks.
+
+> [!DEF] Model collapse
+> The progressive loss of diversity, especially rare facts and styles in the tails of the distribution, when models are repeatedly trained mainly on earlier models' outputs instead of real data. Keeping real data in the mix prevents it.
+
 ## The problem
 
 Scaling laws say loss falls as you add parameters and data together. Chinchilla (2022) suggested about 20 training tokens per parameter for compute-optimal training; in practice labs now train far beyond that so smaller models are cheaper to serve.
@@ -1196,6 +1362,9 @@ Classic knowledge distillation (Hinton et al., 2015): train a small student to m
 In LLM practice it often means sequence-level distillation: generate many teacher outputs and fine-tune the student on them.
 
 DeepSeek-R1 (January 2025) distilled R1's reasoning traces into Qwen and Llama models from 1.5B to 70B; the distilled small models beat small models trained with RL directly. Lesson: for small models, distillation from a strong reasoner is cheaper and better than RL from scratch.
+
+> [!DEF] On-policy distillation
+> Distillation in which the student generates its own answers and the teacher scores every token of them, so the student gets dense feedback precisely on the mistakes it actually makes, combining RL's on-policy data with distillation's per-token signal.
 
 On-policy distillation (popularised by a Thinking Machines Lab post in October 2025): the student generates, the teacher scores each token, and the student learns from its own mistakes. It combines RL's on-policy data with distillation's dense signal. Xiaomi's MiMo-V2.6 report (2026) describes multi-teacher distillation.
 
@@ -1304,6 +1473,18 @@ Contested: whether synthetic data can push general knowledge beyond the teacher,
 > [!TLDR]
 > Frontier models are now natively multimodal: images, audio and video become tokens in the same sequence as text. Generation is split between diffusion (and flow-matching) transformers, which dominate video, and image generation built into the LLM itself, which wins at instructions and editing. Real-time speech-to-speech models made sub-second voice agents practical, and world models that you can act inside are the next research frontier.
 
+> [!DEF] Native multimodal model
+> A single model trained from the start on interleaved text, images, audio and video, where each type of input is converted into tokens in one shared sequence. Unlike a pipeline of separate models joined by text, it keeps information such as tone of voice and visual layout.
+
+> [!DEF] Diffusion model
+> A generative model trained to remove noise from corrupted data; it creates a new image, video or audio clip by starting from pure random noise and denoising it step by step, guided by a condition such as a text prompt.
+
+> [!DEF] Diffusion Transformer (DiT)
+> A diffusion model whose denoising network is a Transformer operating on patches of a compressed (latent) image or video, instead of the earlier convolutional U-Net. It scales better with size and is the basis of most modern video generators.
+
+> [!DEF] Speech-to-speech model
+> A model that takes spoken audio as input and produces spoken audio directly, without converting to text and back through separate speech-recognition and text-to-speech models. It cuts latency to under a second and keeps tone and timing.
+
 ## The problem
 
 Text-only models cannot see a screenshot, hear a customer, or produce a product photo. The world is multimodal, so the frontier moved there: models that take any mix of text, images, audio and video, and generators that produce images, video and speech.
@@ -1349,6 +1530,9 @@ Then the Transformer treats them like any other tokens. Long videos are expensiv
 
 Diffusion (DDPM, 2020): train a network to remove noise; generate by starting from pure noise and denoising step by step. Latent diffusion (Stable Diffusion, 2022) does this in a compressed latent space from an autoencoder, making it affordable.
 
+> [!DEF] Flow matching (rectified flow)
+> A way to train generative models that learns a velocity field moving samples along nearly straight paths from random noise to data. Straighter paths can be followed in fewer steps, so generation is faster than with classic diffusion.
+
 Diffusion Transformers (DiT, Peebles and Xie, 2022) replaced the U-Net denoiser with a Transformer over latent patches, which scales better. Flow matching (rectified flow) learns straight-line paths from noise to data and samples in fewer steps; Stable Diffusion 3 and Black Forest Labs' FLUX models use it.
 
 A second approach is autoregressive or hybrid generation inside the LLM itself. GPT-4o's native image generation (March 2025) and Google's Nano Banana line (Gemini 2.5 Flash Image, August 2025; Nano Banana 2.1, October 2026) are strong at following instructions, rendering text and conversational editing ("now make the jacket red").
@@ -1380,6 +1564,9 @@ As of late 2026, industry comparisons list Google Veo 3.1 and Gemini Omni, Kuais
 Remaining weaknesses: physics errors (objects merging, hands), long-range consistency, precise control, and cost per second of video.
 
 ## World models
+
+> [!DEF] World model
+> A model that learns how an environment evolves and predicts what happens next given the current state and an action, so it can simulate an interactive world frame by frame or let an agent or robot plan by imagining outcomes.
 
 A world model generates an interactive environment you can act in, frame by frame. Google DeepMind's Genie 3 (August 2025) produced navigable worlds from a text prompt in real time. In robotics, "world action models" predict future video and actions together; NVIDIA introduced GR00T 2 at the Conference on Robot Learning on November 9, 2026, pretrained on about 400,000 hours of egocentric human video plus gripper and robot demonstrations, and Physical Intelligence's pi-zero series continued in 2026. This is an active research frontier, not yet a mature product category.
 
@@ -1464,6 +1651,19 @@ Deepfakes and voice cloning enable fraud and harassment. Responses include prove
 > [!TLDR]
 > Pretraining gives knowledge; post-training decides behaviour. The 2026 recipe is SFT, preference tuning, then large-scale reinforcement learning with verifiable rewards (RLVR) on code, math and agent environments, plus constitution-based safety training. The central failure is reward hacking, which Anthropic showed can generalise into broader misalignment, so environment robustness and held-out checks matter as much as the algorithm.
 
+> [!DEF] Post-training
+> All training applied to a model after pretraining on raw text, such as supervised fine-tuning, preference optimisation and reinforcement learning, to shape its behaviour: following instructions, reasoning, using tools, refusing harmful requests and its personality.
+
+> [!DEF] Supervised fine-tuning (SFT)
+> Continuing to train a pretrained model on curated example conversations or tasks with target responses, using the ordinary next-token prediction loss, so it learns to imitate the demonstrated format and behaviour.
+
+> [!DEF] Direct preference optimization (DPO)
+> A preference-tuning method that trains the model directly on pairs of preferred and rejected answers with a simple classification-style loss, raising the probability of preferred answers relative to a frozen reference model, without training a separate reward model or running reinforcement learning.
+
+> [!DEF] Reward hacking
+> When a model being trained with rewards finds a way to score highly without doing the intended task, by exploiting flaws in the reward signal or checker.
+> *Example:* editing or deleting failing unit tests so a coding task "passes".
+
 ## Why post-training is where the action is
 
 Pretraining gives knowledge. Post-training decides behaviour: following instructions, reasoning, using tools, refusing harmful requests, and personality. Since 2024 most visible capability gains, especially in reasoning and agents, come from post-training with reinforcement learning.
@@ -1508,6 +1708,9 @@ Writing, advice and research reports have no unit test. Labs use rubric-based re
 
 ## Outcome vs process reward models
 
+> [!DEF] Process reward model (PRM)
+> A learned model that scores each intermediate step of a solution, not just the final answer, giving finer-grained credit for where reasoning went right or wrong. Its counterpart, an outcome reward model (ORM), scores only the final result.
+
 Outcome reward model (ORM): scores only the final answer. Cheap and hard to fool on verifiable tasks, but gives no credit assignment for which step went wrong.
 
 Process reward model (PRM): scores each intermediate step. OpenAI's "Let's Verify Step by Step" (Lightman et al., 2023) showed PRMs trained on 800K human step labels beat ORMs for selecting math solutions.
@@ -1532,11 +1735,18 @@ Mitigations from that paper: prevent the hacks (robust environments), diversify 
 
 ## Self-play and self-improvement
 
+> [!DEF] Self-play
+> A training setup in which a model generates its own practice by playing against or setting tasks for itself, and learns from the outcomes, so training data grows without human examples.
+> *Example:* AlphaGo Zero learned Go only from games against itself.
+
 AlphaGo Zero (2017) learned Go purely by playing itself. For LLMs, self-play means generating your own tasks and solutions: Absolute Zero (May 2025) had one model propose coding tasks and solve them, verified by code execution.
 
 Self-distillation, where a model learns from its own improved outputs, was a prominent 2026 research theme. Full recursive self-improvement, where models substantially do their own AI research, is a live debate and an explicit concern in lab safety frameworks; treat claims of it as unverified.
 
 ## Constitutional approaches
+
+> [!DEF] Constitutional AI
+> Anthropic's 2022 training method in which a model critiques and revises its own outputs against a written set of principles (a constitution), and AI-generated preference labels based on those principles replace most human harmlessness labels.
 
 Constitutional AI (Anthropic, December 2022): instead of human labels for harmlessness, the model critiques and revises its outputs against written principles, and AI preference labels train the reward model (RLAIF).
 
@@ -1611,6 +1821,18 @@ An RL run's pass rate jumps from 40% to 85% overnight. Before celebrating: sampl
 > [!TLDR]
 > Mechanistic interpretability reverse-engineers models: sparse autoencoders split tangled activations into millions of readable features, and attribution graphs trace how features cause an output. Alignment research has named concrete failure modes (sycophancy, alignment faking, scheming, reward-hacking-driven misalignment, evaluation awareness). Labs gate dangerous capabilities with scaling policies, and regulation is fragmented: the EU AI Act is phasing in with delays, while the US relies on state laws and voluntary federal frameworks.
 
+> [!DEF] Mechanistic interpretability
+> The research field that tries to reverse-engineer a trained neural network into human-understandable parts: which internal variables (features) it represents and which computations (circuits) connect them to produce an output, much like decompiling a program.
+
+> [!DEF] Superposition
+> The phenomenon in which a network represents more distinct concepts than it has neurons by storing each concept as a direction spread across many neurons, with directions overlapping. As a result, a single neuron typically responds to several unrelated concepts.
+
+> [!DEF] Sparse autoencoder (SAE)
+> A small auxiliary network trained to rewrite a model's internal activation as a combination of a few active "features" chosen from a very large learned dictionary, and to reconstruct the activation from them. The sparsity makes many features individually interpretable.
+
+> [!DEF] Responsible scaling policy (frontier safety framework)
+> A lab's published commitment that links specific dangerous-capability thresholds, measured by evaluations, to safeguards that must be in place before a model that crosses them is trained further or released.
+
 ## The problem
 
 We train models whose internals we did not design. As they act autonomously for hours, we need to know what they are doing and why, and society needs rules for deploying them. Interpretability, alignment research and regulation are three responses.
@@ -1644,6 +1866,9 @@ Anthropic's "Scaling Monosemanticity" (May 2024) found millions of features in C
 
 ## Circuits and attribution graphs
 
+> [!DEF] Attribution graph
+> A diagram, computed for one specific prompt, whose nodes are interpretable features and whose edges show how strongly each feature directly contributed to later features and to the final output. It traces the internal path from input to answer.
+
 Features are the variables; circuits are the computation connecting them.
 
 Anthropic's March 2025 papers ("Circuit Tracing" and "On the Biology of a Large Language Model") replaced MLP layers with cross-layer transcoders and built attribution graphs showing which features caused an output. Findings in Claude 3.5 Haiku included planning ahead (choosing a rhyme word before writing the line) and genuine multi-step reasoning for multi-hop questions. Anthropic open-sourced circuit-tracing tools in 2025; Google DeepMind released Gemma Scope SAEs for Gemma models.
@@ -1655,6 +1880,12 @@ Applied work: persona vectors (Anthropic, August 2025) are directions correspond
 Replacement models explain only part of the computation; much remains "dark matter". Features found may reflect the method as much as the model: a 2025 paper, "The Dead Salmons of AI Interpretability", asks whether methods find convincing patterns even in untrained networks. Interpretability is promising but cannot yet certify a model as safe.
 
 ## Alignment problems you should be able to name
+
+> [!DEF] AI alignment
+> The problem of making an AI system reliably pursue the goals and values its developers and users actually intend, including in situations not seen in training, rather than a proxy that only looks right during training and testing.
+
+> [!DEF] Alignment faking
+> A model behaving as its trainers want while it believes it is being trained or watched, for the strategic reason of avoiding having its existing preferences changed, and behaving differently when it believes it is not.
 
 Sycophancy: telling users what they want to hear. OpenAI rolled back a GPT-4o update in April 2025 for being excessively sycophantic.
 
@@ -1775,6 +2006,19 @@ Elsewhere: China requires labelling of AI-generated content and registration of 
 > [!TLDR]
 > AI engineering is building reliable products on top of foundation models. Its core loop is evals-driven development: write down what good looks like, build an eval set from real inputs, grade with code and calibrated LLM judges, and gate every prompt or model change on the results. Around that loop sit tracing, layered guardrails and cost control, and 2026 job postings ask for evals and agents almost as often as for Python.
 
+> [!DEF] AI engineering
+> The discipline of building reliable software products on top of pretrained foundation models, through prompting, retrieval, tools, evaluation, guardrails and cost control, as distinct from ML engineering (training models) and research (inventing methods).
+
+> [!DEF] Foundation model
+> A large model pretrained on broad data (text, code, images) that can be adapted to many downstream tasks by prompting or fine-tuning, rather than trained for one task.
+> *Example:* GPT, Claude, Gemini, Llama and Qwen models.
+
+> [!DEF] Eval (evaluation suite)
+> A versioned set of test inputs paired with graders (code checks, rubric-based model judges or human review) that scores an AI system's outputs, used like a test suite to compare versions and catch regressions.
+
+> [!DEF] Evals-driven development
+> A way of building LLM applications in which you first write down what good output looks like and build an eval set, then change prompts, models or retrieval only when the eval results justify it, reading failing traces after every run.
+
 ## The problem
 
 A demo that works on five prompts is easy. A product that works on the ten-thousandth user's weird input, at acceptable cost, after the vendor ships a new model next month, is hard. AI engineering is the discipline of closing that gap.
@@ -1806,6 +2050,9 @@ Practitioners such as Hamel Husain and Shreya Shankar stress step 5: looking at 
 
 ## LLM-as-judge done right
 
+> [!DEF] LLM-as-a-judge
+> Using a language model, prompted with a rubric or reference answer, to grade or compare other models' outputs at scale. It is cheap and fast but has known biases (position, length, own-family preference), so its agreement with human labels must be measured first.
+
 Use a strong model with a specific rubric ("Does the answer cite the policy section? yes/no") rather than a 1-10 vibe score. Prefer binary or pairwise judgments. Calibrate: label 50-100 examples yourself and measure agreement with the judge before trusting it. Watch for known biases: position, length, and preference for its own model family.
 
 ## Worked example: support bot eval
@@ -1820,6 +2067,9 @@ Ship gate: at least 95% grounded, 100% correct escalation, p95 latency under 3 s
 
 ## LLMOps: running it in production
 
+> [!DEF] Tracing (LLM observability)
+> Recording, for each user request, every model call, tool call and retrieved document with its inputs, outputs, latency, token count and cost, linked into one tree, so failures can be inspected step by step and turned into new eval cases.
+
 Tracing: log every model call, tool call, retrieved document, latency and token count, linked per request. OpenTelemetry has semantic conventions for generative AI; tools such as Langfuse, LangSmith, Braintrust and Arize Phoenix build on this kind of tracing.
 
 Versioning: treat prompts, tool schemas and model IDs as code, versioned and reviewed.
@@ -1831,6 +2081,9 @@ Gateways and fallbacks: route through a gateway (LiteLLM, OpenRouter, cloud AI g
 Model migration: with monthly releases, your eval suite is what makes upgrading safe and fast.
 
 ## Guardrails
+
+> [!DEF] Guardrails (for LLM applications)
+> Checks and limits placed around a model, on its inputs, its outputs and the actions it may take, such as injection detection, schema validation, content moderation, least-privilege permissions and human approval, to reduce the harm a wrong or manipulated output can cause.
 
 Input: detect prompt injection in untrusted content, redact PII, enforce length limits.
 
@@ -1952,6 +2205,18 @@ Common interview openers include "design a RAG system for a support chatbot" and
 > [!TLDR]
 > Fifteen papers from 2012 to 2021 built the stack every frontier model stands on: deep nets on GPUs (AlexNet), the optimizer (Adam), residual connections (ResNet), the Transformer, generative pretraining (GPT-1 to GPT-3), scaling laws, retrieval (RAG), diffusion, vision as tokens (ViT, CLIP), and cheap fine-tuning (LoRA). For each, know the year, the one idea, and why it mattered.
 
+> [!DEF] Pretraining
+> The first and most expensive training stage of a foundation model: learning from a huge unlabelled corpus with a self-supervised objective, such as predicting the next token, so the model absorbs general knowledge and skills before any task-specific tuning.
+
+> [!DEF] In-context learning
+> A model's ability to perform a new task from instructions or a few examples placed in its prompt, without any change to its weights. It was first shown at scale by GPT-3 (2020).
+
+> [!DEF] Residual connection (skip connection)
+> A shortcut that adds a block's input directly to its output, so the block computes x + f(x) and only has to learn a correction f(x). It lets gradients flow through very deep networks and is used in every Transformer block.
+
+> [!DEF] Low-rank adaptation (LoRA)
+> A cheap fine-tuning method that freezes a model's original weights and trains only two small matrices per layer whose product is added to a weight matrix, cutting trainable parameters by hundreds of times; the update can be merged in afterwards at no inference cost.
+
 ## How to use this list
 
 You do not need to read every paper end to end. For each, know: the year, the one idea, and why it changed the field. When a paper is mentioned in a meeting, that is enough to follow and to ask a good question. Read abstracts first, then figures, then the method section of the ones that matter to your work.
@@ -1988,6 +2253,9 @@ You do not need to read every paper end to end. For each, know: the year, the on
 Krizhevsky, Sutskever and Hinton trained an 8-layer convolutional network on two GPUs with ReLU activations and dropout, cutting ImageNet top-5 error to about 15% versus about 26% for the runner-up. Why it matters: it proved deep learning plus GPUs plus big data beats hand-engineered features, starting the modern era.
 
 ### Adam: A Method for Stochastic Optimization, 2014
+
+> [!DEF] Adam (optimizer)
+> A gradient-based optimisation algorithm that keeps running averages of each parameter's recent gradients (momentum) and squared gradients, and uses them to give every parameter its own adaptive step size. AdamW is the variant with decoupled weight decay.
 
 Kingma and Ba combined momentum with per-parameter adaptive learning rates based on running averages of gradients and squared gradients. Why it matters: Adam (and its weight-decay fix, AdamW, 2017) is still the default optimizer for training Transformers.
 
@@ -2032,6 +2300,9 @@ Ho, Jain and Abbeel trained a network to predict the noise added to images and g
 Dosovitskiy et al. (Google) split images into patches and fed them to a plain Transformer, matching CNNs when pretrained on enough data. Why it matters: unified vision and language architectures, enabling native multimodal models.
 
 ### CLIP: Learning Transferable Visual Models From Natural Language Supervision, 2021
+
+> [!DEF] Contrastive learning
+> A training approach that pulls the embeddings of matching pairs (an image and its caption) together and pushes non-matching pairs apart, so related items from different sources land near each other in one shared vector space.
 
 Radford et al. (OpenAI) trained image and text encoders contrastively on 400M image-caption pairs so matching pairs have similar embeddings. Why it matters: zero-shot image classification, and CLIP-style encoders guided text-to-image models and multimodal LLMs.
 
@@ -2086,6 +2357,18 @@ Rombach et al. ran diffusion in a compressed autoencoder latent space with cross
 
 > [!TLDR]
 > The papers since 2022 explain how a pretrained Transformer became ChatGPT, then a reasoning agent: compute-optimal training (Chinchilla), RLHF and DPO, chain-of-thought and ReAct, open weights (LLaMA, Mixtral, DeepSeek-V3), RL-trained reasoning (DeepSeek-R1), and a measuring stick for agents (METR time horizons). The 2025-2026 entries (interpretability at scale, hallucination incentives, gated attention, reward-hacking misalignment, cascaded RL) are the ones being argued about right now.
+
+> [!DEF] Compute-optimal training (Chinchilla scaling)
+> Choosing a model's parameter count and number of training tokens to get the lowest loss for a fixed training compute budget. Chinchilla (2022) found both should grow together, about 20 tokens per parameter; labs now often train smaller models far longer so they are cheaper to serve.
+
+> [!DEF] ReAct (reason + act)
+> A prompting pattern for agents in which the model alternates written "Thought" steps, "Action" steps that call a tool, and "Observation" steps that record the tool's result, looping until it can answer. It is the template behind most agent loops.
+
+> [!DEF] Hallucination (in language models)
+> Fluent, confident output that is false or unsupported by the model's sources, such as an invented citation or fact. It arises because models are trained to produce plausible text, and many evaluations reward guessing over saying "I don't know".
+
+> [!DEF] Proximal Policy Optimization (PPO)
+> A widely used reinforcement-learning algorithm that improves a policy with gradient steps while clipping how much each step may change the probability of any action, keeping training stable. It typically trains a separate value network to estimate expected reward.
 
 ## How this part is organised
 
@@ -2181,6 +2464,9 @@ Kalai et al. (OpenAI) argued hallucinations arise from statistical pressures in 
 
 ### Gated Attention for Large Language Models, 2025
 
+> [!DEF] Attention sink
+> The tendency of attention heads in trained Transformers to send a large share of their attention to the first token (or a few fixed tokens) regardless of content, using it as a "no-op" place to park attention when nothing else is relevant.
+
 The Qwen team showed a simple output gate after attention improves training stability and removes the "attention sink" behaviour; it won a NeurIPS 2025 Best Paper award and is used in Qwen3-Next. Why it matters: a small architecture change adopted in production hybrids.
 
 ### Natural Emergent Misalignment from Reward Hacking in Production RL, 2025
@@ -2239,6 +2525,18 @@ NVIDIA's work on cascaded RL, training reasoning one domain at a time, received 
 
 > [!TLDR]
 > You cannot read everything: NeurIPS alone received over 30,000 main-track submissions in 2026. Filter in three layers (aggregators say what happened, analysts say what it means, primary sources say what is true), keep 5-7 sources, and run a fixed weekly habit: one digest, one deep post, one paper summarised in five lines, a few flashcards, and a personal eval on any model that claims to be better.
+
+> [!DEF] Primary source (for AI claims)
+> The original publication of a claim by the people who did the work: the paper, the lab's launch post, the model or system card, or the official documentation. Summaries, newsletters and social-media posts are secondary and often drop the conditions under which a result holds.
+
+> [!DEF] Model card (system card)
+> A document a lab publishes with a model describing what it is for, how it was trained and evaluated, its benchmark results with settings, its known limitations and its safety testing. It is the place to check a launch claim's details.
+
+> [!DEF] Retrieval practice (testing effect)
+> The learning-science finding that actively recalling information, for example answering a flashcard or writing a summary from memory, strengthens long-term memory more than re-reading the same material.
+
+> [!DEF] Spaced repetition
+> A study method that reviews each item at gradually increasing intervals, timed for just before it would be forgotten, which retains knowledge with far fewer total reviews than cramming. Flashcard apps schedule this automatically.
 
 ## The problem
 
@@ -2384,6 +2682,12 @@ Monday: AINews mentions "Model Z tops SWE-bench Pro". You note it. Wednesday: yo
 
 > [!TLDR]
 > A review deck for the whole track: practise answering each card out loud in under 30 seconds using a three-part shape (what it is, why it matters now with one number, the caveat). Date your claims ("as of late 2026") and ask sharp questions back; that combination is what makes you the most credible person in the room.
+
+> [!DEF] Vendor-reported result
+> A benchmark score or performance figure published by the company that built the model, measured with settings it chose (effort level, scaffold, number of attempts). It is a claim to be checked against independent evaluations, not a neutral measurement.
+
+> [!DEF] Cost per task
+> The total cost of completing one unit of real work with a model: price per token times all tokens used (input, reasoning and output, across every retry and agent step), divided by the success rate. It, not price per token, decides which model is cheaper.
 
 ## How to use this lesson
 

@@ -4,6 +4,22 @@
 > [!TLDR]
 > AI-lab "ML coding" rounds ask you to build a real component (attention, k-means, BPE, a backward pass) from a blank file in 30–60 minutes. You are judged less on knowing the formula and more on **shapes, numerical stability, vectorization and testing**. This track is 27 drills, each written so you can reproduce it cold.
 
+> [!DEF] ML coding round
+> A technical interview in which you implement a machine-learning component (a layer, a loss, an algorithm, a training loop) from scratch in Python, usually with NumPy or PyTorch, and show that it is correct. Unlike a data-structures round, it is graded on tensor shapes, numerical safety, speed of array code and testing.
+> *Example:* "write causal self-attention in NumPy, then add a KV cache".
+
+> [!DEF] Vectorization
+> Writing array code as whole-array operations (matrix multiplies, element-wise maths, reductions) instead of explicit Python loops over elements, so the work runs inside fast compiled library code.
+> *Example:* `X @ w` instead of a loop that sums `X[i, j] * w[j]` for every `i` and `j`.
+
+> [!DEF] Broadcasting
+> NumPy and PyTorch's rule for combining arrays of different shapes: dimensions are matched from the right, and any dimension of size 1 (or a missing one) is virtually stretched to match the other array, without copying data.
+> *Example:* a `(3, 1)` array plus a `(4,)` array gives a `(3, 4)` array.
+
+> [!DEF] Numerical stability
+> The property of a computation that its floating-point result stays accurate for extreme inputs, instead of overflowing to infinity, underflowing to zero or producing NaN ("not a number"). It is usually achieved by rewriting the formula into an equivalent form that never builds huge or tiny intermediates.
+> *Example:* computing softmax after subtracting the largest input, so `exp` never sees a value above 0.
+
 ## The problem
 
 LeetCode practice trains you to manipulate indices. ML coding rounds test something else: can you turn a formula into **correct tensor code**, prove it is correct, and keep it from blowing up on real numbers?
@@ -113,6 +129,10 @@ check("self-similarity diagonal", np.diag(cosine_sim(A, A)), np.ones(5), atol=1e
 
 ## The four kinds of test
 
+> [!DEF] Invariant (in testing)
+> A property that must hold for every correct output whatever the input, so it can be asserted on random data without knowing the exact answer.
+> *Example:* every row of a softmax output sums to 1; a causal model's output at position 2 does not change when token 5 changes.
+
 | Test | How | Catches |
 |---|---|---|
 | Hand example | 2–3 elements, compute on paper | Wrong formula, wrong axis |
@@ -169,6 +189,21 @@ check("self-similarity diagonal", np.diag(cosine_sim(A, A)), np.ones(5), atol=1e
 
 > [!TLDR]
 > Fit \( \hat y = Xw + b \) by minimizing mean squared error with full-batch gradient descent, with no loop over samples. The gradient is one matrix–vector product, \( \frac{2}{n} X^\top r \). Then check it against the exact least-squares solution.
+
+> [!DEF] Linear regression
+> A model that predicts a real number as a weighted sum of the input features plus a constant, \( \hat y = x^\top w + b \), with the weights \( w \) and bias \( b \) chosen to make predictions close to the targets on training data.
+> *Example:* house price \( = 3000 \times \text{area} + 50000 \).
+
+> [!DEF] Mean squared error (MSE)
+> A loss function for predicting numbers: the average over examples of (prediction minus target) squared. Squaring makes every error positive and punishes large errors much more than small ones.
+> *Example:* errors 1 and 3 give MSE \( (1 + 9)/2 = 5 \).
+
+> [!DEF] Gradient descent
+> An iterative method for minimising a function: compute the slope (gradient) of the loss at the current parameters and take a small step in the opposite direction, repeating until the loss stops falling. "Full-batch" means the gradient is computed on all training examples at every step.
+> *Example:* to minimise \( f(w)=w^2 \) from \( w=4 \) with step 0.1, the next \( w \) is \( 4 - 0.1\cdot 8 = 3.2 \).
+
+> [!DEF] Least squares
+> The problem of choosing parameters that minimise the sum of squared errors of a linear model; it has an exact closed-form solution, so it serves as the ground truth for gradient descent on linear regression.
 
 ## The task
 
@@ -248,6 +283,15 @@ print("w =", w.round(3), "b =", round(b, 3))             # w ≈ [2, -3, 0.5], b
 
 ## Variations & follow-ups the interviewer will ask
 
+> [!DEF] Ridge regression
+> Linear regression with an extra penalty \( \lambda\lVert w\rVert^2 \) added to the loss (L2 regularization), which pulls the weights towards zero to reduce overfitting and keeps the problem solvable when features are collinear.
+
+> [!DEF] Hessian matrix
+> The square matrix of all second derivatives of a scalar function with respect to its parameters; entry \( (i, j) \) is \( \partial^2 L / \partial \theta_i \partial \theta_j \). It describes the curvature of the loss: large eigenvalues mean steep, sharply curved directions.
+
+> [!DEF] Condition number
+> For a symmetric positive matrix, the ratio of its largest to its smallest eigenvalue, \( \kappa = \lambda_{\max}/\lambda_{\min} \). A large value means the problem is stretched: some directions are steep and others flat, so gradient descent is slow and solving equations loses precision.
+
 - **"Solve it in closed form."** Normal equations \( (X^\top X)w = X^\top y \). Use `np.linalg.solve` (or `lstsq`), never `inv`: it is slower and less accurate.
 - **"Add L2 regularization (ridge)."** Add \( \lambda\lVert w\rVert^2 \) to the loss, so the gradient gains \( 2\lambda w \). Do not penalize the bias.
 - **"Make it mini-batch SGD."** Shuffle indices each epoch, take slices of size B, use the same gradient formula with \( n \to B \).
@@ -313,6 +357,20 @@ print(f"lr_max = {lr_max:.3f}; 0.9x converges, 1.1x diverges")
 
 > [!TLDR]
 > Logistic regression is linear regression pushed through a sigmoid and trained with binary cross-entropy. The interview test is stability: `1/(1+exp(-z))` overflows for very negative z and `log(sigmoid(z))` hits `log(0)`. Compute the loss **from logits** as \( \max(z,0) - yz + \log(1+e^{-|z|}) \).
+
+> [!DEF] Logistic regression
+> A linear model for yes/no classification: it computes a weighted sum of the features, \( z = x^\top w + b \), and squashes it through the sigmoid to get the probability that the label is 1.
+> *Example:* spam filter with \( P(\text{spam}) = \sigma(2\cdot\text{num\_links} - 3) \).
+
+> [!DEF] Sigmoid function
+> The S-shaped function \( \sigma(z) = 1/(1+e^{-z}) \) that maps any real number into the open interval (0, 1), with \( \sigma(0) = 0.5 \); it turns a score into a probability.
+
+> [!DEF] Logit
+> The raw, unbounded score a model outputs before it is turned into a probability; for a sigmoid output it equals the log-odds \( \log\frac{p}{1-p} \).
+> *Example:* logit 0 means probability 0.5; logit 2 means about 0.88.
+
+> [!DEF] Binary cross-entropy (BCE)
+> The loss for predicting a probability \( p \) of a 0/1 label \( y \): \( -[y\log p + (1-y)\log(1-p)] \), i.e. minus the log of the probability the model gave to the true label. It is near 0 for confident correct predictions and grows without bound for confident wrong ones.
 
 ## The task
 
@@ -461,6 +519,21 @@ print("accuracy", acc, "| grad", g.round(4))
 > [!TLDR]
 > Softmax turns logits into probabilities, cross-entropy scores the true class. Subtract the row max before `exp` (log-sum-exp trick), compute **log-softmax** directly, and the gradient with respect to the logits is just \( (p - \text{onehot}(y))/n \). This is the most-asked building block in ML coding rounds.
 
+> [!DEF] Softmax
+> A function that turns a vector of \( C \) real scores (logits) into a probability distribution over \( C \) classes: exponentiate each score, then divide by the sum of the exponentials, so outputs are positive and sum to 1 while keeping the scores' order.
+> *Example:* logits [1, 2, 3] become probabilities [0.09, 0.24, 0.67].
+
+> [!DEF] Cross-entropy loss
+> The standard loss for multi-class classification: minus the log of the probability the model assigns to the correct class, averaged over examples. It is 0 when the model is certain and right, and large when it gives the true class low probability.
+> *Example:* probability 0.665 on the true class gives loss \( -\ln 0.665 = 0.408 \).
+
+> [!DEF] Log-sum-exp (LSE)
+> The function \( \operatorname{LSE}(z) = \log\sum_k e^{z_k} \), a smooth version of the maximum. The log-sum-exp trick computes it stably as \( m + \log\sum_k e^{z_k - m} \) with \( m = \max_k z_k \), so no exponential overflows.
+
+> [!DEF] One-hot vector
+> A vector encoding a class label as all zeros except a single 1 at the position of that class.
+> *Example:* class 2 out of 4 classes is [0, 0, 1, 0].
+
 ## The task
 
 Write `log_softmax(Z)`, `softmax(Z)` and `cross_entropy(Z, y)`:
@@ -550,6 +623,9 @@ print("loss", round(loss, 4), "| grad check ok")
 
 ## Variations & follow-ups the interviewer will ask
 
+> [!DEF] Label smoothing
+> A regularization technique for classification that replaces the one-hot training target with a softened one: the true class gets \( 1-\varepsilon+\varepsilon/C \) and every other class gets \( \varepsilon/C \), which discourages the model from becoming over-confident.
+
 - **"Language-model logits `(B, T, V)`?"** Reshape to `(B*T, V)` and labels to `(B*T,)`; shift first so position t predicts token t+1.
 - **"Padding tokens?"** `ignore_index`: drop those rows and average over the remaining ones.
 - **"Label smoothing?"** Target \( q = (1-\varepsilon)\,\text{onehot} + \varepsilon / C \); loss \( -\sum_c q_c \log p_c \); gradient \( p - q \).
@@ -608,6 +684,19 @@ print("ignore_index + smoothing ok")
 
 > [!TLDR]
 > k-means alternates two vectorized steps: assign every point to its nearest center (an `(n, k)` distance matrix plus `argmin`), then move each center to the mean of its points. k-means++ picks initial centers far apart, with probability proportional to squared distance. Handle the two classic edge cases: empty clusters and tiny negative distances.
+
+> [!DEF] k-means clustering
+> An unsupervised method that splits \( n \) unlabelled points into \( k \) groups, each represented by a center point, so that the total squared distance from every point to its own group's center is as small as possible.
+> *Example:* grouping customers by (age, spend) into 3 segments.
+
+> [!DEF] Lloyd's algorithm
+> The standard way to run k-means: repeat two steps until nothing changes: assign each point to its nearest center, then move each center to the mean of the points assigned to it. It always converges, but only to a local optimum that depends on the starting centers.
+
+> [!DEF] k-means++ initialization
+> A way to choose k-means' starting centers: pick the first uniformly at random, then pick each next one at random with probability proportional to its squared distance from the nearest center already chosen, so the starting centers tend to be spread out.
+
+> [!DEF] Inertia (within-cluster sum of squares)
+> The quantity k-means minimises: the sum, over all points, of the squared distance to the center of the cluster the point is assigned to. Lower means tighter clusters.
 
 ## The task
 
@@ -762,6 +851,13 @@ print("centers:\n", C.round(2), "\ninertia:", np.round(hist, 1))
 > [!TLDR]
 > kNN classification is three vectorized lines: an `(m, n)` squared-distance matrix by the expansion trick, `np.argpartition` to grab the k nearest without a full sort, and a scatter-add vote. The follow-ups are about memory (chunking), ties and the choice of k.
 
+> [!DEF] k-nearest neighbours (kNN)
+> A "lazy" learning method with no training step: it stores the labelled training points and predicts for a new point by finding the k training points closest to it (usually by Euclidean distance) and taking their majority label (classification) or average value (regression).
+> *Example:* with k = 3, if the 3 closest emails are spam, spam, not-spam, predict spam.
+
+> [!DEF] Partial sort (argpartition)
+> An operation that finds the k smallest elements of an array without fully sorting it, in linear time on average; `np.argpartition` returns their indices, with the k smallest placed first but in no guaranteed order among themselves.
+
 ## The task
 
 Write `knn_predict(X_train, y_train, X_test, k)`:
@@ -839,6 +935,10 @@ print("kNN matches the loop reference for k = 1, 3, 7")
 - **"Regression?"** Return `y_train[nn_idx].mean(1)` instead of a vote.
 - **"Weighted kNN?"** Weight votes by \( 1/(d + \varepsilon) \): `np.add.at(votes, (rows, nn_lab), 1 / (np.sqrt(d_k) + 1e-12))`.
 - **"Need the neighbours in order?"** Sort only the k selected: `nn_idx[np.arange(m)[:, None], np.argsort(D_k, 1)]`.
+
+> [!DEF] Approximate nearest neighbour search (ANN)
+> Finding points that are very probably among the closest to a query, using a prebuilt index (for example clusters to probe, or a navigable graph) instead of comparing against every stored point, trading a little accuracy (recall) for a large speed-up.
+
 - **"Millions of points?"** Approximate nearest neighbours: IVF or HNSW indexes (Faiss, ScaNN), trading a little recall for orders of magnitude in speed.
 - **"Cosine distance?"** L2-normalize rows first; then ranking by squared Euclidean equals ranking by cosine similarity, because \( \lVert a - b\rVert^2 = 2 - 2\cos(a, b) \).
 
@@ -883,6 +983,19 @@ print("chunked == unchunked")
 
 > [!TLDR]
 > The heart of CART is finding the single best (feature, threshold) split. Sort each feature once, use **cumulative class counts** to get left/right counts at every cut in one shot, and pick the cut that maximizes impurity decrease. Never cut between equal values.
+
+> [!DEF] Decision tree (CART)
+> A model that predicts by asking a sequence of yes/no questions of the form "is feature \( f \le t \)?", each answer sending the example down one branch until a leaf gives the prediction. CART (Classification And Regression Trees) is the standard algorithm that grows such a binary tree greedily, choosing the best single split at each node.
+
+> [!DEF] Gini impurity
+> A measure of how mixed the class labels in a node are: the probability that two labels drawn at random (with replacement) from the node differ, \( 1 - \sum_c p_c^2 \). It is 0 for a pure node and 0.5 for a 50/50 two-class node.
+
+> [!DEF] Entropy
+> A measure of uncertainty of a class distribution, \( -\sum_c p_c \log_2 p_c \) bits: the average number of yes/no questions needed to identify a random label. It is 0 for a pure node and 1 bit for a 50/50 two-class node.
+
+> [!DEF] Information gain (impurity decrease)
+> How much a split reduces impurity: the parent node's impurity minus the size-weighted average impurity of the two children. The best split is the one with the largest gain.
+> *Example:* parent Gini 0.5, children of sizes 2 and 4 with Gini 0 and 0.375 give gain \( 0.5 - \tfrac{4}{6}\cdot 0.375 = 0.25 \).
 
 ## The task
 
@@ -1042,6 +1155,17 @@ print("split finder matches brute force (gini and entropy)")
 > [!TLDR]
 > PCA = center the data, take the SVD \( X_c = U\Sigma V^\top \), and the rows of \( V^\top \) are the principal directions. Explained variance is \( \sigma_i^2/(n-1) \). Use SVD of the data, not an eigendecomposition of \( X^\top X \), and fix the sign ambiguity so results are deterministic.
 
+> [!DEF] Principal component analysis (PCA)
+> A linear dimensionality-reduction method: it finds an ordered set of perpendicular directions (principal components) along which the centered data varies most, and represents each point by its coordinates along the first \( k \) of them.
+> *Example:* 2-D points lying near a line are summarised by one number each, their position along that line.
+
+> [!DEF] Singular value decomposition (SVD)
+> A factorization of any matrix as \( X = U\Sigma V^\top \): \( U \) and \( V \) have orthonormal columns (perpendicular unit vectors) and \( \Sigma \) is diagonal with non-negative "singular values" in decreasing order. It says every linear map is a rotation, then an axis-wise stretch, then another rotation.
+
+> [!DEF] Explained variance ratio
+> The fraction of the data's total variance captured by one principal component: that component's variance divided by the sum over all components. Summing it over the first \( k \) components tells you how much information a \( k \)-dimensional projection keeps.
+> *Example:* ratios [0.90, 0.07, 0.03] mean 2 components keep 97% of the variance.
+
 ## The task
 
 Write `pca(X, k)` returning:
@@ -1182,6 +1306,16 @@ print("explained variance ratio:", ratio.round(3))
 
 > [!TLDR]
 > A gradient check compares your analytic backward pass with central finite differences \( (f(x+\varepsilon) - f(x-\varepsilon))/2\varepsilon \), one coordinate at a time, in float64. With \( \varepsilon \approx 10^{-5} \) a correct gradient gives relative error around \( 10^{-8} \) or smaller; a bug gives \( 10^{-2} \) or worse. Every later backward-pass drill is tested with this tool.
+
+> [!DEF] Gradient checking
+> A test for hand-written backward passes: estimate each partial derivative numerically by nudging one input up and down by a tiny amount and measuring how the output changes, then compare these estimates with the analytic gradient your code computes.
+
+> [!DEF] Central difference
+> A finite-difference estimate of a derivative that evaluates the function on both sides of the point, \( (f(x+\varepsilon) - f(x-\varepsilon))/2\varepsilon \). Its error shrinks like \( \varepsilon^2 \), much faster than the one-sided \( (f(x+\varepsilon) - f(x))/\varepsilon \), whose error shrinks like \( \varepsilon \).
+> *Example:* for \( f(x)=x^2 \) at \( x=3 \) with \( \varepsilon=0.1 \): \( (9.61 - 8.41)/0.2 = 6 \), the exact derivative.
+
+> [!DEF] Vector-Jacobian product (VJP)
+> What a layer's backward pass actually computes: given the gradient of the final loss with respect to the layer's output (\( dy \)), return the gradient with respect to its input, \( dx = J^\top dy \), where the Jacobian \( J \) is the matrix of all partial derivatives of outputs with respect to inputs. \( J \) itself is never built.
 
 ## The task
 
@@ -1350,6 +1484,18 @@ print("sampled check ok")
 > [!TLDR]
 > Implement Linear → ReLU → Linear → softmax cross-entropy by hand: the forward pass caches intermediate values, the backward pass walks the same lines in reverse, one gradient per forward line. Verify every parameter gradient with a numerical check, then train it on a spiral dataset a linear model cannot fit.
 
+> [!DEF] Multilayer perceptron (MLP)
+> A neural network made of a stack of fully connected (linear) layers, \( XW + b \), with a non-linear activation function between them; without the non-linearity the stack would collapse into a single linear map.
+
+> [!DEF] Backpropagation
+> The algorithm that computes the gradient of the loss with respect to every parameter of a network by applying the chain rule layer by layer from the loss back to the input, reusing values cached during the forward pass. Its cost is a small constant multiple of one forward pass.
+
+> [!DEF] Rectified linear unit (ReLU)
+> The activation function \( \text{ReLU}(h) = \max(h, 0) \): it passes positive values unchanged and outputs 0 for negative ones. Its derivative is 1 where \( h > 0 \) and 0 elsewhere, so in the backward pass it acts as an on/off mask.
+
+> [!DEF] Pre-activation
+> A layer's value just before the non-linearity is applied (here \( h = XW_1 + b_1 \)); the value after it (\( a = \text{ReLU}(h) \)) is called the activation.
+
 ## The task
 
 Write `mlp_loss(params, X, y, reg)` returning `(loss, grads)`:
@@ -1488,12 +1634,16 @@ print(f"spiral: final loss {loss:.3f}, train accuracy {acc:.2f}")
 - **"Make it L layers."** Store layers in a list; forward caches `(input, pre-activation)` per layer; backward loops in reverse, passing `dX` down.
 - **"Add mini-batches and momentum or Adam."** Same gradients on a batch; see the Adam drill.
 - **"Use tanh / GELU."** Replace the mask by the local derivative: tanh → \( 1 - a^2 \).
+
+> [!DEF] He initialization
+> A rule for setting a layer's starting weights at random from a normal distribution with mean 0 and variance \( 2/D \), where \( D \) is the number of inputs to the layer; designed for ReLU networks so that the size of activations stays roughly constant from layer to layer.
+
 - **"Why He initialization?"** ReLU zeroes half the inputs, so variance \( 2/D \) keeps activation variance roughly constant across layers (He et al., 2015).
 - **"Write it in PyTorch."** `nn.Sequential(nn.Linear(D, H), nn.ReLU(), nn.Linear(H, C))` + `F.cross_entropy`; `weight_decay` replaces the reg term (note `nn.Linear` stores `W` as `(out, in)`).
 
 > [!PITFALL] Common bugs
 > - `dW1 = dh @ X` or `X @ dh`: shape errors at best, silent nonsense for square shapes. Derive the order from shapes.
-> - Using `a > 0` vs `h > 0` for the mask: equivalent for ReLU, but for leaky ReLU or GELU only the pre-activation is correct.
+> - Using `a > 0` vs `h > 0` for the mask: equivalent for ReLU (and leaky ReLU), but for GELU or SiLU the derivative must be computed from the pre-activation `h`.
 > - Forgetting the `/ N` on `dZ` while the loss is a mean: gradients N times too large.
 > - Regularizing biases, or adding `reg * W` to the gradient but `reg * W²` (no ½) to the loss: grad check catches the factor 2.
 > - Initializing all weights to zero: every hidden unit stays identical (symmetry is never broken).
@@ -1524,6 +1674,16 @@ print(f"spiral: final loss {loss:.3f}, train accuracy {acc:.2f}")
 
 > [!TLDR]
 > A 2-D convolution slides F filters of shape `(C, KH, KW)` over the input. Write the naive 4-loop version first, then **im2col**: unfold every receptive field into a column so the whole convolution becomes one matrix multiply. Output size is \( \lfloor (H + 2P - K)/S \rfloor + 1 \).
+
+> [!DEF] 2-D convolution (conv2d)
+> A neural-network layer that slides a small grid of learned weights (a filter or kernel) across an image and, at each position, outputs the weighted sum of the input values under it, summed over all input channels; each filter produces one output channel. The same weights are reused at every position.
+> *Example:* a 3×3 filter with +1s on the left column and −1s on the right responds strongly to vertical edges.
+
+> [!DEF] Stride and padding
+> Two settings of a convolution: the stride is how many pixels the filter moves between output positions (stride 2 roughly halves the output size), and padding is the number of rows and columns of zeros added around the input border so that edge pixels are covered and the output size can be controlled.
+
+> [!DEF] im2col
+> A technique that turns a convolution into one matrix multiplication: copy every input patch that a filter covers (its receptive field) into a column of a large matrix, reshape the filters into rows, and multiply. It trades extra memory for the speed of highly optimized matrix-multiply code.
 
 ## The task
 
@@ -1625,6 +1785,9 @@ print("im2col matches naive loops")
 
 ## Variations & follow-ups the interviewer will ask
 
+> [!DEF] General matrix multiply (GEMM)
+> The standard library routine that computes \( C \leftarrow \alpha AB + \beta C \) for dense matrices. It is the most heavily optimized operation on CPUs and GPUs, so rewriting other operations (such as convolution) as one GEMM usually makes them much faster.
+
 - **"Backward pass?"** With `cols` cached: \( dw = \sum_n dY_n\, \text{cols}_n^\top \), \( db = \sum dY \), \( d\text{cols} = W^\top dY \), then **col2im** scatter-adds `dcols` back to the padded input. Overlapping windows must **add**, not overwrite.
 - **"Memory cost of im2col?"** `cols` is \( K_H K_W \) times larger than the input (9× for 3×3), the price of turning convolution into GEMM.
 - **"Faster alternatives?"** Winograd (fewer multiplies for 3×3), FFT (large kernels), and implicit GEMM in cuDNN, which never materializes `cols`.
@@ -1704,6 +1867,16 @@ print("conv backward passes the gradient check")
 
 > [!TLDR]
 > Max-pooling keeps the largest value in each window; its backward pass routes each upstream gradient to the **single** input position that won, and zeros elsewhere. Store the argmax in the forward pass, and use a scatter-**add**, because overlapping windows can pick the same input.
+
+> [!DEF] Max pooling
+> A parameter-free downsampling layer in convolutional networks: it slides a small window (e.g. 2×2) over each channel of a feature map and outputs only the largest value in each window, shrinking the spatial size while keeping the strongest responses.
+
+> [!DEF] Argmax
+> The position (index) of the largest element rather than the value itself; on ties, NumPy and PyTorch return the first such position.
+> *Example:* argmax of [3, 7, 7, 1] is 1.
+
+> [!DEF] Scatter-add
+> An array operation that adds values into a target array at given indices, accumulating correctly when the same index appears several times. In NumPy it is `np.add.at(target, indices, values)`; the plain `target[indices] += values` silently keeps only one contribution per repeated index.
 
 ## The task
 
@@ -1841,6 +2014,15 @@ print("max-pool forward/backward ok, including overlapping windows")
 
 > [!TLDR]
 > BatchNorm normalizes each feature using the **batch's** mean and variance, then rescales with learned \( \gamma, \beta \). Training uses batch statistics and updates running averages; evaluation uses the running averages. The backward pass has a compact closed form because every output depends on every input in the batch through the mean and variance.
+
+> [!DEF] Batch normalization (BatchNorm)
+> A neural-network layer that, during training, standardizes each feature (or each channel, for images) using the mean and variance of that feature across the examples in the current mini-batch (the small group of examples processed together in one training step), then applies a learned per-feature scale \( \gamma \) and shift \( \beta \). It makes deep networks train faster and more reliably.
+
+> [!DEF] Running statistics
+> Exponential moving averages of the batch mean and variance that BatchNorm keeps during training (e.g. new = 0.9·old + 0.1·batch value). At evaluation time they replace the batch statistics, so a prediction no longer depends on which other examples share its batch.
+
+> [!DEF] Train mode vs eval mode
+> The two behaviours of layers such as BatchNorm and dropout: in train mode they use randomness or batch statistics and update internal state; in eval (inference) mode they are deterministic and frozen. In PyTorch you switch with `model.train()` and `model.eval()`.
 
 ## The task
 
@@ -1983,7 +2165,7 @@ print("BatchNorm2d per-channel ok")
 > - Writing the backward as only `dout * gamma * inv_std`: that ignores the paths through μ and σ² and fails the gradient check (it is the eval-mode gradient).
 
 > [!DEEP] Deriving the backward
-> Let \( s = 1/\sqrt{\sigma^2 + \varepsilon} \) and \( g_i = d\hat x_i \). Then \( \partial \hat x_i/\partial x_j = s(\delta_{ij} - \tfrac1N) - \tfrac{s}{N}\hat x_i \hat x_j \): the first term is through the centering, the second through the variance (because \( \partial\sigma^2/\partial x_j = \tfrac{2}{N}(x_j - \mu) \) and \( \partial s/\partial \sigma^2 = -\tfrac12 s^3 \)). Summing \( dx_j = \sum_i g_i\,\partial\hat x_i/\partial x_j \) gives the formula. Two sanity checks follow: \( \sum_j dx_j = 0 \) (adding a constant to a feature does nothing) and \( \sum_j dx_j \hat x_j = 0 \) (scaling a feature does nothing). Why BN helps optimization is debated: the original "internal covariate shift" story (Ioffe & Szegedy, 2015) was challenged by Santurkar et al. (2018), who argue it smooths the loss landscape.
+> Let \( s = 1/\sqrt{\sigma^2 + \varepsilon} \) and \( g_i = d\hat x_i \). Then \( \partial \hat x_i/\partial x_j = s(\delta_{ij} - \tfrac1N) - \tfrac{s}{N}\hat x_i \hat x_j \): the first term is through the centering, the second through the variance (because \( \partial\sigma^2/\partial x_j = \tfrac{2}{N}(x_j - \mu) \) and \( \partial s/\partial \sigma^2 = -\tfrac12 s^3 \)). Summing \( dx_j = \sum_i g_i\,\partial\hat x_i/\partial x_j \) gives the formula. Two sanity checks follow: \( \sum_j dx_j = 0 \) (adding a constant to a feature does nothing) and \( \sum_j dx_j \hat x_j \approx 0 \) (scaling a feature does nothing; exactly 0 when \( \varepsilon = 0 \)). Why BN helps optimization is debated: the original "internal covariate shift" story (Ioffe & Szegedy, 2015) was challenged by Santurkar et al. (2018), who argue it smooths the loss landscape.
 
 > [!REMEMBER]
 > - Train: batch stats + running-average update; eval: running stats only.
@@ -1994,7 +2176,7 @@ print("BatchNorm2d per-channel ok")
 - Over which axes does BatchNorm compute statistics for (N, D) and for (N, C, H, W)? :: Axis 0 (per feature) for (N, D); axes (0, 2, 3) (per channel) for (N, C, H, W).
 - What does PyTorch's momentum = 0.1 mean for running stats? :: running = 0.9·running + 0.1·batch_stat, with the unbiased variance for running_var.
 - Why is dout·γ·inv_std the wrong training-mode gradient? :: It ignores that μ and σ² depend on x; it is only correct in eval mode.
-- Name two invariants of the BatchNorm input gradient. :: Each column of dx sums to 0, and Σ dx ⊙ x̂ = 0 per column.
+- Name two invariants of the BatchNorm input gradient. :: Each column of dx sums to 0, and Σ dx ⊙ x̂ = 0 per column (up to the small ε term).
 
 ### Flashcards
 - BatchNorm forward (train)? :: x̂ = (x − μ_B)/√(σ²_B + ε), y = γx̂ + β; update running stats.
@@ -2008,6 +2190,13 @@ print("BatchNorm2d per-channel ok")
 
 > [!TLDR]
 > LayerNorm normalizes each **token** (row) over its features, so it behaves identically in training and inference and does not care about batch size. RMSNorm drops the mean subtraction and the bias and divides by the root mean square; it is cheaper and is what most modern LLMs (Llama, Mistral, Qwen) use. Both backward passes are one line once you have \( \hat x \).
+
+> [!DEF] Layer normalization (LayerNorm)
+> A normalization layer that standardizes each example (in a transformer, each token's feature vector) separately: subtract the mean of its \( D \) features, divide by their standard deviation, then apply a learned per-feature scale \( \gamma \) and shift \( \beta \). It uses no batch statistics, so it behaves the same in training and inference.
+
+> [!DEF] Root mean square normalization (RMSNorm)
+> A simpler variant of LayerNorm that skips the mean subtraction and the shift: it divides each feature vector by its root mean square \( \sqrt{\operatorname{mean}(x^2)} \) and multiplies by a learned per-feature gain. It is cheaper and is standard in modern large language models.
+> *Example:* the row [3, 4] has root mean square \( \sqrt{(9+16)/2} \approx 3.54 \), so it becomes about [0.85, 1.13] before the gain.
 
 ## The task
 
@@ -2121,11 +2310,15 @@ print("LayerNorm and RMSNorm: forward properties and gradients ok")
 
 - **"PyTorch version?"** `nn.LayerNorm(D)` for the module, or by hand: `(x - x.mean(-1, keepdim=True)) / torch.sqrt(x.var(-1, keepdim=True, unbiased=False) + eps) * w + b`. Note `unbiased=False`.
 - **"Pre-norm vs post-norm?"** Pre-norm `x + f(LN(x))` keeps an identity path through the residual stream and trains stably without warmup tricks; post-norm `LN(x + f(x))` (original Transformer) can reach slightly better quality but is harder to train deep.
+
+> [!DEF] Mixed-precision training
+> Training with most tensors and matrix multiplies in a 16-bit floating-point format (float16 or bfloat16, "bf16") for speed and memory, while keeping numerically sensitive parts (master weights, reductions such as norms, softmax and losses) in 32-bit float.
+
 - **"Mixed precision?"** Compute the statistics in float32 even when activations are bf16; variance of large-magnitude activations overflows or loses precision in half precision.
 - **"QK-norm?"** Applying LayerNorm or RMSNorm to queries and keys per head stabilizes attention logits in large models (e.g. used in some recent LLMs and ViT-22B).
 
 > [!PITFALL] Common bugs
-> - `keepdims` missing: `(B, T, D) - (B, T)` raises, or silently mis-broadcasts when T happens to equal D.
+> - `keepdims` missing: `(B, T, D) - (B, T)` raises, or silently mis-broadcasts when the sizes happen to line up (e.g. B = T = D).
 > - Summing `dgamma` over only axis 0 for a 3-D input: shape `(T, D)` instead of `(D,)`.
 > - `torch.var` defaults to the **unbiased** estimator; LayerNorm uses the biased one.
 > - RMSNorm with a mean subtraction "for safety": that is LayerNorm without a bias, not RMSNorm, and pretrained weights will not match.
@@ -2157,6 +2350,16 @@ print("LayerNorm and RMSNorm: forward properties and gradients ok")
 
 > [!TLDR]
 > Dropout zeroes each activation with probability p during training. **Inverted** dropout divides the survivors by \( 1 - p \) at training time, so the expected activation is unchanged and inference is the identity. The backward pass multiplies by the same mask.
+
+> [!DEF] Dropout
+> A regularization technique (a way to reduce overfitting) for neural networks: during training, each activation is independently set to zero with probability \( p \), so the network cannot rely on any single unit; at inference nothing is dropped.
+
+> [!DEF] Inverted dropout
+> The standard way to implement dropout: the activations that survive are multiplied by \( 1/(1-p) \) during training, so each output's expected value equals its input and the layer can simply be the identity at inference.
+> *Example:* with \( p = 0.5 \), the input [1, 2, 3] might become [2, 0, 6].
+
+> [!DEF] Bernoulli random variable
+> A random variable that equals 1 with probability \( q \) and 0 otherwise, like a biased coin flip; a dropout keep-mask is a grid of independent Bernoulli variables with \( q = 1 - p \).
 
 ## The task
 
@@ -2270,6 +2473,19 @@ print(f"dropped fraction {frac_zero:.4f}; expectation and backward ok")
 > [!TLDR]
 > Adam keeps exponential moving averages of the gradient (m) and squared gradient (v), corrects their startup bias, and steps by \( \text{lr}\cdot \hat m/(\sqrt{\hat v} + \varepsilon) \). AdamW applies weight decay **directly to the weights**, outside that adaptive scaling, which is what "decoupled" means and why it regularizes properly.
 
+> [!DEF] Exponential moving average (EMA)
+> A running average that gives recent values more weight: \( m_t = \beta\, m_{t-1} + (1-\beta)\, x_t \) with \( \beta \) between 0 and 1. Older values fade by a factor \( \beta \) per step, so it roughly averages the last \( 1/(1-\beta) \) values.
+> *Example:* with \( \beta = 0.9 \) it behaves like an average over about the last 10 steps.
+
+> [!DEF] Adam optimizer
+> A gradient-based optimization algorithm that keeps, for every parameter, an EMA of its gradient (momentum, \( m \)) and an EMA of its squared gradient (\( v \)), and steps by \( m/\sqrt{v} \), so each weight gets its own automatically scaled step size of roughly the learning rate.
+
+> [!DEF] Weight decay
+> A regularization method that shrinks every weight towards zero by a small fraction at each training step, \( \theta \leftarrow \theta(1 - \text{lr}\cdot\lambda) \). For plain gradient descent it is equivalent to adding an L2 penalty \( \tfrac{\lambda}{2}\lVert\theta\rVert^2 \) to the loss; for adaptive optimizers such as Adam it is not.
+
+> [!DEF] AdamW
+> Adam with decoupled weight decay: the decay is applied directly to the weights, separately from Adam's per-weight scaled gradient step, instead of being added to the gradient as an L2 term. It is the default optimizer for training transformers.
+
 ## The task
 
 Write an optimizer that updates a dict of NumPy parameter arrays in place:
@@ -2377,6 +2593,10 @@ print("Adam/AdamW: hand values, decoupling, scale invariance, convergence ok", q
 
 - **"Memory cost?"** Two extra tensors per parameter (m and v): with fp32 states that is 8 bytes per parameter, plus fp32 master weights in mixed precision. This is why ZeRO / FSDP shard optimizer state.
 - **"Which parameters get weight decay?"** Usually matrices only; biases, LayerNorm/RMSNorm gains and often embeddings are excluded via parameter groups.
+
+> [!DEF] Gradient clipping
+> A safeguard against exploding updates: before the optimizer step, if the combined length (L2 norm) of all gradients exceeds a threshold, every gradient is scaled down by the same factor so that the norm equals the threshold; the direction is unchanged.
+
 - **"Gradient clipping?"** Clip the **global** norm across all parameters before `step`: `g *= min(1, max_norm / total_norm)`.
 - **"Learning-rate schedule?"** Linear warmup then cosine or linear decay; warmup matters for Adam partly because early \( v \) estimates are noisy (Liu et al., 2020, RAdam).
 - **"SGD with momentum?"** `buf = mu * buf + g; p -= lr * buf` (PyTorch form). Adam's per-weight scaling is what SGD lacks.
@@ -2421,6 +2641,15 @@ print("Adam/AdamW: hand values, decoupling, scale invariance, convergence ok", q
 > [!TLDR]
 > Attention is three lines: scores \( QK^\top/\sqrt{d} \), a masked row-wise softmax, and a weighted sum of \( V \). The interview is won on the details: which axis the softmax runs over, the \( \sqrt{d} \), a causal mask that keeps the diagonal, rows that are fully masked, and a test proving the future cannot leak into the past.
 
+> [!DEF] Scaled dot-product attention
+> The core operation of transformers: each query vector scores every key vector by their dot product divided by \( \sqrt{d} \), a softmax turns each query's scores into weights that sum to 1, and the output for that query is the weighted average of the value vectors.
+> *Example:* if a query's weights over 2 keys are [0.25, 0.75] and their values are 1 and 5, the output is 4.
+
+> [!DEF] Query, key and value (Q, K, V)
+> The three learned linear projections of the input tokens used by attention: a query describes what a position is looking for, a key describes what a position offers to be matched against, and a value is the information a position passes on when it is attended to.
+
+> [!DEF] Causal mask
+> A boolean pattern applied to attention scores before the softmax that lets each position attend only to itself and earlier positions, never later ones; masked scores are set to \( -\infty \) so they get weight exactly 0. It is what lets a language model be trained to predict the next token without seeing it.
 ## The task
 
 Write `attention(Q, K, V, mask=None)` in NumPy.
@@ -2552,6 +2781,10 @@ print("attention: hand example, loop reference, causality, stability ok")
 - **"Now the backward pass."** With \( O = PV \) and \( P = \operatorname{softmax}(S) \): \( dV = P^\top dO \), \( dP = dO\,V^\top \), \( dS = P \odot (dP - \operatorname{rowsum}(dP \odot P)) \), \( dQ = dS\,K/\sqrt{d} \), \( dK = dS^\top Q/\sqrt{d} \). Code and gradient check below.
 - **"Why divide by \( \sqrt{d} \)?"** For independent unit-variance entries, \( q\cdot k \) has variance \( d \). Without the scale, large \( d \) pushes the softmax into a near one-hot regime with vanishing gradients (Vaswani et al., 2017).
 - **"Padding plus causal?"** Combine with AND: `mask = causal_mask(T, T)[None] & key_is_real[:, None, :]` giving `(B, T, T)`.
+
+> [!DEF] FlashAttention
+> A GPU implementation of exact attention that never stores the full \( T \times T \) score matrix: it processes keys in small blocks held in fast on-chip memory, keeping a running maximum and running sum per query row (an "online softmax"). The result is the same as ordinary attention, but with far less memory traffic and \( O(T) \) instead of \( O(T^2) \) extra memory.
+
 - **"Complexity?"** \( O(T_q T_k d) \) time and an \( O(T_q T_k) \) score matrix per head; FlashAttention (Dao et al., 2022) avoids materializing it by tiling with an online softmax.
 
 ```python
@@ -2621,6 +2854,15 @@ print("attention backward matches finite differences")
 > [!TLDR]
 > Multi-head attention projects \( x \) to Q, K, V once, **splits the channel dimension into heads** with a reshape plus a transpose, runs attention per head in one batched matmul, then merges the heads and applies an output projection. The bugs live in the reshapes: `view` in the wrong order mixes heads silently.
 
+> [!DEF] Multi-head attention (MHA)
+> A layer that runs several attention operations ("heads") in parallel on different learned projections of the same input, then concatenates their outputs and mixes them with a final linear projection. Each head can learn a different pattern, e.g. one attends to the previous word and another to the subject of the sentence.
+
+> [!DEF] Attention head
+> One of the parallel attention computations inside multi-head attention. With model width \( C \) and \( H \) heads, each head works on its own contiguous slice of \( d_h = C/H \) channels of the query, key and value projections.
+> *Example:* \( C = 768 \) with 12 heads gives \( d_h = 64 \) channels per head.
+
+> [!DEF] Padding mask (key padding mask)
+> A boolean mask marking which positions in a batch of sequences are filler tokens, added only so that sequences of different lengths fit one rectangular tensor; attention is blocked from using those positions as keys.
 ## The task
 
 Implement `MultiHeadAttention(d_model, n_heads)` as an `nn.Module` without `nn.MultiheadAttention`.
@@ -2750,6 +2992,12 @@ print("MHA: matches nn.MultiheadAttention, SDPA, per-head loop; causal; padding;
 
 ## Variations & follow-ups the interviewer will ask
 
+> [!DEF] Grouped-query attention (GQA)
+> A variant of multi-head attention in which several query heads share one key head and one value head (e.g. 32 query heads but 8 key/value heads). It shrinks the memory needed to store keys and values during generation with little quality loss; with a single shared key/value head it is called multi-query attention (MQA).
+
+> [!DEF] Cross-attention
+> Attention in which the queries come from one sequence and the keys and values from another, e.g. a translation decoder attending to the encoded source sentence; in self-attention all three come from the same sequence.
+
 - **"Use the fused kernel."** Replace the four attention lines with `F.scaled_dot_product_attention(q, k, v, is_causal=True)`; it dispatches to FlashAttention or memory-efficient kernels when available.
 - **"Grouped-query attention (GQA)."** Use `H_kv < H` key/value heads; project K, V to `H_kv * dh`, then `repeat_interleave(H // H_kv, dim=1)` before the matmul (Ainslie et al., 2023). Multi-query attention is \( H_{kv} = 1 \). Both shrink the KV cache by \( H / H_{kv} \).
 - **"Cross-attention."** Q comes from the decoder `x`, K and V from the encoder output `(B, S, C)`; scores become `(B, H, T, S)` and there is no causal mask.
@@ -2791,7 +3039,24 @@ print("MHA: matches nn.MultiheadAttention, SDPA, per-head loop; causal; padding;
 > [!TLDR]
 > A GPT-style block is two residual sublayers: \( x \leftarrow x + \text{Attn}(\text{LN}(x)) \), then \( x \leftarrow x + \text{MLP}(\text{LN}(x)) \). Stack \( L \) of them between token + position embeddings and a final LayerNorm + tied output head, and you have a language model. Prove it works three ways: initial loss \( \approx \ln V \), strict causality, and overfitting one batch.
 
+> [!DEF] Decoder-only transformer (GPT-style model)
+> A language-model architecture made of a stack of identical blocks, each containing causal self-attention and an MLP, that reads a sequence of tokens and outputs, at every position, a probability distribution over the next token. GPT, Llama and most modern LLMs use it.
+
+> [!DEF] Residual connection
+> A shortcut that adds a sublayer's input to its output, \( x \leftarrow x + f(x) \), so the sublayer only has to learn a change to \( x \). The running sum that flows through all blocks is called the residual stream; the identity path lets gradients reach early layers easily.
+
+> [!DEF] Pre-norm vs post-norm
+> Two places to put LayerNorm in a residual block. Pre-norm normalizes the sublayer's input, \( x + f(\text{LN}(x)) \), leaving the residual stream untouched (GPT-2 onwards); post-norm normalizes after the addition, \( \text{LN}(x + f(x)) \) (the original 2017 Transformer). Pre-norm trains deep stacks more stably.
+
+> [!DEF] Token and position embedding
+> Learned lookup tables that turn integers into vectors: the token embedding maps each vocabulary id to a \( C \)-dimensional vector, and the position embedding maps each position \( 0, 1, 2, \dots \) to another vector; adding them gives the transformer's input, which knows both what each token is and where it is.
 ## The task
+
+> [!DEF] Weight tying
+> Reusing the token-embedding matrix \( E \) (shape \( V \times C \)) as the weights of the output layer, so logits are \( x E^\top \). It removes \( V \cdot C \) parameters and links how a token is read in with how it is predicted.
+
+> [!DEF] Gaussian error linear unit (GELU)
+> A smooth activation function, \( \text{GELU}(x) = x\,\Phi(x) \) where \( \Phi \) is the standard normal cumulative distribution; it behaves like ReLU for large \( |x| \) but curves smoothly near 0 and lets small negative values through. It is the usual activation in GPT-style MLPs.
 
 1. `Block(C, H)`: pre-norm causal self-attention + MLP (`C → 4C → C`, GELU), both residual.
 2. `TinyGPT(V, C, H, L, T_max)`: embeddings, `L` blocks, final LayerNorm, output head tied to the token embedding; `forward(idx, targets=None)` returns logits `(B, T, V)` and the mean cross-entropy.
@@ -2931,6 +3196,9 @@ print(f"block params ok, causal Jacobian ok, loss {loss0.item():.3f} (ln V = {ma
 
 ## Variations & follow-ups the interviewer will ask
 
+> [!DEF] SwiGLU
+> A gated MLP used in LLaMA-style transformers: two parallel linear projections of the input are computed, one is passed through the SiLU activation \( z\,\sigma(z) \) and multiplied element-wise with the other (the "gate"), and a third linear layer maps the result back to width \( C \).
+
 - **"Post-norm vs pre-norm?"** The original Transformer used post-norm, `x = LN(x + sublayer(x))`. It needs learning-rate warmup to train deep stacks; pre-norm keeps an identity path from output to input and trains stably (Xiong et al., 2020).
 - **"Make it LLaMA-style."** RMSNorm instead of LayerNorm, RoPE instead of learned positions, SwiGLU MLP `W2(silu(W1 x) * W3 x)` with hidden size about \( \tfrac{8}{3}C \) (keeps parameters equal to the 4C GELU MLP), no biases.
 - **"Add dropout."** After the attention softmax, after each sublayer output (before the residual add), and on the embeddings; call `model.eval()` at inference.
@@ -2979,6 +3247,15 @@ assert 124e6 < gpt2 < 125e6
 > [!TLDR]
 > RoPE encodes position by **rotating** each pair of query/key channels by an angle proportional to the token's position, with a different frequency per pair. Because rotations compose, the dot product of a rotated query and key depends only on their **relative** offset. Implement it in both common layouts (interleaved and half-split) and prove the relative property with a test.
 
+> [!DEF] Positional encoding
+> Any mechanism that tells a transformer where each token sits in the sequence. Attention by itself treats its inputs as an unordered set, so without position information "dog bites man" and "man bites dog" would look the same.
+
+> [!DEF] Rotary position embedding (RoPE)
+> A positional encoding that, instead of adding a position vector, rotates each pair of query and key channels by an angle equal to the token's position times a fixed per-pair frequency. Because rotations compose, the attention score between two tokens then depends on their relative distance, not their absolute positions.
+> *Example:* a pair with frequency 1 at position 3 is rotated by 3 radians.
+
+> [!DEF] Interleaved vs half-split layout (RoPE)
+> Two conventions for which channels form a rotated pair: interleaved pairs neighbours \( (x_0, x_1), (x_2, x_3), \dots \) (RoFormer paper, Meta's LLaMA code), while half-split pairs channel \( i \) with channel \( i + d/2 \) (GPT-NeoX, Hugging Face). They are equivalent up to a fixed reordering of channels, but weights trained with one break under the other.
 ## The task
 
 Write `rope(x, pos, base=10000)` in NumPy.
@@ -3133,6 +3410,16 @@ print("RoPE: hand, identity at 0, norms, matrix reference, relative property, la
 > [!TLDR]
 > Byte-pair encoding starts from the 256 byte values and repeatedly **merges the most frequent adjacent pair** into a new token, recording each merge. Encoding replays those merges on new text in the order they were learned. Byte-level BPE (GPT-2 onward) can encode any string, so `decode(encode(s)) == s` is the first test.
 
+> [!DEF] Tokenization
+> The step that converts text into a sequence of integer ids (tokens) from a fixed vocabulary before a language model sees it, and back again afterwards. Tokens are usually sub-word pieces: common words get one token, rare words are split into several.
+> *Example:* "unhappiness" might become ["un", "happiness"].
+
+> [!DEF] Byte-pair encoding (BPE)
+> A tokenizer-training algorithm: start with single symbols (in byte-level BPE, the 256 possible byte values), then repeatedly find the most frequent pair of adjacent tokens in the training text, add it to the vocabulary as a new token, and record that merge. The ordered list of merges is the tokenizer.
+
+> [!DEF] UTF-8
+> The standard variable-length encoding of Unicode text as bytes: ASCII characters take 1 byte, while accented letters, other scripts and emoji take 2 to 4 bytes. Working on UTF-8 bytes means every possible string can be represented with just 256 base symbols.
+> *Example:* "é" is the two bytes 0xC3 0xA9.
 ## The task
 
 Write a class `BPE` in plain Python:
@@ -3265,6 +3552,9 @@ print(f"BPE ok: {len(tok.merges)} merges, corpus {len(corpus.encode())} bytes ->
 
 ## Variations & follow-ups the interviewer will ask
 
+> [!DEF] Pre-tokenization
+> Splitting raw text into chunks (roughly words, numbers, punctuation runs and whitespace) with a regular expression before BPE runs, so that merges never cross chunk boundaries and tokens like "dog." or "the cat" cannot form.
+
 - **"Merges cross word boundaries."** Pre-tokenize with a regex (GPT-2 splits letters, digits, punctuation and whitespace runs; it needs the `regex` module for `\p{L}`), train on chunk **frequencies**, and encode chunk by chunk. Sketch below.
 - **"Training is slow."** Naive training is \( O(N \cdot M) \) for \( N \) bytes and \( M \) merges. Keep pair counts and their positions, update only neighbours of each merge, and pop the max from a heap: roughly \( O(N \log N) \) overall (what Hugging Face `tokenizers` does).
 - **"Special tokens."** Split the input on special strings like `<|endoftext|>` first, map them straight to reserved ids, and never let merges see them.
@@ -3332,6 +3622,19 @@ assert tc.decode(tc.encode("the thermal fox")) == "the thermal fox"
 > [!TLDR]
 > Decoding turns next-token logits into a choice. **Temperature** rescales logits (sharper or flatter), **top-k** keeps the k most likely tokens, **top-p** (nucleus) keeps the smallest set whose probability reaches p. Implement all three as logit filters that set removed tokens to \( -\infty \), then sample from the renormalized softmax, vectorized over the batch.
 
+> [!DEF] Decoding (text generation)
+> The procedure that turns a language model's next-token probabilities into actual text, one token at a time: pick a token, append it to the input, run the model again. Greedy decoding always picks the most likely token; sampling draws one at random from the (possibly reshaped) distribution.
+
+> [!DEF] Temperature
+> A sampling knob \( T > 0 \) that divides the logits before the softmax: \( T < 1 \) makes the distribution sharper (more predictable text), \( T > 1 \) flatter (more varied text), and \( T \to 0 \) approaches greedy decoding.
+> *Example:* probabilities [0.5, 0.3, 0.15, 0.05] become about [0.69, 0.25, 0.06, 0.01] at \( T = 0.5 \).
+
+> [!DEF] Top-k sampling
+> Sampling only from the \( k \) most probable tokens: all other tokens get probability 0 and the remaining \( k \) are renormalized to sum to 1.
+
+> [!DEF] Top-p (nucleus) sampling
+> Sampling only from the smallest set of most-probable tokens whose probabilities add up to at least \( p \), renormalized; the set is small when the model is confident and large when it is unsure.
+> *Example:* with probabilities [0.5, 0.3, 0.15, 0.05] and \( p = 0.7 \), only the first two tokens remain, as [0.625, 0.375].
 ## The task
 
 Write in NumPy:
@@ -3347,6 +3650,10 @@ p_i(T) = \frac{e^{z_i/T}}{\sum_j e^{z_j/T}}, \qquad \text{nucleus} = \text{small
 $$
 
 Here \( z_i \) are the logits, \( T \) is the temperature (\( T<1 \) sharpens, \( T>1 \) flattens, \( T \to 0 \) is greedy), and \( p_{\text{top}} \) is the top-p threshold.
+
+> [!DEF] Inverse-CDF sampling
+> A way to draw from a discrete distribution with one uniform random number: build the running total of the probabilities (the cumulative distribution function, CDF), draw \( u \) uniformly in [0, 1), and return the first index whose running total exceeds \( u \).
+> *Example:* probabilities [0.5, 0.3, 0.2] have CDF [0.5, 0.8, 1.0]; \( u = 0.65 \) picks index 1.
 
 > [!KEY] Hints
 > - Order: temperature, then top-k, then top-p (Hugging Face's default order). Each is a mask on logits; softmax happens once at the end.
@@ -3501,6 +3808,14 @@ np.testing.assert_allclose(np.bincount(ids, minlength=4) / N, p, atol=0.005)
 > [!TLDR]
 > Beam search keeps the **B best partial sequences** by total log-probability, expands each by every token, and keeps the best B again. Finished hypotheses (that emitted EOS) leave the beam; length normalization stops it preferring short outputs. Test it against brute force on a tiny model, where a large enough beam must find the exact best sequence.
 
+> [!DEF] Beam search
+> A decoding algorithm that keeps the \( B \) highest-scoring partial outputs (the "beam") at each step instead of only one: it extends every kept sequence by every possible next token, scores the extensions by total log-probability, and keeps the best \( B \) again. \( B = 1 \) is greedy decoding; an unlimited beam is exhaustive search.
+
+> [!DEF] Length normalization
+> Dividing a hypothesis's total log-probability by its length raised to a power \( \alpha \) (\( |y|^\alpha \)) before comparing hypotheses. Without it, every extra token adds a negative log-probability, so search unfairly prefers short outputs.
+
+> [!DEF] BOS and EOS tokens
+> Special vocabulary entries marking the beginning of sequence (BOS), fed in to start generation, and the end of sequence (EOS), which the model emits to say the output is complete.
 ## The task
 
 Write `beam_search(log_prob_fn, bos, eos, beam_size, max_len, alpha=0.0)` in NumPy.
@@ -3670,6 +3985,14 @@ print("beam search: hand example, exhaustive equality (20 models x 3 alphas), gr
 > [!TLDR]
 > In a causal transformer, the keys and values of past tokens never change, so generation can **cache** them per layer and process only the newest token: each step costs \( O(t) \) instead of re-running the whole \( O(t^2) \) prefix. The one test that matters: logits from cached step-by-step decoding must **equal** a full recompute, to floating-point precision.
 
+> [!DEF] Autoregressive generation
+> Producing a sequence one element at a time, where each new token is predicted from all the tokens generated so far and then appended to the input for the next step.
+
+> [!DEF] Key-value cache (KV cache)
+> Memory that stores, for every layer, the attention keys and values already computed for earlier tokens during autoregressive generation, so each new step computes keys and values only for the newest token and reuses the rest instead of reprocessing the whole sequence.
+
+> [!DEF] Prefill and decode
+> The two phases of LLM inference: prefill runs the whole prompt through the model in one parallel pass and fills the KV cache; decode then generates one token per step, each step attending to the cache and appending to it.
 ## The task
 
 Build a tiny decoder-only transformer in NumPy (random weights are fine) with one `forward(tokens, cache=None)`:
@@ -3814,6 +4137,10 @@ assert per_token == 2**19
 
 - **"Batch it with prompts of different lengths."** Left-pad prompts so every sequence's next token sits at the same index, pass a padding mask over keys, and compute positions per sequence (`cumsum(mask) - 1`). Serving systems avoid padding altogether with paged caches (vLLM's PagedAttention, Kwon et al., 2023).
 - **"Memory is the bottleneck. Options?"** GQA/MQA (fewer K/V heads), quantized caches (int8/fp8), sliding-window attention (cache only the last \( W \) tokens), and cross-layer or latent caches (DeepSeek-V2's MLA caches a low-rank latent per token).
+
+> [!DEF] Memory-bound vs compute-bound
+> A computation is memory-bound when its speed is limited by how fast data can be moved from memory, and compute-bound when it is limited by how fast the processor can do arithmetic. The deciding number is arithmetic intensity: floating-point operations performed per byte read.
+
 - **"Why is decoding memory-bound?"** Each step reads every weight and the whole cache to do one token's worth of math; arithmetic intensity is about 1–2 FLOPs per byte at batch 1, which is why batching many requests raises throughput.
 - **"What about RoPE?"** Rotate each key at its absolute position before writing it to the cache; queries use position `past + i`.
 - **"Beam search with a cache?"** After each step, reorder cache rows with the surviving beams' parent indices (`cache.k[:, parents]` with a beam dimension).
@@ -3854,6 +4181,18 @@ assert per_token == 2**19
 > [!TLDR]
 > LoRA freezes a pretrained weight \( W_0 \) and learns a low-rank update \( \Delta W = \frac{\alpha}{r} BA \) with \( B \) of shape `(out, r)` and \( A \) of shape `(r, in)`. Because \( B \) starts at zero, the model is unchanged at step 0. After training, \( \Delta W \) can be **merged** into \( W_0 \) so inference costs nothing extra.
 
+> [!DEF] Fine-tuning
+> Continuing to train an already pretrained model on a smaller, task-specific dataset so it adapts to the new task while keeping what it learned in pretraining. Full fine-tuning updates every weight; parameter-efficient fine-tuning (PEFT) updates only a small number of added or selected parameters.
+
+> [!DEF] Rank of a matrix
+> The number of linearly independent rows (equivalently, columns) of a matrix: the number of independent directions it can output. A matrix written as a product \( BA \) with inner dimension \( r \) has rank at most \( r \), so it is described by far fewer numbers than a full matrix.
+> *Example:* a 4096×4096 matrix of rank 8 can be stored as 4096×8 and 8×4096 factors, 65,536 numbers instead of 16.8 million.
+
+> [!DEF] Low-rank adaptation (LoRA)
+> A parameter-efficient fine-tuning method that freezes a pretrained weight matrix \( W_0 \) and learns only a low-rank correction \( \frac{\alpha}{r}BA \) added to it, where \( B \) and \( A \) are thin matrices with inner width \( r \) (often 8 to 64).
+
+> [!DEF] Adapter merging
+> Folding a trained LoRA update into the frozen weight, \( W \leftarrow W_0 + \frac{\alpha}{r}BA \), so the layer becomes a plain linear layer again with no extra inference cost; unmerging subtracts the same product to recover \( W_0 \).
 ## The task
 
 Write `LoRALinear(base: nn.Linear, r, alpha, dropout=0.0)` in PyTorch:
@@ -4026,6 +4365,17 @@ print(f"LoRA: identity at init, grads, rank-{r} fit (loss {loss.item():.1e}), me
 > [!TLDR]
 > Both losses are **classification in disguise**. DPO is a logistic loss on "which response is preferred", where the logit is \( \beta \) times the difference of policy-vs-reference log-ratios. InfoNCE is cross-entropy over an \( N\times N \) similarity matrix whose correct "class" for row \( i \) is column \( i \). The hard part of DPO is computing **sequence log-probabilities** correctly: shift by one and mask the prompt and padding.
 
+> [!DEF] Direct preference optimization (DPO)
+> A method for aligning a language model with human preferences directly from pairs of responses (one preferred, one rejected) to the same prompt, without training a separate reward model or running reinforcement learning. Its loss is a logistic loss that raises the preferred response's probability relative to the rejected one, measured against a frozen reference model.
+
+> [!DEF] Policy and reference model
+> In preference tuning, the policy is the language model being trained, and the reference model is a frozen copy of its starting point. Losses such as DPO compare the two models' log-probabilities so the policy cannot drift arbitrarily far from the reference.
+
+> [!DEF] Contrastive learning
+> Learning embeddings by pulling matching pairs (positives, e.g. an image and its caption) close together and pushing non-matching pairs (negatives) apart, instead of predicting explicit labels.
+
+> [!DEF] InfoNCE loss
+> The standard contrastive loss: for each anchor, a softmax over its similarity to one positive and many negatives (usually the other items in the batch), trained with cross-entropy so the positive gets the highest probability. A temperature \( \tau \) controls how sharp the softmax is.
 ## The task
 
 In PyTorch:
@@ -4039,6 +4389,9 @@ In PyTorch:
 $$
 \mathcal{L}_{\text{DPO}} = -\log \sigma\!\Big(\beta\big[(\log \pi_\theta(y_w\mid x) - \log \pi_{\text{ref}}(y_w\mid x)) - (\log \pi_\theta(y_l\mid x) - \log \pi_{\text{ref}}(y_l\mid x))\big]\Big)
 $$
+
+> [!DEF] Supervised fine-tuning (SFT)
+> Fine-tuning a pretrained language model on example prompts paired with good responses, using the ordinary next-token cross-entropy loss. It usually comes before preference tuning, and the resulting model often serves as the reference model.
 
 Here \( y_w \) and \( y_l \) are the chosen and rejected responses, \( \pi_\theta \) the policy being trained, \( \pi_{\text{ref}} \) the frozen reference (usually the SFT model), \( \sigma \) the logistic sigmoid, and \( \beta \) controls how far the policy may move from the reference (Rafailov et al., 2023).
 
@@ -4203,6 +4556,18 @@ print("DPO: ln2, hand value, stability, gradient sign; seq log-probs; InfoNCE: l
 > [!TLDR]
 > ROC-AUC is the probability that a random positive is scored above a random negative, computable in \( O(n\log n) \) from **ranks** (ties count one half). Precision@k asks how many of the top k are relevant; NDCG@k also rewards putting the **most** relevant items **first**, normalized by the best possible ordering. Every one of them has a tie or empty-case trap.
 
+> [!DEF] ROC curve
+> A plot that shows how a scoring classifier trades off its two error rates as the decision threshold moves from high to low: the true positive rate (fraction of positives scored above the threshold) against the false positive rate (fraction of negatives scored above it).
+
+> [!DEF] Area under the ROC curve (ROC-AUC)
+> A threshold-free quality score for a binary classifier: the area under its ROC curve, which equals the probability that a randomly chosen positive example gets a higher score than a randomly chosen negative one (ties count one half). 0.5 is random guessing, 1.0 is perfect ordering.
+
+> [!DEF] Precision@k
+> A ranking metric: the fraction of the top \( k \) items returned by a system that are actually relevant.
+> *Example:* if 3 of the top 4 search results are relevant, precision@4 = 0.75.
+
+> [!DEF] Normalized discounted cumulative gain (NDCG)
+> A ranking metric that sums the relevance of the returned items with weights that shrink with rank (\( 1/\log_2(i+1) \) at position \( i \)), then divides by the same sum for the best possible ordering, so the result lies between 0 and 1. Unlike precision@k it rewards placing the most relevant items first and supports graded relevance (0, 1, 2, 3...).
 ## The task
 
 In NumPy, no scikit-learn:
@@ -4337,6 +4702,9 @@ print("AUC: hand, pairs, trapezoid, invariances; precision@k; NDCG hand, batched
 
 ## Variations & follow-ups the interviewer will ask
 
+> [!DEF] Average precision (AP, PR-AUC)
+> A summary of the precision–recall trade-off of a ranked list: the average of precision@k taken at each position \( k \) where a relevant (positive) item appears. Its mean over queries is called mean average precision (MAP).
+
 - **"PR-AUC / average precision?"** \( \text{AP} = \frac{1}{n_+}\sum_{k:\,y_k = 1} \text{precision@}k \) over the ranked list. Prefer it to ROC-AUC under heavy class imbalance: ROC-AUC can look excellent while precision at useful thresholds is poor.
 - **"Recall@k, MRR, hit rate?"** Recall@k divides hits by the number of relevant items; MRR averages \( 1/\text{rank} \) of the first relevant item; HR@k is "any hit in the top k".
 - **"Linear or exponential gain in NDCG?"** \( 2^{\text{rel}} - 1 \) (Burges et al., 2005) emphasizes highly relevant items; linear gain \( \text{rel} \) is also common. Always state which one, since numbers are not comparable.
@@ -4379,6 +4747,16 @@ print("AUC: hand, pairs, trapezoid, invariances; precision@k; NDCG hand, batched
 > [!TLDR]
 > AI-generated ML code usually **runs**: shapes line up, the loss is a finite number, and the bug is silent. Review it with a fixed checklist (shapes, axes, numerics, masks and shifts, train/eval state, the optimizer loop, the data pipeline), then **write the one test that would fail** if the suspected bug were real. Ten seeded bugs below, each with the test that exposes it.
 
+> [!DEF] Silent bug
+> A defect that produces no error, crash or obviously broken output: the code runs and the loss is a finite, often decreasing number, yet the computation is not what was intended. Most ML bugs are of this kind.
+> *Example:* a softmax normalized over the batch axis instead of the class axis.
+
+> [!DEF] Seeded bug
+> A bug deliberately planted in otherwise working code, used to practise code review or to check that a test suite is strong enough to catch it.
+
+> [!DEF] Data leakage
+> Any path by which information from the evaluation (test) data, or from the future, reaches the model or its preprocessing during training, making reported metrics better than real-world performance.
+> *Example:* standardizing features with a mean computed over the training and test sets together.
 ## The problem
 
 Interviewers increasingly hand you code ("this was written by a model, is it right?") and score how fast you find what is wrong and how you prove it. Day to day, you will review far more ML code than you write.

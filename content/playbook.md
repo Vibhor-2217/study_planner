@@ -4,6 +4,18 @@
 > [!TLDR]
 > Your study system is better than most people's: patterns, spaced re-solves, design fundamentals and a dated plan. What is missing is everything *outside* studying that actually produces offers: an application pipeline, early mocks, behavioural stories, a resume that positions one year of experience, and a sensible order of companies. Fix those this week, and trim ML breadth until February.
 
+> [!DEF] Application pipeline
+> The set of job applications you have in progress at once, each moving through stages (applied, recruiter call, screen, final interviews, offer). Keeping several in flight means interview practice and offers arrive steadily instead of one at a time.
+
+> [!DEF] Referral
+> A recommendation submitted by someone who already works at a company, flagging you to its recruiters; referred applications are much more likely to be read and reach an interview than cold ones.
+
+> [!DEF] Levelling
+> The company's decision about which seniority level to hire you at (for example entry level versus mid level), which sets your title, pay band and the difficulty of the interview bar.
+
+> [!DEF] Frontier lab
+> One of the handful of AI companies training the most capable general-purpose models, such as OpenAI, Anthropic and Google DeepMind.
+
 This lesson is written for you specifically: about 1 year of experience (6-month internship plus 6 months full-time), C++ for DSA, restarting DSA and system design, learning ML from zero, about 40 hours a week, away 23–30 December, aiming for "somewhat ready" by mid-January and, eventually, a top AI or tech company.
 
 ## What you are doing right
@@ -20,6 +32,9 @@ This lesson is written for you specifically: about 1 year of experience (6-month
 - **Side projects.** Anthropic's careers page literally says: if you have done independent research, written a thoughtful blog post or contributed to open source, "put that at the top of your resume" ([Anthropic careers, accessed 9 Dec 2026](https://www.anthropic.com/careers)).
 
 ## What is going wrong, in priority order
+
+> [!DEF] Onsite (interview loop)
+> The final round of interviews, usually four to six back-to-back sessions of coding, design and behavioural questions, held in person or by video; still called "onsite" even when remote. A full set of these rounds is the "loop".
 
 > [!KEY] Studying is not the bottleneck
 > Offers come from a pipeline of real interviews, and each stage takes about a week or more to schedule. If you start applying on 17 January, your first real loop is in February at the earliest. The single biggest fix is to start the pipeline now, in parallel with study.
@@ -89,11 +104,29 @@ This lesson is written for you specifically: about 1 year of experience (6-month
 > [!TLDR]
 > Every top company still tests coding, but the mix has split in two: **classic loops** (Google, Meta, Microsoft) with LeetCode-style rounds and, increasingly, one AI-assisted or code-comprehension round; and **practical loops** (OpenAI, Anthropic, NVIDIA's team loops) that ask you to build, debug or go deep in a domain. Across all of them the rubric is the same four things: problem solving, code, verification and communication.
 
+> [!DEF] Online assessment (OA)
+> An automated, timed coding test taken on a platform such as HackerRank or CodeSignal early in the process; your code is scored by hidden test cases, with no live interviewer.
+
+> [!DEF] Phone screen
+> A short live technical interview, usually 45 to 60 minutes over video with a shared editor, used to decide whether you advance to the final loop.
+
+> [!DEF] Hiring committee
+> A group of experienced employees, usually not your interviewers, who read the written feedback from all your rounds and make or recommend the hire decision and level.
+
+> [!DEF] Team matching
+> A stage after passing the interviews, used by Google and some others, where you talk with managers of teams that have open roles until one of you picks the other; the offer is finalised only after a match.
+
 ## The problem
+
+> [!DEF] AI-assisted interview
+> A coding interview in which the candidate may use an AI coding assistant during the round, and is graded partly on how well they direct it, read and test its output, and take responsibility for the final code.
 
 "How does company X interview?" has no single answer: it changes by team, level and year. In 2025–26 the biggest change was AI. [Meta](https://www.404media.co/meta-is-going-to-let-job-candidates-use-ai-during-coding-tests/) and [Google](https://africa.businessinsider.com/careers/internal-docs-reveal-how-google-is-shaking-up-its-interview-process-with-ai/rym5b8q) began letting candidates use an AI assistant in some coding rounds, while others (Anthropic's live interviews, unless stated) ban it.
 
 ## The picture
+
+> [!DEF] Research engineer (RE)
+> An engineering role at an AI lab that builds and runs the code behind research experiments (training pipelines, evaluation, scaling), sitting between a software engineer and a research scientist; interviews add ML fundamentals to coding.
 
 ```diagram
 {"type":"matrix","title":"What each loop emphasises (early-career SWE / RE)","rows":["Google L3","DeepMind RE","Meta E3/E4","Microsoft","NVIDIA","OpenAI","Anthropic"],"cols":["LeetCode","Build / debug","AI allowed","Design","Values round"],
@@ -118,6 +151,9 @@ Sources for the matrix (each company has its own lesson with details): [Google C
 ```
 
 ## The common rubric
+
+> [!DEF] Rubric
+> The written scoring guide interviewers use to rate a candidate: the criteria being judged and what weak, acceptable and strong performance looks like for each.
 
 Meta's candidate guide spells out what most companies grade in coding ([Meta Full Loop Interview Guide, PDF copy](https://d3no4ktch0fdq4.cloudfront.net/public/course/files/Meta_SWE_full_loop_guide.pdf)):
 
@@ -167,6 +203,15 @@ OpenAI says the same in its own words: "well-designed solutions to the challenge
 > [!TLDR]
 > Google's early-career loop is still mostly coding plus one Googleyness and Leadership round, judged as a packet by a hiring committee, followed by team matching. In 2025–26 Google added in-person rounds for many roles and began piloting AI-assisted "code comprehension" interviews. Google DeepMind runs a separate four-stage process; its research-engineer loops add ML fundamentals and maths to coding where the code must actually run.
 
+> [!DEF] Googleyness and Leadership (G&L)
+> Google's behavioural interview round, which looks for comfort with ambiguity, humility, collaboration, doing the right thing and leading without a formal title, assessed through stories from your past work.
+
+> [!DEF] Interview packet
+> The bundle a hiring committee reviews: your resume, every interviewer's written notes and scores, and any referral or recruiter comments. At Google the committee decides from this packet alone.
+
+> [!DEF] Google level (L3)
+> Google's numbered seniority ladder for engineers; L3 is the entry level for new graduates and early-career engineers (titled Software Engineer II), L4 is the next step up, and L5 is senior.
+
 ## Google: the loop
 
 ```diagram
@@ -214,6 +259,9 @@ Candidate-report guides describe research-engineer skills rounds as coding where
 
 ## Google DeepMind in India
 
+> [!DEF] Pre-doctoral researcher
+> A fixed-term research job, typically one to two years, for bachelor's or master's graduates who want research experience before applying to a PhD or a research career; the person works on real projects under senior researchers.
+
 Google DeepMind has a team in Bengaluru ("GDM India"). Its **Pre-Doctoral Researcher** role is a 24-month fixed-term role for bachelor's graduates with some research experience (open source, lab work, internships or publications); a "2026 Starts" posting appeared in late 2025 ([posting mirror, cake.me](https://www.cake.me/companies/Google/jobs/142798918797664966-pre-doctoral-researcher-university-graduate-2026-20173d6bed83559a4d05a853437963)). Whether a 2027-start round opens, and whether working engineers are favoured, is **not verified**: check Google Careers for "Pre-Doctoral Researcher" in January. Google's Student Researcher programme requires current enrolment, so it is not for you.
 
 > [!INTERVIEW] Googleyness and Leadership
@@ -245,6 +293,15 @@ Google DeepMind has a team in Bengaluru ("GDM India"). Its **Pre-Doctoral Resear
 
 > [!TLDR]
 > Meta's loop is fast coding (about two problems in about 40 minutes), a behavioural round, and system design from E4. Since October 2025 one of the two onsite coding rounds is **AI-enabled**: 60 minutes in a multi-file CoderPad project with an AI assistant, graded on how you direct and verify the AI. From India, Meta engineering roles exist but are far fewer than Google's or Microsoft's.
+
+> [!DEF] Meta level (E3, E4)
+> Meta's engineering seniority ladder: E3 is the new-graduate level, E4 is the next (early-career engineer with some industry experience), and E5 is senior. System design rounds are added from E4.
+
+> [!DEF] CoderPad
+> A browser-based shared coding environment used in live interviews, where the candidate and interviewer see the same editor and, depending on settings, can run code.
+
+> [!DEF] Verification (coding interview)
+> The rubric criterion for checking your own work: choosing test cases, tracing code by hand or running it, and finding and fixing your own bugs before the interviewer points them out.
 
 ## The loop
 
@@ -307,7 +364,19 @@ Meta's early-career levels are E3 (new grad) and E4; system design appears from 
 > [!TLDR]
 > Microsoft's process is the most openly documented of the big companies: code in your strongest language in a tool that compiles and runs, test what you write, know your sorting and big-O, and show a growth mindset in STAR stories. Microsoft has very large engineering centres in India, and Microsoft Research India's Research Fellows programme is a genuine research route for recent graduates.
 
+> [!DEF] Growth mindset
+> The belief, popularised by psychologist Carol Dweck, that abilities grow through effort, feedback and learning from mistakes rather than being fixed; Microsoft uses it as a core cultural value and probes for it in interviews.
+
+> [!DEF] As-appropriate interview (AA)
+> Microsoft's final interview in a loop, held with a senior engineer or manager only if earlier rounds went well, and reported to weigh heavily in the decision; it mixes technical and judgement questions.
+
+> [!DEF] Letter of recommendation (LoR)
+> A written statement from someone who has supervised or taught you, such as a manager or professor, describing your abilities and work with specific examples; research programmes often weigh it more than a referral.
+
 ## What Microsoft says it wants
+
+> [!DEF] CAP theorem
+> A result about distributed data stores: when a network failure splits the machines into groups that cannot talk (a partition), the system must choose between consistency (every read sees the latest write) and availability (every request gets an answer).
 
 From Microsoft's official hiring tips ([technical interviewing](https://careers.microsoft.com/v2/global/en/hiring-tips/technical-interviewing.html); [interview tips](https://careers.microsoft.com/v2/global/en/hiring-tips/interview-tips.html)):
 
@@ -380,6 +449,19 @@ A real, long-running route into research for recent graduates ([MSR India Resear
 > [!TLDR]
 > NVIDIA hires team by team, so the loop is built around the team's actual work: C++ depth, concurrency and memory, Linux, GPU and CUDA on compute teams, ML systems on infrastructure teams, plus one or two general coding rounds. Your C++ is a real edge here, and NVIDIA has large engineering sites in India. One small, measured CUDA project would make your resume legible to these teams.
 
+> [!DEF] CUDA kernel
+> A function written in CUDA C++ that runs on an NVIDIA GPU, executed in parallel by thousands of lightweight threads, each typically handling one or a few elements of the data.
+> *Example:* a vector-add kernel where thread i computes `c[i] = a[i] + b[i]`.
+
+> [!DEF] False sharing
+> A multithreading slowdown in which threads on different cores write to different variables that happen to share one cache line (the 64-byte block the CPU caches move as a unit), forcing that line to bounce between the cores' caches.
+
+> [!DEF] Job description (JD)
+> The posting that describes a role's responsibilities and required and preferred skills; for team-built loops it doubles as a close guide to the interview topics.
+
+> [!DEF] Hiring manager (HM)
+> The manager of the team you would join, who owns the open role, usually interviews you, and has a large say in the final decision.
+
 ## How the loop works
 
 NVIDIA does not publish a company-wide process. Candidate-report summaries describe a recruiter screen, a hiring-manager call, a technical screen and three to five interviews built around the team ([TechScreen, Sep 2026](https://techscreen.app/articles/nvidia-technical-interview-process-2026); [Interview Query, Dec 2026](https://www.interviewquery.com/guides/nvidia-software-engineer); both secondary):
@@ -419,6 +501,12 @@ NVIDIA's careers site lists many India roles in Bengaluru, Hyderabad and Pune ([
 
 ## A project that speaks NVIDIA
 
+> [!DEF] Memory-bound and compute-bound
+> Two ways a program can hit its speed limit: memory-bound code spends most of its time waiting for data to be moved to or from memory, while compute-bound code is limited by how fast the processor can do arithmetic. Optimising each needs different fixes.
+
+> [!DEF] Memory coalescing
+> On a GPU, the merging of memory accesses from neighbouring threads into a few wide transactions when those threads read or write consecutive addresses; uncoalesced, scattered accesses waste bandwidth.
+
 Write three CUDA kernels in C++ (a reduction, a matrix transpose, a tiled matrix multiply), benchmark each against a naive version and against a library call, and write up what the profiler showed (memory-bound vs compute-bound, occupancy, coalescing). A free cloud GPU or Colab is enough. This is lesson 14's project 3.
 
 > [!INTERVIEW] "What is false sharing?"
@@ -447,6 +535,18 @@ Write three CUDA kernels in C++ (a reduction, a matrix transpose, a tiled matrix
 
 > [!TLDR]
 > OpenAI publishes its process: résumé review, intro calls, a team-specific skills assessment (pair coding, take-home or technical test), then 4–6 hours of final interviews with 4–6 people, with decisions usually within a week at each step. Coding is practical and multi-part, graded on design, code quality, performance and tests. It explicitly hires for "high potential": people who ramp up fast in a new domain and produce results. At one year of experience, the realistic route is public work plus experience elsewhere first.
+
+> [!DEF] Skills assessment
+> The team-specific technical stage between the first calls and the final interviews, testing the actual skills of the role through a format such as pair coding, a take-home project or a technical test.
+
+> [!DEF] Take-home assignment
+> A coding or analysis task you complete on your own time, usually within a few hours to a few days, and submit for review; it is often discussed in a later interview.
+
+> [!DEF] Pair-coding interview
+> A live interview in which you and an engineer work on a problem together in a shared editor, as on a real team, with the interviewer giving context and feedback while watching how you build, test and communicate.
+
+> [!DEF] AI residency
+> A fixed-term, paid programme (typically six months to a year) that trains people from other fields, such as software engineering, to do AI research by working on real projects with mentors, often leading to a full-time offer.
 
 ## The published process
 
@@ -484,6 +584,9 @@ The OpenAI Residency was a six-month, full-time, San Francisco programme for peo
 
 ## OpenAI in India
 
+> [!DEF] Applied AI engineer
+> An engineer who builds products on top of existing AI models rather than training new ones, often working with customers to take language-model systems from prototype to reliable, measured, cost-controlled production.
+
 OpenAI lists New Delhi roles such as [Applied AI Engineer](https://openai.com/careers/applied-ai-engineer-delhi-india/) and Applied AI Architect: customer-facing roles that ask for a track record of taking AI systems from prototype to production in enterprises. That is a 2–4 year target, not a 1-year one, but it tells you precisely what to build: production LLM systems with evaluation, reliability and cost discipline.
 
 ```diagram
@@ -519,6 +622,18 @@ OpenAI lists New Delhi roles such as [Applied AI Engineer](https://openai.com/ca
 > [!TLDR]
 > Anthropic says it cares "about what you can do, not where you learned to do it": about half its technical staff had no prior ML experience, and it asks you to put independent research, blog posts and open source at the top of your resume. Interviews run on Google Meet with live coding in Colab or CodeSignal; candidates describe practical, progressively harder build tasks and a standalone values interview. The Fellows programme needs US, UK or Canadian work authorisation, so from India the realistic routes are the Bengaluru office's roles or building a public track record.
 
+> [!DEF] Values interview
+> A dedicated interview round that tests whether your past behaviour and judgement match a company's stated principles, for example honesty, low ego or putting the mission first, through probing questions about real situations.
+
+> [!DEF] AI safety
+> The field of research and engineering aimed at making AI systems reliably do what their developers and users intend and at preventing harmful behaviour, including as systems become more capable.
+
+> [!DEF] Anthropic Fellows Program
+> A funded programme in which engineers and researchers, not necessarily with a PhD or ML background, work on AI safety research projects with Anthropic mentors for several months.
+
+> [!DEF] Work authorisation
+> The legal right to be employed in a particular country, such as citizenship, permanent residency or a work visa; some roles require you to hold it already because the employer will not sponsor a visa.
+
 ## What Anthropic says (primary)
 
 From [anthropic.com/careers](https://www.anthropic.com/careers) and its [AI guidance for candidates](https://www.anthropic.com/candidate-ai-guidance) (updated 10 Jul 2025), accessed 9 Dec 2026:
@@ -551,6 +666,9 @@ Summaries of candidate reports describe ([Interview Query, Nov 2026](https://www
 
 > [!KEY] Anthropic's coding is Python and practical
 > Your DSA is in C++, which is fine for classic loops. For Anthropic (and OpenAI) build Python fluency: classes, dataclasses, dict/heap/deque idioms, `asyncio`, writing tests fast. The Python-for-ML track plus one "build a small system" session a week covers it.
+
+> [!DEF] Calibrated uncertainty
+> Stating how confident you are in a belief so that your confidence matches how often you turn out to be right, and saying plainly where you do not know.
 
 > [!PITFALL] Performing a safety opinion
 > The values round is not a quiz on the "right" view of AI risk. Interviewers listen for honesty, calibrated uncertainty, changing your mind on evidence, and ego-free disagreement. Read their published views, form your own, and say where you are unsure.
@@ -595,6 +713,18 @@ Summaries of candidate reports describe ([Interview Query, Nov 2026](https://www
 
 > [!TLDR]
 > Your best first move is a strong engineering role at a company with real scale or real AI work in India, then a lab in 12–24 months. Five buckets: big tech with large India engineering, AI labs' India offices, research programmes, strong product companies, and AI-native startups. Pick by AI exposure and learning, not only by brand, and verify every opening on the company's own careers page.
+
+> [!DEF] Total compensation (TC)
+> The full yearly value of a job offer: base salary plus bonuses and the yearly value of stock grants, rather than base salary alone; salary sites such as levels.fyi compare companies on it.
+
+> [!DEF] Machine-coding round
+> An interview, common at Indian product companies, in which you build a small working application (such as a parking-lot system) in about 90 minutes, graded on working code, clean structure and extensibility.
+
+> [!DEF] Low-level design (LLD)
+> Designing the classes, interfaces and their relationships inside one component or program, as opposed to high-level design of how separate services and databases fit together.
+
+> [!DEF] AI-native startup
+> A young company whose core product is built on AI models from day one, for example a model developer or an LLM-based application, rather than one adding AI to an existing product.
 
 ## The landscape
 
@@ -660,6 +790,19 @@ Summaries of candidate reports describe ([Interview Query, Nov 2026](https://www
 > [!TLDR]
 > Learning about 30 patterns through about 175 curated problems is the right core, and the evidence agrees: quality and difficulty beat volume. But patterns alone fail in three places: problems that combine patterns, the new practical and AI-assisted rounds, and performing under a clock while talking. Add timed re-solves, a weekly mixed drill, a weekly "build a small system" session, and mocks.
 
+> [!DEF] Problem-solving pattern
+> A reusable algorithmic technique, such as two pointers, sliding window or topological sort, that solves a whole family of interview problems sharing the same underlying structure.
+
+> [!DEF] Correlation coefficient
+> A number from −1 to 1 measuring how closely two quantities move together in a straight-line way: 0 means no linear relationship and 1 a perfect one. Its square is roughly the share of one quantity's variation the other explains.
+> *Example:* a correlation of 0.27 explains only about 7% (0.27²) of the variation.
+
+> [!DEF] Mixed drill
+> A practice session of problems from many different patterns in random order, with no chapter title to hint at the method, so you practise recognising which pattern each problem needs (interleaved practice).
+
+> [!DEF] Spaced re-solve
+> Solving a problem again from a blank editor after growing gaps (for example 1, 3 and 7 days), which turns having seen a solution into being able to produce it.
+
 ## The evidence for a few patterns
 
 - interviewing.io (2024, almost 700 users matched with interview data): problems solved correlated about **0.27** with interview performance; most top performers stopped around **500** problems with marginal gains beyond; and harder problems helped more per problem (in their model about 233 mediums matched the benefit of 100 hards) ([interviewing.io](https://interviewing.io/blog/how-well-do-leetcode-ratings-predict-interview-performance)).
@@ -670,6 +813,10 @@ Summaries of candidate reports describe ([Interview Query, Nov 2026](https://www
 > A correlation of about 0.27 means problem count explains little of who passes. What you do *with* each problem (struggle, name the pattern, re-solve, explain out loud) matters more than how many you touch.
 
 ## The method, as a loop
+
+> [!DEF] Loop invariant
+> A condition about an algorithm's variables that holds before a loop starts and after every iteration; stating it explains why the algorithm is correct and makes variants easy to adapt.
+> *Example:* in a sliding window for "longest substring without repeats", the window never contains a repeated character.
 
 ```diagram
 {"type":"cycle","title":"One pattern, start to finish","center":"per pattern","items":["Learn the template + invariant","3-5 problems, struggle first",{"label":"Re-solve day 1, 3, 7","hl":true},"Mixed drill (interleaved)","Timed, out loud","Mock"],"caption":"The highlighted step is where most people cut corners and where most of the retention comes from."}
@@ -699,6 +846,12 @@ Summaries of candidate reports describe ([Interview Query, Nov 2026](https://www
 4. **Shallow matching.** Recognising "sliding window" without the invariant ("the window always satisfies X") leads to wrong code on variants. Write the invariant in your error log.
 
 ## The weekly practical session (90 minutes, Python)
+
+> [!DEF] Time to live (TTL)
+> A lifetime attached to a stored item, after which it expires and is treated as deleted; caches and key-value stores use it to drop stale data automatically.
+
+> [!DEF] Token bucket
+> A rate-limiting algorithm in which a bucket refills with tokens at a fixed rate up to a maximum; each request spends one token and is rejected or delayed when the bucket is empty, allowing short bursts but a capped average rate.
 
 Pick one per week, write it with tests, in stages:
 
@@ -740,6 +893,18 @@ Pick one per week, write it with tests, in stages:
 
 > [!TLDR]
 > At your level, many loops have no dedicated design round (Google L3, Microsoft entry level), some have one from the next level up (Meta E4, Microsoft SDE-II), and AI labs report design rounds with an LLM flavour. The bar is breadth, not depth: drive requirements, API, data model and a complete simple design, then respond well when the interviewer steers. Six standard case studies plus two AI ones, timed and out loud, is enough.
+
+> [!DEF] System design interview
+> An open-ended interview, usually 45 to 60 minutes, in which you design a large software system from vague requirements and are graded on clarifying needs, choosing components and explaining trade-offs.
+
+> [!DEF] High-level design
+> The big-picture architecture of a system: its main services, databases, caches and queues and how requests and data flow between them, without the internal code structure of each part.
+
+> [!DEF] Deep dive (design interview)
+> The later part of a design interview where you zoom into one or two components, such as the database schema or the cache, and discuss details, scaling limits and failure cases.
+
+> [!DEF] Case study (system design)
+> A standard design problem, such as a URL shortener or chat app, practised end to end as a full mock interview and then compared with a reference solution.
 
 ## Who tests what at your level
 
@@ -784,6 +949,13 @@ Hello Interview's level guide says mid-level candidates should show **breadth**,
 > [!PITFALL] Reading case studies instead of attempting them
 > Reading a reference design feels like progress but builds recognition, not production. Use the start-here routine: 35-minute attempt out loud, then compare.
 
+> [!DEF] Idempotent operation
+> An operation that has the same effect whether it runs once or several times, so retries and duplicate messages cause no extra harm.
+> *Example:* "mark order 42 as paid" is idempotent; "add ₹100 to the balance" is not.
+
+> [!DEF] At-least-once delivery
+> A messaging guarantee that every message will be delivered, but possibly more than once (for example after a retry), so consumers must tolerate duplicates.
+
 > [!INTERVIEW] The sentence that earns design points
 > "I'll use X because requirement Y, and the cost is Z." For example: "I'll put a queue between upload and processing because uploads spike; the cost is at-least-once delivery, so the worker must be idempotent."
 
@@ -810,6 +982,18 @@ Hello Interview's level guide says mid-level candidates should show **breadth**,
 > [!TLDR]
 > "ML interview" means at least five round types: ML coding from scratch, ML fundamentals, ML system design, LLM application design, and research or paper discussions, with inference/serving design for infrastructure roles. At one year of experience and starting ML from zero, the most reachable ML-flavoured role is **AI engineer** (LLM applications, RAG, evals) built on your SWE strengths; research-engineer loops need ML fundamentals and maths you will build through 2027.
 
+> [!DEF] Machine learning engineer (MLE)
+> An engineer who builds and runs systems that train, deploy and monitor machine-learning models in production, covering data pipelines, features, training, evaluation and serving.
+
+> [!DEF] ML system design interview
+> A design interview about an end-to-end machine-learning product, such as a feed ranker or fraud detector: framing the problem, data and features, model choice, offline and online evaluation, serving and monitoring.
+
+> [!DEF] Retrieval-augmented generation (RAG)
+> A way of building an LLM application in which a search step first retrieves relevant passages from your own documents and passes them to the language model, so answers are grounded in those sources.
+
+> [!DEF] Evals (LLM evaluation)
+> Systematic tests of an AI system's quality: a fixed set of inputs with expected answers or grading rules, run after every change and scored automatically or by reviewers, instead of judging by a few hand-picked examples.
+
 ## Four role families
 
 ```diagram
@@ -833,6 +1017,16 @@ Hello Interview's level guide says mid-level candidates should show **breadth**,
 | LLM app design | RAG, tools/agents, evals, guardrails, latency and cost | `genai-llms` RAG 1–2, "Evaluating LLMs"; `sd-case-studies` RAG Q&A |
 | Serving / inference | Batching, KV cache, quantization, GPU utilisation | `genai-llms` "Inference 2"; `ai-frontier` inference frontier |
 | Research discussion | Walk through a paper or your own experiment: question, method, what failed, next step | `ai-frontier` papers lessons; your project write-up |
+
+> [!DEF] Golden set
+> A hand-checked collection of test questions with known correct answers (or source passages), used as a fixed benchmark for an AI system.
+
+> [!DEF] Recall@k
+> A retrieval metric: the fraction of test questions for which a correct passage appears among the top k results the search returns.
+> *Example:* recall@5 = 0.8 means the right passage was in the top 5 for 80 of 100 questions.
+
+> [!DEF] Faithfulness
+> In LLM evaluation, the degree to which a generated answer is supported by the retrieved sources it was given, with no added unsupported claims.
 
 > [!KEY] Evals are the AI-engineer differentiator
 > Anyone can wire a retriever to an LLM. Interviewers listen for how you would know it works: a labelled question set, retrieval metrics (recall@k), answer-level checks (faithfulness, correctness), an error analysis loop, and tracking latency and cost per query. Retrieval and generation fail independently, so measure them separately.
@@ -887,6 +1081,18 @@ You are starting ML from zero in December. By mid-January you can credibly discu
 
 > [!TLDR]
 > Every company has a behavioural round, and AI labs add a values or mission round that can veto a strong technical performance. They listen for the same things in different words: ownership, honesty about failure, changing your mind on evidence, disagreeing without ego, and a real (not performed) understanding of the mission. Build a bank of 6–8 stories now, each mapped to several themes.
+
+> [!DEF] STAR method
+> A four-part structure for telling a true work story in a behavioural interview: Situation (brief context), Task (your responsibility), Action (what you did and why) and Result (the outcome, measured if possible).
+
+> [!DEF] Story bank
+> A prepared set of about 6 to 8 true, rehearsed work stories, each mapped to several common question themes so that together they cover most behavioural questions.
+
+> [!DEF] Emergent leadership
+> Leading without a formal title: stepping up to coordinate, unblock or improve something when the situation needs it, then stepping back. Google looks for it in early-career candidates.
+
+> [!DEF] Mission (company)
+> An organisation's stated long-term purpose, such as an AI lab's goal for how advanced AI should be built and deployed; mission questions test whether you understand it and have an honest view of it.
 
 ## Same round, different names
 
@@ -955,6 +1161,18 @@ AI labs will ask why you want to work on AI at *this* lab. Prepare from primary 
 > [!TLDR]
 > Referrals and direct notes to hiring managers beat cold applications per attempt, though cold applications still produce many hires through sheer volume. Build a one-page resume whose top third says "engineer who ships and measures", ask warm contacts for referrals with a paste-ready blurb, email hiring managers with common ground, proof and a small ask, and build three public projects mapped to this app's ML tracks.
 
+> [!DEF] Warm referral
+> A referral from someone who actually knows you or your work and can vouch for you; a cold referral, from a stranger who has never discussed your work, carries much less weight.
+
+> [!DEF] Cold outreach
+> Contacting someone you have no prior connection with, such as a hiring manager, by email or message to ask for a conversation or consideration.
+
+> [!DEF] Inbound application
+> An application submitted directly through a company's careers site or job board without a referral or recruiter contact.
+
+> [!DEF] Portfolio project
+> A self-directed, public piece of work (code, results and a write-up) built to show specific skills to employers, ideally with a measured outcome others can reproduce.
+
 ## What the data says about channels
 
 ```diagram
@@ -977,6 +1195,9 @@ AI labs will ask why you want to work on AI at *this* lab. Prepare from primary 
 - **Bullets as outcomes:** Laszlo Bock's (Google's former SVP of People Operations) formula: *accomplished [X] as measured by [Y], by doing [Z]*.
 - **Projects section:** three projects, each with a one-line result and a link. Anthropic asks for independent work at the top; put your best project near the top if it is stronger than your job bullets.
 - **Draft it yourself, then refine with AI**: that is literally Anthropic's published guidance.
+
+> [!DEF] p95 latency
+> The 95th-percentile response time: 95% of requests finish faster than this value, so it captures the slow experiences that an average hides.
 
 | Before | After (fill in your real numbers) |
 |---|---|
@@ -1006,6 +1227,10 @@ AI labs will ask why you want to work on AI at *this* lab. Prepare from primary 
 Send one polite follow-up after about a week; then stop.
 
 ## Three portfolio projects, mapped to this app
+
+> [!DEF] Ablation
+> An experiment that removes or changes one component of a system while keeping everything else fixed, to measure how much that component contributes.
+> *Example:* running the same RAG evaluation with the reranker on and off.
 
 ```diagram
 {"type":"matrix","title":"Who each project speaks to","rows":["P1 Eval-first RAG","P2 GPT + experiment","P3 C++/CUDA inference"],"cols":["AI-eng roles","Lab RE","NVIDIA","Big tech SWE"],
@@ -1048,6 +1273,18 @@ Each: public repo, tests, a results table in the README, an 800–1,500-word wri
 
 > [!TLDR]
 > Sequence companies from practice to strong to dream so that real interview reps come before the interviews that matter most, and so that offers land within a couple of weeks of each other. Apply to the practice tier before the break, strong-tier with referrals around the 17 January checkpoint, and dream-tier in late January to early February for loops in late February and March.
+
+> [!DEF] Application wave
+> A batch of job applications sent together to one tier of companies, timed so that its interviews happen in a planned window relative to the other batches.
+
+> [!DEF] Company tier
+> A grouping of target companies by how much an offer matters to you: practice tier (companies you would join, with fast loops, used for early real reps), strong tier, and dream tier (the hardest, most wanted roles).
+
+> [!DEF] Offer deadline
+> The date by which a company asks you to accept or decline its offer; aligning deadlines across companies is what lets you compare offers side by side.
+
+> [!DEF] Post-mortem
+> A short, blame-free written review after something goes wrong, such as a failed interview, recording what happened, why, and what you will change next time.
 
 ## The calendar
 
@@ -1120,6 +1357,19 @@ Each: public repo, tests, a results table in the README, an 800–1,500-word wri
 
 > [!TLDR]
 > Interview outcomes are noisy even for strong candidates, and experience with real interviews is associated with passing more. Mocks are how you buy that experience cheaply: score each one against a fixed rubric, log the specific failure, drill it, and re-test. Start this weekend with a solo timed mock; add human mocks from early January.
+
+> [!DEF] Mock interview
+> A practice interview run under real conditions: timed, spoken aloud, ideally with another person as interviewer, and scored afterwards against a rubric so you get feedback.
+
+> [!DEF] Peer mock
+> A mock interview swapped with a friend or colleague, where each takes a turn as interviewer, reading a prepared problem, giving limited hints and scoring the other.
+
+> [!DEF] Interview noise
+> The random variation in interview outcomes that is not explained by skill, such as the particular question, the interviewer or how you felt that day; it means one result says little, while a pattern across many says a lot.
+
+> [!DEF] Self-selection bias
+> A distortion in survey or study results that arises because the people who chose to take part differ systematically from everyone else, so the findings may not apply to the wider group.
+> *Example:* candidates who answer an interview-prep survey may be unusually motivated.
 
 ## What the evidence says
 
@@ -1197,7 +1447,25 @@ This mirrors Meta's published criteria; add "time to working solution" in minute
 > [!TLDR]
 > Compare offers on monthly in-hand pay, guaranteed first-year cash and four-year value including stock, not on headline CTC. Get the level right first, because one level outweighs most haggling. Negotiate the flexible parts (joining bonus, stock, level, notice-period buyout) with real competing offers, in writing, and politely. India's labour codes (in force since 21 November 2025) changed how CTC splits into take-home, PF and gratuity.
 
+> [!DEF] Cost to company (CTC)
+> The headline yearly figure on an Indian offer letter: everything the employer expects to spend on you, including fixed pay, target bonuses, employer retirement contributions, gratuity and sometimes stock, so it is always higher than what you actually receive each month.
+
+> [!DEF] In-hand salary
+> The money that actually reaches your bank account each month after income tax, your provident-fund contribution and other deductions.
+
+> [!DEF] Restricted stock unit (RSU)
+> A promise of company shares that become yours in instalments as you stay employed; their value rises or falls with the share price.
+
+> [!DEF] Vesting schedule
+> The timetable on which granted stock or other deferred pay becomes yours, for example 25% each year over four years, sometimes with a one-year "cliff" before the first portion vests.
+
 ## What a CTC actually contains
+
+> [!DEF] Provident fund (PF)
+> India's mandatory retirement savings scheme (run by the EPFO), into which both employee and employer pay a share of the employee's basic wages every month; the money is withdrawable mainly at retirement or under specific conditions.
+
+> [!DEF] Gratuity
+> A lump sum an Indian employer must pay an employee on leaving after a qualifying period of service (normally five years, one year for fixed-term employees under the 2025 labour codes), calculated from last-drawn wages and years served.
 
 ```diagram
 {"type":"stack","title":"Reading an Indian offer letter","layers":[
@@ -1215,6 +1483,10 @@ This mirrors Meta's published criteria; add "time to working solution" in minute
 - **Joining bonus:** ask whether you must repay it if you leave within a period.
 
 ## Know the market
+
+> [!DEF] Lakh per annum (LPA)
+> The usual Indian unit for quoting yearly pay; one lakh is 100,000 rupees.
+> *Example:* ₹18.7 LPA is ₹18,70,000 (1.87 million rupees) a year.
 
 Levels.fyi's Greater Bengaluru page shows a median entry-level software-engineer total compensation of **₹18.7 LPA** (25th percentile ₹11.1 L, 75th ₹28.1 L, 90th ₹34.0 L), from 951 self-reported salaries, updated 9 Dec 2026 ([levels.fyi](https://www.levels.fyi/t/software-engineer/levels/entry-level/locations/greater-bengaluru)). Big tech and top-paying companies sit well above the median; before any call, look up the specific company and level on levels.fyi.
 
@@ -1279,6 +1551,15 @@ Levels.fyi's Greater Bengaluru page shows a median entry-level software-engineer
 > [!TLDR]
 > The visible stories of people who broke into frontier labs without the usual credentials share a pattern: sustained after-hours work in one narrow area, public proof others could check, and being noticed by a specific person rather than a portal. These are anecdotes with heavy survivorship bias, so use them for tactics, not for odds. The company statements behind them are more reliable: labs explicitly hire for fast ramp-up and independent work.
 
+> [!DEF] Survivorship bias
+> The error of drawing conclusions only from cases that succeeded and so became visible, while the many similar cases that failed go unseen, which makes a strategy look more reliable than it is.
+
+> [!DEF] Tensor processing unit (TPU)
+> Google's custom chip designed specifically for the matrix arithmetic of neural networks, used through Google Cloud as an alternative to GPUs.
+
+> [!DEF] Interpretability (AI)
+> The research field that tries to understand what is happening inside a trained neural network, such as which internal features represent which concepts and how they combine to produce an output.
+
 ## Company statements (primary, not anecdotes)
 
 - OpenAI hires "people who are not yet specialized but show high potential... the ability to ramp up quickly in a new domain and produce results" ([OpenAI interview guide](https://openai.com/interview-guide/)).
@@ -1292,6 +1573,9 @@ Levels.fyi's Greater Bengaluru page shows a median entry-level software-engineer
 > You work full-time and study until 2am, exactly the shape of this story. The difference that mattered was not the hours: it was that the work was public (questions, blog) and specific enough (scaling multimodal models on TPUs) that an expert recognised it.
 
 ## Anecdote 2: the blog post (Keller Jordan)
+
+> [!DEF] Optimizer (training)
+> The update rule that adjusts a neural network's weights after each batch using the gradients (the slopes of the error with respect to each weight); AdamW is the common default and Muon is a newer alternative.
 
 *Anecdote, public record plus press.* Keller Jordan ran "NanoGPT speedrunning", training a small GPT to a target loss as fast as possible, and published the Muon optimizer as a blog post; swapping AdamW for Muon set a new speed record on 15 Oct 2024 ([Keller Jordan's Muon post](https://kellerjordan.github.io/posts/muon/)). He joined OpenAI in December 2024, which was widely reported in June 2025 as a hire earned through a blog post ([Tencent News, Jun 2025, citing a post by Yuchen Jin on X](https://news.qq.com/rain/a/20250616A08VOA00)).
 
@@ -1356,6 +1640,15 @@ Levels.fyi's Greater Bengaluru page shows a median entry-level software-engineer
 
 > [!TLDR]
 > Days 0–30 (to 8 Jan): rebuild the core patterns and fundamentals, launch the pipeline, draft stories, start mocks. Days 31–60 (to 7 Feb): finish the heavy patterns, pass the 17 January checkpoint, ship the RAG project, and take real screens. Days 61–90 (to 9 Mar): run strong and dream-tier loops with prep still high, start the second project, and compare offers or write a post-mortem. Each checkpoint has measurable targets.
+
+> [!DEF] 30-60-90 day plan
+> A plan split into three consecutive 30-day phases, each with concrete goals and measurable targets checked at the end of the phase, so progress is reviewed and the plan corrected at fixed points.
+
+> [!DEF] Readiness checkpoint
+> A dated self-test with pass criteria, here mediums in about 30 minutes out loud, a 45-minute design, core CS answers and 6 polished stories, used to decide what to apply for next based on results rather than feelings.
+
+> [!DEF] Input metric
+> A measure of actions fully under your control, such as applications sent, mocks scored or problems re-solved, as opposed to outcome metrics like offers that depend on others; reviewing inputs weekly keeps a long plan on track.
 
 ## The plan on one page
 

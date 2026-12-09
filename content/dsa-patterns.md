@@ -5,6 +5,18 @@
 > Signal → pattern: constraints give the target complexity, and words in the statement ("contiguous", "sorted", "next greater", "dependencies", "count ways") point at a pattern.
 > Key insight: the optimal solution is usually brute force minus its repeated work, and every pattern has a precondition you must check before trusting it.
 
+> [!DEF] Algorithmic pattern
+> A reusable solution shape (a way of organising loops, pointers or a data structure) that solves a whole family of problems sharing the same structure, as opposed to a trick that solves one problem.
+> *Example:* "sliding window" solves longest-substring, minimum-size-subarray and fixed-window-average problems alike.
+
+> [!DEF] Brute-force solution
+> The most direct correct algorithm: try every candidate (every pair, subset or ordering) and check each one, with no cleverness about skipping work. It is usually too slow, but it defines the answer and shows what work is repeated.
+> *Example:* checking all O(n^2) pairs (i, j) to find two numbers that sum to a target.
+
+> [!DEF] Precondition (of a pattern)
+> A property the input must have for a pattern to give correct answers; if it does not hold, the pattern may run but return wrong results.
+> *Example:* two pointers from both ends for a pair sum needs the array to be sorted.
+
 Interviewers rarely ask a problem you have memorised. They ask one you have not seen, and watch how you get from "no idea" to a working approach.
 
 The skill being tested is recognition: reading the statement and constraints, spotting the signals, and mapping them to a small set of known patterns. This lesson is the map. Every later lesson fills in one region of it.
@@ -94,6 +106,10 @@ The same table as a decision path. Ask the questions top to bottom; the first "y
  {"from":"q7","to":"p7","label":"yes"},{"from":"p7","to":"r7","label":"provable?","style":"dashed"}],
  "caption":"The first yes is a hypothesis; the dashed arrow is where you go when its precondition fails or a sharper tool applies."}
 ```
+
+> [!DEF] Monotone condition
+> A yes/no property that, once it changes as you move in one direction, never changes back. For example, "the window sum is at least k" stays true as you add more positive numbers. Many patterns (sliding window, binary search) are correct only because some condition is monotone.
+> *Example:* "capacity c is enough to ship all packages in D days": if c works, every c' > c also works.
 
 > [!KEY] A signal is a hypothesis, not a verdict
 > Test it in under a minute: does the pattern's precondition hold? A sliding window needs the validity of a window to change monotonically as it grows; with negative numbers that usually fails.
@@ -205,6 +221,14 @@ Interviewers reward the reasoning even when you need a hint. Silent coding of a 
 > Signal: sorted array (or sortable), pair/triple with a target, in-place compaction, or partition. Pattern: two indices that only move inward or forward.
 > Key insight: in sorted order, one comparison proves a whole row or column of the n×n pair grid useless, so O(n) steps cover all O(n^2) pairs.
 
+> [!DEF] Two pointers
+> An array technique that walks two indices through the data, each only ever moving in one direction, so the pair of positions changes in O(1) per step and the whole scan is O(n). The indices start either at opposite ends and move inward, or both at the start with one running ahead of the other.
+> *Example:* in sorted [1, 3, 4, 6] with target 7, l=0 and r=3 give 1+6=7 on the first check.
+
+> [!DEF] Dutch national flag partition
+> An in-place, one-pass algorithm that rearranges an array into three groups (less than, equal to, greater than a pivot value) using three indices lo, mid and hi. Named after the three-striped Dutch flag.
+> *Example:* [2, 0, 1, 2, 0] becomes [0, 0, 1, 2, 2].
+
 Many array problems ask about pairs. Checking every pair is O(n^2). Two pointers checks the same pairs implicitly in O(n), by using order (sorting) to discard many pairs per step.
 
 ## When to reach for it
@@ -224,6 +248,10 @@ Many array problems ask about pairs. Checking every pair is O(n^2). Two pointers
 Picture the n×n grid of all pairs. Each step deletes a whole row or column of that grid, so after at most n steps every pair has been either checked or proven useless. That is why it is correct and O(n).
 
 **Same direction (read/write).** A fast `read` pointer scans every element; a slow `write` pointer marks where the next kept element goes. Everything before `write` is the finished answer. Brute force would shift elements on every deletion (O(n^2)); this does one pass.
+
+> [!DEF] Invariant
+> A statement about the program's state that is true before the loop starts and stays true after every iteration. You use it to prove the loop correct: when the loop ends, the invariant plus the exit condition give the answer.
+> *Example:* "everything in a[0..w) is a kept element, in original order" for the read/write compaction loop.
 
 **Partition.** Maintain regions with invariants, e.g. `[0, lo)` all zeros, `[lo, mid)` all ones, `(hi, n)` all twos, `[mid, hi]` unknown. Each step shrinks the unknown region by one.
 
@@ -367,6 +395,17 @@ result: [[-1,-1,2], [-1,0,1]]
 > Signal: "every subarray/substring of length k", anagram of a pattern, take k from the ends. Pattern: fixed-size sliding window.
 > Key insight: neighbouring windows share k−1 elements, so add the one entering, remove the one leaving, and keep an invertible aggregate (sum, counts) in O(1) per step.
 
+> [!DEF] Sliding window
+> A technique for problems about contiguous subarrays or substrings: keep a summary of the current block [l, r] and update it as the block's ends move forward, instead of recomputing each block from scratch.
+
+> [!DEF] Fixed-size sliding window
+> A sliding window whose length stays exactly k: each step adds the element entering on the right and removes the one leaving on the left, so all n−k+1 windows are visited in O(n) total.
+> *Example:* sums of length-3 windows of [2, 1, 5, 1, 3]: 8, then 8 − 2 + 1 = 7, then 7 − 1 + 3 = 9.
+
+> [!DEF] Invertible aggregate
+> A summary of a collection (sum, count, frequency table) from which you can remove one element's contribution exactly, using only the summary and that element. Max and min are not invertible: after removing the max you cannot know the new max without rescanning.
+> *Example:* a sum of 10 with an outgoing 4 becomes 6.
+
 When the question is about every contiguous block of exactly k elements, recomputing each block from scratch costs O(n·k). Neighbouring windows share k−1 elements, so you only need to add the one entering and remove the one leaving.
 
 ## When to reach for it
@@ -468,7 +507,9 @@ To make each step strictly O(1), track `matches` = number of letters whose count
 > [!DEEP] O(1) per step and rolling hashes
 > Comparing two 26-counters costs O(26) per step. The `matches` trick keeps the number of letters whose counts agree; when a letter's count changes, it can only flip that letter between agree/disagree, so `matches` changes by at most 1 per touched letter. A window is an anagram iff `matches == 26`.
 >
-> The same idea generalises to any fixed window over a sequence: Rabin–Karp keeps a polynomial rolling hash, subtracting the outgoing character times `base^(k-1)` and multiplying in the new one, giving O(n) expected substring search.> FAANG follow-ups: "what if the alphabet is Unicode?" (switch to a hashmap of counts plus a distinct-mismatch counter), and "what if the stream is infinite?" (only a ring buffer of the last k items is needed).
+> The same idea generalises to any fixed window over a sequence: Rabin–Karp keeps a polynomial rolling hash, subtracting the outgoing character times `base^(k-1)`, multiplying the result by `base` and adding the new character, giving linear expected-time substring search.
+>
+> FAANG follow-ups: "what if the alphabet is Unicode?" (switch to a hashmap of counts plus a distinct-mismatch counter), and "what if the stream is infinite?" (only a ring buffer of the last k items is needed).
 
 ### Practice
 
@@ -505,6 +546,14 @@ To make each step strictly O(1), track `matches` = number of letters whose count
 > [!TLDR]
 > Signal: longest/shortest contiguous substring or subarray satisfying a condition, or "count subarrays where...". Pattern: variable window, grow right, shrink left.
 > Key insight: if validity is monotone (an invalid window stays invalid when grown), the best left end never moves back, so both pointers move only forward: O(n).
+
+> [!DEF] Variable-size sliding window
+> A sliding window whose length changes: the right end advances one step at a time and the left end moves forward only as far as needed to keep (or test) a condition. It finds the longest or shortest valid contiguous block in O(n) when validity is monotone.
+> *Example:* longest substring of "abcabcbb" with no repeated letter: the window grows to "abc", then drops letters from the left whenever a repeat enters.
+
+> [!DEF] Amortised cost
+> The average cost per operation over a whole sequence of operations, as opposed to the worst cost of a single operation. One step may be expensive, but if the total over n steps is O(n), each step is O(1) amortised.
+> *Example:* in a variable window, one step's inner while loop may remove many elements, but each element is removed at most once in total.
 
 Here the question is "the longest (or shortest) contiguous piece that satisfies a condition". Checking all O(n^2) windows is too slow. The variable window grows on the right and shrinks on the left, visiting only O(n) windows, and still never misses the optimum.
 
@@ -671,6 +720,14 @@ answer 3
 > Signal: many range sums, "subarray sum equals / divisible by k" (especially with negatives), or many range updates. Pattern: prefix sums (+ hashmap), difference arrays.
 > Key insight: every subarray sum is a difference of two prefixes, so "subarray with sum k" becomes "an earlier prefix equal to run − k", which is Two Sum on prefixes.
 
+> [!DEF] Prefix sum array
+> An array whose entry i holds the total of the first i elements of another array (entry 0 is 0). Built once in O(n), it gives the sum of any contiguous range with one subtraction.
+> *Example:* for a = [3, 1, 4, 2], pre = [0, 3, 4, 8, 10], and sum(a[1..2]) = pre[3] − pre[1] = 8 − 3 = 5.
+
+> [!DEF] Difference array
+> An array storing the change between neighbouring elements, d[i] = a[i] − a[i−1]. Adding v to a whole range [l, r] then touches only two entries (d[l] += v, d[r+1] −= v), and a prefix sum over d rebuilds the updated array.
+> *Example:* adding 5 to positions 1..3 of a length-5 array of zeros: d = [0, 5, 0, 0, −5], whose prefix sum is [0, 5, 5, 5, 0].
+
 Summing a range by looping costs O(length). If you answer many range queries, or test every subarray, that repeats the same additions over and over. A prefix array pays O(n) once, then every range sum is one subtraction.
 
 ## When to reach for it
@@ -833,6 +890,17 @@ answer 4
 > Signal: the brute force has an inner loop *searching* for a partner, a duplicate, or an equivalent item. Pattern: hashmap / hash set (complement lookup, group by signature, count).
 > Key insight: trade O(n) memory to turn each O(n) search into an O(1) lookup; choose keys so that "equivalent" items collide on purpose.
 
+> [!DEF] Hash table
+> A key-value store that runs each key through a hash function (a function turning the key into a number) to pick a bucket, so insert, delete and lookup take O(1) time on average instead of scanning. In C++ these are `unordered_map` (keys with values) and `unordered_set` (keys only).
+
+> [!DEF] Canonical key
+> A standard form computed from an item so that all items you consider equivalent produce the same key and non-equivalent items produce different keys. Used as a hash table key, it puts each equivalence group in one bucket.
+> *Example:* the sorted letters "aet" is the canonical key shared by "eat", "tea" and "ate".
+
+> [!DEF] Complement lookup
+> A hashing pattern: for each element, compute the exact partner value it would need (such as target − x) and check a hash table of earlier elements for it, replacing an inner search loop with one O(1) lookup.
+> *Example:* target 9, at x = 7 look up 2.
+
 A hash table turns "search for something" from O(n) into O(1) on average. Most problems where the brute force has an inner loop *looking for* a value can drop that loop by remembering what you have seen.
 
 ## When to reach for it
@@ -985,6 +1053,18 @@ Iterating over the set (not `nums`) also avoids re-walking duplicates.
 > Signal: sorted (or rotated sorted) data, "first/last position", "O(log n)", a peak. Pattern: boundary binary search on a monotone predicate.
 > Key insight: every binary search finds the first index where a predicate flips from false to true; in a rotated array, one half around mid is always sorted, so you can still discard half.
 
+> [!DEF] Binary search
+> A search algorithm over an ordered range that checks the middle element and, based on that one comparison, discards the half that cannot contain the answer, so n candidates need only about log2 n checks.
+> *Example:* finding 7 in [1, 3, 5, 7, 9, 11] checks 5 (go right), then 9 (go left), then 7.
+
+> [!DEF] Predicate
+> A function that answers yes or no (true or false) about its input. In binary search, the predicate is asked about an index or value, and must be monotone: all false, then all true.
+> *Example:* p(i) = "a[i] ≥ 10" on [2, 5, 10, 14] gives F, F, T, T.
+
+> [!DEF] Rotated sorted array
+> A sorted array that has been cut at some point and had its two pieces swapped, so it is two ascending runs with one drop between them.
+> *Example:* [0, 1, 2, 4, 5, 6, 7] rotated at index 4 becomes [4, 5, 6, 7, 0, 1, 2].
+
 Binary search finds a boundary in O(log n) by discarding half the candidates each step. It is easy to describe and notoriously easy to get off-by-one wrong. The fix is to always think in terms of a **predicate** that is false then true.
 
 ## When to reach for it
@@ -1134,6 +1214,14 @@ This uses the closed `[lo, hi]` form because we return as soon as we hit the tar
 > [!TLDR]
 > Signal: "minimise the maximum", "maximise the minimum", "smallest speed/capacity/days that works". Pattern: binary search over candidate answers with a greedy feasibility check.
 > Key insight: checking a guess is easy and feasibility is monotone (if x works, x+1 works), so ~30 checks over a 10^9 range replace computing the optimum directly.
+
+> [!DEF] Binary search on the answer
+> A technique for optimisation problems: instead of computing the best value directly, binary search over the range of possible answer values, using a yes/no check of whether each guessed value is achievable. It works only when achievability is monotone in the value.
+> *Example:* least ship capacity: try capacity 15, it works, so try smaller; 10 fails, so try larger.
+
+> [!DEF] Feasibility check
+> A function that takes one candidate answer and returns whether the task can be done with it, usually by a fast greedy simulation; it decides "is this good enough?" rather than "what is the best?".
+> *Example:* feasible(k) for Koko = "total hours at speed k ≤ h".
 
 Some optimisation problems look nothing like searching an array: "minimum eating speed", "least ship capacity", "minimise the largest subarray sum". The trick is to stop computing the optimum directly and instead **guess an answer and check if it is feasible**.
 
@@ -1290,6 +1378,14 @@ bool feasible(const vector<int>& a, int k, long long cap) {
 > Signal: next/previous greater or smaller element, spans, histogram rectangles, "sum over all subarrays of min". Pattern: a stack of indices kept monotonic.
 > Key insight: the stack holds only elements still waiting for their answer; the arriving element that pops one IS its answer, and each index is pushed and popped once, so O(n).
 
+> [!DEF] Monotonic stack
+> A stack (last-in, first-out list) whose contents are kept in sorted order from bottom to top: before pushing a new element, you pop every element that would break the order. The pops are where answers come from.
+> *Example:* pushing 5, 3, 4 into a decreasing stack: 4 pops 3, leaving [5, 4].
+
+> [!DEF] Next greater element
+> For position i in an array, the first element to the right of i whose value is larger than a[i] (or none). "Next smaller", "previous greater" and "previous smaller" are defined the same way with the comparison or direction flipped.
+> *Example:* in [2, 7, 3, 5], the next greater of 3 is 5, and 7 has none.
+
 "For each element, find the next element to the right that is bigger." Brute force scans right from every index: O(n^2). A monotonic stack answers it for all elements in one O(n) pass by keeping only the elements still **waiting** for their answer.
 
 ## When to reach for it
@@ -1344,6 +1440,10 @@ Brute force: for every pair (l, r), area = min height × width: O(n^2) or O(n^3)
 Insight: the best rectangle has some bar as its **shortest** bar. If bar j is the shortest, the rectangle extends left until the previous smaller bar and right until the next smaller bar. So you need previous-smaller and next-smaller for every bar: a monotonic increasing stack.
 
 When bar j is popped because `h[i] <= h[j]`, index `i` is its right boundary (next smaller or equal) and the new stack top is its left boundary (previous smaller). Width = `i - left - 1`.
+
+> [!DEF] Sentinel
+> A dummy element added at the end (or start) of the input purely to simplify the loop, chosen so it triggers the final processing automatically instead of needing a separate clean-up step.
+> *Example:* appending height 0 to a histogram forces every remaining bar off the increasing stack.
 
 ```cpp
 int largestRectangleArea(vector<int>& h) {
@@ -1454,6 +1554,13 @@ Using `>=` for equal heights is safe: the popped equal bar underestimates its wi
 > [!TLDR]
 > Signal: max/min of every sliding window, "max − min ≤ limit", or a DP over the best value in the last k positions. Pattern: monotonic deque of indices.
 > Key insight: an element that is older AND not larger than a newer one can never be the window max again, so drop it; the front is the max, and expired indices leave from the front.
+
+> [!DEF] Deque (double-ended queue)
+> A list-like container that supports adding and removing elements at both the front and the back in O(1) time. In C++ it is `std::deque`.
+
+> [!DEF] Monotonic deque
+> A deque of indices whose values are kept in sorted order from front to back. New elements enter at the back after popping any they make useless, and elements that have left the current window are removed from the front, so the front is always the window's max (or min).
+> *Example:* window [3, −1, −3] gives the decreasing deque [3, −1, −3]; when 5 arrives it pops all three.
 
 The fixed sliding window handles sums easily, but not the **maximum**: when the max leaves the window, what is the new max? Re-scanning is O(k) per step. A monotonic deque keeps exactly the candidates that could still become the max, giving O(1) amortised per step.
 
@@ -1587,6 +1694,14 @@ answer [3,3,5,5,6,7]
 > Signal: a list of [start, end] (meetings, bookings, balloons), "merge", "overlap", "minimum rooms", "fewest removals". Pattern: sort, then sweep.
 > Key insight: sort by start to merge, sort by end to keep the most non-overlapping, and turn intervals into +1/−1 events to count overlap; after sorting each interval only meets a small summary of the past.
 
+> [!DEF] Interval
+> A pair [start, end] describing a continuous stretch of time or numbers. Two intervals overlap when each starts before the other ends; whether touching endpoints (one ends at 10, the next starts at 10) count as overlap depends on the problem.
+> *Example:* [1, 5] and [4, 8] overlap on [4, 5]; [1, 3] and [5, 6] do not.
+
+> [!DEF] Sweep line
+> A technique that turns geometric or timeline input into a sorted list of events (such as "interval starts" and "interval ends") and processes them in order while keeping a running state, like a vertical line sweeping left to right.
+> *Example:* events (0, +1), (5, +1), (10, −1): the running count of active intervals is 1, 2, 1.
+
 Interval problems (meetings, bookings, ranges) look messy until you **sort**. Once sorted, each interval only needs to be compared with its neighbour or with a small summary of what came before, turning O(n^2) pairwise overlap checks into O(n log n).
 
 ## When to reach for it
@@ -1601,6 +1716,10 @@ Interval problems (meetings, bookings, ranges) look messy until you **sort**. On
 ## Core idea
 
 **Sort by start** for merging: after sorting, an interval can only overlap the block you are currently building (the last merged one). If `cur.start <= last.end`, extend; else start a new block. One pass.
+
+> [!DEF] Exchange argument
+> A proof technique for greedy algorithms: take any optimal solution, show you can swap one of its choices for the greedy choice without making it worse, and repeat until the optimal solution has become the greedy one.
+> *Example:* swapping an optimal schedule's first interval for the earliest-ending interval never causes a new overlap.
 
 **Sort by end** for choosing a maximum set of non-overlapping intervals: always keep the interval that finishes first. It leaves the most room for the rest (exchange argument: any optimal solution can swap its first interval for the earliest-ending one).
 
@@ -1641,6 +1760,9 @@ for (auto& [t, d] : ev) { active += d; peak = max(peak, active); }
 Brute force: for each time point (or each meeting start), count meetings covering it: O(n^2).
 
 Insight: the rooms needed equals the **maximum number of meetings active at once**. That peak can only change at starts and ends, so scan sorted events.
+
+> [!DEF] Heap (priority queue)
+> A tree-shaped data structure, usually stored in an array, where every parent is no larger (min-heap) or no smaller (max-heap) than its children. So the minimum (or maximum) is always at the top: reading it is O(1), and inserting or removing the top is O(log n). In C++ it is `std::priority_queue`.
 
 Alternative insight (same complexity): process meetings by start; keep a min-heap of end times of rooms in use. If the earliest-ending room is free by this start, reuse it (pop); push this meeting's end. Heap size at the end is the answer.
 
@@ -1735,6 +1857,17 @@ heap version: [0,30] -> {30}; [5,10]: 30 > 5, push -> {10,30}
 > [!TLDR]
 > Signal: "k largest/closest/most frequent", "merge k sorted", "running median", "always process the most urgent next". Pattern: heap (priority queue), sized k or split into two.
 > Key insight: you rarely need everything sorted, only the current best; a size-k min-heap's top is the gatekeeper for the top k, and two heaps keep the median at their tops.
+
+> [!DEF] Top-k selection
+> Finding the k largest (or smallest, most frequent, closest) items from n items without fully sorting them, typically with a heap of size k that holds the best k seen so far, in O(n log k) time.
+> *Example:* top 2 of [5, 1, 9, 3] with a min-heap: push 5, 1 → {1, 5}; push 9, evict 1 → {5, 9}; push 3, evict 3 → answer {5, 9}.
+
+> [!DEF] K-way merge
+> Combining k already-sorted lists into one sorted list by repeatedly taking the smallest of the k current front elements, using a min-heap of those fronts. Total time is O(N log k) for N elements.
+
+> [!DEF] Median
+> The middle value of a collection once sorted; with an even count, the average of the two middle values. A running median is the median recomputed after every new number in a stream.
+> *Example:* the median of [1, 3, 5, 15] is (3 + 5) / 2 = 4.
 
 A heap gives you the current min (or max) in O(1) and updates in O(log n). It shines when you need the "best few" items from a large or streaming input, without fully sorting it.
 
@@ -1834,6 +1967,9 @@ Routing every number through `lo` then `hi` guarantees every element of `lo` ≤
 
 ## Variations & traps
 
+> [!DEF] Quickselect
+> A selection algorithm that finds the k-th smallest element by partitioning around a pivot (as quicksort does) and then recursing into only the side that contains position k. Average O(n), worst case O(n^2) with unlucky pivots; C++ provides it as `std::nth_element`.
+
 - **Kth Largest Element in an Array:** heap O(n log k), or **quickselect** O(n) average. Mention both.
 - **Top K Frequent:** count with a hashmap, then heap of size k by frequency, or bucket sort by frequency for O(n).
 - **K Closest Points:** max-heap of size k by distance (evict the farthest). Compare squared distances, no `sqrt`.
@@ -1891,6 +2027,14 @@ Routing every number through `lo` then `hi` guarantees every element of `lo` ≤
 > [!TLDR]
 > Signal: cycle in a linked list or in "next = f(current)", the middle node, "n+1 values in 1..n, O(1) space, read-only". Pattern: Floyd's fast (2 steps) and slow (1 step) pointers.
 > Key insight: inside a cycle fast closes the gap by exactly one per move, so they must meet; then a = mC − b means a pointer from the head and one from the meeting point meet at the cycle entrance.
+
+> [!DEF] Fast and slow pointers (Floyd's cycle detection)
+> A technique where two pointers walk the same sequence at different speeds, typically 1 step and 2 steps per move. If the sequence loops, the fast one catches the slow one; if not, the fast one reaches the end. It uses O(1) extra memory.
+> *Example:* in 1→2→3→4→2 (4 links back to 2), slow and fast meet at node 4.
+
+> [!DEF] Cycle entrance
+> The first node of a loop reached when walking from the start: the only node in the loop that is entered from outside it (or the start node, if the whole sequence is a loop).
+> *Example:* in 0→1→3→2→4→2, the loop is 2→4→2 and its entrance is 2.
 
 Two pointers moving through the same sequence at different speeds can detect cycles, find midpoints and find cycle entrances, all with O(1) extra space. Any structure where "next" is a function (linked list, `i → nums[i]`, `n → digitSquareSum(n)`) qualifies.
 
@@ -2050,6 +2194,14 @@ answer 2
 > [!TLDR]
 > Signal: "reverse / reorder / rotate / swap / partition a linked list in place, O(1) extra memory". Pattern: dummy node + a few rewiring moves (reverse, splice, split, merge).
 > Key insight: there is no clever algorithm, only pointer bookkeeping; save `next` before you overwrite it, and a dummy node removes every "the head changed" special case.
+
+> [!DEF] Dummy node
+> A placeholder list node created before the real head (often on the stack), so every real node, including the head, has a predecessor. Code that inserts or removes nodes then needs no special case for the head, and the answer is `dummy.next`.
+> *Example:* removing the head of 1→2→3 becomes "dummy->next = dummy->next->next", the same as removing any other node.
+
+> [!DEF] In-place list reversal
+> Reversing a linked list (or a stretch of it) by flipping each node's `next` pointer to point at its predecessor, using a few pointer variables rather than copying values into extra memory. O(n) time, O(1) extra space.
+> *Example:* 1→2→3 becomes 3→2→1 with the same three node objects.
 
 Linked list problems rarely need clever algorithms. They test whether you can rewire pointers without losing nodes. A few reusable moves (dummy node, reverse, splice, split and merge) cover almost all of them in O(1) extra space.
 
@@ -2225,6 +2377,14 @@ ListNode* reverseKGroup(ListNode* head, int k) {
 > Signal: values guaranteed in 1..n (or 0..n), "find missing / duplicate", O(1) extra space, input may be modified. Pattern: cyclic sort or sign marking (index as hash).
 > Key insight: value v has a natural home at index v−1, so the array itself can serve as the hash set; each swap sends one value home for good, so the nested loop is still O(n).
 
+> [!DEF] Cyclic sort
+> An in-place sorting method for arrays whose values lie in a known range like 1..n: repeatedly swap each value v into its home index v−1 until every in-range value is home. Each swap places one value for good, so it runs in O(n) time with O(1) extra space.
+> *Example:* [3, 1, 2] → swap 3 home → [2, 1, 3] → swap 2 home → [1, 2, 3].
+
+> [!DEF] Index as hash (sign marking)
+> Using the array's own positions as a presence table: to record that value v was seen, flip the sign of the element at index v−1 (negative = seen). It replaces a hash set when values lie in 1..n and the input may be modified.
+> *Example:* for [2, 3, 2]: seeing 2 negates index 1 → [2, −3, 2]; seeing 3 negates index 2 → [2, −3, −2]; seeing 2 again finds index 1 already negative, so 2 is a duplicate.
+
 When the values are a permutation-like range (1..n or 0..n), each value has a natural "home" index. Putting values home, or marking homes, replaces a hash set with the array itself: O(n) time, O(1) extra space.
 
 ## When to reach for it
@@ -2371,6 +2531,21 @@ The check `a[v - 1] != v` (not `i != v - 1`) is what prevents an infinite loop o
 > [!TLDR]
 > Signal: any binary-tree question about paths, depths, sums, balance, ancestors. Pattern: recursive DFS, choosing which way information flows.
 > Key insight: if a node needs its ancestors, pass state DOWN as parameters; if it needs its subtrees, return summaries UP. For paths that bend at a node, record the bent path globally but return only one branch.
+
+> [!DEF] Depth-first search (DFS)
+> A way of visiting every node of a tree or graph that follows one branch as deep as it can before backing up to try the next branch. It is usually written as recursion (or with an explicit stack), and needs memory proportional to the depth.
+
+> [!DEF] Top-down DFS
+> A tree DFS in which each call receives information from its ancestors as parameters (sum so far, max so far, allowed range) and passes an updated version to its children; answers are usually checked at the leaves.
+> *Example:* root-to-leaf path sum: call dfs(child, sumSoFar + node->val).
+
+> [!DEF] Bottom-up DFS
+> A tree DFS in which each call first solves its children, then combines their returned summaries (height, best path, "found p") into its own summary for its parent. The children are processed before the node itself (postorder).
+> *Example:* height(node) = 1 + max(height(left), height(right)), with height(null) = 0.
+
+> [!DEF] Lowest common ancestor (LCA)
+> For two nodes p and q in a rooted tree, the deepest node that has both p and q in its subtree (a node counts as being in its own subtree).
+> *Example:* in a tree with root 1, children 2 and 3, and 4 under 2, LCA(4, 3) = 1 and LCA(4, 2) = 2.
 
 Most binary tree problems are a recursive DFS. The only real design decision is the direction information flows: **down** from root to leaves as parameters, or **up** from leaves to root as return values. Choosing correctly makes the code five lines; choosing wrong makes it a mess.
 
@@ -2533,6 +2708,13 @@ TreeNode* lca(TreeNode* r, TreeNode* p, TreeNode* q) {
 > [!TLDR]
 > Signal: "per level", "level order", "right side view", "minimum depth", "nearest", "width". Pattern: BFS with a queue, one level at a time.
 > Key insight: snapshot `sz = q.size()` at the start of each level; exactly those sz nodes are the level, and after popping them the queue holds exactly the next level.
+
+> [!DEF] Breadth-first search (BFS)
+> A way of visiting every node of a tree or graph in order of distance from the start: first the start, then everything one step away, then two steps away, and so on. It uses a first-in, first-out queue of nodes waiting to be visited.
+
+> [!DEF] Level-order traversal
+> Visiting a tree's nodes one depth at a time, left to right within each depth: the root, then its children, then its grandchildren. It is BFS applied to a tree.
+> *Example:* a root 1 with children 2 and 3, and 5 under 2, gives the levels [1], [2, 3], [5].
 
 DFS goes deep first; BFS processes the tree **level by level**. Whenever the question mentions levels, depth-wise views, or "closest to the root", BFS gives the answer naturally, with each level available as a group.
 
@@ -2707,6 +2889,14 @@ int widthOfBinaryTree(TreeNode* root) {
 > Signal: the input is a BST, or the question is about sorted order of tree values (k-th smallest, min difference, validate, iterator). Pattern: inorder traversal or a single root-to-leaf walk.
 > Key insight: inorder of a BST is sorted, and the BST invariant is an interval inherited from ALL ancestors, not a parent-child comparison.
 
+> [!DEF] Binary search tree (BST)
+> A binary tree in which, for every node, all values in its left subtree are smaller than the node's value and all values in its right subtree are larger. Search, insert and delete follow a single root-to-leaf path, costing O(height).
+> *Example:* root 5 with left child 3 and right child 8 is a BST; putting 6 as a child of 3 would break it, because 6 > 5.
+
+> [!DEF] Inorder traversal
+> A depth-first visiting order for a binary tree: left subtree, then the node, then right subtree. On a BST it lists the values in sorted order.
+> *Example:* the BST with root 5, left 3, right 8 is visited as 3, 5, 8.
+
 A binary search tree adds one invariant: everything in the left subtree is smaller than the node, everything in the right is larger. Exploit it and many tree problems become O(h) walks or a sorted inorder traversal.
 
 ## When to reach for it
@@ -2816,6 +3006,10 @@ int kthSmallest(TreeNode* root, int k) {
 
 ## Variations & traps
 
+> [!DEF] Inorder successor
+> The node that comes right after a given node in inorder (sorted) order; in a BST, the node holding the smallest value larger than the given node's value. If the node has a right subtree, it is the leftmost node of that subtree.
+> *Example:* in a BST holding 3, 5, 6, 8, the inorder successor of 5 is 6.
+
 - **Delete Node in BST:** for a node with two children, replace its value with the inorder successor (min of right subtree), then delete that successor from the right subtree.
 - **BST Iterator:** the iterative inorder's stack, paused between `next()` calls: O(h) space, amortised O(1).
 - **Recover BST (two nodes swapped):** inorder finds one or two inversions; swap the first inversion's larger value with the last inversion's smaller value.
@@ -2870,6 +3064,18 @@ int kthSmallest(TreeNode* root, int k) {
 > Signal: "minimum steps / moves / transformations" with equal-cost moves, grids, spreading from many sources. Pattern: BFS (multi-source when starts are many).
 > Key insight: BFS dequeues nodes in rings of increasing distance, so the first time a node is reached is along a shortest path; mark visited when enqueuing.
 
+> [!DEF] Graph
+> A set of nodes (also called vertices) joined by edges, where an edge says two nodes are directly connected. Edges can be one-way (directed) or two-way (undirected), and can carry weights such as distances. Sizes are written V (number of nodes) and E (number of edges).
+> *Example:* a grid is a graph whose nodes are cells and whose edges join each cell to its up, down, left and right neighbours.
+
+> [!DEF] Unweighted shortest path
+> A path between two nodes that uses the fewest edges, in a graph where every edge counts as cost 1. BFS finds it in O(V + E).
+> *Example:* in a grid with no walls, the shortest path from (0, 0) to (2, 1) takes 3 steps.
+
+> [!DEF] Multi-source BFS
+> A BFS that starts with several source nodes in the queue at once, all at distance 0, so it computes every node's distance to its nearest source in a single pass.
+> *Example:* putting every rotten orange in the queue at minute 0, then spreading one ring per minute.
+
 BFS explores a graph in rings of increasing distance from the start. Because every edge has the same cost, the first time BFS reaches a node is along a shortest path. Grids, word transformations and lock combinations are all graphs in disguise.
 
 ## When to reach for it
@@ -2888,6 +3094,10 @@ BFS processes nodes in order of distance: all nodes at distance d are dequeued b
 **Mark visited when enqueuing,** not when dequeuing. Otherwise the same node can be enqueued many times, which blows up time and memory.
 
 **Multi-source BFS.** To compute "distance to the nearest source" for every cell, push *all* sources into the queue at distance 0. It is equivalent to adding a super-source connected to each real source, and runs in one O(V + E) pass instead of one BFS per source.
+
+> [!DEF] Implicit graph
+> A graph that is never stored in memory as a list of each node's neighbours; instead, a node's neighbours are generated by a rule whenever they are needed. Useful when the full graph is huge or only partly explored.
+> *Example:* in Open the Lock, the neighbours of "0000" are the 8 strings made by turning one wheel up or down.
 
 **Implicit graphs.** You do not need an adjacency list. Generate neighbours on the fly: 4 directions in a grid, change one letter of a word, turn one wheel of a lock.
 
@@ -3035,6 +3245,22 @@ fresh: 6  ->  4  ->  2  ->  1  ->  0          answer 4
 > Signal: islands, regions, "count connected", "is there a cycle", "split into two groups", "clone a graph". Pattern: DFS (flood fill, three-colour cycle check, 2-colouring).
 > Key insight: each DFS from an unvisited node marks one whole component; in a directed graph only an edge to a node still on the recursion path (grey) is a cycle.
 
+> [!DEF] Connected component
+> In an undirected graph, a largest group of nodes in which every node can reach every other by following edges; no edge leads out of the group.
+> *Example:* in a grid of land and water, each island is one connected component of land cells.
+
+> [!DEF] Cycle (in a graph)
+> A path that starts and ends at the same node without reusing an edge. In a directed graph the path must follow edge directions. A graph with no cycles is called acyclic.
+> *Example:* edges A→B, B→C, C→A form a directed cycle; A→B, A→C, B→D, C→D (a diamond) do not.
+
+> [!DEF] Bipartite graph
+> A graph whose nodes can be split into two groups so that every edge joins a node in one group to a node in the other. Equivalently, it can be 2-coloured with no edge between same colours, which is possible exactly when it has no odd-length cycle.
+> *Example:* a square A–B–C–D–A is bipartite ({A, C} and {B, D}); a triangle is not.
+
+> [!DEF] Flood fill
+> Marking every cell or node reachable from a starting point through allowed moves, as paint spreads to fill a region. It is a DFS or BFS over a grid or graph.
+> *Example:* the paint-bucket tool in an image editor.
+
 DFS goes as deep as possible before backtracking. It is the natural tool for "explore everything reachable": counting connected pieces, filling regions, detecting cycles and 2-colouring. It does not give shortest paths, but for reachability and structure it is simpler than BFS.
 
 ## When to reach for it
@@ -3055,6 +3281,10 @@ DFS goes as deep as possible before backtracking. It is the natural tool for "ex
 **Directed cycle needs three colours.** White = unvisited, grey = on the current recursion path, black = finished. An edge to a **grey** node is a back edge: a cycle. An edge to a **black** node is fine (already fully explored, no cycle through it). Two colours wrongly flag diamonds `A→B, A→C, B→D, C→D` as cycles.
 
 **Bipartite.** Colour the start 0, neighbours 1, their neighbours 0. If an edge connects equal colours, there is an odd cycle: not bipartite.
+
+> [!DEF] Adjacency list
+> A way to store a graph in memory: for each node, keep a list of the nodes it has an edge to. It uses O(V + E) space and lets you loop over a node's neighbours directly.
+> *Example:* edges 0→1, 0→2, 1→2 are stored as adj[0] = {1, 2}, adj[1] = {2}, adj[2] = {}.
 
 ## Template
 
@@ -3202,6 +3432,20 @@ Recursion depth can reach m·n (e.g. 90,000 for a 300×300 all-land grid). If th
 > [!TLDR]
 > Signal: prerequisites, dependencies, "must happen before", build order, "can all tasks finish?". Pattern: topological sort (Kahn's in-degree BFS or DFS post-order).
 > Key insight: a node with in-degree 0 has no unmet prerequisites, so it can go next; if some nodes never reach in-degree 0, they are waiting on each other in a cycle.
+
+> [!DEF] Topological sort
+> An ordering of the nodes of a directed graph such that for every edge u → v, u comes before v. It exists exactly when the graph has no directed cycle, and there may be many valid orders.
+> *Example:* edges 0→1, 0→2, 1→3, 2→3 allow [0, 1, 2, 3] and [0, 2, 1, 3].
+
+> [!DEF] Directed acyclic graph (DAG)
+> A directed graph with no directed cycle: following edge directions, you can never return to a node you started from. Dependency graphs that make sense are DAGs.
+
+> [!DEF] In-degree
+> The number of edges pointing into a node in a directed graph. In a dependency graph it is the number of prerequisites still unmet.
+> *Example:* with edges 1→3 and 2→3, node 3 has in-degree 2.
+
+> [!DEF] Kahn's algorithm
+> A BFS-style topological sort: repeatedly output a node with in-degree 0, then delete its outgoing edges (decrementing its neighbours' in-degrees). If some nodes are never output, the graph has a cycle. O(V + E).
 
 When tasks depend on other tasks, you need an order where every task comes after its prerequisites. That order is a topological sort of a directed graph. It exists exactly when the graph has no cycle, so the same algorithm answers "is it possible?" and "give an order".
 
@@ -3358,6 +3602,17 @@ Direction is the most common bug: decide once what an edge means ("must come bef
 > Signal: connections arrive one at a time and you keep asking "are these connected?", count groups, merge records that share something, find the edge that closes a cycle. Pattern: Union-Find (DSU).
 > Key insight: each group is a tree named by its root; path compression plus union by rank make find/unite effectively O(1), so incremental connectivity never needs a full re-traversal.
 
+> [!DEF] Union-Find (disjoint set union, DSU)
+> A data structure that keeps elements in non-overlapping groups and supports two operations: find (which group is x in?) and unite (merge the groups of a and b). Each group is stored as a tree of parent pointers, and the tree's root names the group.
+> *Example:* after unite(1, 2) and unite(2, 3), find(3) and find(1) return the same root, so 1 and 3 are connected.
+
+> [!DEF] Path compression
+> A DSU optimisation: while find walks up from x to its root, it re-points every node it passes directly at the root, so later finds on those nodes take one step.
+> *Example:* a chain 4→3→2→1 becomes 4→1, 3→1, 2→1 after find(4).
+
+> [!DEF] Union by rank
+> A DSU optimisation: when merging two trees, attach the root of the shorter tree (lower rank, an upper bound on height) under the root of the taller one, so tree height grows only logarithmically. Union by size does the same using the number of elements.
+
 Union-Find maintains a collection of disjoint groups with two operations: merge two groups, and ask which group an element belongs to. With two small optimisations both run in nearly O(1). It is the go-to tool when connections arrive **incrementally** and you keep asking "are these connected?".
 
 ## When to reach for it
@@ -3502,6 +3757,20 @@ unite(2,3): find(2)=1, find(3)=1 -> same root -> return [2,3]
 > Signal: weighted edges + "minimum cost/time", "at most k stops", "connect all points cheaply". Pattern: Dijkstra (weights ≥ 0), Bellman-Ford (negative weights or edge limits), Floyd-Warshall (all pairs, small n), MST (Kruskal/Prim).
 > Key insight: with non-negative weights, the closest unfinished node can never be improved later, so a min-heap finalises nodes in order of distance.
 
+> [!DEF] Edge relaxation
+> The basic update step of shortest-path algorithms: for an edge u → v with weight w, if the known distance to u plus w is less than the known distance to v, lower v's distance to that value.
+> *Example:* dist(u) = 3, w = 2, dist(v) = 9: relaxing sets dist(v) = 5.
+
+> [!DEF] Dijkstra's algorithm
+> A single-source shortest-path algorithm for graphs with non-negative edge weights: repeatedly take the unfinished node with the smallest known distance (using a min-heap), declare that distance final, and relax its outgoing edges. O((V + E) log V) with a binary heap.
+
+> [!DEF] Bellman-Ford algorithm
+> A single-source shortest-path algorithm that relaxes every edge in rounds; after round i, every shortest path using at most i edges is correct, so V − 1 rounds suffice. It handles negative weights and detects negative cycles (loops whose total weight is below zero), at O(V·E) cost.
+
+> [!DEF] Minimum spanning tree (MST)
+> In a connected, undirected, weighted graph, a set of edges that connects all nodes without any cycle and has the smallest possible total weight. With V nodes it has exactly V − 1 edges.
+> *Example:* for a triangle with edge weights 1, 2, 3, the MST is the edges of weight 1 and 2 (total 3).
+
 BFS solves shortest paths when every edge costs the same. Real costs differ: travel times, prices, probabilities. Dijkstra handles non-negative weights, Bellman-Ford handles negative weights and "at most k edges", Floyd-Warshall gives all pairs on small graphs. Minimum spanning trees answer a different question: the cheapest way to connect everything.
 
 ## When to reach for it
@@ -3522,7 +3791,13 @@ BFS solves shortest paths when every edge costs the same. Real costs differ: tra
 
 **Bellman-Ford** relaxes *every* edge, V−1 times. After round i, all shortest paths using at most i edges are correct. That "round = number of edges" property is exactly what "at most k stops" needs. O(V·E).
 
+> [!DEF] Floyd-Warshall algorithm
+> An all-pairs shortest-path algorithm on a distance matrix: for each node k in turn, it checks whether going through k shortens the path between every pair (i, j). O(n^3) time and O(n^2) memory, so only for small graphs.
+
 **Floyd-Warshall:** `dist[i][j] = min(dist[i][j], dist[i][k] + dist[k][j])` with k as the **outermost** loop (allowing intermediate nodes 0..k).
+
+> [!DEF] Cut property
+> For any split of a graph's nodes into two non-empty sides (a cut), the lightest edge crossing between the sides belongs to some minimum spanning tree. It is why greedily adding cheapest safe edges builds an MST.
 
 **MST.** Kruskal: sort edges by weight, add each edge that joins two different components (DSU). Prim: grow one tree, always adding the cheapest edge leaving it (heap). Both are correct by the cut property: the lightest edge crossing any cut belongs to some MST.
 
@@ -3678,6 +3953,18 @@ int findCheapestPrice(int n, vector<vector<int>>& flights, int src, int dst, int
 > [!TLDR]
 > Signal: "return ALL subsets / permutations / combinations / partitions / placements", small n (≤ ~20). Pattern: backtracking, a DFS over a decision tree with one mutable path.
 > Key insight: choose → explore → unchoose keeps a single path in memory, a start index stops reordered duplicates, and pruning cuts whole subtrees the moment a partial answer cannot succeed.
+
+> [!DEF] Backtracking
+> A search method that builds a candidate answer one choice at a time, recursing after each choice and undoing it afterwards, and abandons a partial candidate as soon as it cannot lead to a valid answer. It is a DFS over all possible sequences of choices.
+> *Example:* listing subsets of [1, 2]: choose 1 → choose 2 → record [1, 2] → undo 2 → record [1] → undo 1 → ...
+
+> [!DEF] Decision tree
+> A tree that represents a search: each node is a partial candidate, each edge is one choice, and each leaf is a complete candidate (or a dead end). Backtracking walks this tree depth-first without ever storing it.
+> *Example:* for subsets of n items, each level decides "take item i or not", giving 2^n leaves.
+
+> [!DEF] Pruning
+> Skipping an entire subtree of a search because a quick test proves no answer can be found inside it, which can shrink exponential searches dramatically.
+> *Example:* with sorted positive candidates, once the next candidate exceeds the remaining target, every later one does too, so the loop stops.
 
 Backtracking is a disciplined brute force. It builds a candidate one choice at a time, and abandons a partial candidate the moment it cannot lead to a valid answer. When a problem asks for **all** solutions, exponential time is unavoidable; backtracking makes it as small as possible.
 
@@ -3868,6 +4155,13 @@ answer [[2,2,3],[7]]
 > Signal: scheduling, reachability (jumps, fuel), circular gains/costs, or sorting reveals an obvious processing order. Pattern: greedy, one locally best choice per step, never undone.
 > Key insight: greedy is only correct when the greedy choice can always be part of some optimal solution; prove it with an exchange argument, and if a tiny counterexample exists, switch to DP.
 
+> [!DEF] Greedy algorithm
+> An algorithm that builds a solution step by step, each time taking the option that looks best right now according to a fixed rule, and never revisiting a choice. It is fast and simple, but correct only for problems where local best choices provably add up to a global optimum.
+> *Example:* to make 6 from coins {1, 5}, take 5 then 1; with coins {1, 3, 4} the same rule gives 4+1+1, while 3+3 is better.
+
+> [!DEF] Greedy-choice property
+> The property a problem must have for greedy to be correct: some optimal solution includes the greedy first choice, and after making it, what remains is a smaller problem of the same kind.
+
 A greedy algorithm makes the locally best choice at each step and never reconsiders. When it works, it is the simplest and fastest solution. The danger is that it often *looks* right and is wrong, so the real skill is convincing yourself (and the interviewer) that the local choice is safe.
 
 ## When to reach for it
@@ -4034,6 +4328,21 @@ total = 0 >= 0 -> answer 3
 > Signal: "number of ways", "min/max cost", "is it possible" over a sequence of choices where the brute-force recursion repeats calls. Pattern: dynamic programming.
 > Key insight: define the state in one sentence, write the transition from the LAST decision, then cache it; time = number of states × work per state.
 
+> [!DEF] Dynamic programming (DP)
+> A method for problems built from overlapping, smaller subproblems: solve each distinct subproblem once, store its answer, and combine stored answers to solve bigger ones. It turns an exponential recursion into time proportional to the number of distinct subproblems.
+> *Example:* Fibonacci by plain recursion makes about 2^n calls; storing fib(0..n) makes it n steps.
+
+> [!DEF] DP state
+> The minimal set of parameters that identifies one subproblem in a DP, written as a sentence that says what the stored value means, such as "dp[i] = most money from houses 0..i". The transition is the formula computing a state from smaller states.
+
+> [!DEF] Overlapping subproblems
+> The situation where a brute-force recursion calls itself with the same arguments many times, so caching those answers saves work. Without overlap, caching gains nothing (as in merge sort).
+> *Example:* rob(4) calls rob(2) twice and rob(1) three times.
+
+> [!DEF] Optimal substructure
+> The property that an optimal answer to a problem can be built from optimal answers to its subproblems, so the best overall choice only needs the best result of each smaller piece.
+> *Example:* the best robbery of houses 0..i uses the best robbery of 0..i−1 or of 0..i−2.
+
 Dynamic programming is recursion that refuses to solve the same subproblem twice. It feels mysterious because people jump straight to the table. Instead, derive it: write the brute-force recursion, notice repeated calls, cache them, then (optionally) turn the cache into a loop.
 
 ## When to reach for it
@@ -4055,6 +4364,14 @@ Dynamic programming is recursion that refuses to solve the same subproblem twice
 4. **Order:** compute states so dependencies are ready (usually increasing i).
 5. **Answer:** which state holds the final answer (`dp[n-1]`, or max over all).
 6. **Optimise space:** if `dp[i]` only uses the last few states, keep only those.
+
+> [!DEF] Memoisation
+> Top-down DP: keep the natural recursion but store each call's result in a table keyed by its arguments (the memo), and return the stored result whenever the same arguments come up again.
+> *Example:* memo[i] = −1 means "not computed yet"; otherwise return memo[i] directly.
+
+> [!DEF] Tabulation
+> Bottom-up DP: fill a table of answers in an order where every state's dependencies are already filled (usually increasing index), using loops instead of recursion.
+> *Example:* for i from 2 to n: dp[i] = max(dp[i−1], dp[i−2] + a[i]).
 
 **The four stages:**
 
@@ -4223,6 +4540,18 @@ int numDecodings(const string& s) {
 > Signal: pick items (once or unlimited) to hit, stay under, or count ways to a target sum; "partition into equal sums", "coins", "+/− signs". Pattern: knapsack DP over sums.
 > Key insight: only the running sum matters, not which items made it, so `dp[sum]` replaces 2^n subsets; loop direction encodes "once" (downward) vs "reuse" (upward), and loop nesting encodes combinations vs sequences.
 
+> [!DEF] 0/1 knapsack
+> The problem of choosing a subset of items, each with a weight (and often a value), where every item is either taken once or not at all, to hit or stay within a capacity while optimising value or counting ways. DP over capacity solves it in O(n × capacity).
+> *Example:* items of weight 1, 5, 11, 5 and capacity 11: take 11, or take 1 + 5 + 5.
+
+> [!DEF] Unbounded knapsack
+> The knapsack variant in which each item type can be taken any number of times, as with coins in unlimited supply.
+> *Example:* fewest coins from {1, 2, 5} to make 11 is 5 + 5 + 1, three coins.
+
+> [!DEF] Subset sum
+> The yes/no question "does some subset of these numbers add up to exactly T?", the simplest member of the knapsack family.
+> *Example:* [3, 34, 4, 12, 5, 2] with T = 9: yes, 4 + 5.
+
 A huge number of interview DPs are knapsacks in disguise: pick items (each once, or unlimited times) to hit or optimise a target sum. Recognise the family and the only remaining question is the loop order, which encodes "once" vs "unlimited" and "combinations" vs "permutations".
 
 ## When to reach for it
@@ -4382,6 +4711,22 @@ answer true  ([11] and [1,5,5])
 > [!TLDR]
 > Signal: "longest/shortest subsequence", "edit/transform one string into another", "palindromic", "segment into words", "increasing subsequence". Pattern: prefix DP, `dp[i]` for one sequence or `dp[i][j]` for two.
 > Key insight: only ask what happens to the **last characters** (match them, or drop one), so an exponential choice of subsequences collapses into an O(n·m) table of prefix pairs.
+
+> [!DEF] Subsequence
+> A sequence obtained from another by deleting zero or more elements without changing the order of the rest. Unlike a substring (or subarray), it need not be contiguous.
+> *Example:* "ace" is a subsequence of "abcde" but not a substring; "bcd" is both.
+
+> [!DEF] Longest common subsequence (LCS)
+> The longest sequence that is a subsequence of both of two given sequences.
+> *Example:* the LCS of "abcde" and "ace" is "ace", length 3.
+
+> [!DEF] Edit distance (Levenshtein distance)
+> The minimum number of single-character insertions, deletions and replacements needed to turn one string into another.
+> *Example:* "horse" → "ros" takes 3: replace h with r, delete r, delete e.
+
+> [!DEF] Longest increasing subsequence (LIS)
+> The longest subsequence of an array whose values strictly increase from left to right (some problems allow equal values, "non-decreasing").
+> *Example:* in [10, 9, 2, 5, 3, 7, 101, 18], one LIS is [2, 3, 7, 18], length 4.
 
 String and sequence DPs look intimidating but follow two templates. One-sequence problems use `dp[i]` over prefixes or `dp[i][j]` over substrings. Two-sequence problems use `dp[i][j]` over a prefix of each. The transition always asks: what happens to the **last characters**?
 
@@ -4580,6 +4925,20 @@ bool wordBreak(string s, vector<string>& words) {
 > [!TLDR]
 > Signal: right/down grid moves, "burst/merge/cut" a sequence, parent–child choices in a tree, n ≤ 20 with "which items are used", or a process with modes (holding, cooldown). Pattern: grid, interval, tree, bitmask or state-machine DP.
 > Key insight: name the **shape of the state** (cell, interval, node, subset, mode) and the order in which states become ready; the recurrence then writes itself.
+
+> [!DEF] Interval DP
+> A DP whose state is a contiguous range [l, r] of a sequence; each range's answer is computed from shorter ranges by trying every split point or every "last action" k inside it, so ranges are filled in increasing length. Typically O(n^3).
+> *Example:* Burst Balloons: dp[l][r] = best over k of dp[l][k] + dp[k][r] + coins for bursting k last.
+
+> [!DEF] Bitmask DP
+> A DP whose state includes a set of chosen items stored as the bits of an integer (bit i = 1 means item i is used), so all 2^n subsets can index an array. Feasible only for n up to about 20.
+> *Example:* with 3 items, mask 0b101 = 5 means items 0 and 2 are used.
+
+> [!DEF] Tree DP
+> A DP on a rooted tree where each node's state is computed from its children's states during a post-order DFS, often returning a small tuple per node (for example, best total if this node is taken vs skipped).
+
+> [!DEF] State-machine DP
+> A DP for step-by-step processes in which you are always in one of a few modes (such as holding a stock, just sold, resting); the state is (step, mode), and each allowed action is a transition between modes with a gain or cost.
 
 Beyond 1D, knapsack and string DPs, five more shapes cover almost every remaining interview DP. Each is defined by what the **state** looks like: a cell, an interval, a tree node, a subset, or a mode you are in.
 
@@ -4810,6 +5169,20 @@ int maxCoins(vector<int>& nums) {
 > Signal: many words with prefix queries, "find all dictionary words in a grid", wildcard search, pattern-in-text in O(n + m), repeated substrings. Pattern: trie for prefixes; KMP prefix function or rolling hash for substrings.
 > Key insight: never redo matched work. A trie shares prefixes across words so one failing prefix prunes a whole family; KMP's border array lets a mismatch fall back instead of restarting.
 
+> [!DEF] Trie (prefix tree)
+> A tree for storing strings in which each edge is labelled with one character, so each node stands for the prefix spelled on the path from the root to it; nodes where a stored word ends are marked. Words with a common prefix share that path, and looking up a word or prefix of length L takes O(L).
+> *Example:* "car" and "cat" share the nodes for "c" and "ca", then branch.
+
+> [!DEF] Border (of a string)
+> A string that is both a proper prefix and a suffix of another string ("proper" meaning shorter than the whole string).
+> *Example:* "ab" is a border of "abab" (prefix "ab…", suffix "…ab"); the longest border of "aabaaab" is "aab".
+
+> [!DEF] KMP algorithm (Knuth–Morris–Pratt)
+> A linear-time substring search that first computes, for every prefix of the pattern, the length of its longest border (the prefix function, pi). On a mismatch it falls back to that shorter border instead of restarting, so the text is never re-scanned and the total work is O(n + m) for text length n and pattern length m.
+
+> [!DEF] Rolling hash
+> A hash of a fixed-length window of a sequence, usually the window read as a number in some base B modulo M, which can be updated in O(1) when the window slides by one: remove the leaving character's term, multiply by B, add the new character. Rabin-Karp search uses it to compare windows quickly.
+
 Hash sets answer "is this exact word present?". They cannot answer "which words start with `ca`?" without scanning everything. A trie stores words by shared prefixes, so prefix questions cost O(length of the prefix). For substring search inside text, KMP and rolling hashes beat the naive O(n·m) scan.
 
 ## When to reach for it
@@ -5024,6 +5397,21 @@ A further optimisation: remove leaf trie nodes after their word is found, so exh
 > [!TLDR]
 > Signal: "design a class whose methods all run in O(1)", caches with eviction (LRU, LFU), stacks/queues with an extra query, "value at time t". Pattern: combine containers, one per need, linked by iterators or indices.
 > Key insight: no single container does everything, so let a hashmap find the element and a list/vector keep the order, and update both on every call.
+
+> [!DEF] Cache eviction policy
+> The rule a fixed-size cache uses to choose which stored entry to throw out when a new entry arrives and the cache is full.
+> *Example:* LRU evicts the entry unused for the longest time; FIFO evicts the oldest inserted.
+
+> [!DEF] Least recently used (LRU) cache
+> A fixed-capacity key-value store that, when full, evicts the entry whose last read or write is oldest. Every get or put of a key makes it the most recent.
+> *Example:* capacity 2: put 1, put 2, get 1, put 3 evicts key 2.
+
+> [!DEF] Least frequently used (LFU) cache
+> A fixed-capacity key-value store that, when full, evicts the entry with the fewest accesses so far, breaking ties by evicting the least recently used among them.
+> *Example:* if key A was read 5 times and key B once, B is evicted first.
+
+> [!DEF] Min stack
+> A stack that, besides push, pop and top, can report its current minimum element in O(1), typically by storing with each element the minimum of everything at or below it.
 
 "Design a data structure" questions give you an API and complexity targets (usually O(1) per call). No single container meets them. The pattern is to **combine** two structures so each covers the other's weakness, and to keep them consistent on every operation.
 
@@ -5278,6 +5666,18 @@ public:
 > Signal: range sum/min/max queries **interleaved** with updates, or "count smaller elements to the right". Pattern: Fenwick tree (sums, counts) or segment tree (min/max, lazy range updates), O(log n) per operation.
 > Key insight: precompute sums over O(n) blocks of power-of-two sizes so any prefix or range is a union of O(log n) blocks, and any point lies in only O(log n) blocks to update.
 
+> [!DEF] Range query
+> A question about a contiguous stretch a[l..r] of an array, such as its sum, minimum or maximum. "Dynamic" range queries are interleaved with updates that change array values.
+> *Example:* sum of a[2..5], then set a[3] = 7, then sum of a[1..4].
+
+> [!DEF] Fenwick tree (binary indexed tree, BIT)
+> An array-based structure for prefix sums under updates: entry i stores the sum of a block of elements ending at i whose length is the lowest set bit of i (1-indexed). Both "add to one element" and "sum of a prefix" touch only O(log n) entries.
+> *Example:* t[6] covers a[5..6] because 6 = 0b110 has lowest set bit 2.
+
+> [!DEF] Segment tree
+> A binary tree over an array in which each node stores an aggregate (sum, min, max) of one segment and its two children split that segment in half. Any range is covered by O(log n) nodes, so range queries and point updates cost O(log n), even for min/max.
+> *Example:* over [2, 1, 5, 3], the root stores 11, its children store 3 (for [2, 1]) and 8 (for [5, 3]).
+
 Prefix sums answer range sums in O(1) but an update costs O(n) to rebuild. A plain array updates in O(1) but sums in O(n). When **both** updates and range queries are frequent, Fenwick trees and segment trees do each in O(log n). They are uncommon in SDE-1/SDE-2 interviews, but recognising when they are needed (and when they are not) matters.
 
 ## When to reach for it
@@ -5406,6 +5806,10 @@ sumRange(0,2): t3 + t2 = 5 + 3 = 8
 
 ## Variations & traps
 
+> [!DEF] Coordinate compression
+> Replacing each value by its rank among the distinct values present (0, 1, 2, ...), so huge or sparse values can index a small array while keeping their order.
+> *Example:* [1000, 5, 10^9, 5] becomes [1, 0, 2, 0].
+
 - **Count of Smaller Numbers After Self:** coordinate-compress values to ranks; scan right to left; answer for i is `prefix(rank - 1)`, then `add(rank, 1)`. Merge sort counting also works.
 - **Reverse Pairs / Count of Range Sum:** Fenwick over compressed values (or prefix sums), or merge sort.
 - **Range min with updates:** segment tree (min is not invertible, so plain Fenwick does not work).
@@ -5468,6 +5872,13 @@ sumRange(0,2): t3 + t2 = 5 + 3 = 8
 > [!TLDR]
 > Signal: any unseen problem. Pattern: read signal words and constraints, map them to a pattern, and check that pattern's precondition.
 > Key insight: recognition is a lookup you can train. Each pattern exists to remove one specific waste in the brute force, so name the waste and the pattern follows.
+
+> [!DEF] Problem signal
+> A word, phrase or constraint in a problem statement that hints at which pattern applies, such as "contiguous", "sorted", "k-th largest", "minimum steps" or "n ≤ 20". A signal suggests a pattern; the pattern's precondition still has to be checked.
+> *Example:* "longest substring with at most 2 distinct characters" signals a variable sliding window.
+
+> [!DEF] Pattern recognition (in problem solving)
+> The skill of mapping a new problem to a known algorithmic pattern by reading its signals and constraints, then confirming the match by checking the pattern's precondition, instead of inventing a solution from scratch.
 
 This lesson is practice in the one skill that matters on interview day: reading a statement and naming the pattern, with a one-line reason. For each problem, cover the answer, say the pattern and the key insight out loud, then reveal.
 

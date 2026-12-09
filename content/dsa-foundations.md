@@ -4,6 +4,17 @@
 > [!TLDR]
 > Own about 20 building blocks and 15-20 patterns instead of memorising 500 solutions. Struggle first, study the key insight, then re-solve from scratch after 1, 3 and 7 days. In interviews, run the same seven-step framework every time and think out loud.
 
+> [!DEF] Problem-solving pattern
+> A reusable solution shape that fits a whole family of problems, recognised by signals in the problem statement rather than by the specific problem.
+> *Example:* "sorted array, find a pair with a given sum" signals the two-pointers pattern.
+
+> [!DEF] Spaced repetition
+> A study method that reviews the same material at growing time gaps (for example 1, 3 and 7 days later), recalling it from memory each time instead of re-reading it.
+
+> [!DEF] Brute force
+> The most direct solution to a problem: try every possible candidate answer and check each one, with no cleverness about which candidates to skip. Usually correct but slow, and the starting point for optimising.
+> *Example:* for Two Sum, test every pair of indices \( (i, j) \).
+
 ## The problem
 
 Most people "study" DSA by reading a solution, nodding, and moving on. A week later they cannot solve the same problem. Recognition feels like understanding, but interviews test recall and construction.
@@ -159,6 +170,20 @@ Interviewers grade your process, not just the final code. Silence gives them not
 > [!TLDR]
 > Complexity describes how work grows as input size n grows, ignoring constants. O is an upper bound, Omega a lower bound, Theta a tight bound. Read n from the constraints and you know which complexity is allowed before you design anything.
 
+> [!DEF] Time complexity
+> A description of how the number of basic steps an algorithm performs grows as the input size n grows, ignoring constant factors and machine speed.
+> *Example:* scanning an array once takes time proportional to n, written O(n).
+
+> [!DEF] Big-O notation
+> A way to state an upper bound on a function's growth: f(n) = O(g(n)) means that, for all large enough n, f(n) is at most a constant times g(n).
+> *Example:* \( 3n^2 + 5n = O(n^2) \).
+
+> [!DEF] Big-Omega notation
+> A way to state a lower bound on a function's growth: f(n) = Ω(g(n)) means that, for all large enough n, f(n) is at least a positive constant times g(n).
+
+> [!DEF] Big-Theta notation
+> A way to state a tight bound on a function's growth: f(n) = Θ(g(n)) means f(n) is both O(g(n)) and Ω(g(n)), so it grows exactly like g(n) up to constant factors.
+
 ## Why it exists
 
 You need a way to compare algorithms that does not depend on the machine, the compiler, or the input you happened to test. Complexity analysis asks: as the input size n grows, how does the work grow?
@@ -253,6 +278,10 @@ log2(n) answers: "how many times can I halve n before reaching 1?"
 > Any time the problem size is cut by a constant fraction each step (binary search, balanced tree height, repeated halving), expect log n. That is why log n algorithms feel almost free: a billion elements need about 30 steps.
 
 ## Amortized analysis: vector doubling
+
+> [!DEF] Amortized analysis
+> A way of measuring cost that averages the total cost of a worst-case sequence of operations over the number of operations, so rare expensive steps are paid for by many cheap ones. No randomness is involved.
+> *Example:* vector push_back is amortized O(1) even though an occasional resize costs O(n).
 
 `std::vector::push_back` is usually O(1), but when the buffer is full it allocates a bigger buffer (libstdc++ and libc++ double it; MSVC grows by 1.5x) and copies everything: O(n) for that one push. Is push_back O(n)?
 
@@ -378,6 +407,19 @@ Example: n <= 1e5 and you have an O(n^2) idea. That is 1e10 operations, about 10
 > [!TLDR]
 > Space complexity measures how extra memory grows with n. Interviews usually mean auxiliary space: what you allocate beyond the input and output, including recursion stack frames. Recursion space is the maximum depth, not the number of calls.
 
+> [!DEF] Space complexity
+> A description of how the memory an algorithm needs grows as the input size n grows, stated with the same O, Ω and Θ notation as time.
+
+> [!DEF] Auxiliary space
+> The extra memory an algorithm uses beyond its input (and, by convention, its output): temporary arrays, hash maps and recursion stack frames.
+> *Example:* reversing an array in place with two pointers uses O(1) auxiliary space.
+
+> [!DEF] Stack frame
+> The block of memory on the call stack that holds one active function call's parameters, local variables and return address. It is pushed when the function is called and popped when it returns.
+
+> [!DEF] Call stack
+> The region of memory (usually 1-8 MB per thread) that holds one stack frame for every function call that has started but not yet returned, newest on top.
+
 ## Why it exists
 
 Time is not the only budget. A typical judge gives 256 MB. An interviewer may ask "can you do it in O(1) extra space?" And recursion can crash with a stack overflow even when the heap has plenty of room.
@@ -449,6 +491,9 @@ Step through n = 3 and watch the call stack grow to its deepest point, then unwi
 - Divide and conquer: merge sort has depth O(log n) but allocates O(n) temporary arrays, so O(n) total auxiliary.
 
 ## Stack overflow in practice
+
+> [!DEF] Stack overflow
+> A crash that happens when the call stack runs out of its fixed space, usually because recursion went too deep or a frame holds a very large local array.
 
 The default thread stack is often 1 MB on Windows and 8 MB on Linux. A frame of ~50-100 bytes means somewhere around 1e4 to 1e5 levels before crashing, depending on platform and frame size.
 
@@ -554,6 +599,20 @@ long long fib(int n) {
 > [!TLDR]
 > An array is one contiguous block of equal-sized slots, so any index is one multiplication away: O(1) access. Inserting or deleting in the middle shifts everything after it: O(n). Contiguity also makes arrays cache-friendly, which is why `std::vector` beats node-based containers in practice.
 
+> [!DEF] Array
+> A data structure that stores elements of one type in a single contiguous block of memory, one equal-sized slot per element, so element i is found by arithmetic on its index.
+> *Example:* `int a[5]` reserves 5 adjacent 4-byte slots.
+
+> [!DEF] Dynamic array
+> An array that can grow: it keeps a heap buffer with spare capacity and, when the buffer fills, allocates a larger one (usually 1.5x or 2x) and moves the elements over. `std::vector` is C++'s dynamic array.
+
+> [!DEF] Cache locality
+> The speed benefit of accessing memory addresses that are close to ones accessed recently, because the CPU loads memory in 64-byte chunks (cache lines) into small, fast caches.
+> *Example:* reading `a[0]` also brings `a[1]` to `a[15]` (ints) into cache.
+
+> [!DEF] Row-major order
+> A layout for a 2D array that stores each row's elements next to each other, one row after another; C and C++ use it, so iterating columns in the inner loop is the cache-friendly order.
+
 ## Why arrays matter
 
 The array is the most important data structure. Most interview inputs are arrays or strings, and many other structures (heaps, hash tables, adjacency lists) are built on top of arrays.
@@ -622,6 +681,10 @@ A fixed array cannot grow. `std::vector` stores a pointer to a heap buffer, a si
 > Reallocation invalidates pointers, references and iterators into the vector. Never hold `&v[0]` across a `push_back`.
 
 ## Common operations and tricks
+
+> [!DEF] Prefix sum
+> An auxiliary array where entry i+1 holds the sum of the first i+1 input elements, so the sum of any range a[l..r] is one subtraction: pre[r+1] - pre[l].
+> *Example:* a = [3, 1, 4] gives pre = [0, 3, 4, 8]; sum of a[1..2] = 8 - 3 = 5.
 
 - **Swap-and-pop delete:** if order does not matter, delete index i in O(1) by `v[i] = v.back(); v.pop_back();`.
 - **In-place compaction (write pointer):** keep a `write` index; copy elements you keep forward. Used in "remove element" and "move zeroes".
@@ -794,11 +857,29 @@ Counter-clockwise: transpose, then reverse each column (or reverse rows first, t
 > [!TLDR]
 > A string is an array of characters with extra traps: hidden copies, encoding, and a tiny alphabet that lets a 26-slot array replace a hash map. Palindromes are two pointers from the ends; anagrams are solved by mapping each word to a canonical signature.
 
+> [!DEF] String
+> A sequence of characters stored like an array, where each character is a small integer code (for example ASCII, where 'a' is 97). In C++, `std::string` is a mutable dynamic array of bytes.
+
+> [!DEF] Palindrome
+> A sequence that reads the same forwards and backwards.
+> *Example:* "racecar", or "A man, a plan, a canal: Panama" after removing non-letters and ignoring case.
+
+> [!DEF] Anagram
+> A word or string formed by rearranging all the characters of another, so both contain exactly the same characters with the same counts.
+> *Example:* "listen" and "silent".
+
+> [!DEF] Canonical form
+> One standard representative chosen for every group of items that count as equivalent, so two items are equivalent exactly when their canonical forms are equal.
+> *Example:* sorting letters maps "eat", "tea" and "ate" all to "aet".
+
 ## Why strings deserve their own lesson
 
 A string is an array of characters, so everything from arrays applies. But strings add traps: hidden copying, character encoding, and the fact that the alphabet is often tiny (26 letters), which unlocks fixed-size counting tricks.
 
 ## Immutability: other languages vs C++
+
+> [!DEF] Immutable string
+> A string whose characters can never be changed after creation; any "modification" builds a brand-new string. Strings in Java, Python, JavaScript and C# are immutable; `std::string` is not.
 
 In Java, Python, JavaScript and C#, strings are immutable. `s = s + c` creates a brand-new string and copies all existing characters. Doing that in a loop of n steps copies 1 + 2 + ... + n characters: O(n^2).
 
@@ -983,6 +1064,19 @@ Checking whether two strings are anagrams is simpler: increment counts for s, de
 > [!TLDR]
 > A hash table turns any key into an array index with a hash function, giving O(1) average insert, find and erase. Collisions are handled by chaining (a list per bucket) or open addressing (probe other slots). Keep the load factor low by rehashing, and remember the worst case is O(n).
 
+> [!DEF] Hash table
+> A data structure that stores key-value pairs in an array of slots called buckets and uses a hash function to compute which bucket a key belongs in, giving O(1) average insert, lookup and delete. `std::unordered_map` is C++'s hash table.
+
+> [!DEF] Hash function
+> A function that turns a key of any type into a fixed-size integer, quickly and deterministically, so equal keys always get equal values and different keys tend to spread out evenly.
+> *Example:* \( h(k) = k \bmod 5 \) maps 12 to 2.
+
+> [!DEF] Hash collision
+> The situation where two different keys are assigned the same bucket. Collisions are unavoidable, so every hash table needs a rule for storing both keys.
+
+> [!DEF] Load factor
+> The average number of entries per bucket in a hash table: number of entries divided by number of buckets. Higher values mean more collisions; past a threshold the table grows and reinserts everything (rehashing).
+
 ## Why hash tables exist
 
 Arrays give O(1) access by integer index. But we often want O(1) access by an arbitrary key: a string, a large number, a pair. A hash table turns any key into an array index, giving average O(1) insert, lookup and delete.
@@ -1017,7 +1111,13 @@ Arrays give O(1) access by integer index. But we often want O(1) access by an ar
 
 ## Collision strategies
 
+> [!DEF] Separate chaining
+> A collision strategy where each bucket holds a small list of all entries that hashed to it; lookup goes to the bucket and scans its list.
+
 **Separate chaining:** each bucket holds a list of entries. Lookup hashes to a bucket, then scans its short list. `std::unordered_map` uses chaining.
+
+> [!DEF] Open addressing
+> A collision strategy where every entry lives directly in the table's array; if a key's slot is taken, it tries other slots in a fixed order (probing) until it finds a free one.
 
 **Open addressing:** all entries live in the array itself. On collision, probe other slots: linear probing (next slot), quadratic probing, or double hashing. Deletion needs tombstones so later probes do not stop early. It is cache friendly but degrades badly as alpha approaches 1.
 
@@ -1182,6 +1282,20 @@ Or simply use `map<pair<int,int>, int>` and accept O(log n).
 > [!TLDR]
 > Write recursion by stating a contract, a base case, and a combination step that trusts smaller calls (the leap of faith); correctness is induction, not tracing. Time = nodes in the recursion tree times work per node; space = maximum depth. Repeated identical subtrees signal memoisation.
 
+> [!DEF] Recursion
+> A technique where a function solves a problem by calling itself on smaller instances of the same problem and combining their answers, stopping at instances small enough to answer directly.
+> *Example:* the sum of a list is its first element plus the sum of the rest.
+
+> [!DEF] Base case
+> An input to a recursive function small or simple enough to answer directly, without another recursive call. Every chain of calls must reach one, or the recursion never stops.
+> *Example:* `height(nullptr)` returns 0.
+
+> [!DEF] Recursive leap of faith
+> The habit of assuming a recursive call already returns the correct answer for its smaller input, and only checking the base case and the step that combines those answers. It is the informal version of proof by induction.
+
+> [!DEF] Recursion tree
+> A drawing of every call a recursive function makes: each call is a node and its children are the calls it makes. Number of nodes times work per node gives time; the tree's depth gives stack space.
+
 ## Why recursion matters
 
 Trees, graphs, divide and conquer, backtracking and dynamic programming are all naturally recursive. If recursion feels like magic, half of DSA will feel like magic. The fix is a disciplined way of thinking that does not require tracing every call in your head.
@@ -1265,6 +1379,9 @@ Step through `fib(4)` with `fib(n) = fib(n-1) + fib(n-2)`, in the order the call
   {"ok":["a","b","c","d","e","f","g","h","i"],"labels":{"a":"3","h":"1","i":"0","d":"1","e":"1","b":"2","f":"1","g":"0","c":"1"},"note":"fib(4) = 2 + 1 = 3. 9 calls, depth 4: O(2^n) time, O(n) stack space."}]}
 ```
 
+> [!DEF] Memoisation
+> An optimisation that stores the result of each function call in a table keyed by its arguments, so a repeated call returns the saved answer instead of recomputing it. It turns naive recursive Fibonacci from O(2^n) into O(n).
+
 > [!KEY] Read the tree
 > Repeated identical subtrees are the signal for memoisation (dynamic programming). Branching with no repeats (like generating all subsets) is the signal for backtracking.
 
@@ -1293,6 +1410,10 @@ Quick complexity rules from the tree:
 
 ## Tail recursion
 
+> [!DEF] Tail call
+> A function call that is the very last action of the calling function, so its return value is passed straight back with no further work. A recursive function whose recursive calls are all tail calls is tail recursive.
+> *Example:* `return factAcc(n - 1, acc * n);` is a tail call; `return n * fact(n - 1);` is not.
+
 A call is a tail call if it is the very last thing the function does, with nothing left to compute afterwards.
 
 ```cpp
@@ -1305,6 +1426,9 @@ long long factAcc(int n, long long acc = 1) {
     return factAcc(n - 1, acc * n);
 }
 ```
+
+> [!DEF] Tail-call optimisation (TCO)
+> A compiler transformation that reuses the current stack frame for a tail call instead of pushing a new one, so tail recursion runs in O(1) stack space like a loop.
 
 > [!PITFALL] Tail-call optimisation is not guaranteed in C++
 > A compiler may reuse the frame for a tail call (tail-call optimisation), turning recursion into a loop. C++ compilers often do this at -O2, but the standard does not guarantee it, so do not rely on it for deep recursion.
@@ -1374,6 +1498,19 @@ Iterative tree traversals in the trees lesson show the explicit-stack version.
 
 > [!TLDR]
 > Comparison sorts cannot beat Omega(n log n). Merge sort splits, sorts halves and merges with two pointers: always O(n log n), stable, O(n) extra space. Quick sort partitions around a pivot: O(n log n) expected, in place, not stable. `std::sort` is introsort; `std::stable_sort` keeps equal elements in order.
+
+> [!DEF] Comparison sort
+> A sorting algorithm that learns about the order of elements only by comparing pairs of them ("is a < b?"). Every such algorithm needs Ω(n log n) comparisons in the worst case.
+
+> [!DEF] Stable sort
+> A sorting algorithm that keeps elements with equal keys in the same relative order they had in the input.
+> *Example:* sorting (Bob, A), (Ann, B), (Dan, A) by grade stably gives Bob before Dan.
+
+> [!DEF] Merge sort
+> A sorting algorithm that splits the array into two halves, sorts each half recursively, then merges the two sorted halves with two pointers. O(n log n) in every case, stable, O(n) extra memory.
+
+> [!DEF] Quick sort
+> A sorting algorithm that picks one element as the pivot, rearranges the array so smaller elements come before it and larger after it (partitioning), then sorts each side recursively. O(n log n) expected, O(n^2) worst case, not stable.
 
 ## Why sorting matters
 
@@ -1513,6 +1650,9 @@ Step through the Lomuto partition of `[3, 8, 2, 5, 1, 4]` with pivot 4 (green = 
 > [!PITFALL] Sorted input + last-element pivot
 > If the pivot is always the smallest or largest (for example, last element on already sorted input), partitions are size n - 1 and 0: O(n^2) time and O(n) stack depth. Random pivots make this astronomically unlikely: expected O(n log n).
 
+> [!DEF] In-place algorithm
+> An algorithm that rearranges its input inside the input's own memory, using only a small amount of extra space (O(1), or O(log n) for a recursion stack), rather than building a copy.
+
 Quick sort is in place (O(log n) expected stack) and cache friendly, so it is usually the fastest in practice. It is not stable.
 
 ```diagram
@@ -1565,6 +1705,9 @@ A stable sort keeps equal elements in their original relative order. It matters 
 
 ## std::sort internals: introsort
 
+> [!DEF] Introsort
+> A hybrid sorting algorithm (short for introspective sort): it runs quick sort, switches to heap sort if the recursion gets too deep, and finishes small ranges with insertion sort, giving quick sort's speed with an O(n log n) worst case.
+
 `std::sort` uses introsort: quicksort with median-of-three pivots, switching to heapsort if recursion depth exceeds about 2 log n (guaranteeing O(n log n) worst case), and finishing small partitions (around 16 elements) with insertion sort.
 
 > [!DEEP] Introsort in detail, and what came after
@@ -1576,6 +1719,9 @@ A stable sort keeps equal elements in their original relative order. It matters 
 > - **Why insertion sort for tiny ranges:** for about 16 elements its tight loop, no recursion and sequential memory access beat the asymptotically better algorithms.
 
 ## Custom comparators
+
+> [!DEF] Strict weak ordering
+> The rule a "less than" comparison must obey for sorting to work: nothing is less than itself, if a < b and b < c then a < c, and "neither is less than the other" behaves as a consistent equivalence. `<` qualifies; `<=` does not.
 
 A comparator `comp(a, b)` must return true if a should come strictly before b. It must be a strict weak ordering: `comp(x, x)` is false, and the relation is transitive.
 
@@ -1643,9 +1789,27 @@ sort(p.begin(), p.end(), [](const pair<int,int>& a, const pair<int,int>& b) {
 > [!TLDR]
 > Binary search finds the boundary of a monotonic yes/no predicate (F F F T T T) in O(log n) by discarding half the candidates each step. Use one half-open template, `[lo, hi)` with `if (pred(mid)) hi = mid; else lo = mid + 1;`, and every variant becomes "choose the predicate".
 
+> [!DEF] Binary search
+> A search method for ordered data that checks the middle of the remaining range and discards the half that cannot contain the answer, so n candidates shrink to one in about \( \log_2 n \) steps.
+> *Example:* finding 7 in [1, 3, 5, 7, 9, 11] checks 5, then 9, then 7.
+
+> [!DEF] Monotonic predicate
+> A yes/no test over an ordered range that, once it becomes true, stays true for every later position (pattern F F F T T T), or the mirror image. Binary search finds the point where it flips.
+> *Example:* "a[i] >= 3" on the sorted array [1, 3, 3, 5].
+
+> [!DEF] lower_bound
+> The first position in a sorted range whose value is greater than or equal to x (or the end if none is). It is also where x could be inserted while keeping the range sorted.
+
+> [!DEF] upper_bound
+> The first position in a sorted range whose value is strictly greater than x (or the end if none is). upper_bound(x) minus lower_bound(x) is the number of copies of x.
+
 ## Why it exists
 
 Scanning n elements is O(n). If the data has order, you can discard half the remaining candidates with each comparison: O(log n). On a billion elements, that is about 30 steps instead of a billion.
+
+> [!DEF] Loop invariant
+> A statement about a loop's variables that is true before the loop starts and stays true after every iteration, so when the loop ends it tells you what you have computed.
+> *Example:* "everything before lo is false; everything at or after hi is true".
 
 Binary search is simple to describe and notoriously easy to get wrong by one. The cure is to stop memorising variants and use one invariant-based template.
 
@@ -1668,6 +1832,9 @@ Forget "find target in array". Think of a yes/no question `pred(i)` that is fals
 
 ## The template
 
+> [!DEF] Half-open interval
+> A range written [lo, hi) that includes lo but excludes hi, so it holds hi - lo elements and is empty exactly when lo == hi. C++ iterator ranges [begin, end) use this convention.
+
 ```cpp
 // Returns the first index in [lo, hi) where pred is true, or hi if none is.
 // Requires pred to be monotonic: once true, stays true.
@@ -1684,7 +1851,7 @@ int firstTrue(int lo, int hi, function<bool(int)> pred) {
 
 Why it terminates: `mid` is always in `[lo, hi)`, so either `hi` decreases to mid (< hi) or `lo` increases to mid + 1 (> lo). The range strictly shrinks.
 
-Why it is correct: the invariant holds at the start (nothing before lo, nothing at or after hi, has been examined) and each update preserves it. When `lo == hi`, the boundary is pinned.
+Why it is correct: the invariant holds at the start (no indices lie before lo or at or after hi yet, so it is vacuously true) and each update preserves it. When `lo == hi`, the boundary is pinned.
 
 ## lower_bound and upper_bound
 
@@ -1764,6 +1931,9 @@ Before writing a binary search, answer four questions:
 
 ## Beyond arrays
 
+> [!DEF] Binary search on the answer
+> A technique that binary searches over the range of possible answer values rather than over array indices, using a feasibility check "can the task be done with value k?" that is monotonic in k.
+
 The predicate need not index an array. "Find the smallest speed k such that all bananas are eaten within h hours" is first-true over k, because a faster speed never makes things worse. This "binary search on the answer" idea is developed in the patterns file. Floating-point versions run a fixed number of iterations (for example 100) instead of `lo < hi`.
 
 ## C++ standard library
@@ -1839,9 +2009,25 @@ auto st = s.lower_bound(x);   // use the member function on set/map: O(log n)
 > [!TLDR]
 > A linked list stores each element in its own node with a pointer to the next, so inserting or deleting at a known node is O(1) but reaching the k-th node is O(k). Interviews test pointer hygiene: the dummy node, three-pointer reversal, and fast/slow pointers for middles and cycles.
 
+> [!DEF] Node
+> A small record in a linked data structure that holds one value plus one or more pointers to other nodes. Linked lists, trees and graphs are all built from nodes.
+
+> [!DEF] Linked list
+> A sequence data structure made of nodes scattered in memory, where each node points to the next one; the list is reached through a pointer to the first node (the head).
+> *Example:* 1 -> 2 -> 3 -> null.
+
+> [!DEF] Doubly linked list
+> A linked list whose nodes point both to the next node and to the previous one, so a node you hold can be unlinked in O(1) and the list can be walked in either direction. `std::list` is one.
+
+> [!DEF] Dummy node
+> A placeholder node (also called a sentinel) placed before the real head of a list and holding no real data, so every real node has a predecessor and head changes need no special-case code.
+
 ## Why linked lists exist
 
 Arrays need contiguous memory and shift elements on insert. A linked list stores each element in its own node with a pointer to the next node, so inserting or deleting at a known position is O(1): just rewire pointers.
+
+> [!DEF] Least recently used cache (LRU cache)
+> A fixed-size cache that, when full, evicts the entry that has gone unused for the longest time. The standard design pairs a hash map (key to node) with a doubly linked list kept in order of use, giving O(1) get and put.
 
 In practice vectors win on speed due to cache locality, but linked lists are an interview staple because they test pointer manipulation precisely. They also appear inside real structures: LRU caches, hash table chains, free lists.
 
@@ -1960,6 +2146,9 @@ O(n) time, O(n) stack space, versus O(1) space for the iterative version.
 
 ## Fast and slow pointers
 
+> [!DEF] Fast and slow pointers
+> A technique where two pointers walk the same sequence at different speeds, typically one step and two steps at a time, so their positions reveal the middle, a cycle, or a fixed gap without extra memory.
+
 Two pointers moving at different speeds reveal structure without extra memory.
 
 **Middle node:** slow moves 1, fast moves 2. When fast reaches the end, slow is in the middle.
@@ -1974,6 +2163,9 @@ ListNode* middle(ListNode* head) {
     return slow;     // for even length, returns the second middle
 }
 ```
+
+> [!DEF] Floyd's cycle detection
+> An algorithm (also called tortoise and hare) that detects a cycle in a linked sequence using fast and slow pointers: if the fast pointer ever meets the slow one there is a cycle; if it reaches the end there is none. O(n) time, O(1) space.
 
 **Cycle detection (Floyd):** if there is a cycle, fast eventually laps slow inside it and they meet. If fast reaches null, there is no cycle. O(n) time, O(1) space.
 
@@ -2082,6 +2274,17 @@ ListNode* mergeTwo(ListNode* a, ListNode* b) {
 > [!TLDR]
 > A stack (LIFO) resolves the most recent unfinished item first: brackets, undo, expression evaluation, recursion. A queue (FIFO) processes items in arrival order: BFS, scheduling, buffering. Restricting access to the ends makes every operation O(1); a deque allows both ends.
 
+> [!DEF] Stack
+> A collection that allows adding and removing items only at one end, the top, so the last item pushed is the first popped (last in, first out, or LIFO).
+> *Example:* push 1, push 2, pop returns 2.
+
+> [!DEF] Queue
+> A collection where items are added at the back and removed from the front, so they leave in arrival order (first in, first out, or FIFO).
+> *Example:* push 1, push 2, pop returns 1.
+
+> [!DEF] Deque (double-ended queue)
+> A collection that supports adding and removing items at both the front and the back in O(1). It can act as a stack or a queue; `std::deque` also allows O(1) indexing.
+
 ## Why they exist
 
 Many problems process items in a specific order. A stack processes the most recent item first (LIFO). A queue processes the oldest item first (FIFO). Restricting access to one or two ends makes operations O(1) and makes the intent of the code obvious.
@@ -2146,6 +2349,10 @@ Step through `"{[()]}"` (the stack row grows to the right; its last cell is the 
 ```
 
 ## Expression evaluation
+
+> [!DEF] Reverse Polish notation (RPN)
+> A way of writing arithmetic where each operator comes after its two operands (also called postfix), so no parentheses or precedence rules are needed.
+> *Example:* `(2 + 1) * 3` is written `2 1 + 3 *`.
 
 **Reverse Polish notation** (postfix, e.g. `2 1 + 3 *`) is evaluated with one stack: push numbers; on an operator, pop two, apply, push the result.
 
@@ -2219,6 +2426,9 @@ d.push_front(1); d.push_back(2); d.pop_front(); d.pop_back(); d[0];
 > Push onto `in`; when `out` is empty, pour all of `in` into `out` (reversing order), then pop from `out`. Each element moves at most once, so operations are amortized O(1).
 
 ## Circular queue (ring buffer)
+
+> [!DEF] Ring buffer (circular queue)
+> A queue stored in a fixed-size array whose front and back indices wrap around to 0 after the last slot, so it never shifts or reallocates elements.
 
 A fixed-size array where the front and back wrap around using modulo. No shifting, no reallocation: ideal for bounded buffers.
 
@@ -2312,6 +2522,19 @@ public:
 > [!TLDR]
 > A binary tree is a hierarchy where each node has at most two children. Depth-first traversals (pre, in, post) differ only in when you visit the node relative to its children; level order uses a queue. Most tree problems are "pick the traversal and decide what each call returns".
 
+> [!DEF] Tree
+> A hierarchical data structure of nodes joined by parent-child links: one node, the root, has no parent, every other node has exactly one parent, and there are no cycles. Nodes with no children are leaves.
+
+> [!DEF] Binary tree
+> A tree in which every node has at most two children, called the left child and the right child.
+
+> [!DEF] Tree traversal
+> A systematic walk that visits every node of a tree exactly once in a fixed order. Depth-first orders (preorder, inorder, postorder) go deep before wide; level order goes level by level.
+
+> [!DEF] Level-order traversal
+> A tree traversal that visits nodes level by level from the root down, left to right within a level, using a queue.
+> *Example:* for root 1 with children 2 and 3, the order is 1, 2, 3.
+
 ## Why trees exist
 
 Many things are hierarchical: file systems, HTML, org charts, expression parse trees. Trees also make search fast: balanced search trees, heaps and tries are all trees. Tree problems are the most common category in coding interviews after arrays.
@@ -2356,6 +2579,15 @@ Example tree used throughout. Step through a preorder walk (blue = current path,
   {"hl":["1","3"],"ok":["1","2","4","5"],"note":"Now 1's right subtree: visit 3."},
   {"hl":["1","3","6"],"ok":["1","2","4","5","3","6"],"note":"Visit 6. Preorder = 1 2 4 5 3 6."}]}
 ```
+
+> [!DEF] Preorder traversal
+> A depth-first tree traversal that visits a node before its subtrees: node, then left subtree, then right subtree.
+
+> [!DEF] Inorder traversal
+> A depth-first binary tree traversal that visits the left subtree, then the node, then the right subtree. On a tree that keeps smaller keys on the left and larger on the right, it yields the keys in sorted order.
+
+> [!DEF] Postorder traversal
+> A depth-first tree traversal that visits a node only after both of its subtrees: left subtree, right subtree, then the node. It suits computations that need the children's answers first.
 
 | Traversal | Rule | Output on this tree |
 |---|---|---|
@@ -2599,6 +2831,15 @@ With `pre = [1 2 4 5 3 6]` and `in = [4 2 5 1 3 6]`:
 > [!TLDR]
 > A binary search tree keeps every left subtree smaller and every right subtree larger, so search, insert and delete walk one root-to-leaf path: O(h). Inorder traversal is sorted. Balanced variants (AVL, red-black) keep h = O(log n); in C++ you use them as `std::set` and `std::map`.
 
+> [!DEF] Binary search tree (BST)
+> A binary tree that keeps keys ordered: for every node, all keys in its left subtree are smaller and all keys in its right subtree are larger. Search, insert and delete each walk one root-to-leaf path.
+
+> [!DEF] Self-balancing binary search tree
+> A binary search tree that restructures itself after inserts and deletes so its height stays O(log n) whatever the insertion order. AVL and red-black trees are the classic kinds; `std::set` and `std::map` are red-black trees.
+
+> [!DEF] Inorder successor
+> The node that comes immediately after a given node in inorder (sorted) order: the next larger key in a binary search tree. If the node has a right subtree, it is that subtree's leftmost node.
+
 ## Why BSTs exist
 
 A sorted array gives O(log n) search but O(n) insert. A hash table gives O(1) average insert and search but no order. A binary search tree aims for both: O(log n) search, insert and delete, while keeping keys in sorted order (min, max, predecessor, range queries).
@@ -2713,6 +2954,9 @@ Every operation is O(h). If keys arrive in random order, h is about O(log n). If
 
 ## Balanced BSTs (concept level)
 
+> [!DEF] Tree rotation
+> A constant-time local rewiring of a parent and one child in a binary search tree that swaps which of the two is higher, changing the tree's shape and heights while keeping the inorder order of keys unchanged.
+
 Self-balancing trees restructure themselves after inserts and deletes so that h stays O(log n). The basic tool is a **rotation**: a local rewiring that changes the shape but keeps the inorder order.
 
 ```diagram
@@ -2721,6 +2965,12 @@ Self-balancing trees restructure themselves after inserts and deletes so that h 
   {"hl":["y","x"],"note":"Before: x is y's left child. Inorder: A x B y C."},
   {"root":{"label":"x","children":[{"label":"A"},{"label":"y","children":[{"label":"B"},{"label":"C"}]}]},"hl":["x","y"],"ok":["B"],"note":"After: x is the root and y its right child. Subtree B moves from x's right to y's left. Inorder is still A x B y C, but A rose one level and C sank one."}]}
 ```
+
+> [!DEF] AVL tree
+> A self-balancing binary search tree in which, at every node, the heights of the left and right subtrees differ by at most 1; rotations restore this after each update. Named after inventors Adelson-Velsky and Landis.
+
+> [!DEF] Red-black tree
+> A self-balancing binary search tree where each node is coloured red or black, no red node has a red child, and every path from a node down to a null child passes the same number of black nodes, which keeps height at most \( 2\log_2(n+1) \).
 
 - **AVL tree:** at every node, the heights of the left and right subtrees differ by at most 1. Rebalances with rotations after each update. Very strictly balanced (height at most about 1.44 log n), so lookups are fast.
 - **Red-black tree:** each node is red or black; no red node has a red child; every root-to-null path has the same number of black nodes. Height at most 2 log2(n + 1). Looser balance, fewer rotations on updates. This is what `std::map` and `std::set` use.
@@ -2809,6 +3059,18 @@ Use these whenever you need a sorted, dynamic collection: sliding window median,
 > [!TLDR]
 > A binary heap is a complete binary tree stored in an array where every parent beats its children, so the best item is always at index 0. Push sifts up and pop sifts down, both O(log n); building from n items is O(n). Use it whenever you repeatedly need the current min or max: top-k, merge k lists, Dijkstra, running median.
 
+> [!DEF] Priority queue
+> An abstract collection where every item has a priority and removal always returns the highest-priority item (smallest or largest), regardless of insertion order. A binary heap is the usual implementation.
+
+> [!DEF] Complete binary tree
+> A binary tree in which every level is completely full except possibly the last, and the last level is filled from left to right with no gaps. Its height is \( \lfloor \log_2 n \rfloor \).
+
+> [!DEF] Binary heap
+> A complete binary tree stored level by level in an array (no pointers) that satisfies the heap property, so the minimum (min-heap) or maximum (max-heap) sits at index 0.
+
+> [!DEF] Heap property
+> The ordering rule of a heap: every parent is less than or equal to its children (min-heap) or greater than or equal to them (max-heap). Siblings are not ordered relative to each other.
+
 ## Why heaps exist
 
 Many problems repeatedly ask "give me the smallest (or largest) item" while items keep arriving: task schedulers, Dijkstra, merging k sorted lists, top-k, running median.
@@ -2846,6 +3108,9 @@ right(i)  = 2i + 2
 
 ## Sift up (insert)
 
+> [!DEF] Sift up
+> The heap repair step after an insert: repeatedly swap the new element with its parent while it beats the parent, so it rises to its correct level. O(log n).
+
 Append the new value at the end, then swap it with its parent while it is smaller.
 
 ```diagram
@@ -2858,6 +3123,9 @@ Append the new value at the end, then swap it with its parent while it is smalle
 ```
 
 ## Sift down (pop)
+
+> [!DEF] Sift down
+> The heap repair step after the root is replaced: repeatedly swap the element with its better child (the smaller one in a min-heap) while that child beats it, so it sinks to its correct level. O(log n).
 
 Move the last element to the root, shrink, then swap it with its smaller child while it is larger than that child.
 
@@ -2903,6 +3171,9 @@ public:
 ```
 
 ## Heapify in O(n)
+
+> [!DEF] Heapify
+> Turning an unordered array into a heap in place, bottom-up: sift down every non-leaf node from the last one back to the root. It costs O(n), less than n separate pushes.
 
 Building a heap by n pushes costs O(n log n). Bottom-up heapify is faster: sift down every non-leaf node, from index n/2 - 1 back to 0.
 
@@ -3017,11 +3288,36 @@ make_heap(v.begin(), v.end());                             // or work on the vec
 > [!TLDR]
 > A graph is vertices plus edges; store it as an adjacency list by default (O(V + E) space). BFS explores outward ring by ring with a queue, so the first time it reaches a vertex is along a shortest path in an unweighted graph. Mark vertices visited when you enqueue them; the whole search is O(V + E).
 
+> [!DEF] Graph
+> A data structure made of a set of vertices (things) and a set of edges, each edge connecting a pair of vertices (a relationship between them). V is the number of vertices and E the number of edges.
+> *Example:* cities as vertices and roads as edges.
+
+> [!DEF] Adjacency list
+> A graph representation that stores, for each vertex, a list of the vertices it has an edge to. It takes O(V + E) space and lists a vertex's neighbours in time proportional to how many it has.
+> *Example:* `adj[1] = {0, 3, 4}`.
+
+> [!DEF] Adjacency matrix
+> A graph representation as a V x V table where cell (u, v) records whether (or with what weight) an edge goes from u to v. Edge checks are O(1) but it always costs O(V^2) space.
+
+> [!DEF] Breadth-first search (BFS)
+> A graph traversal that starts at a source and visits vertices in order of their distance in edges from it, all at distance 1, then all at distance 2, and so on, using a FIFO queue. In an unweighted graph it finds shortest paths.
+
 ## Why graphs exist
 
 A graph models things (vertices) and relationships between them (edges): roads between cities, friendships, course prerequisites, web links, states in a puzzle. Trees and linked lists are special graphs. Once you can see a problem as a graph, a small set of algorithms solves a huge range of problems.
 
 ## Vocabulary
+
+> [!DEF] Directed graph
+> A graph whose edges have a direction: an edge u -> v lets you go from u to v but not back. Edges in an undirected graph work both ways.
+> *Example:* "A follows B" on a social network.
+
+> [!DEF] Weighted graph
+> A graph in which every edge carries a number (its weight), such as a distance, time or cost; the length of a path is the sum of its edge weights rather than its number of edges.
+
+> [!DEF] Directed acyclic graph (DAG)
+> A directed graph with no cycles: following edge directions, you can never return to a vertex you started from. So its vertices can be listed in an order where every edge points forward (a topological order).
+> *Example:* course prerequisites.
 
 - **Vertex (node)** and **edge**. Usually V vertices and E edges.
 - **Undirected:** edge u-v works both ways (friendship). **Directed:** u -> v only (follows, prerequisites).
@@ -3194,7 +3490,20 @@ Each vertex is enqueued at most once, and each adjacency list is scanned once: O
 > [!TLDR]
 > DFS goes as deep as possible, then backtracks, marking vertices so nothing is explored twice: O(V + E). It counts connected components (outer loop over all vertices), detects directed cycles with white/gray/black colours, and floods grids, which are graphs whose neighbours come from direction arrays.
 
+> [!DEF] Depth-first search (DFS)
+> A graph traversal that follows one path as far as it can, then backs up to the most recent vertex with an unexplored edge and continues from there, marking vertices so none is explored twice. It uses recursion or an explicit stack.
+
+> [!DEF] Connected component
+> A largest possible group of vertices in an undirected graph in which every vertex can reach every other; no edge leaves the group. A graph is connected when it has exactly one component.
+
+> [!DEF] Implicit graph
+> A graph that is never stored as lists or a matrix: a vertex's neighbours are generated on demand by a rule, such as the 4 adjacent cells of a grid or the states one move away in a puzzle.
+
 ## Why DFS exists
+
+> [!DEF] Backtracking
+> A search technique that builds a solution one choice at a time and, as soon as a partial solution cannot lead to a valid answer or a branch is fully explored, undoes the last choice and tries the next option. It is depth-first search over a tree of choices.
+> *Example:* generating all subsets by choosing "include" or "skip" for each element.
 
 BFS answers "how far". DFS answers "what is reachable, and what is the structure": connected components, cycles, topological order, paths, and anything where you explore one possibility fully before trying the next (backtracking is DFS over choices).
 
@@ -3281,6 +3590,9 @@ For cycle detection in directed graphs, a boolean visited is not enough. Use thr
 - **Gray (1):** on the current recursion path (started, not finished).
 - **Black (2):** fully finished; all descendants explored.
 
+> [!DEF] Back edge
+> In a depth-first search of a directed graph, an edge from the current vertex to one of its ancestors that is still on the current path. A directed graph has a cycle exactly when a DFS over all its vertices finds a back edge.
+
 > [!KEY]
 > An edge to a gray vertex points back to an ancestor on the current path: a back edge, meaning a cycle. An edge to a black vertex is safe; that vertex was fully explored with no cycle through it.
 
@@ -3325,6 +3637,9 @@ Now edges 0->1, 0->2, 1->2 (no cycle, a diamond):
 
 > [!PITFALL] Boolean visited in directed graphs
 > With only a boolean visited, the edge 0->2 in the diamond would look like a cycle. That is why black exists: "visited" must distinguish "still on my path" from "finished earlier".
+
+> [!DEF] Union-find (disjoint set union)
+> A data structure that tracks which items belong to the same group, supporting "merge two groups" and "are these two in the same group?" in nearly O(1) amortized time each.
 
 **Undirected graphs** are simpler: a cycle exists if DFS meets a visited neighbour that is not the vertex it came from (pass `parent` down). Or use union-find.
 
@@ -3429,6 +3744,17 @@ O(R * C) time: each cell is sunk at most once and checked from at most 4 neighbo
 
 > [!TLDR]
 > A trie stores strings letter by letter along root-to-node paths, so words with a common prefix share nodes. Insert, search and prefix queries cost O(L) for a word of length L, no matter how many words are stored. An `isEnd` flag separates real words from mere prefixes; the price is memory.
+
+> [!DEF] Trie (prefix tree)
+> A tree for storing strings in which each edge is labelled with one character, so every path from the root spells a prefix and strings that share a prefix share those nodes. Lookups take time proportional to the string's length.
+> *Example:* "app" and "apple" share the path a -> p -> p.
+
+> [!DEF] Prefix
+> A string formed by the first k characters of another string, for some k from 0 up to its full length.
+> *Example:* "", "a", "ap" and "app" are prefixes of "app".
+
+> [!DEF] End-of-word flag
+> A boolean stored in a trie node that is true only if some inserted word ends exactly at that node, distinguishing stored words from paths that are merely prefixes of longer words.
 
 ## Why tries exist
 
@@ -3604,6 +3930,21 @@ The pointer version above never frees its nodes. Interviewers usually accept tha
 > [!TLDR]
 > An integer is a row of 32 or 64 switches, and bitwise operators flip, test or combine the whole row in one instruction. A few identities (`x & (x - 1)`, `x & -x`, `a ^ a = 0`) answer power-of-two, bit-count and "find the single one" questions in O(1) space, and an int mask is the cheapest way to represent a subset of up to ~20 items.
 
+> [!DEF] Bit
+> A binary digit, 0 or 1: the smallest unit of data. A w-bit integer is a row of w bits, where bit i (counting from 0 at the right) is worth \( 2^i \).
+> *Example:* 13 is 1101 in binary: 8 + 4 + 1.
+
+> [!DEF] Bitwise operator
+> An operator that works on integers bit by bit, combining the bits in each position independently: AND (`&`), OR (`|`), XOR (`^`), NOT (`~`), and the shifts `<<` and `>>` that slide all bits left or right.
+
+> [!DEF] Two's complement
+> The standard way computers store signed integers: the top bit has negative weight \( -2^{w-1} \), so negating a number means inverting all its bits and adding 1, and ordinary binary addition works for negative numbers too.
+> *Example:* in 8 bits, -1 is 1111 1111.
+
+> [!DEF] Bitmask
+> An integer used as a compact set of yes/no flags, where bit i being 1 means item i is included. Set operations become single bitwise instructions.
+> *Example:* mask 101 means items 0 and 2 are in the set.
+
 ## Why bits matter
 
 Every integer is already an array of bits, and the CPU operates on all 32 or 64 of them in one instruction. Bit tricks give O(1) answers to questions like "is this a power of two?", represent a subset of up to ~20 items in a single int, and solve puzzles like "find the element that appears once" in O(1) space.
@@ -3712,6 +4053,10 @@ Why `x & (x - 1)` clears the lowest set bit: subtracting 1 flips the lowest 1 to
   {"rows":[{"label":"x","cells":[1,0,1,1,0,0,0],"indices":false},{"label":"x - 1","cells":[1,0,1,0,1,1,1],"indices":false},{"label":"AND","cells":[1,0,1,0,0,0,0],"indices":false,"ok":[0,2],"bad":[3]}],"note":"AND = 1010 000: the upper bits agree and survive; the lowest 1 and everything below are wiped."}]}
 ```
 
+> [!DEF] Population count (popcount)
+> The number of bits set to 1 in an integer's binary form, also called the Hamming weight.
+> *Example:* popcount(13) = 3, since 13 = 1101.
+
 Counting bits by repeatedly clearing the lowest one (Kernighan) loops once per set bit:
 
 ```cpp
@@ -3723,6 +4068,10 @@ int countBits(unsigned int x) {
 ```
 
 ## XOR: the cancellation operator
+
+> [!DEF] Exclusive or (XOR)
+> A bitwise operation that outputs 1 in each position where its two inputs differ and 0 where they are equal; written `^` in C++. Any value XOR-ed with itself gives 0.
+> *Example:* 1100 ^ 1010 = 0110.
 
 Properties: `a ^ a = 0`, `a ^ 0 = a`, and XOR is commutative and associative. So XOR-ing a list cancels every value that appears an even number of times.
 
@@ -3835,6 +4184,22 @@ Bonus: `bits[i] = bits[i >> 1] + (i & 1)` counts set bits for every number up to
 > [!TLDR]
 > Five short tools cover almost all interview maths: Euclid's GCD (O(log n)), arithmetic modulo 1e9+7 (reduce after every step, divide via inverses), fast exponentiation by squaring (O(log n)), the sieve of Eratosthenes (O(n log log n)) and nCr. Around them sits one habit: predict overflow before it happens.
 
+> [!DEF] Greatest common divisor (GCD)
+> The largest positive integer that divides each of two (or more) integers with no remainder.
+> *Example:* gcd(48, 18) = 6.
+
+> [!DEF] Least common multiple (LCM)
+> The smallest positive integer that is a multiple of each of two (or more) integers; for two numbers it equals their product divided by their GCD.
+> *Example:* lcm(4, 6) = 12.
+
+> [!DEF] Modular arithmetic
+> Arithmetic on remainders: every result is replaced by its remainder after dividing by a fixed number m (the modulus), so values wrap around like hours on a clock and always stay between 0 and m - 1.
+> *Example:* (8 + 9) mod 12 = 5.
+
+> [!DEF] Binomial coefficient (nCr)
+> The number of ways to choose r items from n distinct items when order does not matter, written \( \binom{n}{r} \) and equal to \( \frac{n!}{r!(n-r)!} \).
+> *Example:* \( \binom{4}{2} = 6 \).
+
 ## Why math shows up
 
 A handful of number theory tools appear again and again: GCD for fractions and periodicity, modular arithmetic when answers are huge, fast exponentiation when exponents are huge, sieves for primes, and nCr for counting. Each is short to code once you understand why it works.
@@ -3897,6 +4262,10 @@ long long sub(long long a, long long b) { return ((a - b) % MOD + MOD) % MOD; } 
 long long mul(long long a, long long b) { return a % MOD * (b % MOD) % MOD; }
 ```
 
+> [!DEF] Modular inverse
+> For a number b and modulus m, the number x with \( b \cdot x \bmod m = 1 \); multiplying by x undoes multiplying by b, so it plays the role of division. It exists exactly when b and m share no common factor.
+> *Example:* modulo 7, the inverse of 3 is 5, since 15 mod 7 = 1.
+
 Division is the exception: `(a / b) % m` is not `(a % m) / (b % m)`. Multiply by the modular inverse of b instead. For prime m, Fermat's little theorem gives `inverse(b) = b^(m-2) mod m`.
 
 $$
@@ -3906,6 +4275,9 @@ $$
 This holds for prime p and any b not divisible by p; \( b^{-1} \) is the number that multiplies with b to give 1 modulo p.
 
 ## Fast exponentiation
+
+> [!DEF] Exponentiation by squaring
+> A method for computing \( x^n \) with O(log n) multiplications instead of n - 1: repeatedly square the base and multiply it into the result whenever the matching bit of n's binary form is 1. Also called fast or binary exponentiation.
 
 Computing x^n by multiplying n times is O(n): far too slow for n = 1e18. Insight: x^13 = x^8 * x^4 * x^1 because 13 = 1101 in binary. Square the base each step and multiply it into the result whenever the current bit of n is 1.
 
@@ -3949,6 +4321,9 @@ O(log n) multiplications. For LeetCode's Pow(x, n) with doubles, handle negative
 ## Primes and the sieve of Eratosthenes
 
 **Single test:** n is prime iff no number from 2 to sqrt(n) divides it. If n = a * b with a <= b, then a <= sqrt(n). O(sqrt n).
+
+> [!DEF] Sieve of Eratosthenes
+> An algorithm that finds all primes up to n by starting with every number marked prime and, for each prime p in turn, crossing out its multiples from \( p^2 \) upward; whatever stays unmarked is prime. O(n log log n) time.
 
 **All primes up to n:** start with everything marked prime. For each prime p, cross out its multiples starting at p * p (smaller multiples were already crossed by smaller primes).
 
@@ -4099,6 +4474,21 @@ long long nCr(int n, int r) {
 > [!TLDR]
 > Brute force tries everything, greedy commits to the locally best choice, divide and conquer splits into independent parts, and dynamic programming tries every choice but solves each repeated subproblem once. Start from the brute-force recursion: repeated subproblems mean DP, a provably safe choice means greedy, independent halves mean divide and conquer.
 
+> [!DEF] Greedy algorithm
+> An algorithm that builds a solution step by step, at each step taking the choice that looks best right now and never undoing it. Fast, but correct only for problems where some optimal solution always contains the greedy choice.
+> *Example:* paying 63 cents with the largest US coin that fits each time.
+
+> [!DEF] Exchange argument
+> A proof technique for greedy algorithms: take any optimal solution that differs from the greedy one and show you can swap in the greedy choice without making it worse, so the greedy solution is optimal too.
+
+> [!DEF] Divide and conquer
+> An algorithm design paradigm that splits a problem into smaller independent subproblems of the same kind, solves each recursively, and combines their answers.
+> *Example:* merge sort sorts two halves separately, then merges them.
+
+> [!DEF] Dynamic programming (DP)
+> A method for problems whose subproblems repeat: define the answer in terms of answers to smaller subproblems, solve each distinct subproblem only once, and store the results in a table for reuse.
+> *Example:* fewest coins for amount a = 1 + the best over the fewest coins for a - c, for each coin c.
+
 ## Why paradigms matter
 
 Data structures tell you how to store things. Paradigms tell you how to search for the answer. Recognising the paradigm early is often the hardest part of a problem; the code follows. This lesson gives a first intuition. The patterns file goes deep on each.
@@ -4145,6 +4535,12 @@ Classic greedy wins: interval scheduling (pick the earliest-ending interval), as
 
 ## Dynamic programming: remember subproblem answers
 
+> [!DEF] Optimal substructure
+> The property that an optimal solution to a problem is built from optimal solutions to its subproblems, so solving the subproblems well is enough to solve the whole.
+
+> [!DEF] Overlapping subproblems
+> The property that a naive recursive solution solves the same subproblem many times, which shows up as identical repeated subtrees in its recursion tree. It is what makes caching pay off.
+
 DP applies when:
 
 1. **Optimal substructure:** the best answer is built from best answers to subproblems.
@@ -4187,6 +4583,9 @@ int coinChange(const vector<int>& coins, int amount) {
   {"rows":[{"label":"dp","cells":[0,1,2,1,1,2,"∞"],"hl":[4,2,1],"ok":[5]}],"pointers":[{"at":5,"label":"a"}],"note":"dp[5] = min(dp[4]+1, dp[2]+1, dp[1]+1) = 2   (4+1)."},
   {"rows":[{"label":"dp","cells":[0,1,2,1,1,2,2],"hl":[5,3,2],"ok":[6]}],"pointers":[{"at":6,"label":"a"}],"note":"dp[6] = min(dp[5]+1, dp[3]+1, dp[2]+1) = 2   (3+3). Greedy said 3."}]}
 ```
+
+> [!DEF] Tabulation
+> The bottom-up style of dynamic programming: fill a table with loops from the smallest subproblems up to the full one, so every entry's inputs are already computed when you reach it. No recursion is used.
 
 O(amount * coins) time. Two styles: **memoisation** (top-down recursion plus a cache) and **tabulation** (bottom-up loops, as above). Same complexity; tabulation avoids recursion depth issues and often allows space optimisation.
 
@@ -4302,6 +4701,14 @@ A practical workflow:
 > [!TLDR]
 > Most speed-ups are not clever algorithms but a better container: name the operation you keep repeating, then pick the structure that makes it O(1) or O(log n). When no single structure covers every operation, combine two and keep them in sync, as in RandomizedSet (array + hash map) and LRU cache (hash map + linked list).
 
+> [!DEF] Data structure
+> A way of organising data in memory together with the operations it supports, chosen so that the operations you need most are cheap.
+> *Example:* a hash table makes lookup by key O(1) on average but keeps no order.
+
+> [!DEF] Bottleneck operation
+> The single operation that dominates an algorithm's running time, usually because it is both slow and repeated many times; speeding it up is what improves the overall complexity.
+> *Example:* the inner scan for target - x in brute-force Two Sum.
+
 ## Why this matters
 
 Many optimisations are not clever algorithms at all; they are swapping a structure with an O(n) operation for one where the same operation is O(1) or O(log n). The skill is to name the operation you keep doing, then look up which structure makes it cheap.
@@ -4330,6 +4737,15 @@ Many optimisations are not clever algorithms at all; they are swapping a structu
 ```
 
 ## Decision table
+
+> [!DEF] Monotonic deque
+> A deque whose contents are kept in increasing (or decreasing) order by popping elements from the back that would break the order before each push; its front is then always the current minimum (or maximum) of a sliding window.
+
+> [!DEF] Fenwick tree (binary indexed tree)
+> An array-based structure that stores partial sums over ranges chosen by the bits of each index, so both "add to element i" and "sum of the first i elements" take O(log n).
+
+> [!DEF] Segment tree
+> A binary tree over an array where each node stores a summary (sum, min, max) of one contiguous range and its children split that range in half, so range queries and updates take O(log n).
 
 | Operation needed | Structure | Complexity |
 |---|---|---|
@@ -4488,6 +4904,10 @@ public:
 
 > [!TLDR]
 > A one-page recall drill of the whole foundations track: complexity budgets, structure costs, algorithm guarantees, bit and math tricks, and paradigm signals. Cover the answers, say them aloud, and send yourself back to any lesson where you hesitate.
+
+> [!DEF] Retrieval practice
+> A study method in which you pull an answer out of memory before checking it, instead of re-reading the material; the act of recalling is what strengthens long-term memory.
+> *Example:* covering the answer column of a table and saying each answer aloud.
 
 ## How to use this lesson
 

@@ -4,6 +4,19 @@
 > [!TLDR]
 > A network moves bytes between processes on different machines through devices that neither trust nor fully understand each other. This track builds that picture bottom-up (links, IP, routing, DNS, TCP) and then climbs back to what you touch daily: HTTP, TLS, auth, web security and production plumbing.
 
+> [!DEF] Computer network
+> A set of computers and devices connected by links (copper, fibre, radio) that exchange data as small units called packets, following shared rules so any program on one machine can send bytes to a program on another.
+
+> [!DEF] Network protocol
+> An agreed set of rules for how two parties communicate: the format of the messages, their order, and what each side does on receiving one, including errors.
+> *Example:* HTTP defines that a client sends "GET /path" and the server replies with a status code, headers and a body.
+
+> [!DEF] Round-trip time (RTT)
+> The time for a message to travel from one machine to another and for the reply to come back; it is set mostly by physical distance and is the basic unit of network latency.
+
+> [!DEF] Latency vs bandwidth
+> Latency is how long one piece of data takes to arrive (milliseconds); bandwidth is how much data per second a link can carry (megabits per second). A wide pipe (high bandwidth) can still have a long delay (high latency).
+
 Every backend system is a set of programs talking over a network. When an interviewer asks "what happens when you type a URL" or "why is this API slow", they are checking whether you can see through the abstraction to the wires, packets, and protocols underneath.
 
 This track builds that picture from the bottom up, then climbs back to the things you touch daily: HTTP, TLS, auth, and web security.
@@ -59,6 +72,9 @@ Read the layering lesson and the URL lesson first. They are the skeleton; every 
 
 ## A note on numbers
 
+> [!DEF] Maximum transmission unit (MTU)
+> The largest packet, in bytes, that one network link can carry in a single frame; on standard Ethernet it is 1500 bytes of payload.
+
 Memorise a few numbers because they anchor reasoning: Ethernet MTU is 1500 bytes, an IPv4 address is 32 bits, IPv6 is 128 bits, a port is 16 bits, TCP and IP headers are each at least 20 bytes, and light in fibre travels roughly 200,000 km/s, about 5 ms per 1000 km one way.
 
 ```diagram
@@ -97,6 +113,19 @@ Memorise a few numbers because they anchor reasoning: Ethernet MTU is 1500 bytes
 
 > [!TLDR]
 > Networking is split into layers so each solves one problem (signals, next hop, any host, which process, what the bytes mean) and can change independently. OSI has 7 layers and gives us the vocabulary ("L4", "L7"); the internet actually runs the 4-layer TCP/IP model. On the way down each layer wraps the data in its own header (encapsulation); on the way up each layer strips it.
+
+> [!DEF] OSI model
+> A 7-layer reference model of networking (Physical, Data link, Network, Transport, Session, Presentation, Application) published by the ISO; the internet does not run it directly, but its layer numbers are the common vocabulary ("an L4 load balancer").
+
+> [!DEF] TCP/IP model
+> The 4-layer model the internet actually uses: Link (one hop, e.g. Ethernet), Internet (IP, any host), Transport (TCP/UDP, which process) and Application (HTTP, DNS and the like).
+
+> [!DEF] Encapsulation
+> The way each layer, as data goes down the stack, wraps what it got from the layer above in its own header (and sometimes a trailer), treating the inner data as an opaque payload; the receiver removes the headers in reverse order.
+> *Example:* HTTP bytes inside a TCP segment inside an IP packet inside an Ethernet frame.
+
+> [!DEF] Header
+> Control information placed in front of a unit of data by a protocol layer, such as addresses, port numbers, lengths or checksums, telling the matching layer on the receiving side how to handle the payload behind it.
 
 ## The problem
 
@@ -193,6 +222,9 @@ Each header answers one question:
 
 The application hands 1000 bytes to TCP. TCP adds a 20-byte header (1020). IP adds 20 bytes (1040). Ethernet adds a 14-byte header and 4-byte FCS (1058 bytes on the wire, plus preamble). The 1040-byte IP packet fits within the 1500-byte MTU, so it goes in one frame.
 
+> [!DEF] Maximum segment size (MSS)
+> The largest amount of application data TCP will put in one segment, chosen so the whole IP packet fits in the link's MTU; on Ethernet it is 1500 - 20 (IP header) - 20 (TCP header) = 1460 bytes.
+
 If the body were 3000 bytes, TCP would split it into segments of at most MSS = 1500 - 20 - 20 = 1460 bytes, so 1460 + 1460 + 80.
 
 ```diagram
@@ -210,6 +242,9 @@ If the body were 3000 bytes, TCP would split it into segments of at most MSS = 1
 
 > [!PITFALL] Encapsulation is not encryption
 > Headers are just prepended bytes, readable by anyone on the path unless TLS or similar protects the payload.
+
+> [!DEF] Middlebox
+> Any device on a network path that inspects or modifies traffic instead of just forwarding it, such as a firewall, NAT router, load balancer or proxy.
 
 > [!DEEP] The end-to-end principle and protocol ossification
 > Saltzer, Reed and Clark (1984) argued that functions like reliability belong in the end hosts, because only the endpoints can check them completely; the network should stay simple ("dumb core, smart edges"). That is why routers never retransmit and TCP lives only in hosts.
@@ -249,6 +284,19 @@ If the body were 3000 bytes, TCP would split it into segments of at most MSS = 1
 > [!TLDR]
 > Typing a URL triggers: parse + HSTS, cache check, DNS (name → IP), ARP/routing to the gateway, TCP handshake, TLS handshake, the HTTP request, CDN/load balancer/app/database on the server side, then parse-style-layout-paint in the browser. A cold HTTPS visit costs several round trips before the first byte; most web performance work is about removing them.
 
+> [!DEF] Uniform Resource Locator (URL)
+> A text address for a resource on the web, made of a scheme (https), a host name, an optional port, a path, an optional query string and an optional fragment.
+> *Example:* https://shop.example.com:443/cart?id=7#top.
+
+> [!DEF] Domain Name System (DNS)
+> The internet's distributed directory that translates human-readable host names (shop.example.com) into IP addresses, using a hierarchy of servers and caching answers for a set time.
+
+> [!DEF] Handshake
+> The opening exchange of messages in which two parties agree on the parameters of a connection (sequence numbers, encryption keys, protocol version) before any application data is sent; each one usually costs at least one round trip.
+
+> [!DEF] Time to first byte (TTFB)
+> The time from when the client starts a request until the first byte of the response arrives; it includes DNS, connection setup, the request's travel time and server processing.
+
 ## Why this question matters
 
 > [!INTERVIEW]
@@ -277,6 +325,9 @@ scheme  host             port path query fragment
 ```
 
 The port defaults to 443 for https and 80 for http. The fragment (`#top`) is never sent to the server; it is used only by the browser.
+
+> [!DEF] HTTP Strict Transport Security (HSTS)
+> A security policy, sent by a site in the Strict-Transport-Security response header or built into browsers' preload lists, that tells the browser to use only HTTPS for that domain for a set period, so it never makes an insecure http:// request to it.
 
 > [!KEY] HSTS
 > If the domain is on the HSTS list (preloaded, or remembered from an earlier `Strict-Transport-Security` header), the browser upgrades `http://` to `https://` internally, avoiding an insecure first request.
@@ -311,6 +362,9 @@ DNS queries usually travel over UDP port 53, one round trip per hop of the walk.
 
 ## Step 3: Get the first packet out of your machine
 
+> [!DEF] Default gateway
+> The router that a machine sends every packet to when the destination IP is not on its own local network; typically your home router or the subnet's router in a data centre.
+
 Your machine compares the destination IP with its own subnet. A public IP is not local, so the packet must go to the default gateway (your router). To build an Ethernet or Wi-Fi frame, the OS needs the gateway's MAC address; it uses ARP to look it up (usually already cached).
 
 At your home router, NAT rewrites your private source IP (e.g. 192.168.1.10) to the public IP and remembers the mapping. Then routers across ISPs forward the packet hop by hop using longest-prefix-match routing tables, with BGP deciding the paths between networks.
@@ -329,6 +383,9 @@ Client                          Server
 This costs one round trip before any data flows. Browsers reuse connections (keep-alive) to avoid paying it again.
 
 ## Step 5: TLS 1.3 handshake (1 RTT)
+
+> [!DEF] Server Name Indication (SNI)
+> A field in the TLS ClientHello that carries the host name the client wants to reach, so a server hosting many domains on one IP address can present the matching certificate.
 
 Over the new TCP connection the client sends ClientHello: supported cipher suites, a fresh Diffie-Hellman key share, SNI (the hostname, so the server picks the right certificate), and ALPN (e.g. `h2` for HTTP/2).
 
@@ -448,6 +505,18 @@ On a repeat visit with cached DNS and a reused connection, time to first byte ca
 > [!TLDR]
 > IP says which machine on Earth; the data link layer moves a frame one hop to the next network card using 48-bit MAC addresses. Switches learn which MAC lives on which port, ARP translates a next-hop IP into a MAC, and VLANs carve one physical switch into separate broadcast domains.
 
+> [!DEF] MAC address
+> A 48-bit hardware address assigned to each network interface (Ethernet card, Wi-Fi chip), written as six hex bytes like 3c:22:fb:9a:10:4e; it identifies the device only on its local network and is not used for routing between networks.
+
+> [!DEF] Network switch
+> A layer-2 device with many ports that connects devices on one local network and forwards each incoming frame only out of the port where the destination MAC address lives, learning those locations from the traffic it sees.
+
+> [!DEF] Address Resolution Protocol (ARP)
+> The IPv4 protocol that finds the MAC address belonging to an IP address on the local network: a host broadcasts "who has this IP?" and the owner replies with its MAC.
+
+> [!DEF] Virtual LAN (VLAN)
+> A logical network carved out of shared switch hardware: switch ports (or tagged frames) are assigned a VLAN number, and devices in different VLANs cannot exchange frames directly, as if on separate switches.
+
 ## The problem
 
 IP addresses tell you which machine on the internet. But a packet physically travels one link at a time: laptop to Wi-Fi access point, switch to router. On each link, you need a way to say "this frame is for that specific network card". That is the data link layer's job.
@@ -463,12 +532,18 @@ Layer 1 turns bits into signals: voltages on copper (Ethernet over twisted pair)
 
 Every network interface has a 48-bit MAC address, written as six hex bytes: `3c:22:fb:9a:10:4e`. The first 24 bits (the OUI) identify the manufacturer; the last 24 are assigned by the vendor.
 
+> [!DEF] Broadcast domain
+> The set of devices that all receive a frame sent to the broadcast address ff:ff:ff:ff:ff:ff; it spans everything connected through switches in one VLAN and ends at a router.
+
 > [!KEY] Flat, local addresses
 > MAC addresses are flat, not hierarchical. Knowing a MAC tells you nothing about where the device is, which is why they cannot be used for global routing. They only matter within one local network (one broadcast domain).
 
 The broadcast MAC `ff:ff:ff:ff:ff:ff` means "every device on this link". Modern OSes randomise MAC addresses on Wi-Fi for privacy.
 
 ## The Ethernet frame
+
+> [!DEF] Ethernet frame
+> The unit of data sent over an Ethernet (or, with a different header, Wi-Fi) link: a header with destination and source MAC addresses and a type field, a payload of 46 to 1500 bytes, and a CRC checksum trailer (the FCS) used to detect corruption.
 
 ```text
 | Preamble 8B | Dst MAC 6B | Src MAC 6B | EtherType 2B | Payload 46-1500B | FCS 4B |
@@ -559,6 +634,9 @@ Host A (10.0.0.5) pings host B (10.0.0.9) on the same /24 for the first time.
 > [!PITFALL] MTU mismatch
 > MTU mismatches cause hard-to-debug hangs: small requests work, large responses stall.
 
+> [!DEF] Spanning Tree Protocol (STP)
+> A protocol that switches run among themselves to detect loops in the cabling and disable redundant links, so the active network forms a tree and frames cannot circulate forever.
+
 > [!DEEP] Loops, spanning tree, and why data centres went L3
 > Ethernet frames have no TTL. If two switches are cabled in a loop, one broadcast circulates forever and multiplies: a broadcast storm that melts the network in seconds. The Spanning Tree Protocol (IEEE 802.1D, Radia Perlman, 1985; Rapid STP 802.1w) elects a root bridge and blocks redundant ports so the active topology is a tree. The cost: blocked links carry no traffic and reconvergence can take seconds.
 >
@@ -595,6 +673,19 @@ Host A (10.0.0.5) pings host B (10.0.0.9) on the same /24 for the first time.
 
 > [!TLDR]
 > IP addresses are hierarchical (network part + host part), so routers only track networks, not hosts. CIDR (`/n`) sets where the split falls; subnet maths is just "which block of size \( 2^{32-n} \) does this address fall in". NAT lets many private hosts share one public IPv4, DHCP hands out addresses automatically, and IPv6's 128 bits make NAT unnecessary.
+
+> [!DEF] IP address
+> A numeric address identifying a network interface on an IP network, used to deliver packets across networks: 32 bits in IPv4 (192.168.10.77) or 128 bits in IPv6. Its leading bits name the network and the remaining bits name the host within it.
+
+> [!DEF] Subnet and subnet mask
+> A subnet is a block of consecutive IP addresses sharing the same network prefix, whose hosts can reach each other directly without a router. The subnet mask marks which bits are the prefix: 255.255.255.0 means the first 24 bits.
+
+> [!DEF] Classless Inter-Domain Routing (CIDR)
+> The addressing scheme, written "address/n", that lets the network prefix be any length n rather than a fixed class; a /n block contains \( 2^{32-n} \) IPv4 addresses.
+> *Example:* 203.0.113.0/22 is a block of 1,024 addresses.
+
+> [!DEF] Network address translation (NAT)
+> Rewriting IP addresses (and usually port numbers) in packets as they pass through a router, most commonly so many devices with private addresses can share one public IPv4 address; the router keeps a table to map replies back.
 
 ## The problem
 
@@ -665,6 +756,9 @@ Cloud note: AWS reserves 5 addresses in every subnet, so a /24 gives 251 usable 
 
 ## Private ranges and special addresses
 
+> [!DEF] Private IP address
+> An IPv4 address from the ranges reserved by RFC 1918 (10/8, 172.16/12, 192.168/16) for internal networks; anyone may reuse them, and routers on the public internet do not route them, so such hosts reach the internet through NAT.
+
 RFC 1918 private ranges are not routed on the public internet and can be reused by every organisation:
 
 - `10.0.0.0/8`
@@ -700,6 +794,9 @@ Consequences:
 
 ## DHCP
 
+> [!DEF] Dynamic Host Configuration Protocol (DHCP)
+> The protocol a device uses when it joins a network to obtain an IP address and settings (subnet mask, default gateway, DNS servers) automatically from a server, as a lease that must be renewed.
+
 How does a laptop get an IP when it joins Wi-Fi? DHCP, over UDP (server port 67, client port 68), in four steps called DORA:
 
 ```diagram
@@ -716,6 +813,9 @@ How does a laptop get an IP when it joins Wi-Fi? DHCP, over UDP (server port 67,
 4. Acknowledge: server confirms. The client uses the address until the lease expires, renewing at about half the lease.
 
 ## IPv6 basics
+
+> [!DEF] IPv6
+> Version 6 of the Internet Protocol, the successor to IPv4, with 128-bit addresses (about \( 3.4 \times 10^{38} \)), enough to give every device a globally unique address, plus a simplified header and no broadcast.
 
 - 128-bit addresses, written as eight groups of four hex digits: `2001:0db8:0000:0000:0000:ff00:0042:8329`.
 - Leading zeros in a group can be dropped, and one run of all-zero groups can be replaced by a double colon: `2001:db8::ff00:42:8329`. The double colon may appear only once.
@@ -775,6 +875,19 @@ How does a laptop get an IP when it joins Wi-Fi? DHCP, over UDP (server port 67,
 
 > [!TLDR]
 > Each router makes a purely local choice, "which neighbour gets this packet next", by finding the most specific (longest) matching prefix in its routing table. Inside one network OSPF computes shortest paths; between the ~75,000 networks of the internet BGP picks paths by policy. TTL stops loops, and ICMP reports errors (and powers ping and traceroute).
+
+> [!DEF] Router
+> A layer-3 device that connects separate networks and forwards each IP packet toward its destination by choosing, from its routing table, the neighbouring router (next hop) to hand it to.
+
+> [!DEF] Routing table
+> The list a router or host consults for every packet: each entry maps a destination prefix (such as 10.20.0.0/16) to a next hop and outgoing interface, plus a default route for everything else.
+
+> [!DEF] Longest prefix match
+> The rule for choosing among routing-table entries: of all prefixes that contain the destination address, the most specific one (the longest prefix) wins.
+> *Example:* for 10.20.30.45, 10.20.30.0/24 beats 10.20.0.0/16, which beats 0.0.0.0/0.
+
+> [!DEF] Autonomous system (AS)
+> A network or group of networks run by one organisation (an ISP, cloud provider or large company) with a single routing policy toward the rest of the internet, identified by a globally unique AS number.
 
 ## The problem
 
@@ -838,7 +951,13 @@ Destination `10.20.99.1` matches /0, /8, and /16, so it goes to 10.255.0.2. Dest
 
 The internet is a network of about 75,000+ autonomous systems (AS), each a network under one administration (an ISP, a cloud provider, a large company), identified by an AS number.
 
+> [!DEF] Open Shortest Path First (OSPF)
+> A routing protocol used inside one autonomous system in which every router shares the state of its own links with all others, so each builds the same map of the network and computes shortest paths with Dijkstra's algorithm.
+
 OSPF (Open Shortest Path First) is an interior gateway protocol used inside one AS. It is link-state: every router floods the state of its links, so all routers share the same map of the network, and each runs Dijkstra's shortest-path algorithm on it. It converges fast and uses link costs (often based on bandwidth). RIP is an older distance-vector alternative that uses hop count and converges slowly.
+
+> [!DEF] Border Gateway Protocol (BGP)
+> The routing protocol that connects autonomous systems into the internet: neighbouring networks tell each other which address prefixes they can reach and through which chain of ASes, and each network picks routes according to its own business policy.
 
 BGP (Border Gateway Protocol) is the exterior protocol that glues ASes together, running over TCP port 179. It is a path-vector protocol: each route advertisement carries the list of ASes it passes through, which prevents loops. BGP chooses paths by policy (business relationships, cost, preferences), not just by shortest distance.
 
@@ -860,6 +979,9 @@ BGP (Border Gateway Protocol) is the exterior protocol that glues ASes together,
 Every IPv4 packet carries an 8-bit TTL (IPv6 calls it hop limit). The sender sets it (commonly 64 or 128), each router decrements it by one, and a router that decrements it to zero drops the packet and sends an ICMP Time Exceeded message back to the source. Without TTL, a routing loop would make packets circle forever.
 
 ## ICMP
+
+> [!DEF] Internet Control Message Protocol (ICMP)
+> A helper protocol of the IP layer that routers and hosts use to report errors and diagnostics about packet delivery, such as "destination unreachable", "time exceeded" or echo request/reply (used by ping).
 
 ICMP is the network layer's error and diagnostics protocol, carried inside IP (protocol number 1). Key messages:
 
@@ -934,6 +1056,20 @@ Traceroute sends probes with TTL = 1, 2, 3, and so on. Each router where the TTL
 > [!TLDR]
 > DNS is a distributed, hierarchical, heavily cached database that maps names to records (A, AAAA, CNAME, MX...). Your stub asks a recursive resolver for the final answer; the resolver walks root → TLD → authoritative using referrals, then caches every answer for its TTL. TTLs make DNS fast and resilient but also make changes and failover slow.
 
+> [!DEF] Recursive resolver
+> The DNS server (run by your ISP, company, or a public service like 8.8.8.8 or 1.1.1.1) that takes a client's question and does all the work of finding the final answer, querying root, TLD and authoritative servers as needed and caching what it learns.
+
+> [!DEF] Authoritative nameserver
+> A DNS server that holds the official records for a zone (a domain and its subdomains) and answers questions about it from its own data, not from a cache.
+> *Example:* Route 53 or Cloudflare serving the records for example.com.
+
+> [!DEF] DNS record
+> One entry in DNS: a name, a type (A, AAAA, CNAME, MX, ...), a value and a TTL.
+> *Example:* "example.com A 93.184.216.34 TTL 300" says example.com's IPv4 address is 93.184.216.34, cacheable for 300 seconds.
+
+> [!DEF] DNS time to live (TTL)
+> The number of seconds a DNS answer may be cached by resolvers, operating systems and browsers before they must ask again; it trades lookup speed against how quickly changes take effect.
+
 ## The problem
 
 Humans remember `github.com`; networks route `140.82.112.3`. We need a lookup service that is global, fast, always available, and updatable by millions of independent owners. A single central table would be a bottleneck and a single point of failure. DNS is a distributed, hierarchical, heavily cached database.
@@ -962,6 +1098,12 @@ Humans remember `github.com`; networks route `140.82.112.3`. We need a lookup se
  {"id":"in","label":"in","sub":"TLD","children":[{"id":"co","label":"co","children":[{"id":"fk","label":"flipkart"}]}]}]},
  "caption":"A name is read right to left as a path from the root: www.example.com. = root → com → example → www."}
 ```
+
+> [!DEF] Anycast
+> A routing technique in which the same IP address (prefix) is announced from many locations at once, so the internet's routing delivers each user's packets to the nearest site in routing terms.
+
+> [!DEF] Top-level domain (TLD)
+> The last label of a domain name, directly below the DNS root, such as .com, .org or .in; TLD nameservers know which authoritative nameservers handle each domain registered under it.
 
 - Root servers: 13 named identities (a.root-servers.net to m.root-servers.net), each run as hundreds of anycast instances worldwide. They know the TLD nameservers.
 - TLD servers: handle `.com`, `.org`, `.in`, and so on. They know each domain's authoritative nameservers.
@@ -1035,6 +1177,9 @@ Caching means changes are not instant. Some resolvers and clients also ignore TT
 
 DNS uses UDP port 53 for normal queries: one small request, one small response, no handshake. It uses TCP port 53 when responses exceed the UDP size limit (the server sets a truncation flag and the client retries over TCP) and for zone transfers between servers.
 
+> [!DEF] DNS Security Extensions (DNSSEC)
+> An extension to DNS in which each zone cryptographically signs its records, with a chain of trust from the root down, so resolvers can verify an answer is authentic and unmodified; it does not encrypt queries.
+
 Plain DNS is unencrypted and unauthenticated. DNSSEC adds signatures (authenticity, not privacy). DNS over HTTPS (DoH) and DNS over TLS (DoT, port 853) add privacy from on-path observers.
 
 ## DNS-based load balancing
@@ -1096,6 +1241,19 @@ Limitation: DNS steers at the granularity of TTL and resolver, not request. A us
 > [!TLDR]
 > IP gets a packet to a machine; the transport layer gets it to the right process using 16-bit ports. A TCP connection is identified by its 5-tuple, which is why one server port can hold a million clients. UDP is IP plus ports and a checksum: no handshake, no ordering, no retransmission, and message boundaries preserved.
 
+> [!DEF] Transport layer
+> The layer (L4) that carries data between processes, not just machines: it uses port numbers to deliver data to the right program and may add reliability, ordering and rate control (TCP) or keep things minimal (UDP).
+
+> [!DEF] Port (port number)
+> A 16-bit number (0 to 65535) that identifies one communication endpoint, and so one process or service, on a machine; the IP address picks the machine, the port picks the program.
+> *Example:* HTTPS servers listen on port 443.
+
+> [!DEF] Socket
+> The operating-system object a program uses to send and receive network data, like a file handle for the network; a connected TCP socket corresponds to exactly one connection.
+
+> [!DEF] User Datagram Protocol (UDP)
+> A minimal transport protocol that adds only ports, a length and a checksum to IP: each send becomes one independent message (datagram), with no connection setup, no delivery guarantee and no ordering.
+
 ## The problem
 
 IP delivers a packet to a machine. But a machine runs a browser, a chat app, a database, and an SSH session at once. Which process gets the packet? The transport layer adds process-to-process delivery using port numbers.
@@ -1125,6 +1283,9 @@ Ports to know:
 
 ## Sockets and the 5-tuple
 
+> [!DEF] 5-tuple
+> The five values that uniquely identify a connection or flow: protocol, source IP, source port, destination IP and destination port.
+
 A socket is the OS endpoint an application reads from and writes to. A TCP connection is uniquely identified by the 5-tuple:
 
 ```text
@@ -1145,6 +1306,9 @@ Server 10.0.0.1:443
 ```
 
 ## Multiplexing and demultiplexing
+
+> [!DEF] Multiplexing and demultiplexing
+> Multiplexing is combining data from many sources onto one shared channel, labelled so it can be told apart; demultiplexing is splitting it back out at the receiver. At the transport layer the labels are port numbers.
 
 Multiplexing: on send, the transport layer takes data from many sockets, labels each segment with source and destination ports, and hands them all to IP.
 
@@ -1171,6 +1335,9 @@ UDP adds almost nothing to IP: ports and a checksum. Its header is 8 bytes:
 
 > [!KEY] What UDP does not do
 > No connection setup, no ordering, no retransmission, no flow control, no congestion control. Each `sendto()` becomes one datagram; message boundaries are preserved (unlike TCP's byte stream).
+
+> [!DEF] Head-of-line blocking
+> A delay where one stuck item at the front of an ordered queue holds up everything behind it, even items that are ready; in TCP, one lost packet stalls delivery of all later data until it is retransmitted.
 
 Why choose it:
 
@@ -1263,6 +1430,19 @@ With UDP, two `sendto()` calls produce two datagrams, and each `recvfrom()` retu
 > [!TLDR]
 > TCP turns lossy, reordering IP into a reliable, ordered byte stream using sequence numbers, cumulative ACKs, and retransmission. A 3-way handshake syncs initial sequence numbers; a 4-way teardown closes each direction separately, and the side that closes first waits in TIME_WAIT. Flow control (the receive window) stops a fast sender from drowning a slow receiver.
 
+> [!DEF] Transmission Control Protocol (TCP)
+> The internet's main transport protocol: it sets up a connection between two programs and delivers a reliable, in-order stream of bytes in both directions on top of IP, which may lose, duplicate or reorder packets.
+
+> [!DEF] Sequence number (TCP)
+> A 32-bit counter in every TCP segment giving the position, in the byte stream, of the segment's first data byte; the receiver uses it to put data in order, spot gaps and discard duplicates.
+
+> [!DEF] Acknowledgement (ACK)
+> A TCP message, or flag on a segment, by which the receiver reports the next byte it expects, implicitly confirming every byte before it (a cumulative acknowledgement).
+> *Example:* ack=1101 means "I have all bytes up to 1100".
+
+> [!DEF] Flow control
+> A mechanism that stops a sender from transmitting faster than the receiver can consume: the receiver advertises how much free buffer space it has (the receive window, rwnd), and the sender never has more unacknowledged data than that in flight.
+
 ## The problem
 
 IP is best effort: packets can be lost, duplicated, reordered, or corrupted, and the receiver may be too slow to keep up. Applications want something far simpler: a reliable, ordered stream of bytes, like reading a file. TCP builds that illusion on top of an unreliable network.
@@ -1347,6 +1527,10 @@ The 16-bit window field caps at 65,535 bytes. The window scale option (negotiate
 
 ## Why window size limits throughput
 
+> [!DEF] Bandwidth-delay product (BDP)
+> A link's bandwidth multiplied by its round-trip time: the amount of data that must be in flight, sent but not yet acknowledged, to keep the link fully busy.
+> *Example:* 100 Mbps x 0.1 s = 10 megabits = 1.25 MB.
+
 $$
 \text{throughput} \le \frac{\text{window}}{\text{RTT}}, \qquad \text{BDP} = \text{bandwidth} \times \text{RTT}
 $$
@@ -1383,6 +1567,9 @@ The ACK and FIN from B can be combined into one segment when B has nothing left 
 
 ## TIME_WAIT
 
+> [!DEF] TIME_WAIT
+> The TCP state the side that closed a connection first stays in after sending the final ACK, for twice the maximum segment lifetime (60 seconds on Linux), during which that connection's 5-tuple cannot be reused.
+
 The side that closes first sits in TIME_WAIT for 2 x MSL (maximum segment lifetime); Linux uses 60 seconds. Two reasons:
 
 1. If the final ACK is lost, B retransmits its FIN. A must still be around to re-ACK it; otherwise A would reply with RST.
@@ -1395,6 +1582,9 @@ The side that closes first sits in TIME_WAIT for 2 x MSL (maximum segment lifeti
 > Many sockets in CLOSE_WAIT is different: it means the peer closed but your application never called `close()`. That is a bug in your code, usually a leaked connection.
 
 ## SYN flood
+
+> [!DEF] SYN flood
+> A denial-of-service attack that sends huge numbers of TCP connection requests (SYNs), usually from fake source addresses, and never completes the handshake, so the server's table of half-open connections fills and real clients are refused.
 
 An attacker sends many SYNs with spoofed source addresses and never completes the handshake, filling the server's queue of half-open connections. SYN cookies defend by encoding connection state into the server's ISN, so no state is stored until the final ACK proves the client is real.
 
@@ -1449,6 +1639,18 @@ An attacker sends many SYNs with spoofed source addresses and never completes th
 
 > [!TLDR]
 > Congestion control keeps senders from overloading the routers in between: each sender keeps a congestion window (cwnd), grows it exponentially in slow start, then linearly, and cuts it on loss (AIMD), producing the sawtooth. Modern stacks use CUBIC or BBR. Because TCP delivers strictly in order, one lost segment stalls everything behind it: head-of-line blocking, the reason HTTP/3 moved to QUIC.
+
+> [!DEF] Congestion control
+> The part of TCP (or QUIC) that adjusts how fast each sender transmits based on signs of overload in the network between the endpoints, mainly packet loss or delay, so many connections can share a bottleneck link without collapsing it.
+
+> [!DEF] Congestion window (cwnd)
+> A sender-side limit, in bytes or segments, on how much unacknowledged data may be in flight, representing the sender's current guess of what the network can carry; it is never sent on the wire.
+
+> [!DEF] Slow start
+> The phase at the start of a TCP connection (and after a timeout) in which cwnd grows by one segment per ACK, doubling every round trip, until it reaches the slow-start threshold (ssthresh) or a loss occurs.
+
+> [!DEF] Additive increase, multiplicative decrease (AIMD)
+> The congestion-control rule of growing the window by a fixed small amount (one segment) per round trip while all is well and cutting it by a fraction (classically half) on loss; it makes competing flows converge to fair shares.
 
 ## The problem
 
@@ -1521,6 +1723,12 @@ Plotting cwnd over time gives the famous sawtooth.
 
 ## Modern algorithms
 
+> [!DEF] CUBIC
+> The default TCP congestion-control algorithm on Linux, Windows and macOS: after a loss it grows the window as a cubic function of the time since that loss, quickly at first, slowly near the window size where the loss happened, then quickly again.
+
+> [!DEF] Bottleneck Bandwidth and Round-trip propagation time (BBR)
+> Google's congestion-control algorithm that, instead of waiting for packet loss, continuously measures the path's bottleneck bandwidth and minimum RTT and paces data at that rate, keeping router queues short.
+
 - CUBIC (default on Linux, Windows, macOS): grows cwnd as a cubic function of time since the last loss, ramping up faster on high-bandwidth long-distance links where Reno's 1 MSS per RTT is far too slow.
 - BBR (Google): does not treat loss as the main signal. It models the bottleneck bandwidth and minimum RTT and paces sending to match, avoiding bloated router queues (bufferbloat). Useful on lossy links such as mobile.
 
@@ -1545,6 +1753,9 @@ TCP delivers bytes strictly in order. If segment 5 is lost, segments 6 to 50 may
 There is also HTTP-level HOL blocking in HTTP/1.1: responses on one connection must come back in request order, so a slow response blocks the ones behind it.
 
 ## Nagle's algorithm
+
+> [!DEF] Nagle's algorithm
+> A TCP sender rule that, while earlier data is still unacknowledged, holds back small writes and combines them into fuller segments, trading a little latency for fewer tiny packets; TCP_NODELAY turns it off.
 
 Sending many tiny segments (a 1-byte payload with 40 bytes of headers) wastes bandwidth. Nagle's algorithm: if there is unacknowledged data in flight, buffer small writes until an ACK arrives or a full segment accumulates.
 
@@ -1611,6 +1822,20 @@ Combined with delayed ACKs (the receiver waits up to about 40 to 200 ms hoping t
 > [!TLDR]
 > HTTP gives meaning to TCP's byte stream: a request (method, target, headers, optional body) and a response (status code, headers, body). Methods carry contracts: safe ones don't change state, idempotent ones can be retried. Status code families (2xx/3xx/4xx/5xx) and a handful of headers carry most of the protocol's power. HTTP is stateless; cookies or tokens carry state.
 
+> [!DEF] Hypertext Transfer Protocol (HTTP)
+> The application-layer request/response protocol of the web: a client sends a request (method, target path, headers, optional body) and the server returns a response (status code, headers, optional body).
+
+> [!DEF] HTTP method
+> The verb at the start of an HTTP request saying what the client wants done with the target resource, such as GET (read), POST (create or act), PUT (replace), PATCH (modify part) or DELETE (remove).
+
+> [!DEF] HTTP status code
+> The three-digit number at the start of an HTTP response summarising the outcome, grouped by first digit: 1xx informational, 2xx success, 3xx redirection, 4xx client error, 5xx server error.
+> *Example:* 404 Not Found, 503 Service Unavailable.
+
+> [!DEF] Idempotent request
+> A request whose effect on the server is the same whether it is performed once or several times in a row, so a client can safely retry it after a timeout.
+> *Example:* "DELETE /orders/9" twice leaves the order deleted, exactly as once.
+
 ## The problem
 
 TCP gives you a byte stream; it says nothing about what the bytes mean. HTTP is the agreed language for "give me this resource" and "here it is", so any browser can talk to any server. It is text-based in HTTP/1.1, which makes it easy to read and debug.
@@ -1656,6 +1881,9 @@ Lines end with CRLF. The `Host` header is mandatory in HTTP/1.1; it is what lets
 > Either `Content-Length: N`, or `Transfer-Encoding: chunked`, where the body is sent in size-prefixed chunks ending with a zero-length chunk (used when the size is not known in advance, such as streaming).
 
 ## Methods, safety, and idempotency
+
+> [!DEF] Safe method
+> An HTTP method defined as read-only, so it must not change server state (GET, HEAD, OPTIONS); caches, crawlers and prefetchers rely on this to call it freely.
 
 Safe: the request does not change server state (read-only). Idempotent: making the same request N times has the same effect on the server as making it once.
 
@@ -1724,11 +1952,17 @@ Content negotiation: the client says `Accept: application/json` and `Accept-Enco
 
 ## Persistent connections
 
+> [!DEF] Persistent connection (keep-alive)
+> An HTTP connection that stays open after a response so further requests can reuse the same TCP (and TLS) connection, avoiding a new handshake and slow start each time.
+
 HTTP/1.0 opened a new TCP connection per request, paying the handshake and slow start each time. HTTP/1.1 connections are persistent by default (keep-alive): many requests reuse one connection, until one side sends `Connection: close` or an idle timeout fires.
 
 But one connection carries one request at a time. Pipelining (sending several requests without waiting) exists in the spec, but responses must come back in order, so a slow response blocks the rest, and buggy proxies made it unusable. Browsers therefore open about 6 parallel connections per origin, which is why old sites "sharded" assets across multiple domains.
 
 ## Statelessness
+
+> [!DEF] Stateless protocol
+> A protocol in which each request carries everything the server needs to process it, so the server keeps no memory of earlier requests from the same client between requests.
 
 > [!KEY]
 > Each HTTP request is self-contained: the server does not need to remember earlier requests to understand this one. This makes horizontal scaling easy, since any server can handle any request.
@@ -1787,6 +2021,19 @@ State that must persist (login, cart) is carried explicitly: cookies with a sess
 
 > [!TLDR]
 > HTTP caching has two mechanisms: freshness (`Cache-Control: max-age`, reuse with zero network traffic) and validation (ETag/Last-Modified with conditional requests answered by a body-less 304). The winning web strategy: fingerprinted static assets cached for a year as `immutable`, `no-cache` HTML, `private` or `no-store` for personal data, and a CDN with a clean cache key.
+
+> [!DEF] HTTP cache
+> A store of earlier HTTP responses, kept by the browser (private) or by a proxy or CDN shared by many users, that can answer a repeated request without asking the origin server, following rules the server set in response headers.
+
+> [!DEF] Cache-Control
+> The HTTP header in which a server states caching rules for a response: who may store it (public, private, no-store), how long it stays fresh (max-age), and whether it must be rechecked before reuse (no-cache).
+> *Example:* Cache-Control: public, max-age=31536000, immutable.
+
+> [!DEF] Entity tag (ETag)
+> A response header carrying an opaque version identifier for the exact content returned (often a hash); clients send it back to ask "has this changed?" or "update only if still this version".
+
+> [!DEF] Conditional request
+> An HTTP request containing a precondition header (If-None-Match, If-Modified-Since, If-Match) so the server acts only if the condition holds, for example replying 304 Not Modified with no body when the cached copy is still current.
 
 ## The problem
 
@@ -1884,6 +2131,9 @@ Step 2 still costs a round trip but saves bandwidth and server rendering.
 
 ## The standard strategy for web apps
 
+> [!DEF] Cache busting (fingerprinted URLs)
+> Putting a hash of a file's content into its filename or URL (app.3f9a1c.js), so any change produces a new URL; old copies can then be cached forever because nobody requests their URL again.
+
 > [!KEY]
 > - HTML: `Cache-Control: no-cache` so users always get the latest entry point (cheap 304s when unchanged).
 > - Static assets with content hashes in the filename (`app.3f9a1c.js`): `Cache-Control: public, max-age=31536000, immutable`. When the code changes, the filename changes, so the cache never needs invalidating. This is cache busting.
@@ -1898,6 +2148,12 @@ A URL may produce different responses depending on request headers. `Vary: Accep
 The same validators enable optimistic concurrency. A client sends `PUT /doc/5` with `If-Match: "v7"`. If someone else updated it to v8 first, the server responds 412 Precondition Failed instead of silently overwriting (the lost update problem).
 
 ## CDN caching
+
+> [!DEF] Content delivery network (CDN)
+> A globally distributed network of shared cache servers (edges) placed close to users, which serve copies of content and forward only cache misses to the origin server, cutting latency and origin load.
+
+> [!DEF] Origin shield
+> A middle cache tier between a CDN's edges and the origin: edges send their misses to the shield, so the origin receives at most about one request per object instead of one per edge.
 
 A CDN is a network of shared caches (edges) close to users. Key ideas:
 
@@ -1961,6 +2217,18 @@ A CDN is a network of shared caches (edges) close to users. Key ideas:
 > [!TLDR]
 > HTTP/2 kept HTTP's meaning but changed the wire: binary frames, many multiplexed streams on one TCP connection, and HPACK header compression. That cured HTTP-level head-of-line blocking but not TCP's: one lost packet still stalls every stream. HTTP/3 runs on QUIC over UDP, with per-stream reliability, a combined 1-RTT transport+TLS handshake, 0-RTT resumption, and connection migration.
 
+> [!DEF] HTTP/2
+> The 2015 version of HTTP that keeps HTTP's methods, status codes and headers but sends them as binary frames, carrying many requests at once over a single TCP connection with compressed headers.
+
+> [!DEF] Stream (HTTP/2 and QUIC)
+> One independent, numbered request-response exchange inside a shared connection; the frames of many streams are interleaved on the wire and reassembled per stream by the receiver.
+
+> [!DEF] QUIC
+> A transport protocol that runs over UDP and builds in what TCP and TLS provide separately: reliable delivery, congestion control and TLS 1.3 encryption, plus independent streams, so one lost packet only delays the streams whose data it carried.
+
+> [!DEF] HTTP/3
+> The 2022 version of HTTP that maps HTTP's semantics onto QUIC instead of TCP, gaining faster connection setup, no head-of-line blocking across streams, and connections that survive a change of IP address.
+
 ## The problem
 
 A modern page loads 50 to 200 resources. HTTP/1.1 handles one request at a time per connection, so browsers open about 6 connections per origin and requests still queue. Each connection pays its own handshakes and slow start, and headers (cookies, user agent) are resent uncompressed on every request, often 500 bytes to 2 KB each.
@@ -2005,6 +2273,9 @@ A client can cancel a single stream with RST_STREAM without closing the connecti
 
 ### HPACK header compression
 
+> [!DEF] HPACK
+> The header-compression format of HTTP/2: both ends keep a static table of common headers and a per-connection dynamic table of headers already sent, so a repeated header is sent as a small index instead of its full text.
+
 Headers are highly repetitive across requests. HPACK compresses them with:
 
 - A static table of 61 common header fields (e.g. `:method: GET` is index 2).
@@ -2021,6 +2292,9 @@ HTTP/2 also introduced pseudo-headers (`:method`, `:path`, `:scheme`, `:authorit
 Server push let the server send resources before they were requested. In practice it often pushed things the browser already had cached, and major browsers removed support. Early hints (103 status) are the modern replacement. The original priority tree was complex and poorly implemented; a simpler priority scheme (urgency plus incremental) replaced it.
 
 ### HTTP/2 in practice
+
+> [!DEF] Application-Layer Protocol Negotiation (ALPN)
+> A TLS extension in which the client lists the application protocols it supports (such as h2 and http/1.1) in its ClientHello and the server picks one, so the protocol is agreed during the TLS handshake at no extra round-trip cost.
 
 Browsers only use HTTP/2 over TLS, negotiated via ALPN (`h2`). It is also the transport for gRPC.
 
@@ -2072,6 +2346,9 @@ Key features:
 How does a browser know a server supports HTTP/3? The server advertises it over an HTTP/2 or HTTP/1.1 response with `Alt-Svc: h3=":443"`, or via a DNS HTTPS record. If UDP is blocked (some corporate networks), the browser falls back to TCP.
 
 ## 0-RTT caveat
+
+> [!DEF] 0-RTT resumption
+> A feature of TLS 1.3 and QUIC in which a client that has connected to a server before reuses secrets from that earlier session to send encrypted request data in its very first message, with zero round trips of waiting.
 
 > [!PITFALL] 0-RTT can be replayed
 > 0-RTT data can be replayed by an attacker who captures and resends it. Servers must only accept idempotent requests (like GET) in 0-RTT, or use replay protection.
@@ -2146,6 +2423,20 @@ How does a browser know a server supports HTTP/3? The server advertises it over 
 > [!TLDR]
 > TLS gives confidentiality, integrity and server authentication. It uses ephemeral Diffie-Hellman (ECDHE) to agree on a secret without sending it, a certificate chain to a trusted root CA plus a signature to prove who the server is, and fast symmetric AEAD ciphers for the actual data. TLS 1.3 does all this in 1 RTT, with forward secrecy mandatory.
 
+> [!DEF] Transport Layer Security (TLS)
+> The protocol that secures a connection between two programs on top of a transport such as TCP: it authenticates the server (and optionally the client) with certificates, agrees on fresh keys, then encrypts and integrity-protects all data exchanged.
+
+> [!DEF] HTTPS
+> HTTP sent inside a TLS-protected connection (by default on port 443), so requests and responses are encrypted and the browser has verified the server's identity.
+
+> [!DEF] Symmetric-key encryption
+> Encryption where the same secret key both encrypts and decrypts; it is very fast and used for bulk data, but both sides must somehow share the key first.
+> *Example:* AES-GCM, ChaCha20-Poly1305.
+
+> [!DEF] Public-key cryptography (asymmetric)
+> Cryptography using a key pair: a public key anyone may know and a private key kept secret. What the public key encrypts only the private key can decrypt, and a signature made with the private key can be checked by anyone with the public key.
+> *Example:* RSA, ECDSA, Ed25519.
+
 ## The problem
 
 Plain HTTP is readable and modifiable by anyone on the path: the cafe Wi-Fi, your ISP, any router. TLS provides three guarantees:
@@ -2167,6 +2458,9 @@ Asymmetric (public-key): a key pair. Data encrypted with the public key can only
 
 ## Key exchange: Diffie-Hellman intuition
 
+> [!DEF] Diffie-Hellman key exchange
+> A method by which two parties, each combining a private secret with the other's public value, compute the same shared secret even though an eavesdropper sees every message; with elliptic curves and fresh keys per connection it is called ECDHE.
+
 > [!ANALOGY] Mixing paint
 > Both parties start with a public common colour. Each adds a secret colour and sends the mix. Each then adds their own secret to the other's mix. Both end with the same final colour; an eavesdropper who saw only the two mixes cannot unmix them.
 
@@ -2184,6 +2478,9 @@ TLS uses elliptic-curve Diffie-Hellman with fresh (ephemeral) keys per connectio
 > DH alone does not prove who you are talking to: a man-in-the-middle could do a separate DH with each side. That is what certificates solve.
 
 ## Certificates and certificate authorities
+
+> [!DEF] Digital certificate (X.509)
+> A signed document binding a public key to an identity such as a domain name, issued by a certificate authority (CA): an organisation that browsers and operating systems trust to verify who controls the domain before signing.
 
 A certificate (X.509) binds a public key to a domain name. It contains the subject and Subject Alternative Names (domains it is valid for), the public key, validity dates, the issuer, and the issuer's signature over all of that.
 
@@ -2268,6 +2565,9 @@ Static RSA key exchange, CBC-mode ciphers, RC4, SHA-1, compression, and renegoti
 
 ## Forward secrecy
 
+> [!DEF] Forward secrecy
+> A property of a key-exchange scheme whereby each session's keys are derived from temporary secrets that are discarded afterwards, so stealing the server's long-term private key later cannot decrypt previously recorded sessions.
+
 With old static RSA key exchange, the client encrypted the session secret with the server's long-term public key. If that private key leaked years later, an attacker who had recorded traffic could decrypt all of it.
 
 > [!KEY]
@@ -2336,6 +2636,19 @@ It hides paths, query strings, headers, cookies, and bodies.
 > [!TLDR]
 > Encoding (Base64) changes format and hides nothing; encryption (AES) hides data and is reversible with a key; hashing (SHA-256) is a one-way fingerprint. Passwords must be hashed, never encrypted, with a slow, salted, preferably memory-hard function (Argon2id or bcrypt) so a leaked database costs attackers years instead of hours.
 
+> [!DEF] Encoding
+> Converting data into another representation so it can be stored or transmitted safely by some system, using a public, keyless scheme that anyone can reverse; it provides no secrecy.
+> *Example:* Base64 turns "hello" into "aGVsbG8=".
+
+> [!DEF] Encryption
+> Transforming readable data (plaintext) into unreadable ciphertext with an algorithm and a key, such that only someone holding the right key can turn it back.
+
+> [!DEF] Cryptographic hash function
+> A function that maps input of any size to a fixed-size fingerprint (SHA-256: 256 bits) in a way that is fast to compute but infeasible to reverse or to make two different inputs collide.
+
+> [!DEF] Salt
+> A random value, unique per user and stored alongside the password hash, that is mixed into the password before hashing so identical passwords get different hashes and precomputed crack tables are useless.
+
 ## The problem
 
 These three words are confused constantly, and the confusion leads to real breaches: passwords "encrypted" with a key stored next to them, or tokens "protected" with Base64. Each solves a different problem.
@@ -2362,6 +2675,9 @@ Encoding converts data into another format so it can travel safely through a sys
 
 Encryption transforms plaintext into ciphertext that only key holders can reverse. Symmetric (AES) or asymmetric (RSA, ECC).
 
+> [!DEF] Key management service (KMS)
+> A managed service (or a tamper-resistant hardware security module, HSM) that stores encryption keys and performs operations with them, so application servers and databases never hold the raw keys.
+
 Use it when you need the original data back later: stored credit card numbers, API keys for third-party services, data at rest, data in transit (TLS). The security depends entirely on protecting the key, typically in a KMS or HSM, not next to the data.
 
 ## Hashing: one-way fingerprint
@@ -2378,6 +2694,9 @@ A one-bit input change flips about half the output bits (avalanche effect).
 > MD5 and SHA-1 are broken for collision resistance; do not use them for security. Use SHA-256 or SHA-3.
 
 Uses: integrity checks (file downloads, Git object IDs), content addressing and cache keys, deduplication, signatures (sign the hash). Non-cryptographic hashes (MurmurHash, xxHash) are fast and fine for hash tables and sharding, but not for security.
+
+> [!DEF] Hash-based message authentication code (HMAC)
+> A tag computed by hashing a message together with a secret key in a specific nested way; only key holders can produce or check it, so a valid tag proves the message is unmodified and came from someone with the key.
 
 HMAC combines a secret key with a hash (HMAC-SHA256) to produce a message authentication code: proof the message came from someone with the key and was not modified. Webhook signatures and HS256 JWTs use it.
 
@@ -2408,6 +2727,10 @@ You never need the user's password back; you only need to check whether a login 
 
 > [!KEY] Why salts are needed
 > Without a salt, identical passwords give identical hashes, so one crack reveals every user with that password, and precomputed tables (rainbow tables) work. A salt is a random value (16 bytes or more) generated per user and stored next to the hash: `hash = H(salt + password)`. Salts are not secret; their job is to make every hash unique so precomputation and batch cracking fail.
+
+> [!DEF] Memory-hard function
+> A hash function deliberately designed so that each computation needs a large amount of memory (megabytes or more) as well as time, which makes massively parallel guessing on GPUs or custom chips expensive.
+> *Example:* Argon2id, scrypt.
 
 Why slow hashes are needed: use a deliberately expensive, tunable password hashing function:
 
@@ -2508,6 +2831,18 @@ Raising the cost later is simple: when a user logs in successfully, rehash with 
 
 > [!TLDR]
 > To push data from server to client you can poll (simple, wasteful), long-poll (held requests), stream with Server-Sent Events (one-way over plain HTTP, auto-reconnect), or upgrade to WebSockets (full duplex, low overhead, stateful to scale). WebRTC is for peer-to-peer media and data, using STUN/TURN to cross NATs. Pick the simplest one that meets the direction and latency you need.
+
+> [!DEF] Short polling
+> A technique where the client repeatedly asks the server for new data at a fixed interval (for example every 5 seconds), getting an immediate, often empty, answer each time.
+
+> [!DEF] Long polling
+> A technique where the client sends a request that the server holds open until it has new data or a timeout passes, then answers; the client immediately sends the next request, so updates arrive almost instantly.
+
+> [!DEF] Server-sent events (SSE)
+> A web standard for a server to push a stream of text events to the browser over one long-lived HTTP response (Content-Type: text/event-stream), one-way only, with automatic reconnection built into the browser's EventSource API.
+
+> [!DEF] WebSocket
+> A protocol that starts as an HTTP request, upgrades the connection with a 101 Switching Protocols response, and then carries small two-way message frames over the same TCP connection, so either side can send at any moment.
 
 ## The problem
 
@@ -2614,6 +2949,9 @@ After the 101 response, the same TCP connection carries WebSocket frames: text, 
 
 ## Scaling WebSockets
 
+> [!DEF] Publish/subscribe (pub/sub)
+> A messaging pattern in which senders publish messages to named channels without knowing the receivers, and every process subscribed to a channel gets a copy; used as a "backplane" so any server can reach clients connected to other servers.
+
 ```diagram
 {"type":"flow","title":"Fan-out across WebSocket servers","gap":[180,90],"nodes":[
  {"id":"a","label":"User A","kind":"actor","col":0,"row":0},
@@ -2633,6 +2971,12 @@ After the 101 response, the same TCP connection carries WebSocket frames: text, 
 - Deploys: draining servers disconnects many users at once; stagger and add jitter to reconnects to avoid a thundering herd.
 
 ## WebRTC (brief)
+
+> [!DEF] WebRTC
+> A set of browser APIs and protocols for real-time audio, video and data sent directly between peers (usually over UDP and always encrypted), with a separate signalling channel used only to set the connection up.
+
+> [!DEF] STUN and TURN
+> Helper protocols for crossing NATs: a STUN server tells a peer the public IP address and port its traffic appears from, so peers can try to connect directly; a TURN server relays the traffic when no direct path works.
 
 For audio, video, and data directly between browsers (peer to peer), mostly over UDP with SRTP encryption.
 
@@ -2701,6 +3045,18 @@ For audio, video, and data directly between browsers (peer to peer), mostly over
 > [!TLDR]
 > REST models an API as resources (URLs) acted on by HTTP methods: universal and cache-friendly. gRPC is contract-first RPC with compact protobuf over HTTP/2 and built-in streaming: ideal between internal services. GraphQL lets clients ask for exactly the fields they need from one typed endpoint, at the cost of harder caching and query-cost control. Choose by who the client is.
 
+> [!DEF] Representational State Transfer (REST)
+> An architectural style for web APIs in which the server exposes resources identified by URLs (/orders/981) that clients read and change using standard HTTP methods and status codes, with each request stateless and responses cacheable.
+
+> [!DEF] gRPC
+> An open-source remote procedure call framework from Google: services and messages are declared in a .proto file, code is generated for each language, and calls travel as compact Protocol Buffers messages over HTTP/2, with streaming and deadlines built in.
+
+> [!DEF] Protocol Buffers (protobuf)
+> Google's language-neutral format for serialising structured data into compact binary, in which each field is identified by a number from a schema file rather than by its name.
+
+> [!DEF] GraphQL
+> A query language and runtime for APIs (from Facebook) in which the server publishes a typed schema at a single endpoint and each client sends a query naming exactly the fields it wants, receiving a response of the same shape.
+
 ## The problem
 
 Once two programs can exchange HTTP messages, they still need conventions: how to name operations, shape data, handle errors, and evolve without breaking clients. REST, gRPC, and GraphQL are three popular answers, each optimised for a different situation.
@@ -2725,6 +3081,9 @@ Core constraints:
 - Layered system: clients cannot tell whether they talk to the server or a proxy, CDN, or gateway.
 
 ### Practical design conventions
+
+> [!DEF] Cursor-based pagination
+> Paging through a list by returning an opaque cursor that marks the last item delivered and asking for items "after" it next time, instead of skipping a numeric offset; pages stay correct when items are inserted or deleted.
 
 ```text
 GET    /users/42/orders?status=paid&limit=20   list a user's orders
@@ -2751,6 +3110,9 @@ DELETE /orders/981                             delete            -> 204
 Strengths: universal (any language, curl, browsers), human-readable, HTTP caching and CDNs work naturally. Weaknesses: over-fetching (you get the whole user when you need the name), under-fetching (N extra calls to assemble a screen), and loose contracts unless you add OpenAPI.
 
 ## gRPC
+
+> [!DEF] Remote procedure call (RPC)
+> A style of communication in which a program calls a function that actually runs on another machine as if it were local; a framework turns the call into a network request and the reply back into a return value.
 
 gRPC is a remote procedure call framework from Google. You call `orderService.GetOrder(req)` as if it were a local function; the framework handles the network.
 
@@ -2814,6 +3176,9 @@ The response mirrors that shape: no over-fetching and one round trip instead of 
 The server implements resolvers, one function per field. This is great for clients with varied needs (mobile vs web) and for aggregating many backend services behind one API.
 
 Costs and pitfalls:
+
+> [!DEF] N+1 query problem
+> A performance bug in which code runs one query to fetch a list of N items and then one more query per item to fetch related data, making N+1 database round trips where one or two batched queries would do.
 
 - The N+1 problem: resolving `orders` for each of 50 users naively makes 50 database queries. Fix with batching (DataLoader) that collects the IDs and makes one query.
 
@@ -2898,6 +3263,18 @@ Costs and pitfalls:
 
 > [!TLDR]
 > Because HTTP is stateless, every request must prove who sent it: either an opaque session ID in a hardened cookie (simple, instantly revocable) or a signed self-contained JWT (stateless, hard to revoke). OAuth 2.0 lets an app act on your behalf with a scoped token instead of your password (authorization code + PKCE); OIDC adds an ID token so the app also learns who you are, and SSO reuses one IdP session across apps.
+
+> [!DEF] Authentication vs authorisation
+> Authentication (authN) establishes who is making a request, for example by checking a password or token; authorisation (authZ) then decides what that identity is allowed to do.
+
+> [!DEF] HTTP cookie
+> A small name=value item a server asks the browser to store via a Set-Cookie header; the browser then attaches it automatically to every later request to that site, which is how a stateless protocol remembers a login.
+
+> [!DEF] Server-side session
+> Login state kept on the server (in memory, Redis or a database) under a random, unguessable session ID; the client holds only that ID, usually in a cookie, and the server looks it up on each request.
+
+> [!DEF] JSON Web Token (JWT)
+> A compact, self-contained token made of three Base64url parts, header.payload.signature, where the payload holds claims (user ID, expiry, scopes) and the signature lets any holder of the right key verify they were not altered, without a database lookup.
 
 ## The problem
 
@@ -2985,6 +3362,10 @@ The server verifies the signature and reads the claims without any database look
 
 ## OAuth 2.0: delegated authorisation
 
+> [!DEF] OAuth 2.0
+> An authorisation framework that lets a user grant an application limited, revocable access to their data on another service by issuing it a scoped access token, so the application never sees the user's password.
+> *Example:* letting a printing app read, but not delete, your Google Photos.
+
 The problem: a photo-printing app wants to read your Google Photos. You should not give it your Google password. OAuth lets you grant a limited, revocable token instead.
 
 Roles:
@@ -3042,12 +3423,18 @@ Refresh tokens are long-lived and used only at the token endpoint to get new acc
 
 ## OpenID Connect (OIDC): authentication on top of OAuth
 
+> [!DEF] OpenID Connect (OIDC)
+> An identity layer on top of OAuth 2.0: alongside the access token, the authorisation server returns an ID token, a signed JWT stating who the user is, so apps can implement "Sign in with ..." logins.
+
 > [!PITFALL] Access token is not identity
 > OAuth answers "may this app access the photos?", not "who is the user?". Using an access token as proof of identity is a known mistake.
 
 OIDC adds identity: request scope `openid` (plus `profile`, `email`), and the token response includes an ID token, a JWT with claims like `sub` (stable user ID), `iss`, `aud` (your client ID), `exp`, and `nonce`. The client validates it and now knows who logged in. A `/userinfo` endpoint returns more profile data. "Sign in with Google" is OIDC.
 
 ## SSO
+
+> [!DEF] Single sign-on (SSO)
+> An arrangement in which many applications delegate login to one shared identity provider (IdP), so a user who has signed in once can open the other applications without entering credentials again.
 
 Single sign-on: log in once at an identity provider (IdP) such as Okta, Entra ID, or Google, and access many applications without logging in again.
 
@@ -3106,6 +3493,18 @@ Protocols: OIDC (modern, JSON/JWT) and SAML 2.0 (older, XML assertions, common i
 
 > [!TLDR]
 > Browsers isolate sites with the same-origin policy, which blocks reading other origins but not sending to them; CORS is the server's opt-in to let another origin read. CSRF abuses auto-attached cookies (fix: SameSite, tokens), XSS runs attacker script inside your origin (fix: contextual encoding, CSP), injection mixes data into code (fix: parameterised queries), and SSRF makes your server fetch internal URLs (fix: allowlists, block private IPs).
+
+> [!DEF] Same-origin policy (SOP)
+> The browser's core security rule that a page's scripts may read data only from the same origin, where an origin is the combination of scheme, host and port (https://app.com:443); requests to other origins may still be sent, but their responses cannot be read.
+
+> [!DEF] Cross-origin resource sharing (CORS)
+> A mechanism by which a server, using Access-Control-Allow-* response headers, tells browsers that scripts from specific other origins may read its responses, selectively relaxing the same-origin policy.
+
+> [!DEF] Cross-site request forgery (CSRF)
+> An attack in which a malicious site makes the victim's browser send a state-changing request to another site where the victim is logged in, relying on the browser attaching that site's cookies automatically.
+
+> [!DEF] Cross-site scripting (XSS)
+> An attack in which an attacker gets their JavaScript to run inside a trusted site's pages, usually by injecting it through input the site displays without proper escaping, so it executes with that site's privileges.
 
 ## The problem
 
@@ -3207,12 +3606,18 @@ The attacker gets their JavaScript to run in your site's origin. It can then rea
 
 Defences:
 
+> [!DEF] Content Security Policy (CSP)
+> A response header in which a site lists which sources of scripts, styles, frames and other resources the browser may load or run for that page; anything not allowed is blocked, which limits the damage of injected code.
+
 - Contextual output encoding: escape for the context (HTML body, attribute, JavaScript, URL). Modern frameworks (React, Angular) escape by default; risky escape hatches like `dangerouslySetInnerHTML` bypass that.
 - Sanitise any HTML you must allow, with a vetted library (DOMPurify).
 - Content Security Policy: `Content-Security-Policy: script-src 'self'` blocks inline and third-party scripts, limiting damage.
 - HttpOnly cookies so scripts cannot steal the session.
 
 ## SQL injection
+
+> [!DEF] SQL injection
+> An attack in which user input is pasted into a SQL query string and changes the query's structure, letting the attacker read or modify data or bypass login; prevented by passing input as separate parameters, never as SQL text.
 
 User input is concatenated into a query and changes its structure:
 
@@ -3232,6 +3637,9 @@ cursor.execute("SELECT * FROM users WHERE name = %s", (name,))  # driver sends n
 Also: least-privilege database accounts, allowlists for identifiers that cannot be parameterised (column names in ORDER BY). The same idea applies to command injection, LDAP injection, and NoSQL injection.
 
 ## SSRF (server-side request forgery)
+
+> [!DEF] Server-side request forgery (SSRF)
+> An attack in which a server that fetches URLs supplied by users is tricked into requesting internal addresses (metadata endpoints, admin services) that the attacker cannot reach directly, then leaking the result or acting on it.
 
 A feature fetches a URL supplied by the user (link previews, webhooks, "import from URL"). The attacker supplies an internal URL instead:
 
@@ -3339,6 +3747,18 @@ The 2025 edition keeps Broken Access Control at number 1 (now absorbing SSRF), m
 > [!TLDR]
 > The middle tier gives many servers one stable address. A reverse proxy acts for servers (a forward proxy acts for clients); an L4 load balancer spreads connections by IP and port, an L7 one parses HTTP and routes each request by path, header or cookie. API gateways add auth, quotas and transformation; CDNs are global fleets of caching reverse proxies that cut RTT by terminating close to users.
 
+> [!DEF] Load balancer
+> A server or service that receives incoming traffic at one address and spreads it across a pool of backend servers, skipping unhealthy ones, so the pool looks like a single, reliable server to clients.
+
+> [!DEF] Reverse proxy vs forward proxy
+> Both are intermediaries that forward requests on someone's behalf: a reverse proxy sits in front of servers and receives clients' requests for them (clients see only the proxy), while a forward proxy sits in front of clients and sends their requests out (servers see only the proxy).
+
+> [!DEF] L4 vs L7 load balancing
+> L4 (transport-layer) balancing chooses a backend per connection using only IP addresses and ports, without reading the data; L7 (application-layer) balancing parses each HTTP request and can route it by host, path, headers or cookies.
+
+> [!DEF] API gateway
+> A reverse proxy placed at the entry point of a set of backend APIs that, besides routing requests, centralises shared concerns such as authentication, rate limiting, request transformation and logging.
+
 ## The problem
 
 One server cannot handle millions of users and will eventually fail. You run many servers, but clients should see one stable address. Something in the middle must spread traffic, skip dead servers, and often handle cross-cutting work like TLS and auth. That middle tier is made of load balancers, proxies, gateways, and CDNs.
@@ -3420,8 +3840,16 @@ Since the backend sees the L7 balancer's IP, the original client IP is passed in
 
 ## Health checks and stickiness
 
-Active health checks probe each backend (`GET /healthz` every few seconds) and remove it after N failures. Passive checks watch real traffic for errors and timeouts (outlier detection). > [!KEY] Health endpoints
+> [!DEF] Health check
+> A periodic probe a load balancer sends to each backend (for example GET /healthz every few seconds) to decide whether it should keep receiving traffic; backends that fail several in a row are taken out of rotation until they pass again.
+
+Active health checks probe each backend (`GET /healthz` every few seconds) and remove it after N failures. Passive checks watch real traffic for errors and timeouts (outlier detection).
+
+> [!KEY] Health endpoints
 > A good health endpoint checks the app can actually serve, without failing just because a shared dependency hiccups (or every backend gets ejected at once).
+
+> [!DEF] Sticky session (session affinity)
+> A load-balancer setting that sends all requests from the same client to the same backend server, usually tracked with a cookie or a hash of the client IP.
 
 > [!PITFALL] Sticky sessions
 > Sticky sessions pin a user to one backend via a cookie. This is needed for in-memory sessions or WebSockets but causes uneven load and lost sessions on failure. Prefer stateless servers with a shared session store.
@@ -3449,6 +3877,9 @@ An API gateway is a reverse proxy specialised for APIs, usually at the edge of a
 Examples: Kong, AWS API Gateway, Apigee, Envoy-based gateways. A backend-for-frontend (BFF) is a gateway tailored to one client type (mobile vs web). Risk: putting business logic in the gateway turns it into a bottleneck owned by everyone.
 
 ## CDN internals
+
+> [!DEF] Point of presence (PoP)
+> A CDN or network provider's data-centre site in a particular city, holding edge servers and connections to local internet providers, from which nearby users are served.
 
 A CDN is a globally distributed fleet of reverse proxies with caches, in points of presence (PoPs) close to users.
 
@@ -3530,6 +3961,19 @@ User in Chennai, origin in Virginia, RTT about 230 ms. A cold HTTPS fetch needs 
 > [!TLDR]
 > Debug networks bottom-up, one question per layer: does the name resolve (`dig`), is the host reachable (`ping`, `traceroute`), is the port open (`nc`, `ss`), does TLS succeed (`openssl s_client`), what does HTTP say (`curl -v`)? `tcpdump` is the ground truth when the tools disagree. Latency (distance and round trips), not bandwidth, is what makes most API calls slow.
 
+> [!DEF] Throughput
+> The rate of useful data actually delivered end to end (for example 40 Mbps), which is at most the bandwidth of the slowest link and is further limited by RTT, TCP windows, packet loss and server speed.
+
+> [!DEF] Propagation delay
+> The time a signal takes to physically travel the length of a link, distance divided by signal speed (about 200,000 km/s in fibre); it is fixed by geography and cannot be reduced by adding bandwidth.
+> *Example:* 1,000 km of fibre adds about 5 ms each way.
+
+> [!DEF] Packet capture
+> Recording copies of the actual packets passing through a network interface, with tools such as tcpdump or Wireshark, so every header and payload can be inspected afterwards; it is the ground truth when other tools disagree.
+
+> [!DEF] Connection refused vs connection timed out
+> Two different connect failures: "refused" means the target host answered with a TCP reset because nothing listens on that port; "timed out" means no answer came at all, usually because a firewall or routing problem dropped the packets.
+
 ## The problem
 
 "The site is slow" or "the service can't connect" are vague. Good engineers narrow the failure layer by layer: is it DNS, routing, the TCP connection, TLS, or the application? Each tool below answers one of those questions.
@@ -3575,6 +4019,9 @@ For small API calls latency dominates; for large downloads bandwidth dominates. 
 
 ## ping
 
+> [!DEF] ping
+> A command-line tool that sends ICMP echo requests to a host and times the echo replies, reporting reachability, round-trip time and packet loss.
+
 ```bash
 ping -c 4 example.com
 # 64 bytes from 93.184.216.34: icmp_seq=1 ttl=56 time=12.3 ms
@@ -3583,6 +4030,9 @@ ping -c 4 example.com
 Sends ICMP echo requests. Tells you: name resolves, host is reachable at the IP layer, RTT, jitter, and packet loss. No reply does not prove the host is down: many firewalls and cloud security groups block ICMP.
 
 ## traceroute / tracert / mtr
+
+> [!DEF] Traceroute
+> A tool that discovers the routers on the path to a host by sending probes with time-to-live 1, 2, 3, ... and recording which router reports each probe's expiry, along with the round-trip time to each hop.
 
 ```bash
 traceroute example.com      # Linux/macOS: UDP probes by default
@@ -3600,7 +4050,9 @@ Sends probes with TTL 1, 2, 3, and so on; each router that drops a probe reports
  {"from":"Router 2","to":"Host","label":"ICMP Time Exceeded","why":"Hop 2 discovered. Repeat with TTL 3, 4, ... until the destination answers."},
  {"from":"Host","to":"Server","label":"probe TTL=3","why":"This time TTL lasts long enough to reach the destination itself."},
  {"from":"Server","to":"Host","label":"Port Unreachable / Echo Reply","hl":true,"why":"A reply from the destination (not Time Exceeded) tells traceroute it is done."}]}
-``` `* * *` lines mean a hop did not reply, often harmless rate limiting. Loss at one middle hop that does not continue to later hops is usually just that router deprioritising ICMP, not real loss.
+```
+
+`* * *` lines mean a hop did not reply, often harmless rate limiting. Loss at one middle hop that does not continue to later hops is usually just that router deprioritising ICMP, not real loss.
 
 ## dig and nslookup
 
@@ -3708,6 +4160,9 @@ The ground truth: every packet on the wire. Use it to see whether SYNs get SYN-A
 > [!PITFALL] Blaming bandwidth
 > Blaming bandwidth when the problem is RTT or round-trip count.
 
+> [!DEF] Bufferbloat
+> Excessive latency caused by oversized packet buffers in routers or modems: under load the buffers fill instead of dropping packets early, so every packet waits in a long queue.
+
 > [!DEEP] What experienced network debuggers know
 > - **Bandwidth-delay product (BDP)**: to fill a path, the sender must keep \( \text{BDP} = R \times \text{RTT} \) bytes in flight. At 1 Gbps and 100 ms that is 12.5 MB. Without window scaling, TCP's 64 KB window caps throughput at \( 65535 \times 8 / 0.1 \approx 5.2 \) Mbps, no matter how fat the pipe. Check `net.ipv4.tcp_rmem`/`wmem` on long fat networks.
 > - **Loss caps throughput (Mathis et al. 1997)**: for loss-based congestion control, \( \text{throughput} \approx \frac{\text{MSS}}{\text{RTT}} \cdot \frac{1.22}{\sqrt{p}} \), where \( p \) is the packet loss rate. With MSS 1460 B, RTT 100 ms and \( p = 10^{-4} \): about 14 Mbps. Tiny loss on a long path is devastating; this is part of why BBR (which models bandwidth and RTT instead of reacting to loss) helps on lossy long-haul links.
@@ -3748,6 +4203,15 @@ The ground truth: every packet on the wire. Use it to see whether SYNs get SYN-A
 
 > [!TLDR]
 > A revision drill: the networking questions that come up most in SDE-1/SDE-2 interviews, each with the crisp two-sentence answer an interviewer wants. Answer aloud before reading; anything you hesitate on points back to the lesson to reread.
+
+> [!DEF] Man-in-the-middle attack (MITM)
+> An attack in which someone positioned on the network path between two parties secretly relays, reads or alters their messages while each side believes it is talking directly to the other.
+
+> [!DEF] Virtual private cloud (VPC)
+> A logically isolated private network inside a public cloud, with your own IP address range (CIDR), subnets, route tables and gateways, in which your servers run.
+
+> [!DEF] Half-open vs half-closed connection
+> Two odd TCP states: half-open means one side still believes a connection exists while the other has lost it (crashed, or never finished the handshake); half-closed means one side has sent FIN to stop sending but can still receive.
 
 ## How to use this lesson
 

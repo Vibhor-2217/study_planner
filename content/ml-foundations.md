@@ -4,6 +4,22 @@
 > [!TLDR]
 > Machine learning means writing a *family* of functions with adjustable numbers, then letting an algorithm pick the numbers that best reproduce known examples. You trade hand-written rules for data plus an optimisation procedure. Everything later in this track (losses, models, evaluation) is a refinement of that one idea.
 
+> [!DEF] Machine learning (ML)
+> A way of building software in which, instead of writing the decision rules by hand, you give a program many examples and it automatically adjusts a function's internal numbers until the function reproduces those examples and, ideally, works on new ones.
+> *Example:* a spam filter that learns which words signal spam from 100,000 emails already marked "spam" or "not spam".
+
+> [!DEF] Model
+> In ML, a function with adjustable internal numbers (its parameters, also called weights) that maps an input to a prediction; training picks the parameter values, and the trained model is then used on new inputs.
+> *Example:* \( \hat{y} = w \cdot \text{area} + b \), where the learned numbers \( w \) and \( b \) turn a house's area into a predicted price.
+
+> [!DEF] Supervised learning
+> The kind of machine learning where every training example comes with the correct answer (its label), and the goal is to learn the mapping from input to label so it can predict labels for new inputs.
+> *Example:* learning to predict a house's sale price from its area and location, using past sales.
+
+> [!DEF] Unsupervised learning
+> The kind of machine learning where examples have no labels, and the goal is to find structure in the inputs themselves, such as groups of similar items, a compact summary, or unusual points.
+> *Example:* grouping shop customers into segments by their purchase history, with no predefined segment names.
+
 ## The problem
 
 Write a function that decides whether an email is spam. The traditional approach: write rules. "If it contains 'free money', spam. If the sender is in contacts, not spam." This works for a week. Spammers change wording, rules multiply into thousands of brittle special cases, and nobody can maintain them.
@@ -75,7 +91,15 @@ The data is usually a matrix \( X \) of shape `(n_samples, n_features)` and a ve
 - **Dimensionality reduction**: compress 1000 features to 10 while keeping the important variation.
 - **Anomaly detection**: flag unusual transactions.
 
+> [!DEF] Self-supervised learning
+> A form of training on unlabelled data in which the labels are created automatically from the data itself, typically by hiding part of an input and training the model to predict the hidden part.
+> *Example:* training a language model to predict the next word of a sentence taken from the web.
+
 **Self-supervised learning**: labels are created automatically from the data itself. Hide part of the input and predict it. "Predict the next word" (GPT-style LLMs) or "predict the masked word" (BERT). No human labelling, so it scales to trillions of words. This is how foundation models are pretrained.
+
+> [!DEF] Reinforcement learning (RL)
+> A kind of machine learning where an agent learns by trial and error: it takes actions in an environment, receives numeric rewards rather than correct answers, and adjusts its behaviour to maximise the total reward it collects over time.
+> *Example:* a program that learns to play chess by playing many games and being rewarded +1 for wins and -1 for losses.
 
 **Reinforcement learning (RL)**: an agent takes actions in an environment and receives rewards. No correct answer per step; it learns which actions lead to high cumulative reward by trial and error. Game-playing agents, robotics, and RLHF (reinforcement learning from human feedback) used to align chatbots.
 
@@ -103,6 +127,10 @@ Every symbol: \( \mathbb{E} \) is an average over all possible data, \( \ell \) 
 > Training error is \( \hat{R} \); what you care about is \( R \). Nearly every technique in this track (validation sets, regularisation, cross-validation, ensembles) exists to shrink the gap between the two.
 
 ## What a model actually learns
+
+> [!DEF] Distribution shift
+> A mismatch between the data a model was trained on and the data it meets in use, for example new kinds of inputs or a changed relationship between inputs and labels, which makes its real-world accuracy drop below what testing suggested.
+> *Example:* a face detector trained only on daytime photos that misses faces in night-time camera footage.
 
 A trained model is a function that captures *statistical patterns* in the training data. It does not "understand"; it interpolates. Consequences:
 
@@ -190,6 +218,22 @@ A trained model is a function that captures *statistical patterns* in the traini
 > [!TLDR]
 > Almost every ML method is five ingredients: **data**, a **model** family, a **loss**, an **optimiser**, and an **evaluation** on held-out data. Name the five for any algorithm and you understand its essence. This is also the skeleton of every training script, from linear regression to LLM pretraining.
 
+> [!DEF] Loss function
+> A formula that turns a model's predictions on training examples into a single number measuring how wrong they are (0 or small means good), so that training can be framed as "make this number as small as possible".
+> *Example:* squared error: predicting 9 when the true value is 12 costs \( (9-12)^2 = 9 \).
+
+> [!DEF] Optimiser
+> The procedure that adjusts a model's parameters step by step so the loss goes down; it decides which direction to move each parameter and by how much.
+> *Example:* gradient descent, or Adam, which is used to train most neural networks.
+
+> [!DEF] Hyperparameter
+> A setting of the model or of training that you choose before training starts, rather than one the optimiser learns from data; you pick it by trying several values and comparing results on validation data.
+> *Example:* the maximum depth of a decision tree, or the learning rate of gradient descent.
+
+> [!DEF] Validation set
+> A slice of labelled data held back from training and used to compare models and choose hyperparameters; it is distinct from the test set, a further held-back slice scored only once at the very end to estimate real-world performance.
+> *Example:* split 10,000 examples into 7,000 train, 1,500 validation, 1,500 test.
+
 ## Why this exists
 
 There are hundreds of ML algorithms, but almost all of them are built from the same five ingredients. If you can name the five ingredients of any method, you understand its essence and can compare it to others. This is also the skeleton of every training script.
@@ -236,6 +280,10 @@ Training = "use the optimiser to find the \( \theta \) in the model family that 
 
 ## The optimiser: gradient descent in one picture
 
+> [!DEF] Gradient descent
+> An iterative method for minimising a function: compute the slope (gradient) of the loss with respect to each parameter at the current values, take a small step in the opposite direction, and repeat until the loss stops falling. The step size is called the learning rate.
+> *Example:* to minimise \( f(w)=w^2 \) from \( w=4 \) with learning rate 0.1, the slope is 8, so the next \( w \) is \( 4 - 0.1\cdot 8 = 3.2 \).
+
 Most optimisers are variations of one move: step downhill along the negative gradient.
 
 ```diagram
@@ -270,6 +318,10 @@ In scikit-learn, everything above is inside `model.fit(X, y)`. In PyTorch you wr
 
 ## Loss vs metric
 
+> [!DEF] Evaluation metric
+> A number that measures how good a model's predictions are in the terms you actually care about, reported on held-out data; unlike the loss, it need not be smooth or usable by the optimiser.
+> *Example:* accuracy, the fraction of emails a spam filter classifies correctly.
+
 The **loss** is what the optimiser minimises; it must be differentiable (for gradient methods) and well behaved. The **metric** is what you or the business care about, such as accuracy, F1, or revenue.
 
 They are often different. Accuracy is not differentiable (it jumps when a prediction flips), so we train with cross-entropy and report accuracy. Always know which one you are looking at.
@@ -278,6 +330,10 @@ They are often different. Accuracy is not differentiable (it jumps when a predic
 > Validation loss and validation metric can disagree: a classifier can get *more* accurate while its cross-entropy rises (it becomes overconfident on the few it gets wrong). Track both, and pick models by the metric you will be judged on.
 
 ## Inductive bias
+
+> [!DEF] Inductive bias
+> The built-in assumptions a model family makes about what the true pattern looks like, which let it generalise from finite examples to new inputs and decide among the many functions that fit the training data equally well.
+> *Example:* linear regression assumes the output changes in a straight line with each input.
 
 Every model family makes assumptions about what patterns are likely, called its inductive bias. Linear models assume straight-line relationships. Trees assume axis-aligned, step-like rules. Convolutional networks assume nearby pixels are related and patterns can appear anywhere. kNN assumes similar inputs have similar outputs. Choosing a model is choosing assumptions that match your data.
 
@@ -368,6 +424,18 @@ Learned parameters end with an underscore: `model.coef_`, `model.intercept_`, `m
 > [!TLDR]
 > Linear regression predicts a number as a weighted sum of features, \( \hat{y} = Xw + b \), and picks the weights that minimise mean squared error. You can solve it exactly (the normal equation) or iteratively (gradient descent). Implementing it by hand exercises the whole recipe; a neural network is this same loop with a bigger model.
 
+> [!DEF] Linear regression
+> A supervised model that predicts a number as a weighted sum of the input features plus a constant (the bias or intercept), with the weights chosen to minimise the squared prediction errors on the training data.
+> *Example:* price = 0.5 × area + 3 × rooms + 10.
+
+> [!DEF] Residual
+> The difference between a model's prediction and the true value for one example, \( \hat{y}_i - y_i \) (some books use \( y_i - \hat{y}_i \)); it is the error the model makes on that point.
+> *Example:* predicting 66 lakhs for a flat that sold for 70 gives a residual of -4.
+
+> [!DEF] Mean squared error (MSE)
+> A loss for numeric predictions equal to the average of the squared residuals, \( \frac{1}{n}\sum_i (\hat{y}_i - y_i)^2 \); squaring makes every error positive and punishes large errors much more than small ones.
+> *Example:* errors of 1, -2 and 3 give MSE \( (1 + 4 + 9)/3 \approx 4.67 \).
+
 ## Why this exists
 
 Linear regression is the "hello world" of ML and still widely used: interpretable, fast, and a strong baseline. More importantly, implementing it from scratch with gradient descent exercises every part of the recipe (model, loss, gradient, update loop) in about 20 lines. Neural networks are this same loop with a bigger model.
@@ -415,7 +483,7 @@ Squaring makes all errors positive, punishes large errors heavily, and is smooth
 > $$ \nabla_w L = \frac{2}{n} X^\top r, \qquad \frac{\partial L}{\partial b} = \frac{2}{n} \sum_{i} r_i $$
 > Shape check: \( X^\top \) is \( (d, n) \), \( r \) is \( (n,) \), the product is \( (d,) \), matching \( w \).
 
-Read the formula in words: each weight's gradient is the correlation between its feature and the current errors. If a feature is large exactly where we under-predict, its weight should go up.
+Read the formula in words: each weight's gradient is proportional to the average of (its feature × the current error) over the examples, a measure of how the two move together. If a feature is large exactly where we under-predict, its weight should go up.
 
 ## Worked step by hand
 
@@ -488,6 +556,13 @@ print("learned w:", w.round(3), "b:", round(b, 3))  # close to [3, -2] and 5
 
 ## The closed-form solution
 
+> [!DEF] Normal equation
+> The equation \( X^\top X\, w = X^\top y \), obtained by setting the gradient of the squared-error loss to zero; solving it gives the exact least-squares weights of linear regression in one step, with no iterations or learning rate.
+
+> [!DEF] Convex function
+> A function whose graph curves upward everywhere like a bowl: the straight line between any two points on the graph never dips below it. Its key property for ML is that any local minimum is a global minimum, so an optimiser cannot get stuck in a worse valley.
+> *Example:* \( f(w) = (w-2)^2 \) is convex; \( \sin(w) \) is not.
+
 For linear regression there is also an exact formula, the **normal equation**, obtained by setting the gradient to zero. Absorb the bias by appending a column of ones to \( X \).
 
 > [!MATH] Deriving the normal equation
@@ -511,6 +586,10 @@ print(model.score(X, y))          # R² (1.0 is perfect)
 ```
 
 ## Assumptions and limitations
+
+> [!DEF] Multicollinearity
+> A situation in which two or more input features are strongly correlated with each other, so the data cannot separate their individual effects; their fitted weights become unstable and hard to interpret even if predictions stay good.
+> *Example:* using both a house's floor area and its number of rooms, which rise together, as features.
 
 - **Linearity**: the effect of each feature is a straight line. You can still model curves by adding engineered features such as \( x^2 \) or \( \log x \); the model stays linear in the *parameters*.
 - **Independent errors with constant variance** (homoscedasticity): needed for the textbook standard errors and confidence intervals, not for the predictions themselves.
@@ -590,6 +669,22 @@ print(model.score(X, y))          # R² (1.0 is perfect)
 > [!TLDR]
 > Logistic regression squashes a linear score \( z = w^\top x + b \) through the sigmoid to get a probability, and trains with binary cross-entropy. The boundary is a straight line (hyperplane), the loss is convex, and the gradient is the same "features times error" form as linear regression. Softmax regression extends it to K classes and is exactly the output layer of every classifier and LLM.
 
+> [!DEF] Logistic regression
+> A linear classification model: it computes a weighted sum of the features plus a bias, then passes it through the sigmoid function to output the probability that the example belongs to the positive class. Despite its name it is used for classification, not for predicting numbers.
+> *Example:* \( P(\text{fraud}) = \sigma(0.8 \cdot \text{amount\_zscore} - 2) \).
+
+> [!DEF] Sigmoid function
+> The S-shaped function \( \sigma(z) = 1/(1+e^{-z}) \), which squashes any real number into the range 0 to 1, giving exactly 0.5 at \( z=0 \); it converts an unbounded score into a probability.
+> *Example:* \( \sigma(2) \approx 0.88 \), \( \sigma(-2) \approx 0.12 \).
+
+> [!DEF] Binary cross-entropy (BCE)
+> The standard loss for yes/no classification, also called log loss: for each example it is minus the log of the probability the model gave to the true label, averaged over examples, so confident wrong answers are punished very heavily.
+> *Example:* true label 1 and predicted probability 0.9 cost \( -\log 0.9 \approx 0.11 \); predicted 0.01 costs about 4.6.
+
+> [!DEF] Softmax
+> A function that turns a list of K real-valued scores into K probabilities that are positive and sum to 1, by exponentiating each score and dividing by the sum of the exponentials; bigger scores get exponentially bigger shares.
+> *Example:* scores [2.0, 1.0, 0.1] become probabilities about [0.66, 0.24, 0.10].
+
 ## Why this exists
 
 Linear regression outputs any real number. For classification we need a probability between 0 and 1 ("82% chance this transaction is fraud"), and a loss that makes sense for yes/no labels. Logistic regression is the simplest correct answer, and it is literally a one-neuron neural network. Its multi-class extension, softmax regression, is exactly the final layer of every classifier and every LLM.
@@ -623,6 +718,10 @@ $$
 z = w^\top x + b, \qquad p = \sigma(z) = P(y = 1 \mid x)
 $$
 
+> [!DEF] Logit
+> The raw, unbounded score a classifier computes before converting it to a probability; for logistic regression it equals the log-odds \( \log\frac{p}{1-p} \), the log of how many times likelier the positive class is than the negative.
+> *Example:* a logit of 0 means \( p = 0.5 \); a logit of \( \log 3 \approx 1.1 \) means odds 3 to 1, so \( p = 0.75 \).
+
 Here \( z \) is the **logit** (a score, any real number) and \( p \) the probability of the positive class. Predict 1 if \( p \ge 0.5 \), equivalently \( z \ge 0 \).
 
 The logit has a meaning: inverting the sigmoid gives \( z = \log \frac{p}{1 - p} \), the **log-odds**. Each weight is the change in log-odds per unit of its feature; \( e^{w_j} \) is the **odds ratio**.
@@ -631,6 +730,10 @@ The logit has a meaning: inverting the sigmoid gives \( z = \log \frac{p}{1 - p}
 > In a churn model, \( w_{\text{support\_calls}} = 0.4 \). Each extra support call multiplies the odds of churn by \( e^{0.4} \approx 1.49 \): 49% higher odds, holding other features fixed. It does **not** add a fixed amount of probability; the effect on \( p \) depends on where on the sigmoid you are.
 
 ## The decision boundary
+
+> [!DEF] Decision boundary
+> The surface in feature space that separates the regions where a classifier predicts different classes; points exactly on it are tied between classes. A linear classifier's boundary is a straight line in 2-D, a flat plane or hyperplane in more dimensions.
+> *Example:* the line \( x_1 + x_2 = 3 \) for a model that predicts class 1 whenever \( x_1 + x_2 - 3 \ge 0 \).
 
 The model predicts 1 exactly when \( w^\top x + b \ge 0 \). The boundary \( w^\top x + b = 0 \) is a straight line in 2-D (a plane / hyperplane in more dimensions). So logistic regression is a **linear classifier**: the probability is non-linear, but the boundary is linear.
 
@@ -721,7 +824,13 @@ $$
 Z = XW + b, \qquad P_{ik} = \frac{e^{Z_{ik}}}{\sum_{j=1}^{K} e^{Z_{ij}}}, \qquad \text{CE} = -\frac{1}{n}\sum_i \log P_{i, y_i}
 $$
 
-\( Z \) is \( (n, K) \): one score per class. Softmax turns each row into probabilities that sum to 1. The loss is minus the log-probability of the correct class. With one-hot labels \( Y \) of shape \( (n, K) \):
+\( Z \) is \( (n, K) \): one score per class. Softmax turns each row into probabilities that sum to 1. The loss is minus the log-probability of the correct class.
+
+> [!DEF] One-hot encoding
+> A way of representing one of K categories as a vector of K numbers that is all zeros except for a single 1 in the position of that category.
+> *Example:* with classes (cat, dog, bird), "dog" becomes [0, 1, 0].
+
+With one-hot labels \( Y \) of shape \( (n, K) \):
 
 $$
 \nabla_W L = \frac{1}{n} X^\top (P - Y)
@@ -831,6 +940,22 @@ Limits: linear boundary only. For a circular or XOR-shaped class pattern it fail
 > [!TLDR]
 > Most losses are not arbitrary: they are **negative log-likelihoods** of a noise model. Gaussian noise gives MSE, Bernoulli labels give cross-entropy, Laplace noise gives MAE. Add a prior on the weights and maximum likelihood becomes MAP: a Gaussian prior is ridge, a Laplace prior is lasso. This one idea lets you *derive* the right loss for any new problem.
 
+> [!DEF] Likelihood
+> The probability (or probability density) of the observed data under a model, viewed as a function of the model's parameters with the data held fixed; it scores how well each candidate parameter value explains what you saw.
+> *Example:* for 7 heads in 10 coin flips, the likelihood of head-probability \( p \) is \( p^7(1-p)^3 \), which is larger at \( p=0.7 \) than at \( p=0.5 \).
+
+> [!DEF] Maximum likelihood estimation (MLE)
+> A method for fitting a model's parameters by choosing the values that make the observed data most probable, i.e. that maximise the likelihood (in practice, minimise its negative logarithm).
+> *Example:* the MLE of a coin's head probability after 7 heads in 10 flips is 0.7.
+
+> [!DEF] Prior
+> In Bayesian statistics, a probability distribution expressing what you believe about a parameter before seeing the data; combined with the likelihood it yields the posterior, your updated belief after seeing the data.
+> *Example:* "each weight is probably near 0", written as a Gaussian centred at 0.
+
+> [!DEF] Maximum a posteriori estimation (MAP)
+> A method for fitting parameters by choosing the single value that is most probable after combining the data's likelihood with a prior; it equals maximum likelihood plus a penalty term, which is how regularisation arises.
+> *Example:* a zero-mean Gaussian prior on linear-regression weights turns MAP into ridge regression.
+
 ## The problem
 
 So far we picked losses because they "make sense": squares are smooth, logs punish confident mistakes. But why MSE and not the fourth power? Why log loss and not something else? And what do you do for a target that is a count, a duration or a rating?
@@ -855,6 +980,10 @@ Assume your data came from a model with unknown parameters. For each candidate p
 ```
 
 ## How it works: from noise model to loss
+
+> [!DEF] Negative log-likelihood (NLL)
+> Minus the logarithm of the likelihood, summed (or averaged) over examples; minimising it is the same as maximising the likelihood, but sums are numerically safer than products of tiny probabilities, so it is used as a training loss.
+> *Example:* if a model gives the true labels of two examples probabilities 0.9 and 0.5, the NLL is \( -\log 0.9 - \log 0.5 \approx 0.80 \).
 
 The recipe has three steps:
 
@@ -1004,6 +1133,21 @@ Back to the eight-point fit from the linear regression lesson: residuals \( -0.2
 > [!TLDR]
 > A generalized linear model (GLM) keeps a linear score \( \eta = w^\top x \) but passes it through an inverse **link** to get the mean of an appropriate distribution: Gaussian for real values, Bernoulli for yes/no, Poisson for counts, Gamma for positive skewed amounts. Linear and logistic regression are just two members. Learn the pattern once and you can model counts, rates and claim sizes correctly.
 
+> [!DEF] Generalized linear model (GLM)
+> A family of regression models that compute a linear score \( w^\top x + b \) and pass it through an inverse link function to get the mean of a chosen probability distribution for the target, then fit by maximum likelihood; linear, logistic and Poisson regression are all GLMs.
+> *Example:* Poisson regression predicts expected tickets per week as \( e^{0.2 + 0.25x} \).
+
+> [!DEF] Link function
+> In a GLM, the function \( g \) that connects the mean of the target to the linear score, \( g(\mu) = w^\top x + b \); it maps the mean's allowed range (such as positive numbers or 0 to 1) onto all real numbers, where a linear score lives.
+> *Example:* the log link for counts, \( \log \mu = w^\top x + b \), so the predicted mean \( e^{w^\top x + b} \) is always positive.
+
+> [!DEF] Exponential family
+> A broad class of probability distributions whose formula can be written as \( h(y)\exp(\theta y - A(\theta)) \), where \( \theta \) (the natural parameter) is a number determined by the mean; it includes the Gaussian, Bernoulli, Poisson and Gamma distributions, and this shared form is what lets GLMs treat them all with one recipe.
+
+> [!DEF] Poisson regression
+> A GLM for count targets (0, 1, 2, ...) that assumes the count follows a Poisson distribution, whose variance equals its mean, and models the log of the expected count as a linear function of the features, so each feature has a multiplicative effect.
+> *Example:* a weight of 0.25 means each extra unit of that feature multiplies the expected count by \( e^{0.25} \approx 1.28 \).
+
 ## The problem
 
 You predict the number of support tickets per customer per week: mostly 0, 1 or 2, sometimes 15. Plain linear regression goes wrong in three ways:
@@ -1089,6 +1233,10 @@ tw = TweedieRegressor(power=1.5, link="log", alpha=1e-4)
 
 Gradient-boosted trees support the same losses: `HistGradientBoostingRegressor(loss="poisson")`, LightGBM `objective="poisson"` or `"tweedie"`.
 
+> [!DEF] Offset
+> A known quantity added to a GLM's linear score with its weight fixed at 1 rather than learned, typically the log of each example's exposure (observation time or size), so the model predicts a rate per unit of exposure.
+> *Example:* adding \( \log(\text{weeks observed}) \) so a customer watched for 4 weeks is expected to file 4 times the tickets of one watched for 1 week.
+
 > [!PITFALL]
 > - Log-transforming counts and fitting OLS (\( \log(y + 1) \)) is a common hack, but it predicts the mean of the log, not the log of the mean, and biases the total low. A Poisson GLM predicts \( \mathbb{E}[y] \) directly and its predictions sum to the observed total on training data (with an intercept).
 > - Different exposure: if customers were observed for different numbers of weeks \( t_i \), add \( \log t_i \) as an **offset** (a feature with weight fixed to 1), or model the rate \( y/t \) with sample weights \( t \).
@@ -1158,6 +1306,22 @@ Gradient-boosted trees support the same losses: `HistGradientBoostingRegressor(l
 > [!TLDR]
 > The loss defines what "good" means. MSE chases the mean and outliers, MAE the median and ignores them, Huber sits between. For classification, log loss gives probabilities, hinge gives a margin and nothing more. Every loss implies an assumption about the noise and a "best constant prediction"; pick the one that matches your data and the decision you will make.
 
+> [!DEF] Mean absolute error (MAE)
+> A loss (and metric) for numeric predictions equal to the average size of the errors, ignoring their sign, \( \frac{1}{n}\sum_i |\hat{y}_i - y_i| \); because big errors count only in proportion, it is robust to outliers, and the best constant prediction under it is the median.
+> *Example:* errors of 1, -2 and 10 give MAE \( (1+2+10)/3 \approx 4.33 \).
+
+> [!DEF] Huber loss
+> A regression loss that is squared error for small errors and absolute error for large ones, switching at a threshold \( \delta \); it is smooth near zero like MSE but robust to outliers like MAE.
+> *Example:* with \( \delta = 1 \), an error of 0.5 costs \( 0.5 \cdot 0.5^2 = 0.125 \) and an error of 10 costs \( 10 - 0.5 = 9.5 \).
+
+> [!DEF] Margin
+> In classification with labels -1 and +1, the product \( m = y \cdot s \) of the true label and the model's raw score: positive means the example is on the correct side of the decision boundary, and the larger it is, the more confidently correct.
+> *Example:* true label -1 and score -2.5 give margin 2.5 (confidently correct); score +0.3 gives -0.3 (wrong).
+
+> [!DEF] Hinge loss
+> The classification loss \( \max(0, 1 - m) \) of the margin \( m \), used by support vector machines: zero once an example is correct by a margin of at least 1, and growing linearly the more it falls short; it yields a decision rule but no probabilities.
+> *Example:* margin 0.3 costs 0.7; margin 2 costs 0.
+
 ## Why this exists
 
 The loss function defines what "good" means for your model. Two models with the same architecture trained with different losses behave differently: one ignores outliers, another chases them; one gives calibrated probabilities, another only cares about the margin. Choosing the loss is a modelling decision, and reading code requires recognising them.
@@ -1211,6 +1375,10 @@ Rule of thumb: MSE when large errors are genuinely much worse and data is clean;
 
 ## Which constant does each loss pick?
 
+> [!DEF] Pinball loss (quantile loss)
+> An asymmetric regression loss that charges under-predictions \( \tau \) per unit and over-predictions \( 1-\tau \) per unit, for a chosen level \( \tau \) between 0 and 1; minimising it makes the model predict the \( \tau \)-quantile (the value below which a fraction \( \tau \) of outcomes fall) instead of the mean.
+> *Example:* with \( \tau = 0.9 \), predicting 10 minutes too little costs 9, too much costs 1, so the model learns the 90th-percentile delivery time.
+
 > [!MATH] Mean for MSE, median for MAE, quantile for pinball
 > Predict one constant \( c \) for all points.
 > **MSE**: \( \frac{d}{dc}\frac{1}{n}\sum (y_i - c)^2 = -\frac{2}{n}\sum (y_i - c) = 0 \Rightarrow c = \bar{y} \).
@@ -1239,6 +1407,10 @@ $$
 
 In margin form it is \( \log(1 + e^{-m}) \). Produces probabilities; heavily penalises confident mistakes. In PyTorch use `BCEWithLogitsLoss`, which takes the raw logit and applies the sigmoid internally in a numerically stable way.
 
+> [!DEF] Cross-entropy
+> The standard loss for classification into K classes: minus the log of the probability the model assigned to the correct class, averaged over examples; binary cross-entropy is the K = 2 case. More generally, the cross-entropy between a true distribution \( p \) and a predicted one \( q \) is \( -\sum_k p_k \log q_k \).
+> *Example:* if the model gives the true class probability 0.66, the loss is \( -\log 0.66 \approx 0.42 \).
+
 **Categorical cross-entropy (CE)** for K classes: \( -\log p_{\text{correct}} \). Used by every multi-class classifier and every LLM. PyTorch `CrossEntropyLoss` takes logits `(B, K)` and integer labels `(B,)`.
 
 **Hinge loss** (SVMs):
@@ -1258,6 +1430,10 @@ Compare BCE and hinge on a correct but unconfident prediction (\( m = 0.5 \)): h
 **Exponential loss** \( e^{-m} \) is what AdaBoost minimises. It punishes mistakes exponentially, which makes AdaBoost sensitive to label noise.
 
 ## Other losses you will meet
+
+> [!DEF] Kullback-Leibler divergence (KL divergence)
+> A measure of how different one probability distribution \( q \) is from a reference distribution \( p \), \( \sum_k p_k \log(p_k/q_k) \): zero only when they are identical, always non-negative, and not symmetric (KL of p from q differs from KL of q from p).
+> *Example:* for \( p = (0.5, 0.5) \) and \( q = (0.9, 0.1) \), KL is about 0.51 (using natural logs).
 
 | Loss | Formula (sketch) | Use |
 |---|---|---|
@@ -1307,7 +1483,7 @@ learning similarity          -> contrastive losses
 >
 > **M-estimators and robustness.** Huber (1964) introduced his loss as an M-estimator: minimise \( \sum \rho(r_i) \) for a \( \rho \) that grows slower than squares. The *influence function* of an estimator is proportional to \( \psi = \rho' \): squared loss has unbounded influence (one point can move the fit arbitrarily far), Huber's is bounded at \( \delta \). Redescending losses (Tukey's biweight) push \( \psi \) back to zero for huge residuals, fully ignoring gross outliers, at the price of non-convexity. A common choice is \( \delta \approx 1.345\,\hat{\sigma} \), which keeps 95% efficiency under Gaussian noise.
 >
-> **Focal loss** multiplies cross-entropy by \( (1 - p_t)^\gamma \), where \( p_t \) is the probability of the true class. With \( \gamma = 2 \), an example classified at \( p_t = 0.9 \) gets 100x less weight than under CE; the gradient budget goes to hard examples. It distorts calibration, so recalibrate if you need probabilities.
+> **Focal loss** multiplies cross-entropy by \( (1 - p_t)^\gamma \), where \( p_t \) is the probability of the true class. With \( \gamma = 2 \), an example classified at \( p_t = 0.9 \) gets 100x less weight than under CE; the gradient budget goes to hard examples. Because it is not a proper scoring rule, its outputs are not calibrated probabilities by construction: it pushes predictions away from 0 and 1, which often fixes an overconfident network (Mukhoti et al., 2020) but can leave a well-calibrated one underconfident. Check calibration (and recalibrate) if you need probabilities.
 
 > [!TRY] Losses on the same numbers
 > ```python
@@ -1368,6 +1544,22 @@ learning similarity          -> contrastive losses
 
 > [!TLDR]
 > The goal is low error on **new** data, not on the training set. Too simple a model underfits (high bias); too flexible a model memorises noise (high variance). For squared error, expected test error splits exactly into bias² + variance + irreducible noise, and every regularisation and model-selection technique is a way to trade the first two.
+
+> [!DEF] Generalisation
+> A trained model's ability to perform well on new data from the same source as its training data, rather than only on the examples it was fitted to; it is measured by error on held-out data.
+> *Example:* a digit classifier that is 99% accurate on its training images and 98% on images it has never seen generalises well.
+
+> [!DEF] Overfitting
+> When a model fits the noise and quirks of its training data as well as the real pattern, so its training error is low but its error on new data is much higher.
+> *Example:* a degree-9 polynomial that passes exactly through 10 noisy points but swings wildly between them.
+
+> [!DEF] Underfitting
+> When a model is too simple or too constrained to capture the real pattern in the data, so its error is high on the training data and on new data alike.
+> *Example:* fitting a straight line to points that follow a sine wave.
+
+> [!DEF] Bias-variance trade-off
+> The tension, when choosing how flexible a model should be, between bias (systematic error from assumptions too simple for the truth) and variance (how much the fitted model changes with the particular training sample): more flexibility usually lowers bias but raises variance, and the best test error lies in between.
+> *Example:* on 10 noisy points, a straight line has high bias and low variance; a degree-9 polynomial has the reverse.
 
 ## Why this exists
 
@@ -1435,6 +1627,14 @@ A second, equally useful view fixes the model and varies the **amount of trainin
 
 ## Bias and variance
 
+> [!DEF] Bias (statistical)
+> The systematic part of a model's error: how far the prediction of the average model (averaged over many training sets drawn from the same source) is from the truth. It comes from assumptions that are too simple, not from the luck of the sample.
+> *Example:* a straight line fitted to a curved relationship is wrong in the same way no matter how many datasets you train it on.
+
+> [!DEF] Variance (of a model)
+> How much a model's predictions change when it is trained on different random samples of data from the same source; high variance means the model is sensitive to the particular examples, including their noise.
+> *Example:* a very deep decision tree trained on two different samples of 1,000 customers can make very different predictions for the same new customer.
+
 Imagine training the same model type on many different random training sets drawn from the same source.
 
 - **Bias**: the error of the *average* model relative to the truth. Systematic error from wrong assumptions (a straight line for a curved relationship).
@@ -1452,6 +1652,10 @@ Imagine training the same model type on many different random training sets draw
 > Expand the square. Cross terms vanish: \( \varepsilon \) is independent of \( D \) with mean 0, and \( \mathbb{E}_D[\bar{f} - \hat{f}_D] = 0 \) by definition of \( \bar{f} \). What remains:
 > $$ \underbrace{(f(x) - \bar{f}(x))^2}_{\text{bias}^2} + \underbrace{\mathbb{E}_D\big[(\hat{f}_D(x) - \bar{f}(x))^2\big]}_{\text{variance}} + \underbrace{\sigma^2}_{\text{noise}} $$
 > Average over \( x \) for the total test error.
+
+> [!DEF] Bayes error (irreducible error)
+> The lowest error any model could achieve on a problem, even one that knew the true data distribution, because the inputs do not fully determine the label (randomness or missing information).
+> *Example:* if identical-looking emails are spam 10% of the time, no classifier using only their text can beat 10% error on them.
 
 The noise term comes from randomness in the labels themselves; no model can remove it. It is the **Bayes error** floor.
 
@@ -1565,6 +1769,22 @@ This does not break the bias-variance intuition for classical models, but it exp
 > [!TLDR]
 > Regularisation adds a price for complexity: minimise data loss + \( \lambda \cdot \) penalty. L2 (ridge, weight decay) shrinks all weights smoothly; L1 (lasso) sets many to exactly zero. Feature scaling puts features on comparable units so gradient descent, distances and penalties treat them fairly. Fit both the scaler and \( \lambda \) using training/validation data only.
 
+> [!DEF] Regularisation
+> Any technique that deliberately limits how complex a model can become, to reduce overfitting; most commonly, adding a penalty on the size of the weights to the training loss, so large weights are used only when they buy a big enough drop in error.
+> *Example:* minimising MSE \( + \lambda \sum_j w_j^2 \) instead of MSE alone.
+
+> [!DEF] L2 regularisation (ridge)
+> A penalty equal to a strength \( \lambda \) times the sum of squared weights, added to the loss; it shrinks all weights smoothly towards zero but rarely makes any exactly zero. Ridge regression is linear regression with this penalty; in deep learning it is called weight decay.
+> *Example:* with \( \lambda = 0.1 \), weights (3, -2) add \( 0.1 \cdot (9 + 4) = 1.3 \) to the loss.
+
+> [!DEF] L1 regularisation (lasso)
+> A penalty equal to a strength \( \lambda \) times the sum of the absolute values of the weights, added to the loss; it drives many weights to exactly zero, so the model automatically ignores unhelpful features. Lasso is linear regression with this penalty.
+> *Example:* with \( \lambda = 0.1 \), weights (3, -2) add \( 0.1 \cdot (3 + 2) = 0.5 \) to the loss.
+
+> [!DEF] Feature scaling
+> Transforming each numeric feature (column) to a comparable range or spread, using statistics computed on the training data, so features measured in large units do not dominate gradient descent, distance calculations or weight penalties.
+> *Example:* rescaling income in rupees and age in years so both have mean 0 and standard deviation 1.
+
 ## Why this exists
 
 A flexible model overfits by using extreme parameter values to chase noise: huge positive and negative weights that cancel on the training points but explode in between (look at the degree-9 polynomial in the previous lesson: its coefficients are in the hundreds of thousands). Regularisation discourages this by adding a cost for complexity. Separately, features measured in different units (rupees vs years) distort both gradient descent and distance-based models; feature scaling fixes that. Both are routine, and both are frequent interview topics.
@@ -1638,6 +1858,9 @@ Why exactly zero? The L1 gradient is a constant \( \pm\lambda \) no matter how s
  "caption":"Growing the loss contours outward from the OLS point, the first contact with the diamond is a corner (a sparse solution); with the disc it is a generic point."}
 ```
 
+> [!DEF] Elastic net
+> A regularisation penalty that adds both an L1 term and an L2 term to the loss, so it still zeroes out unhelpful weights like lasso but shares weight across groups of correlated features like ridge.
+
 **Elastic net** mixes both: \( \lambda_1 \lVert w \rVert_1 + \lambda_2 \lVert w \rVert_2^2 \). Useful with many correlated features: lasso alone tends to pick one of a correlated group arbitrarily; the L2 part makes it share.
 
 Note: the bias (intercept) term is usually not regularised; penalising it would pull predictions towards 0 for no reason.
@@ -1658,6 +1881,10 @@ Note: the bias (intercept) term is usually not regularised; penalising it would 
 
 ## Early stopping
 
+> [!DEF] Early stopping
+> A regularisation technique for models trained in many steps: monitor the validation error during training, stop once it has not improved for a set number of rounds, and keep the parameters from the best round.
+> *Example:* validation loss bottoms out at epoch 12 and rises for 5 epochs, so training stops at epoch 17 and the epoch-12 weights are kept.
+
 For iteratively trained models (neural networks, gradient boosting), stop training when validation error stops improving and keep the best checkpoint. Fewer steps means weights move less far from their small initial values: an implicit regulariser, and it saves compute. Typical rule: stop after `patience` epochs (e.g. 5) without improvement.
 
 ## Other regularisers (preview)
@@ -1668,6 +1895,10 @@ For iteratively trained models (neural networks, gradient boosting), stop traini
 - **Ensembling**: averaging models reduces variance.
 
 ## Feature scaling
+
+> [!DEF] Standardisation (z-score scaling)
+> A feature-scaling transform that subtracts a feature's training-set mean and divides by its training-set standard deviation, so the feature ends up with mean 0 and standard deviation 1.
+> *Example:* ages [20, 30, 40] become about [-1.22, 0, 1.22].
 
 Two common transforms, applied per feature (column):
 
@@ -1787,6 +2018,18 @@ Trees split on thresholds of one feature at a time, so monotonic rescaling chang
 > [!TLDR]
 > Cross-validation rotates which slice of data is held out, so every example is validated once and you get a mean **and** a spread instead of one lucky number. Data leakage is any path by which information unavailable at prediction time reaches training; it produces brilliant offline scores that collapse in production. Split first (by time or group when needed), then do every fitted step inside a Pipeline.
 
+> [!DEF] Cross-validation (k-fold CV)
+> A way of estimating how well a modelling procedure will do on new data: split the data into k equal parts (folds), train k times, each time holding out a different fold for scoring and training on the rest, then average the k scores.
+> *Example:* 5-fold CV on 1,000 rows trains 5 models on 800 rows each and scores each on its own held-out 200.
+
+> [!DEF] Data leakage
+> A flaw in how a model is built or evaluated whereby information that will not be available at prediction time in real use reaches the training process, making offline scores look far better than production performance.
+> *Example:* computing a scaler's mean over the whole dataset, test rows included, before splitting.
+
+> [!DEF] Target leakage
+> A kind of data leakage in which a feature is itself a consequence of, or computed from, the label, so it is known only after the outcome it is meant to predict.
+> *Example:* using "number of collection calls" to predict whether a loan will default.
+
 ## Why this exists
 
 A single train/validation split gives one noisy number: a lucky split can make a mediocre model look great. Cross-validation uses the data more efficiently and tells you how much the score varies. Data leakage is the opposite problem: subtle mistakes that let information about the answers sneak into training, producing excellent offline results that collapse in production. Leakage is the most common reason ML projects fail silently.
@@ -1817,6 +2060,10 @@ When to use it: small to medium datasets, model selection and hyperparameter tun
 > Model A: \( 0.812 \pm 0.021 \). Model B: \( 0.818 \pm 0.025 \) (mean ± std over 5 folds). The difference 0.006 is far smaller than the fold-to-fold spread. Treat them as tied and prefer the simpler or cheaper one, or use repeated CV with a paired comparison per fold.
 
 ## CV variants
+
+> [!DEF] Stratified k-fold
+> A variant of k-fold cross-validation that assigns examples to folds so that each fold has (nearly) the same class proportions as the full dataset.
+> *Example:* with 5% fraud overall, each of 5 folds gets about 5% fraud cases rather than, by chance, 1% or 9%.
 
 - **Stratified k-fold**: each fold keeps the class proportions of the full dataset. Default for classification in scikit-learn; essential for imbalanced classes.
 - **Group k-fold**: all samples from the same group (patient, user, document) go to the same fold. Prevents the model from recognising the individual rather than learning the pattern.
@@ -1877,6 +2124,10 @@ Leakage happens when the training process has access to information that would n
  "caption":"Every step that learns from data (mean, vocabulary, selected features, target encodings) must be fitted on the training fold only."}
 ```
 
+> [!DEF] Pipeline (scikit-learn)
+> An object that chains preprocessing steps and a final model into one estimator with a single `fit` and `predict`, so that, during cross-validation, every step learns its statistics from the training fold only.
+> *Example:* `make_pipeline(StandardScaler(), LogisticRegression())`.
+
 A scikit-learn `Pipeline` chains preprocessing and model into one estimator. When you cross-validate the pipeline, every preprocessing step is re-fitted on each training fold only.
 
 ```python
@@ -1891,6 +2142,9 @@ print(scores.mean(), scores.std())
 ```
 
 ## Nested cross-validation
+
+> [!DEF] Nested cross-validation
+> Two cross-validation loops, one inside the other: the inner loop chooses hyperparameters using only the outer loop's training part, and the outer loop scores that whole "tune then train" procedure on data the tuning never saw, giving an honest estimate after tuning.
 
 If you tune hyperparameters with CV and then report that same best CV score, the score is optimistic: you picked the maximum of many noisy estimates. Nested CV wraps the whole tuning procedure in an outer CV loop.
 
@@ -1990,6 +2244,22 @@ If you tune hyperparameters with CV and then report that same best CV score, the
 > [!TLDR]
 > Every binary prediction is a TP, FP, FN or TN; precision asks "when I say yes, am I right?", recall asks "did I find them all?". A classifier gives scores, and the threshold trades precision for recall. ROC-AUC measures ranking quality (the chance a random positive outscores a random negative); on rare-positive problems, precision-recall curves tell the truth that ROC hides.
 
+> [!DEF] Confusion matrix
+> A table that counts a classifier's predictions against the true labels; for two classes its four cells are true positives (TP, correctly flagged), false positives (FP, false alarms), false negatives (FN, missed positives) and true negatives (TN, correctly passed).
+> *Example:* a spam filter on 100 emails with TP 15, FN 5, FP 10, TN 70.
+
+> [!DEF] Precision
+> A classification metric: of all the examples the model labelled positive, the fraction that really are positive, \( TP/(TP+FP) \). It answers "when the model says yes, can I trust it?"
+> *Example:* a filter flags 25 emails as spam and 15 of them are spam: precision 0.60.
+
+> [!DEF] Recall (sensitivity, true positive rate)
+> A classification metric: of all the truly positive examples, the fraction the model caught, \( TP/(TP+FN) \). It answers "did the model find them all?"
+> *Example:* 20 spam emails arrive and the filter catches 15: recall 0.75.
+
+> [!DEF] F1 score
+> A single-number classification metric that combines precision and recall by their harmonic mean, \( 2PR/(P+R) \); unlike a plain average, it is low whenever either of the two is low.
+> *Example:* precision 0.60 and recall 0.75 give F1 \( = 0.9/1.35 \approx 0.667 \).
+
 ## Why this exists
 
 "95% accurate" can mean an excellent model or a useless one. If 95% of transactions are legitimate, a model that always says "legitimate" is 95% accurate and catches zero fraud. Choosing the right metric is choosing what "good" means for the problem, and it is asked in nearly every ML interview.
@@ -2039,6 +2309,10 @@ In words:
 
 ## The threshold trade-off
 
+> [!DEF] Decision threshold
+> The cut-off value that converts a classifier's continuous score or probability into a yes/no decision: examples scoring at or above it are labelled positive. It is chosen separately from training, to match the costs of each kind of error.
+> *Example:* flag a transaction as fraud if its predicted probability is at least 0.2 instead of the default 0.5.
+
 A classifier outputs a score or probability; the threshold (default 0.5) turns it into a decision. Lowering the threshold flags more items: recall rises, precision usually falls. Raising it does the reverse.
 
 ```diagram
@@ -2057,6 +2331,10 @@ Choose the threshold on validation data to match business costs. It is a separat
 > A model produces a **ranking**; a threshold turns it into **decisions**. Metrics like ROC-AUC judge the ranking; precision, recall and F1 judge one threshold. Keep the two questions apart.
 
 ## ROC curve and ROC-AUC
+
+> [!DEF] ROC-AUC
+> The area under the ROC (receiver operating characteristic) curve, which plots the true positive rate against the false positive rate (the fraction of negatives wrongly flagged) as the decision threshold sweeps from high to low. It equals the probability that a randomly chosen positive gets a higher score than a randomly chosen negative: 1.0 is perfect ranking, 0.5 is random.
+> *Example:* an AUC of 0.9 means 90% of positive-negative pairs are ranked correctly.
 
 Sweep the threshold from high to low and plot **TPR (recall)** against **FPR** at each value.
 
@@ -2085,6 +2363,10 @@ Worked: positive scores \( [0.9, 0.8, 0.4] \), negative scores \( [0.7, 0.3, 0.2
 > Each pair contributes a unit square to the staircase: a positive moves the curve up by \( 1/n_+ \), a negative right by \( 1/n_- \), and the area under the steps counts exactly the correctly ordered pairs. Ties count half. This equals the Mann–Whitney U statistic divided by \( n_+ n_- \), so AUC can be computed in \( O(n \log n) \) by sorting.
 
 ## Precision-recall curve and PR-AUC
+
+> [!DEF] PR-AUC (average precision)
+> The area under the precision-recall curve, which plots precision against recall as the decision threshold varies; it summarises how well a model finds the positive class, and its no-skill baseline equals the fraction of positives, which makes it informative when positives are rare.
+> *Example:* with 1% positives, a random model scores about 0.01, so a PR-AUC of 0.40 is a big improvement.
 
 Plot precision against recall over thresholds. Its area (PR-AUC, or average precision) focuses on the positive class.
 
@@ -2203,6 +2485,21 @@ Per-class precision/recall are combined by:
 > [!TLDR]
 > With rare positives, the fixes that matter most are the right metric and the right **threshold**, not clever resampling. Class weights and resampling change what the model optimises but also distort its probabilities. **Calibration** makes a predicted 0.8 mean "80% of such cases are positive"; Platt scaling and isotonic regression repair it on held-out data, and you need it whenever probabilities drive decisions or costs.
 
+> [!DEF] Class imbalance
+> A classification setting in which one class is far rarer than the others in the data, so a model can score high accuracy by mostly predicting the common class while barely detecting the rare one.
+> *Example:* fraud making up 0.5% of card transactions.
+
+> [!DEF] Probability calibration
+> The property that a model's predicted probabilities match observed frequencies: among all cases given probability p, about a fraction p turn out positive. Also, the post-processing step that adjusts scores on held-out data to achieve this.
+> *Example:* of 1,000 loans a calibrated model scores at 0.2 default risk, about 200 default.
+
+> [!DEF] Class weights
+> Per-class multipliers on the training loss that make mistakes on some classes cost more than others, typically up-weighting the rare class so the model pays more attention to it.
+> *Example:* with 990 negatives and 10 positives, "balanced" weights give each positive 50 and each negative about 0.505.
+
+> [!DEF] Reliability diagram
+> A chart for checking calibration: group predictions into bins by predicted probability, then plot each bin's average prediction against the fraction of its cases that were actually positive; a perfectly calibrated model lies on the diagonal.
+
 ## The problem
 
 Fraud is 0.5% of transactions. Your gradient-boosted model has ROC-AUC 0.95, but:
@@ -2241,6 +2538,10 @@ Two separate problems: deciding **where to cut** a rare class, and making the sc
 
 **Class weights.** Multiply each example's loss by a weight \( w_{y} \). `class_weight="balanced"` uses \( w_c = \frac{n}{K \cdot n_c} \): with 990 negatives and 10 positives, positives get weight \( 1000/(2 \cdot 10) = 50 \) and negatives \( 1000/(2 \cdot 990) \approx 0.505 \). The model now pays 99x more per positive mistake.
 
+> [!DEF] SMOTE (Synthetic Minority Over-sampling Technique)
+> A resampling method for imbalanced data that creates new artificial minority-class examples by picking a minority example and one of its nearest minority-class neighbours and placing a new point at a random position on the line between them.
+> *Example:* minority points at (1, 2) and (3, 2) can yield a synthetic point at (2.2, 2).
+
 **Resampling.** *Random undersampling* drops negatives (fast, loses information). *Random oversampling* duplicates positives (risk of memorising them). *SMOTE* creates synthetic positives by interpolating between a positive and one of its positive nearest neighbours: \( x_{\text{new}} = x_i + u\,(x_{nn} - x_i) \), \( u \sim U(0, 1) \). Always resample **inside** the training fold, never before the split.
 
 **Threshold moving.** Keep the model, move the cut. For calibrated probabilities the cost-optimal cut is \( t^* = C_{FP}/(C_{FP} + C_{FN}) \) (previous lesson). Otherwise choose it on validation data to hit a target recall or precision.
@@ -2259,12 +2560,20 @@ Two separate problems: deciding **where to cut** a rare class, and making the sc
 
 **Measuring it.**
 
+> [!DEF] Brier score
+> A metric for probabilistic predictions of a yes/no outcome: the mean squared difference between the predicted probability and the actual outcome (1 or 0); lower is better, and it rewards both calibration and confident correct predictions.
+> *Example:* predicting 0.8 for an event that happens costs \( (0.8-1)^2 = 0.04 \); for one that does not, \( 0.64 \).
+
 - **Reliability diagram**: bin \( \hat{p} \), plot the observed positive rate per bin (above).
 - **Expected Calibration Error**: \( \text{ECE} = \sum_b \frac{n_b}{n}\,\lvert \bar{y}_b - \bar{p}_b \rvert \), the weighted gap per bin.
 - **Brier score** \( \frac{1}{n}\sum (\hat{p}_i - y_i)^2 \) and **log loss**: proper scoring rules that reward calibration and sharpness together.
 
 > [!EXAMPLE] ECE by hand
-> Three bins. Bin A: 500 cases, mean prediction 0.10, observed 0.05. Bin B: 300 cases, 0.50 vs 0.40. Bin C: 200 cases, 0.90 vs 0.75. ECE \( = 0.5 \cdot 0.05 + 0.3 \cdot 0.10 + 0.2 \cdot 0.15 = 0.085 \). The model is overconfident everywhere.
+> Three bins. Bin A: 500 cases, mean prediction 0.10, observed 0.05. Bin B: 300 cases, 0.50 vs 0.40. Bin C: 200 cases, 0.90 vs 0.75. ECE \( = 0.5 \cdot 0.05 + 0.3 \cdot 0.10 + 0.2 \cdot 0.15 = 0.085 \). The model over-predicts the positive rate in every bin.
+
+> [!DEF] Platt scaling
+> A calibration method that fits a tiny logistic regression, \( \sigma(a s + b) \), mapping a model's raw score \( s \) to a probability, using held-out data; its two parameters can fix a sigmoid-shaped distortion without changing the ranking.
+> *Example:* turning SVM margins into probabilities.
 
 **Fixing it: learn a monotone map** \( g \) from raw score to probability on **held-out** data, so \( g(s(x)) \) is calibrated. Monotone, so the ranking and AUC are preserved.
 
@@ -2390,6 +2699,22 @@ print(brier_score_loss(y_te, p))
 
 > [!TLDR]
 > A regression metric turns a pile of residuals into one number. **MAE** is the typical miss (robust, aims at the median), **RMSE** punishes big misses (aims at the mean), **R²** compares you to always predicting the average. Pick the metric that matches the cost of errors, and always report it next to a baseline.
+
+> [!DEF] Root mean squared error (RMSE)
+> A regression metric equal to the square root of the mean squared error; it is in the same units as the target and, because errors are squared before averaging, weights large misses more heavily than MAE does.
+> *Example:* errors of 1, 0, -1 and -2 give MSE 1.5 and RMSE \( \sqrt{1.5} \approx 1.22 \).
+
+> [!DEF] Coefficient of determination (R²)
+> A unitless regression metric that compares a model's squared error with that of always predicting the average target: \( R^2 = 1 - \frac{\text{sum of squared residuals}}{\text{sum of squared deviations from the mean}} \). 1 is perfect, 0 is no better than the average, and it can be negative on new data.
+> *Example:* squared residuals summing to 6 against 20 for the mean baseline give \( R^2 = 0.70 \).
+
+> [!DEF] Mean absolute percentage error (MAPE)
+> A regression metric equal to the average of each absolute error divided by the size of the true value, expressed as a percentage; it is easy to explain but blows up when true values are near zero.
+> *Example:* predicting 110 for 100 and 45 for 50 gives MAPE \( (10\% + 10\%)/2 = 10\% \).
+
+> [!DEF] Baseline model
+> A deliberately simple reference predictor, such as always predicting the training mean or the most common class, that any real model must beat to show it has learned something useful.
+> *Example:* scikit-learn's `DummyRegressor(strategy="mean")`.
 
 ## Why this exists
 
@@ -2559,6 +2884,22 @@ The loss used for training does not have to be the metric, but they should be al
 > [!TLDR]
 > kNN predicts by looking up the k most similar training examples and letting them vote (or averaging their targets). It has no training step, one key knob (k, which trades variance for bias), needs scaled features, and breaks down in high dimensions where "nearest" stops meaning "similar". Its modern form, approximate nearest-neighbour search over embeddings, powers vector databases and RAG.
 
+> [!DEF] k-nearest neighbours (kNN)
+> A learning method with no training step beyond storing the data: to predict for a new point it finds the k training examples closest to it by some distance and takes a majority vote of their labels (classification) or the average of their targets (regression).
+> *Example:* estimating a flat's rent as the average rent of the 5 most similar flats.
+
+> [!DEF] Euclidean distance
+> The ordinary straight-line distance between two points: the square root of the sum of squared differences across all their coordinates (features).
+> *Example:* between (1, 2) and (4, 6) it is \( \sqrt{3^2 + 4^2} = 5 \).
+
+> [!DEF] Curse of dimensionality
+> The collection of problems that appear as the number of features grows: data becomes sparse, the amount needed to cover the space grows exponentially, and distances between points become nearly equal, so "nearest" stops meaning "similar".
+> *Example:* in 10 dimensions, a cube holding 10% of uniformly spread data must span about 80% of every axis.
+
+> [!DEF] Embedding
+> A list of numbers (a vector) that represents an item such as a word, image or user, produced by a trained model so that similar items get nearby vectors; it turns "similar meaning" into "small distance".
+> *Example:* the vectors for "cat" and "kitten" lie closer together than those for "cat" and "invoice".
+
 ## Why this exists
 
 kNN is the simplest possible learning algorithm and a perfect lens on core ideas: distance, the role of \( k \) in the bias-variance trade-off, why scaling matters, and the curse of dimensionality. Its modern descendant, approximate nearest-neighbour search over embeddings, powers vector databases and retrieval-augmented generation (RAG).
@@ -2628,6 +2969,10 @@ Pick \( k \) by cross-validation. Use odd \( k \) for binary classification to a
 
 ## Distance metrics
 
+> [!DEF] Cosine similarity
+> A similarity measure between two vectors equal to the cosine of the angle between them, \( \frac{a \cdot b}{\lVert a \rVert \lVert b \rVert} \): 1 when they point the same way, 0 when perpendicular, regardless of their lengths. Cosine distance is \( 1 - \) cosine similarity.
+> *Example:* (1, 1) and (3, 3) have cosine similarity 1 even though their Euclidean distance is about 2.83.
+
 - **Euclidean** (L2): the default straight-line distance.
 - **Manhattan** (L1): sum of absolute differences; less dominated by one large difference.
 - **Cosine distance** (\( 1 - \cos\theta \), with \( \cos\theta = \frac{a \cdot b}{\lVert a \rVert \lVert b \rVert} \)): for text and embeddings, where direction matters more than length.
@@ -2656,6 +3001,10 @@ Practical consequence: kNN works on low to moderate dimensions, or on learned em
 > For \( n \) points with i.i.d. uniform coordinates in \( [0, 1]^d \) and a random query, the relative contrast \( \frac{d_{\max} - d_{\min}}{d_{\min}} \) shrinks towards 0 as \( d \) grows (Beyer et al., 1999). A quick simulation with 1000 points: about 66 at \( d = 2 \), 2.1 at \( d = 10 \), 0.45 at \( d = 100 \), 0.14 at \( d = 1000 \). Reason: the squared distance is a sum of \( d \) independent terms, so its mean grows like \( d \) while its standard deviation grows like \( \sqrt{d} \); relative spread falls like \( 1/\sqrt{d} \).
 
 ## Cost
+
+> [!DEF] Approximate nearest neighbour search (ANN)
+> A family of index structures and algorithms that find points very likely to be among the nearest to a query, without comparing against every stored point; they give up a little accuracy (occasionally missing a true neighbour) for search that is orders of magnitude faster.
+> *Example:* an HNSW index in a vector database returning the 10 closest embeddings out of 100 million in a few milliseconds.
 
 Training: \( O(1) \) (store data). Prediction: \( O(n \cdot d) \) per query by brute force, slow for large \( n \). Speed-ups: KD-trees and ball trees for low dimensions; **approximate nearest neighbour** indexes (HNSW graphs, FAISS, ScaNN) for high-dimensional embeddings, trading a little accuracy for huge speed. These are what vector databases implement.
 
@@ -2746,6 +3095,22 @@ Weaknesses: slow and memory-heavy at prediction, needs scaling, suffers in high 
 > [!TLDR]
 > A decision tree is a learned flowchart: each node asks "is feature j ≤ threshold?", each leaf predicts a class or a mean. It is grown greedily, at every node picking the split that most reduces **impurity** (Gini, entropy, or variance). Trees are readable and need no scaling, but a single deep tree memorises noise (high variance), which is exactly what random forests and boosting fix.
 
+> [!DEF] Decision tree
+> A model shaped like a flowchart: each internal node tests one feature against a threshold ("is income > 50k?"), each branch is an answer, and each leaf gives a prediction, the majority class or the average target of the training examples that reach it.
+> *Example:* "income > 50k? yes, then debt ratio > 0.4? no, then approve."
+
+> [!DEF] Gini impurity
+> A measure of how mixed the classes in a tree node are, \( 1 - \sum_k p_k^2 \) where \( p_k \) is the fraction of class k; it is the chance that two labels drawn at random (with replacement) from the node differ. 0 means a pure node.
+> *Example:* a node with 4 yes and 1 no has Gini \( 1 - (0.8^2 + 0.2^2) = 0.32 \).
+
+> [!DEF] Entropy
+> A measure of uncertainty in a probability distribution, \( -\sum_k p_k \log_2 p_k \) bits: 0 when one outcome is certain, maximal when all outcomes are equally likely. In trees it measures how mixed a node's classes are.
+> *Example:* a fair coin has entropy 1 bit; a node with 4 yes and 1 no has about 0.72 bits.
+
+> [!DEF] Information gain
+> How much a split reduces impurity: the parent node's impurity minus the average impurity of its children, each weighted by the fraction of samples it receives. Trees choose the split with the largest gain.
+> *Example:* parent Gini 0.5, children 0.32 and 0.32 of equal size: gain \( 0.5 - 0.32 = 0.18 \).
+
 ## Why this exists
 
 Decision trees are the building block of the strongest methods for tabular data (random forests, gradient boosting). On their own they are interpretable: a tree is a flowchart you can read. Understanding how a tree picks a split (impurity and information gain) is a classic interview exercise.
@@ -2832,6 +3197,10 @@ Split B wins under both measures: a perfectly pure child is valuable. Gini and e
 
 ## Building the tree
 
+> [!DEF] Greedy algorithm
+> An algorithm that builds a solution step by step, always taking the option that looks best right now and never revisiting earlier choices; it is fast but can miss the overall best solution.
+> *Example:* a tree picking the single best split at each node without checking whether a worse split now would enable better splits later.
+
 The algorithm (CART) is **greedy and recursive**:
 
 ```text
@@ -2875,6 +3244,9 @@ An unrestricted tree keeps splitting until every leaf is pure, memorising the tr
 - `min_samples_split`, `max_leaf_nodes`, `min_impurity_decrease`.
 - Cost-complexity pruning (`ccp_alpha`): grow fully, then cut back branches that do not pay for themselves.
 
+> [!DEF] Pruning
+> Simplifying a fully grown decision tree by removing branches whose extra accuracy does not justify their size; cost-complexity pruning removes them when training error + \( \alpha \) × number of leaves gets smaller, with \( \alpha \) chosen by cross-validation.
+
 Single trees are **high-variance**: small changes in the data can produce a completely different tree. This instability is exactly what ensembles fix.
 
 > [!KEY]
@@ -2887,6 +3259,10 @@ Strengths: interpretable; no feature scaling needed; handles mixed feature types
 Weaknesses: high variance; axis-aligned boundaries approximate a diagonal line with a staircase; piecewise-constant predictions cannot extrapolate beyond the training range; greedy.
 
 ## Feature importance
+
+> [!DEF] Permutation importance
+> A model-agnostic measure of how much a model relies on a feature: randomly shuffle that feature's values in a validation set, breaking its link to the target, and measure how much the model's score drops.
+> *Example:* accuracy falls from 0.90 to 0.72 when "income" is shuffled, so its permutation importance is 0.18.
 
 Impurity-based importance: total gain contributed by each feature across all splits, normalised to sum to 1. Caveat: biased towards high-cardinality features (many unique values offer many split points). Permutation importance (shuffle a feature and measure the drop in validation score) is more reliable. The lesson "Interpreting models: feature importance, SHAP, partial dependence" goes deeper.
 
@@ -2971,6 +3347,21 @@ Impurity-based importance: total gain contributed by each feature across all spl
 > [!TLDR]
 > Bagging trains many deep trees on bootstrap resamples of the data and averages them: each tree is noisy, the average is not. Averaging only helps as much as the trees disagree, so a **random forest** also shows each split a random subset of features, decorrelating the trees. The result is a strong, low-tuning default for tabular data, with a free out-of-bag validation score.
 
+> [!DEF] Ensemble
+> A model made of several trained models whose predictions are combined, by voting, averaging or adding, so that their individual errors partly cancel and the combination is more accurate than any single member.
+> *Example:* averaging the predictions of 300 decision trees.
+
+> [!DEF] Bootstrap sample
+> A resampled dataset of the same size as the original, made by drawing rows at random with replacement, so some rows appear several times and about 37% do not appear at all.
+> *Example:* from rows 0-9, a bootstrap might be [3, 7, 3, 0, 9, 5, 7, 1, 3, 8].
+
+> [!DEF] Bagging (bootstrap aggregating)
+> An ensemble method that trains many copies of the same kind of model, each on a different bootstrap sample of the training data, and combines them by majority vote or averaging; it mainly reduces variance.
+
+> [!DEF] Random forest
+> An ensemble of deep decision trees, each trained on a bootstrap sample and allowed to consider only a random subset of features at every split, with predictions combined by vote or average; the feature randomness makes the trees disagree more, so averaging cancels more of their errors.
+> *Example:* 500 trees, each split choosing among a random 5 of 30 features.
+
 ## Why this exists
 
 A single deep decision tree has low bias but very high variance: retrain it on slightly different data and you get a different tree. If you could average many such trees, the noise would cancel while the signal remains. That is bagging, and random forests add one trick that makes it work much better. Random forests are a robust, low-tuning default for tabular data.
@@ -3043,6 +3434,9 @@ This forces trees to explore different features, lowers their correlation \( \rh
 > Random forests trade a little individual-tree accuracy for a lot of decorrelation. `max_features` is the dial: smaller means lower \( \rho \) but weaker trees.
 
 ## Out-of-bag (OOB) evaluation
+
+> [!DEF] Out-of-bag estimate (OOB)
+> A free validation score for bagged models: each training row is predicted using only the ensemble members whose bootstrap sample did not include it, and these predictions are scored against the true labels, with no separate hold-out set needed.
 
 Each tree never saw about 36.8% of samples (those not in its bootstrap). For each sample, average the predictions of only the trees that did not see it. This gives a free validation estimate without a separate hold-out set: `oob_score=True` in scikit-learn.
 
@@ -3158,6 +3552,21 @@ Any high-variance model can be bagged (`BaggingClassifier`). Bagging mostly redu
 > [!TLDR]
 > Boosting builds an ensemble **in sequence**: each small tree is fitted to what the current ensemble still gets wrong, then added with a small learning rate. For squared error "what we get wrong" is the residual; in general it is the **negative gradient of the loss**, so gradient boosting is gradient descent in function space. Tuned with a small learning rate and early stopping, gradient-boosted trees (XGBoost, LightGBM, CatBoost) are the default winners on tabular data.
 
+> [!DEF] Boosting
+> An ensemble method that trains models one after another, each new one focusing on the mistakes the ensemble so far still makes, and adds them together with weights; it turns many weak models into a strong one and mainly reduces bias.
+
+> [!DEF] Weak learner
+> A simple model that is only slightly better than random guessing on its own, used as a building block in boosting.
+> *Example:* a decision stump, a tree with a single split such as "age > 40?".
+
+> [!DEF] Gradient boosting
+> A boosting method in which each new small tree is fitted to the negative gradient of the loss with respect to the current predictions (for squared error, simply the residuals), and then added to the ensemble scaled by a small learning rate; it is gradient descent where each step is a tree.
+> *Example:* XGBoost, LightGBM and CatBoost are gradient-boosting libraries.
+
+> [!DEF] Pseudo-residual
+> In gradient boosting, the target each new tree is trained to predict: the negative gradient of the loss for each training example at the current prediction, i.e. the direction and amount each prediction should move.
+> *Example:* for log loss it is \( y_i - p_i \); for label 1 and current probability 0.3 it is 0.7.
+
 ## Why this exists
 
 On tabular data (rows and columns, like spreadsheets and database tables), gradient boosted trees are the most consistently winning method, in Kaggle competitions and in industry: credit scoring, fraud, ranking, demand forecasting. XGBoost, LightGBM and CatBoost are household names. Understanding boosting also deepens your grasp of gradient descent, because gradient boosting is gradient descent in "function space".
@@ -3174,6 +3583,9 @@ On tabular data (rows and columns, like spreadsheets and database tables), gradi
 > Bagging is asking 500 people independently and averaging. Boosting is a study group where each new student focuses on exactly the questions the group still gets wrong.
 
 ## AdaBoost (the original, briefly)
+
+> [!DEF] AdaBoost (adaptive boosting)
+> The original practical boosting algorithm for classification: after each weak learner is trained, it increases the weights of the examples that learner got wrong, so the next one concentrates on them, and the final prediction is a weighted vote of all learners.
 
 Train a weak learner (e.g. a one-split "stump"). Increase the weights of the samples it misclassified. Train the next learner on the reweighted data. Combine all learners with weights based on their accuracy. Each round concentrates on the hard cases.
 
@@ -3378,7 +3790,21 @@ scikit-learn's `HistGradientBoostingClassifier/Regressor` implements the LightGB
 <!-- mins: 16 | tags: svm, margin, kernel-trick, hinge-loss, dual -->
 
 > [!TLDR]
-> Among all lines that separate two classes, an SVM picks the one with the **widest margin**; only the closest points (support vectors) decide it. The soft-margin SVM is just **hinge loss + L2 regularisation**, with C setting the trade-off. Because the solution depends on data only through dot products, a **kernel** can swap in a similarity function that acts like a dot product in a huge feature space, giving curved boundaries at the cost of a linear model.
+> Among all lines that separate two classes, an SVM picks the one with the **widest margin**; only the closest points (support vectors) decide it. The soft-margin SVM is just **hinge loss + L2 regularisation**, with C setting the trade-off. Because the solution depends on data only through dot products, a **kernel** can swap in a similarity function that acts like a dot product in a huge feature space, giving curved boundaries while the optimisation stays that of a linear model.
+
+> [!DEF] Support vector machine (SVM)
+> A classifier that separates two classes with the boundary (line, plane or hyperplane) that leaves the widest possible gap, called the margin, to the nearest training points of either class; the soft-margin version tolerates some points inside the gap, trading margin width against errors.
+
+> [!DEF] Support vector
+> A training point that lies on the edge of an SVM's margin, inside it, or on the wrong side; these are the only points that determine where the boundary goes, so moving any other point (without crossing the margin) changes nothing.
+
+> [!DEF] Kernel function
+> A function \( k(x, z) \) that measures similarity between two inputs and equals the dot product of the two inputs after some (possibly huge or infinite) feature mapping \( \varphi \), \( k(x,z) = \varphi(x)\cdot\varphi(z) \), without ever computing that mapping.
+> *Example:* \( k(x,z) = (x \cdot z)^2 \) equals the dot product of all pairwise products of features.
+
+> [!DEF] Kernel trick
+> Turning a linear method into a non-linear one by rewriting it so data appear only inside dot products, then replacing each dot product with a kernel function; the method then acts linearly in a rich feature space it never builds.
+> *Example:* an SVM with an RBF kernel draws curved boundaries in the original features.
 
 ## Why this exists
 
@@ -3476,7 +3902,13 @@ Common kernels:
 > [!EXAMPLE] A polynomial kernel is a dot product in disguise
 > For \( x, z \in \mathbb{R}^2 \) and \( k(x, z) = (x \cdot z)^2 \): \( (x_1 z_1 + x_2 z_2)^2 = x_1^2 z_1^2 + 2 x_1 x_2 z_1 z_2 + x_2^2 z_2^2 = \varphi(x)\cdot\varphi(z) \) with \( \varphi(x) = (x_1^2, \sqrt{2}x_1 x_2, x_2^2) \). With \( x = (1, 2) \), \( z = (3, 1) \): kernel \( (3 + 2)^2 = 25 \); features \( (1, 2\sqrt2, 4)\cdot(9, 3\sqrt2, 1) = 9 + 12 + 4 = 25 \). In \( d \) dimensions with degree \( p \), \( \varphi \) has \( O(d^p) \) entries, while \( k \) costs \( O(d) \).
 
-The RBF kernel is the default. It behaves like a smooth, weighted nearest-neighbour vote around support vectors. **γ (gamma)** sets the reach of each point: large γ means each point influences only a tiny neighbourhood (wiggly boundary, overfitting); small γ gives smooth boundaries.
+The RBF kernel is the default.
+
+> [!DEF] RBF kernel (Gaussian kernel)
+> The kernel \( \exp(-\gamma \lVert x - z \rVert^2) \), whose similarity is 1 for identical points and decays smoothly towards 0 with distance; the parameter \( \gamma \) sets how quickly, i.e. how far each training point's influence reaches.
+> *Example:* with \( \gamma = 2 \), points at distance 1 have similarity \( e^{-2} \approx 0.14 \).
+
+It behaves like a smooth, weighted nearest-neighbour vote around support vectors. **γ (gamma)** sets the reach of each point: large γ means each point influences only a tiny neighbourhood (wiggly boundary, overfitting); small γ gives smooth boundaries.
 
 ```diagram
 {"type":"plot","title":"RBF similarity vs distance for three γ","x":[0,3],"y":[0,1.05],"xlabel":"distance ‖x − z‖","ylabel":"k(x, z)",
@@ -3577,6 +4009,20 @@ Strong on small and medium datasets with clear margins, high-dimensional sparse 
 > [!TLDR]
 > A kernel \( k(x, z) \) is a similarity function that secretly equals a dot product in some (possibly infinite) feature space. Any linear method that touches data only through dot products can be **kernelised**: ridge regression, PCA, k-means, even Bayesian regression (Gaussian processes). The **representer theorem** says the answer is always a weighted sum of bumps centred on training points, \( f(x) = \sum_i \alpha_i k(x_i, x) \); the price is an \( n \times n \) matrix, which random features and Nyström approximations tame.
 
+> [!DEF] Kernel method
+> Any learning algorithm rewritten so that it uses the data only through a kernel function (similarities between pairs of points), which lets a linear method such as ridge regression or PCA learn non-linear patterns.
+> *Example:* kernel ridge regression, Gaussian processes, kernel PCA and kernel SVMs.
+
+> [!DEF] Representer theorem
+> A result stating that for a broad class of regularised learning problems over a kernel's function space, the best function is always a weighted sum of kernel "bumps" centred on the training points, \( f(x) = \sum_i \alpha_i k(x_i, x) \), so an infinite search reduces to finding \( n \) numbers.
+
+> [!DEF] Kernel ridge regression (KRR)
+> Ridge regression with the kernel trick: it predicts \( \hat{f}(x) = \sum_i \alpha_i k(x_i, x) \) with weights \( \alpha = (K + \lambda I)^{-1} y \), where \( K \) holds the kernel similarities between all pairs of training points; it fits smooth non-linear functions in closed form.
+
+> [!DEF] Gaussian process (GP)
+> A probability distribution over functions in which the values at any set of inputs are jointly Gaussian, with their covariances given by a kernel; used for regression, it yields a prediction plus an uncertainty band that widens away from the data.
+> *Example:* modelling an expensive experiment's outcome as a function of temperature, with error bars, from only 10 runs.
+
 ## The problem
 
 Linear models are fast, convex and well understood, but they draw straight boundaries. The classic fix is to add features (\( x^2, x_1 x_2, \sin x, \dots \)), but the number of polynomial features of degree \( p \) in \( d \) dimensions grows like \( d^p \): degree 3 on 1000 features is about 170 million columns.
@@ -3599,6 +4045,13 @@ The SVM lesson showed a way out for classification. This lesson shows that the t
 ```
 
 ## How it works
+
+> [!DEF] Gram matrix
+> The \( n \times n \) table of kernel values (or dot products) between every pair of \( n \) data points, \( K_{ij} = k(x_i, x_j) \); it is all a kernel method needs to know about the training data.
+> *Example:* for points 0, 1, 2 with an RBF kernel, the entry for points 0 and 2 is \( e^{-4} \approx 0.018 \).
+
+> [!DEF] Positive semi-definite matrix (PSD)
+> A symmetric matrix \( K \) for which \( v^\top K v \ge 0 \) for every vector \( v \); equivalently, all its eigenvalues are zero or positive. It is the matrix version of "non-negative", and the condition a valid kernel's Gram matrices must satisfy.
 
 **1. Kernels.** A function \( k(x, z) \) is a valid (positive semi-definite) kernel if, for any points \( x_1, \dots, x_n \), the **Gram matrix** \( K_{ij} = k(x_i, x_j) \) is symmetric positive semi-definite. Then there is a feature map \( \varphi \) with \( k(x, z) = \langle \varphi(x), \varphi(z) \rangle \) (Mercer / Moore–Aronszajn).
 
@@ -3673,6 +4126,9 @@ $$
 > Kernel = similarity = dot product in feature space. Kernelising a method means rewriting it so data only appear in dot products, then swapping in \( k \). The answer is always \( \sum_i \alpha_i k(x_i, \cdot) \).
 
 ## Scaling up
+
+> [!DEF] Random Fourier features
+> An approximation for shift-invariant kernels (those that depend only on the difference \( x - z \)), such as RBF: map each input to D random cosine features, \( \cos(\omega_j \cdot x + b_j) \) with frequencies drawn from a distribution set by the kernel, so that dot products of these features approximate the kernel and a plain linear model can replace the \( n \times n \) Gram matrix.
 
 Exact kernel methods need the \( n \times n \) Gram matrix: \( O(n^2) \) memory and \( O(n^3) \) time. At \( n = 100{,}000 \) that is 80 GB in float64. Two standard approximations:
 
@@ -3766,6 +4222,21 @@ Exact kernel methods need the \( n \times n \) Gram matrix: \( O(n^2) \) memory 
 
 > [!TLDR]
 > Naive Bayes applies Bayes' theorem with one bold shortcut: features are assumed **independent given the class**, so the likelihood factorises into a product of per-feature terms that are estimated by counting. It trains in one pass, works with tiny data and huge vocabularies, and is a strong text baseline. Its probabilities are overconfident because correlated evidence gets counted twice, but its *ranking* of classes is often right.
+
+> [!DEF] Bayes' theorem
+> The rule for reversing a conditional probability: \( P(A \mid B) = P(B \mid A)\,P(A) / P(B) \). In classification it turns "how likely is this evidence if the class is c" plus the class's base rate into "how likely is class c given this evidence".
+> *Example:* if 40% of mail is spam and "free" appears in 50% of spam but 5% of normal mail, then \( P(\text{spam} \mid \text{"free"}) = 0.2/0.23 \approx 0.87 \).
+
+> [!DEF] Conditional independence
+> Two variables are independent given a third if, once you know the third, learning one tells you nothing more about the other: \( P(A, B \mid C) = P(A \mid C)\,P(B \mid C) \).
+> *Example:* two words in an email treated as unrelated once you know whether the email is spam.
+
+> [!DEF] Naive Bayes
+> A family of probabilistic classifiers that apply Bayes' theorem under the simplifying assumption that all features are conditionally independent given the class, so each class's score is its prior times a product of per-feature probabilities estimated by counting.
+
+> [!DEF] Laplace smoothing (additive smoothing)
+> Adding a small constant \( \alpha \) (1 for Laplace) to every count before turning counts into probabilities, so that a feature never seen with a class gets a small non-zero probability instead of zero.
+> *Example:* a word seen 0 times among 1,000 ham words with a 5,000-word vocabulary gets \( 1/6000 \) instead of 0.
 
 ## Why this exists
 
@@ -3873,6 +4344,14 @@ Strengths: extremely fast training and prediction; works with small data; handle
 
 Weaknesses: the independence assumption makes predicted probabilities poorly calibrated (often pushed towards 0 or 1, because correlated evidence is counted multiple times); cannot learn feature interactions; usually beaten by logistic regression or modern models given enough data.
 
+> [!DEF] Generative model
+> A model of how the data are produced: it learns the class prior \( P(c) \) and the distribution of the inputs within each class \( P(x \mid c) \), then classifies with Bayes' theorem (and can, in principle, generate new inputs).
+> *Example:* Naive Bayes.
+
+> [!DEF] Discriminative model
+> A model that learns \( P(c \mid x) \) or the decision boundary directly from inputs to labels, without modelling how the inputs themselves are distributed.
+> *Example:* logistic regression.
+
 Generative vs discriminative: Naive Bayes is generative (models \( P(x \mid c) \) and \( P(c) \)), logistic regression is discriminative (models \( P(c \mid x) \) directly). With little data the generative model often wins; with more data the discriminative one usually does.
 
 ```diagram
@@ -3958,6 +4437,21 @@ Generative vs discriminative: Naive Bayes is generative (models \( P(x \mid c) \
 > [!TLDR]
 > Clustering groups unlabelled points so that points in a group are similar. **k-means** alternates "assign each point to the nearest centre" and "move each centre to the mean of its points"; it is fast but assumes round, similar-sized clusters and needs k. **Hierarchical** clustering builds a merge tree you can cut at any level; **DBSCAN** grows clusters through dense regions, finds arbitrary shapes, and labels outliers as noise.
 
+> [!DEF] Clustering
+> An unsupervised learning task: dividing unlabelled data points into groups (clusters) so that points in the same group are more similar to each other than to points in other groups.
+> *Example:* grouping customers into segments by spending patterns.
+
+> [!DEF] k-means
+> A clustering algorithm that splits data into k groups by alternating two steps until nothing changes: assign each point to the nearest of k centre points (centroids), then move each centroid to the mean of its assigned points.
+> *Example:* on 1, 2, 3, 10, 11, 12 with k = 2 it settles on centroids 2 and 11.
+
+> [!DEF] Agglomerative clustering (hierarchical clustering)
+> A clustering method that starts with every point as its own cluster and repeatedly merges the two closest clusters, recording the merges as a tree (a dendrogram) that can be cut at any height to get a chosen number of clusters.
+
+> [!DEF] DBSCAN (density-based spatial clustering of applications with noise)
+> A clustering algorithm that forms clusters from dense regions: points with at least `min_samples` neighbours within radius `eps` are core points, core points within `eps` of each other are chained into one cluster, and points near no core point are labelled noise.
+> *Example:* separating two interleaved crescent-shaped groups that k-means would cut with a straight line.
+
 ## Why this exists
 
 Often you have data but no labels: customers, documents, sensor readings. Clustering groups similar items so you can discover segments, summarise data, detect anomalies, or create pseudo-labels. k-means is the workhorse and a classic "implement it by hand" exercise; hierarchical clustering and DBSCAN cover cases where k-means fails.
@@ -3975,6 +4469,10 @@ Goal: split \( n \) points into \( k \) clusters so that each point is close to 
 3. UPDATE: each centroid moves to the mean of its assigned points
 4. repeat 2-3 until assignments stop changing
 ```
+
+> [!DEF] Inertia (within-cluster sum of squares)
+> The quantity k-means minimises: the sum, over all points, of the squared distance from each point to the centroid of its cluster; lower means tighter clusters, but it always falls as k grows.
+> *Example:* clusters {1, 2, 3} and {10, 11, 12} with centroids 2 and 11 have inertia \( (1+0+1)+(1+0+1) = 4 \).
 
 Objective being minimised (inertia, within-cluster sum of squares), with \( \mu_c \) the centroid of cluster \( c \):
 
@@ -4022,9 +4520,16 @@ iteration 3
 
 ## Initialisation and k-means++
 
+> [!DEF] k-means++
+> A way of choosing k-means' starting centroids so they are spread out: the first is a random data point, and each next one is a data point chosen with probability proportional to its squared distance from the nearest centroid already chosen.
+
 Bad starts can lead to bad local optima (e.g. two centroids inside one true cluster). **k-means++** picks initial centroids spread apart: the first at random, each next one with probability proportional to its squared distance from the nearest already-chosen centroid. scikit-learn uses it by default and also runs several initialisations (`n_init`), keeping the best inertia.
 
 ## Choosing k
+
+> [!DEF] Silhouette score
+> A clustering quality measure computed per point as \( (b - a)/\max(a, b) \), where \( a \) is the point's mean distance to its own cluster and \( b \) its mean distance to the nearest other cluster; it ranges from -1 to 1, and a higher average means tighter, better-separated clusters.
+> *Example:* \( a = 1 \), \( b = 4 \) gives \( 3/4 = 0.75 \).
 
 - **Elbow method**: plot inertia against \( k \). Inertia always falls as \( k \) grows; look for the "elbow" where improvement slows sharply.
 - **Silhouette score**: for each point, compare the mean distance to its own cluster (\( a \)) with the mean distance to the nearest other cluster (\( b \)): \( s = \frac{b - a}{\max(a, b)} \), from −1 to 1. Pick the \( k \) with the highest average.
@@ -4180,6 +4685,20 @@ Without labels, use internal measures (silhouette, inertia) and, above all, doma
 > [!TLDR]
 > Most high-dimensional data varies along far fewer directions than it has columns. **PCA** finds the orthogonal directions of greatest variance (eigenvectors of the covariance matrix, or the SVD of the centred data) and projects onto the top k: linear, fast, invertible, and the right tool for compression and denoising. **t-SNE** and **UMAP** are non-linear maps built for 2-D visualisation of neighbourhoods; their cluster sizes and gaps are not to be read literally.
 
+> [!DEF] Dimensionality reduction
+> Transforming data with many features into a representation with far fewer features while keeping as much of the important structure (variation, neighbourhoods) as possible, for compression, denoising, faster models or plotting.
+> *Example:* summarising 64 pixel values of a digit image with 20 numbers.
+
+> [!DEF] Principal component analysis (PCA)
+> A linear dimensionality-reduction method that finds perpendicular directions in feature space ordered by how much of the data's variance lies along them (the principal components), then represents each point by its coordinates along the first few.
+> *Example:* points spread along the diagonal \( y = x \) are fully described by one number, their position along that diagonal.
+
+> [!DEF] t-SNE (t-distributed stochastic neighbor embedding)
+> A non-linear method for visualising high-dimensional data in 2-D or 3-D that places points so that each point's near neighbours in the original space stay near it in the map; local groupings are meaningful, but distances between groups and group sizes are not.
+
+> [!DEF] UMAP (uniform manifold approximation and projection)
+> A non-linear dimensionality-reduction method that builds a graph connecting each point to its nearest neighbours and then finds a low-dimensional layout preserving that graph; it is faster than t-SNE, keeps somewhat more global structure, and can map new points.
+
 ## Why this exists
 
 Data often has many features: hundreds of sensor readings, 784 pixels, 768-dimensional embeddings. High dimensions make models slower, distances less meaningful (curse of dimensionality), and visualisation impossible. Yet much of the variation usually lives in far fewer directions. Dimensionality reduction finds a compact representation: for compression, denoising, speeding up models, or plotting data in 2-D.
@@ -4202,6 +4721,17 @@ Imagine a cloud of points shaped like a flattened rugby ball in 3-D. Most of the
 ```
 
 ## PCA steps
+
+> [!DEF] Covariance matrix
+> A square table, one row and column per feature, whose diagonal entries are each feature's variance and whose off-diagonal entries are the covariances between pairs of features, i.e. how much they tend to move together.
+> *Example:* for (height, weight), the off-diagonal entry is positive because taller people tend to weigh more.
+
+> [!DEF] Eigenvector
+> For a square matrix \( A \), a non-zero vector \( v \) whose direction the matrix does not change, only its length: \( A v = \lambda v \). The scale factor \( \lambda \) is the matching eigenvalue. For a covariance matrix, eigenvectors are the principal directions and eigenvalues the variance along each.
+> *Example:* \( \begin{pmatrix} 2 & 0 \\ 0 & 1 \end{pmatrix} \) maps (1, 0) to (2, 0): eigenvector (1, 0) with eigenvalue 2.
+
+> [!DEF] Singular value decomposition (SVD)
+> A factorisation of any matrix \( X \) into \( U S V^\top \): two matrices with perpendicular unit-length columns (\( U \), \( V \)) and a diagonal matrix \( S \) of non-negative singular values; for centred data, the columns of \( V \) are the principal directions and \( s_j^2/(n-1) \) their variances.
 
 ```text
 1. standardise features (or at least centre them: subtract the mean)
@@ -4389,6 +4919,21 @@ Modern deep learning also learns compact representations (autoencoders, embeddin
 > [!TLDR]
 > Anomaly detection scores how unusual each point is, usually without labels, and flags the most unusual for review. The main families: **statistical** (robust z-scores, Mahalanobis distance), **distance/density** (kNN distance, LOF), **isolation** (Isolation Forest: anomalies are separated by few random splits), and **reconstruction** (PCA or autoencoder error). The hard parts are not the algorithms but choosing what "normal" means, setting a threshold from an alert budget, and evaluating with very few labels.
 
+> [!DEF] Anomaly detection
+> The task of scoring how unusual each data point is relative to the bulk of the data, usually with few or no labelled examples of anomalies, so the most unusual points can be flagged for review.
+> *Example:* ranking today's card transactions by how unlike the customer's normal spending they are.
+
+> [!DEF] Anomaly (outlier)
+> A data point that deviates so much from the others that it was probably produced by a different process, such as an error, fraud or a fault, rather than ordinary variation.
+> *Example:* a ₹9 lakh grocery bill on an account that usually spends ₹3,000.
+
+> [!DEF] Isolation Forest
+> An anomaly detector built from many random trees that split the data on random features at random thresholds until each point is alone; anomalies, being few and far from the crowd, are isolated in fewer splits, so a short average path means a high anomaly score.
+
+> [!DEF] Mahalanobis distance
+> A distance from a point to the centre of a dataset that accounts for each feature's spread and the correlations between features, \( \sqrt{(x-\mu)^\top \Sigma^{-1}(x-\mu)} \) with mean \( \mu \) and covariance matrix \( \Sigma \); it flags points that break the usual relationships even when each feature alone looks normal.
+> *Example:* someone of average height and average weight is normal, but very tall and very light is far in Mahalanobis distance.
+
 ## The problem
 
 A card network sees 10,000 transactions per second; a handful are fraud. A factory has 300 sensors; a bearing is about to fail. A server farm logs millions of requests; a few are an attack. In each case:
@@ -4420,11 +4965,18 @@ Three kinds of anomaly:
 - **Contextual**: normal in one context, abnormal in another (30 °C is fine in May, alarming in January).
 - **Collective**: each point looks fine, but the sequence does not (many small transfers just under a reporting limit).
 
+> [!DEF] Novelty detection
+> A form of anomaly detection in which the detector is trained only on data known to be normal and then flags new points that differ from it; in contrast, outlier detection scores a dataset that may already contain anomalies.
+
 And three settings: **supervised** (labels for both: it is classification), **novelty detection** (train only on clean normal data, flag new points that differ), and **outlier detection** (the training data itself is contaminated and you score it in place).
 
 ## How it works
 
 ### 1. Robust statistics for one feature
+
+> [!DEF] Median absolute deviation (MAD)
+> A robust measure of spread: the median of the absolute distances of the values from their median. Unlike the standard deviation, a few extreme values barely change it.
+> *Example:* for 1, 2, 3, 4, 100 the median is 3, the distances are 2, 1, 0, 1, 97, so MAD = 1.
 
 The z-score \( z = (x - \bar{x})/s \) uses the mean \( \bar{x} \) and standard deviation \( s \), which the outliers themselves inflate (**masking**). Use the median and the **median absolute deviation** instead:
 
@@ -4481,6 +5033,9 @@ $$
 \( s \to 1 \): anomaly; \( s \approx 0.5 \) everywhere: no clear anomalies; \( s \ll 0.5 \): normal. Trees are built on small subsamples (256 points by default), which makes it fast (\( O(n) \)) and avoids the masking that big samples cause (Liu, Ting and Zhou, 2008).
 
 ### 4. Distance, density and reconstruction
+
+> [!DEF] Local outlier factor (LOF)
+> An anomaly score that compares the density of points around a given point with the density around its nearest neighbours; a value near 1 means the point is as crowded as its neighbours, and much greater than 1 means it sits in a sparser spot, an outlier relative to its local area.
 
 - **kNN distance**: score = distance to the k-th nearest neighbour. Simple and strong.
 - **Local Outlier Factor (LOF)**: compares a point's local density to its neighbours' densities; LOF ≈ 1 is normal, ≫ 1 is an outlier. Handles clusters of different densities, where a global distance threshold fails.
@@ -4593,6 +5148,21 @@ Analysts can review 200 alerts per day out of 2 million events. Then the thresho
 > [!TLDR]
 > Models only see numbers, so every raw column (cities, dates, skewed amounts, blanks, typos) must become a sensible numeric feature. The core moves: scale and log-transform numbers, one-hot or target-encode categories, impute missing values (and record *that* they were missing), and treat outliers as errors or as signal depending on the cause. On tabular data, good features usually beat a fancier model, and every fitted step must live inside a Pipeline so it never sees validation or test data.
 
+> [!DEF] Feature engineering
+> The work of turning raw data columns into numeric inputs that a model can use well: encoding categories, transforming skewed numbers, filling missing values, handling outliers, and building new features such as ratios or date parts from domain knowledge.
+> *Example:* creating "price per square metre" from price and area.
+
+> [!DEF] Categorical feature
+> A feature whose values are labels from a fixed set rather than quantities. Nominal categories have no order (city, colour); ordinal categories have a natural order but no meaningful distances (small < medium < large).
+
+> [!DEF] Target encoding
+> Replacing each category of a feature with the average target value of the training rows in that category, usually smoothed towards the overall average for rare categories; it must be computed out-of-fold, or it leaks the label.
+> *Example:* replacing "Pune" with 0.385, its smoothed churn rate.
+
+> [!DEF] Imputation
+> Filling in missing values with estimates, such as the column's training median, the most frequent category, or a prediction from the other features, so models that cannot handle blanks can use the row.
+> *Example:* filling a missing age with the training median age of 34.
+
 ## The problem
 
 Models only see numbers. Real data has categories ("Pune", "Delhi"), missing entries, dates, free text, skewed amounts and outliers. How you turn raw columns into numeric features often matters more than which algorithm you choose, especially for classical ML on tabular data. "Better features beat fancier models" is a well-worn truth.
@@ -4654,6 +5224,9 @@ Why not just map Pune=0, Delhi=1, Mumbai=2? That imposes a fake order and fake d
 
 **Ordinal encoding**: map ordered categories to integers that respect the order (small=0, medium=1, large=2). Tree models can also use arbitrary integer codes for nominal data reasonably well, since they split on thresholds.
 
+> [!DEF] Hashing trick (feature hashing)
+> Encoding a category by passing its name through a hash function and using the result, modulo a fixed number D, as its column index; it needs no stored vocabulary and handles unseen categories, at the cost of occasional collisions where different categories share a column.
+
 **High cardinality** (thousands of categories, like ZIP codes or product IDs): one-hot creates a huge sparse matrix. Options:
 
 - Group rare categories into "other".
@@ -4694,11 +5267,19 @@ Always fit imputers on training data only.
 
 ### Outliers
 
+> [!DEF] Interquartile range (IQR)
+> A robust measure of spread: the distance between the 75th percentile (\( Q_3 \)) and the 25th percentile (\( Q_1 \)) of the data, i.e. the width of its middle half.
+> *Example:* for values with \( Q_1 = 12 \) and \( Q_3 = 13.75 \), IQR = 1.75.
+
 Detect:
 
 - **IQR rule**: compute quartiles \( Q_1, Q_3 \) and \( \text{IQR} = Q_3 - Q_1 \); flag values below \( Q_1 - 1.5\,\text{IQR} \) or above \( Q_3 + 1.5\,\text{IQR} \).
 - **z-score**: flag \( |x - \bar{x}| / s > 3 \) (but outliers inflate the standard deviation \( s \) itself; see the robust MAD version in "Anomaly detection").
 - Plots: box plots, histograms, scatter plots.
+
+> [!DEF] Winsorising (clipping)
+> Replacing values beyond chosen percentiles with the values at those percentiles, so extreme points are kept but can no longer pull a mean, scaler or squared loss far.
+> *Example:* clipping incomes at the 1st and 99th percentiles, so an income of ₹1 crore becomes the 99th-percentile value.
 
 Handle:
 
@@ -4854,6 +5435,20 @@ Expect "how do you handle categorical variables with many levels?", "how do you 
 > [!TLDR]
 > Hyperparameters are the knobs the training algorithm does not learn (depth, learning rate, regularisation strength). Tuning searches for good values by scoring trained models on validation folds: **grid search** is exhaustive but explodes combinatorially, **random search** wins at equal budget because few knobs matter, and **Bayesian optimisation** (e.g. Optuna's TPE) learns from past trials to pick the next. Sample scale parameters log-uniformly, kill bad trials early, and remember that the best validation score is optimistically biased: confirm on an untouched test set.
 
+> [!DEF] Hyperparameter tuning
+> The search for hyperparameter values that give the best validation performance: train and score the model under many candidate settings (on validation data or by cross-validation), then keep the best setting.
+
+> [!DEF] Grid search
+> A tuning method that tries every combination of a fixed list of values for each hyperparameter; simple and exhaustive, but its cost multiplies with each added hyperparameter.
+> *Example:* 4 values of C × 4 values of gamma = 16 combinations.
+
+> [!DEF] Random search
+> A tuning method that samples hyperparameter combinations at random from chosen ranges or distributions for a fixed number of trials; with the same budget it tries many more distinct values of each hyperparameter than a grid does.
+
+> [!DEF] Bayesian optimisation
+> A tuning method for expensive trials that fits a cheap model (a surrogate) of validation score versus hyperparameters to the trials so far, including its uncertainty, and uses it to choose the most promising next trial, balancing exploring unknown regions against refining good ones.
+> *Example:* Optuna's TPE sampler.
+
 ## The problem
 
 Every model has knobs that are not learned: tree depth, learning rate, regularisation strength, number of neighbours. The right values can change performance dramatically, and they depend on the data. Tuning is the systematic search for good values, done without fooling yourself about the final score.
@@ -4899,6 +5494,10 @@ Simple and exhaustive, but the cost multiplies with each added hyperparameter: 5
 
 Sample combinations at random from distributions, for a fixed budget of trials. A useful guarantee: if the "good" region is the top 5% of the search space, the chance that \( n \) random trials miss it entirely is \( 0.95^n \), so 60 trials hit it with probability \( 1 - 0.95^{60} \approx 0.95 \), regardless of how many hyperparameters there are.
 
+> [!DEF] Log-uniform sampling
+> Drawing random values so that their logarithm is uniformly distributed, which gives every order of magnitude (decade) equal chances; it suits settings such as learning rates and regularisation strengths whose plausible values span several powers of ten.
+> *Example:* between \( 10^{-5} \) and \( 10^{-1} \), each of the four decades gets 25% of samples.
+
 **Sample on the right scale**: learning rates and regularisation strengths span orders of magnitude, so sample them **log-uniformly**:
 
 $$
@@ -4924,6 +5523,9 @@ Each trial is expensive, so use previous results to choose the next trial smartl
  "caption":"The next trial goes where the optimistic bound is highest: near the best point but in a gap no trial has measured yet."}
 ```
 
+> [!DEF] Acquisition function
+> In Bayesian optimisation, the formula that scores each untried setting using the surrogate's predicted value and uncertainty, and whose maximum chooses the next trial; expected improvement, the expected amount by which a trial would beat the best score so far, is the standard choice.
+
 A standard acquisition is **expected improvement**. With surrogate mean \( \mu(x) \), standard deviation \( \sigma(x) \), best score so far \( f^* \), and \( Z = (\mu(x) - f^*)/\sigma(x) \):
 
 $$
@@ -4935,6 +5537,9 @@ $$
 Worth it when each trial takes minutes to hours and the budget is tens to hundreds of trials. Popular tool: **Optuna**.
 
 ### Early stopping of bad trials
+
+> [!DEF] Successive halving
+> A tuning strategy that gives many configurations a small training budget, keeps only the best fraction (e.g. half), increases the survivors' budget, and repeats, so poor configurations are discarded cheaply; Hyperband runs several such rounds with different starting budgets.
 
 **Successive halving** and **Hyperband**: start many configurations with a small budget (few epochs or a data subset), keep the best half, double their budget, repeat. Bad configurations are killed early. scikit-learn has `HalvingGridSearchCV`; Optuna has pruners.
 
@@ -5073,6 +5678,20 @@ Cost arithmetic: the grid above is 16 combinations × 5 folds = 80 fits. Random 
 > [!TLDR]
 > Interpretation answers two different questions: **globally**, which features drive this model and how does the prediction change as a feature moves; **locally**, why did *this* row get *this* score. The workhorses: **permutation importance** (score drop when a column is shuffled), **partial dependence and ICE curves** (average and per-row response to one feature), and **SHAP** (Shapley values that split one prediction exactly into per-feature contributions). All of them explain the *model*, not the world: correlated features, extrapolation and the Rashomon effect can make a confident-looking explanation wrong.
 
+> [!DEF] Interpretability (explainability)
+> The degree to which people can understand why a model makes the predictions it does, either globally (which features drive it overall and how) or locally (why one particular input got its prediction).
+
+> [!DEF] Partial dependence (PD)
+> A global explanation that shows how a model's average prediction changes as one feature is set to each value in turn for every row, with all other features left as they are.
+> *Example:* a curve showing average predicted default risk rising as debt-to-income goes from 0.1 to 0.6.
+
+> [!DEF] Individual conditional expectation curve (ICE)
+> For one row, the curve of the model's prediction as a single feature is varied while that row's other features stay fixed; the partial dependence curve is the average of all rows' ICE curves.
+
+> [!DEF] SHAP (SHapley Additive exPlanations)
+> A local explanation method that splits one prediction into per-feature contributions using Shapley values from game theory: each feature's average extra effect over all orders in which features could be added. The contributions plus the average prediction add up exactly to the prediction.
+> *Example:* average 0.20, income +0.35, age +0.15, prediction 0.70.
+
 ## The problem
 
 A gradient-boosted model scores loan applications with AUC 0.86. Before it ships, people ask:
@@ -5107,6 +5726,9 @@ A single accuracy number answers none of these. Interpretation tools do, if you 
 For a linear or logistic model on **standardised** features, \( w_j \) is the change in prediction (or log-odds) per one-standard-deviation increase in feature \( j \), holding the others fixed. It is the cleanest explanation there is, with two caveats: "holding the others fixed" is fiction when features are correlated, and unscaled coefficients are not comparable across features.
 
 ### 2. Impurity-based importance (MDI)
+
+> [!DEF] Impurity-based importance (MDI)
+> A built-in feature importance for tree models: the total reduction in impurity (Gini, entropy or variance) achieved by all splits on a feature, averaged over the trees and normalised to sum to 1; also called mean decrease in impurity.
 
 Tree ensembles report `feature_importances_`: the total impurity decrease from all splits on feature \( j \), averaged over trees (mean decrease in impurity). It is free to compute but flawed:
 
@@ -5275,6 +5897,9 @@ Notice the interaction: income's contribution depends on whether age is known (0
 > [!PITFALL] Explaining a bad model
 > Interpret only a model that validates well. Importances from an overfit model describe its noise-fitting, and MDI happily reports importance for features the model memorised.
 
+> [!DEF] Accumulated local effects plot (ALE)
+> An alternative to partial dependence that measures how predictions change for small moves in a feature using only rows whose values are near that point, then adds up these local changes; because it avoids feeding the model impossible combinations, it stays reliable when features are correlated.
+
 > [!PITFALL] PD plots in empty regions
 > Setting `age = 20` for every row also creates 20-year-olds with 30 years of work experience. The PD curve then averages predictions on impossible inputs. Check the feature's distribution (rug plot) and prefer ALE plots when features are strongly correlated.
 
@@ -5323,6 +5948,21 @@ Notice the interaction: income's contribution depends on whether age is known (0
 
 > [!TLDR]
 > A complete, leak-free tabular ML project in nine steps: frame the task and baseline, explore, split first, put all preprocessing in a `ColumnTransformer` inside a `Pipeline`, compare models by cross-validation (mean ± std), tune the promising one, touch the test set once, save the whole pipeline, then iterate with error analysis. Titanic (predict survival for 891 passengers) is the vehicle; the same template runs churn, fraud and credit models in industry.
+
+> [!DEF] Exploratory data analysis (EDA)
+> The first look at a dataset before modelling: checking its size, column types, missing values, distributions, label balance and simple relationships between features and the target, to find problems and ideas early.
+> *Example:* discovering that 74% of female Titanic passengers survived versus 19% of males.
+
+> [!DEF] ColumnTransformer
+> A scikit-learn component that applies a different preprocessing recipe to different groups of columns (for example scale the numeric ones, one-hot encode the categorical ones) and joins the results into one feature matrix; it is usually placed inside a Pipeline.
+
+> [!DEF] Training/serving skew
+> A mismatch between how features are computed during training and how they are computed when the deployed model makes predictions, which silently degrades production accuracy.
+> *Example:* training on standardised ages but feeding raw ages to the production model.
+
+> [!DEF] Error analysis
+> Systematically studying the examples a model gets wrong, often grouped by slice (such as class, region or category), to find patterns that suggest the next feature, data fix or model change.
+> *Example:* finding that most mistakes are on third-class women and young boys.
 
 ## The problem
 
@@ -5623,6 +6263,21 @@ Precision for survivors is high (0.84) but recall is lower (0.62): the model mis
 > [!TLDR]
 > A production ML system is a loop, not a model: frame the business goal as an ML task, build labelled data and consistent features, train a simple-first model, serve it within a latency budget, roll it out through shadow, canary and A/B tests, then monitor for skew and drift and retrain. Offline metrics (AUC, RMSE) gate a model; online metrics (revenue, fraud losses) decide. Most failures live around the model: leaked or delayed labels, training/serving skew, feedback loops and silent drift.
 
+> [!DEF] Feature store
+> A shared system that holds one definition of each model feature and serves its values both to training (as historical values correct for each past moment) and to the live model (with low latency), so the two always compute features the same way.
+
+> [!DEF] A/B test
+> A randomised controlled experiment on live traffic: users are randomly split between the current system (control) and a changed one (treatment), and a pre-chosen metric is compared with a statistical test to decide whether the change really helps.
+> *Example:* 50% of users get the new ranking model, and their click-through rate is compared with the other 50%.
+
+> [!DEF] Concept drift
+> A change, after a model is deployed, in the relationship between inputs and the correct output, \( P(y \mid x) \), so patterns the model learned become wrong even if the inputs look the same.
+> *Example:* fraudsters change tactics, so transaction patterns that used to be safe now signal fraud.
+
+> [!DEF] Feedback loop
+> A situation in which a deployed model's own decisions shape the data it will later be trained on, so it can reinforce its own blind spots.
+> *Example:* a fraud model never learns whether blocked transactions were really fraud, because blocked transactions never get a label.
+
 ## The problem
 
 A model in a notebook creates no value. A model in production meets a different world: live data that drifts, latency budgets, feature pipelines that can break, and business metrics that may not move even when offline metrics improve. ML system design interviews test whether you can think end to end. Most of the work in real ML systems is everything around the model.
@@ -5709,6 +6364,10 @@ Prevention: shared feature code or a feature store, saving the full pipeline, lo
 
 ### Drift
 
+> [!DEF] Covariate drift (data drift)
+> A change, after deployment, in the distribution of the model's inputs \( P(x) \), while the input-output relationship may stay the same; the model then sees regions of input space it was trained on rarely or never.
+> *Example:* average transaction amounts rise with inflation.
+
 The world changes after deployment.
 
 ```diagram
@@ -5723,6 +6382,9 @@ The world changes after deployment.
 - **Concept drift**: the relationship \( P(y \mid x) \) changes. Fraudsters adapt; what used to be a safe pattern becomes risky.
 
 Detect by monitoring distributions (population stability index, KS test, simple statistics per feature), prediction distributions, and performance once labels arrive. Respond by retraining on recent data (scheduled, or triggered by drift alerts).
+
+> [!DEF] Population stability index (PSI)
+> A drift score that compares how a feature's values are spread across bins at training time and in production, summing (production share − training share) × ln(production share / training share) over bins; 0 means identical, and above about 0.25 signals a significant shift.
 
 The **population stability index** compares a feature's binned distribution at training time (\( e_b \), fraction of training rows in bin \( b \)) with production (\( a_b \)):
 
@@ -5745,6 +6407,9 @@ business:    the KPI the model is meant to move
 Plus a fallback: if the model service fails, what happens? (A rule-based default, the previous model, or fail-open/fail-closed by policy.)
 
 ### Deployment and A/B testing
+
+> [!DEF] Shadow mode (shadow deployment)
+> Running a new model on live production traffic and logging its predictions without letting them affect any decision, to catch crashes, latency problems and feature skew safely before it goes live.
 
 Before full rollout:
 
@@ -5882,6 +6547,17 @@ Typical prompts: "design a fraud detection system", "design a news feed ranker",
 
 > [!TLDR]
 > The highest-frequency classical ML interview questions, each with a crisp, defensible answer: fundamentals (overfitting, bias-variance, leakage), models (linear, trees, ensembles, SVMs, kNN, k-means, PCA), optimisation, evaluation, practical data handling, and interpretation/probability. Answer aloud first, then check; every answer should survive the follow-up "why?".
+
+> [!DEF] Mini-batch stochastic gradient descent (SGD)
+> A version of gradient descent that estimates the gradient at each step from a small random subset (mini-batch) of the training data instead of the whole dataset, making each step far cheaper at the cost of some noise; one full pass over the data is an epoch.
+> *Example:* 1,000,000 rows in mini-batches of 256 gives about 3,900 updates per epoch.
+
+> [!DEF] Backpropagation
+> The algorithm that computes the gradient of the loss with respect to every parameter of a model built from chained operations (such as a neural network) by applying the chain rule backwards from the loss, reusing each intermediate result, in roughly the cost of one forward pass.
+
+> [!DEF] Perplexity
+> A language-model metric equal to the exponential of the average cross-entropy (in natural logs) per token; it can be read as the effective number of equally likely choices the model is hesitating between at each step, so lower is better.
+> *Example:* an average loss of \( \ln 20 \approx 3.0 \) per token is a perplexity of 20.
 
 ## How to use this lesson
 

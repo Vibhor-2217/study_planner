@@ -4,6 +4,20 @@
 > [!TLDR]
 > A frontier model is not "a transformer trained on the internet". It is a pipeline: data engineering, a tokenizer, a months-long pretraining run with a curriculum, context extension, then a post-training stack of SFT, preference optimisation and RL. Pretraining eats most of the compute; data and post-training decide most of the differences between labs.
 
+> [!DEF] Pretraining
+> The first and by far most expensive training stage of a language model: the network learns to predict the next token on trillions of tokens of mostly unlabelled text (web, code, books), which gives it broad knowledge and language skill but not assistant behaviour.
+> *Example:* Llama 3 405B was pretrained on about 15.6 trillion tokens.
+
+> [!DEF] Base model
+> The model as it exists right after pretraining (and mid-training): a raw text continuer that completes whatever document you start, rather than following instructions or holding a conversation.
+
+> [!DEF] Post-training
+> All training done after pretraining to turn a base model into a useful, safe assistant: supervised fine-tuning on example conversations, preference optimisation, and reinforcement learning. It uses far less compute than pretraining but shapes most of the behaviour users see.
+
+> [!DEF] Supervised fine-tuning (SFT)
+> Continued training of a pretrained model with the same next-token loss, but on a curated set of (prompt, ideal response) examples, so the model learns to imitate that response style and format.
+> *Example:* training on 1 million chat transcripts in which a helpful assistant answers user questions.
+
 ## The problem
 
 You already know how a GPT works and how to train a small one. What you do not see in a nanoGPT notebook is everything around the training loop: where 15 trillion clean tokens come from, why the learning rate schedule ends with special data, why runs crash on day 40, and how a base model becomes a reasoning assistant.
@@ -72,6 +86,10 @@ DeepSeek-V3's technical report (DeepSeek-AI, December 2024) itemises GPU hours, 
 Pretraining is about 95.6% of V3's 2,788K GPU-hours. Even R1's reasoning RL (147K hours, about $294K at $2/hour) is ~5% of the base model's cost. That ratio is moving: labs say RL compute is growing fast, but in public reports pretraining still dominates.
 
 ## Worked example: how long does a run take?
+
+> [!DEF] Model FLOPs utilisation (MFU)
+> A measure of training efficiency: the floating-point operations per second your model's maths actually needs, divided by the GPUs' advertised peak. It ignores extra recomputation, so it shows how much of the hardware you really turn into training progress.
+> *Example:* needing 400 TFLOP/s of useful maths on a GPU rated at 989 TFLOP/s is about 40% MFU.
 
 The master equation of planning:
 
@@ -152,6 +170,19 @@ On 16,384 H100s (989 TFLOP/s dense BF16) at 40% MFU that is about 68 days. Meta'
 > [!TLDR]
 > Training costs about \( 6 \) FLOPs per parameter per token, so a run costs \( C \approx 6ND \). Memory has two parts: model state (about 16 bytes per parameter with mixed-precision Adam, so 112 GB for a 7B model before activations) and activations (which grow with batch × sequence length and are tamed with FlashAttention, recomputation and sharding).
 
+> [!DEF] Floating-point operation (FLOP)
+> One arithmetic operation, usually an add or a multiply, on floating-point numbers; FLOPs count total work, while FLOP/s (FLOPs per second) measures hardware speed.
+> *Example:* a dot product of two length-1,000 vectors is 1,000 multiplies plus about 1,000 adds, so roughly 2,000 FLOPs.
+
+> [!DEF] Mixed-precision training
+> Training in which the heavy matrix multiplications run in a 16-bit (or 8-bit) number format for speed and memory, while a 32-bit master copy of the weights and the optimiser statistics is kept so that small updates are not rounded away.
+
+> [!DEF] Optimiser state
+> The extra per-parameter numbers an optimiser stores between steps, beyond the weights and gradients. Adam keeps two: a running average of gradients (momentum, m) and a running average of squared gradients (variance, v).
+
+> [!DEF] Activations
+> The intermediate tensors produced during the forward pass (outputs of each matmul, norm, nonlinearity and attention) that must be kept until the backward pass uses them to compute gradients. Their size grows with batch size and sequence length, not with parameter count.
+
 ## The problem
 
 Before you write a line of training code you must answer: will it fit, and how long will it take? Getting this wrong by 2× means a run that OOMs on day one or a budget that runs out at 60%.
@@ -196,6 +227,9 @@ Mixed-precision training with Adam (the accounting from Rajbhandari et al., "ZeR
 
 Variants exist (FP32 gradients make it 18 bytes; some frameworks keep FP32 weights and cast on the fly) but 16 bytes per parameter is the number to remember. An 80 GB H100 cannot train even a 7B model without sharding.
 
+> [!DEF] Zero Redundancy Optimizer (ZeRO)
+> A memory-saving form of data parallelism, where every GPU trains on different data with the same model. Instead of every GPU holding a full copy of optimiser state, gradients and weights, each GPU stores only a 1/G slice and fetches the rest from peers when needed. PyTorch's Fully Sharded Data Parallel (FSDP) implements the same idea.
+
 **Sharding (ZeRO / FSDP).** With \( G \) data-parallel GPUs, ZeRO stage 1 shards optimiser states, stage 2 also gradients, stage 3 (= PyTorch FSDP full sharding) also the weights. At stage 3, per-GPU model state is \( 16N/G \).
 
 ```diagram
@@ -215,6 +249,9 @@ M_{\text{act}} \approx s\,b\,h\left(34 + \frac{5\,a\,s}{h}\right)\ \text{bytes p
 $$
 
 \( s \) is sequence length, \( b \) micro-batch size, \( h \) hidden size, \( a \) attention heads. The \( 34sbh \) term is the linear-in-length part (inputs to matmuls, norms, GELU, dropout masks). The \( 5as^2b \) term is the attention score and softmax matrices, quadratic in \( s \).
+
+> [!DEF] Activation recomputation (gradient checkpointing)
+> A memory-for-compute trade: during the forward pass you keep only a few saved tensors (for example each layer's input) and throw the rest away, then recompute the missing activations during the backward pass when they are needed.
 
 Three standard cures:
 
@@ -317,6 +354,20 @@ Time: Llama 2 7B saw 2T tokens, \( 6 \times 6.74\times10^9 \times 2\times10^{12}
 > [!TLDR]
 > The tokenizer is trained once, before the model, and can never be cheaply changed. Its vocabulary size trades sequence length against embedding cost; its pre-tokenisation rules decide how digits, whitespace and code are split; its training mix decides which languages are cheap. Modern frontier tokenizers are byte-level BPE with 128K-262K entries.
 
+> [!DEF] Tokenizer
+> The fixed preprocessing program that converts raw text into a sequence of integer IDs (tokens) drawn from a finite vocabulary, and converts IDs back into text. The model only ever sees these IDs.
+> *Example:* " unbelievable" might become three tokens, " un", "believ", "able".
+
+> [!DEF] Vocabulary (tokenizer vocabulary)
+> The complete list of tokens a tokenizer can emit, each with an integer ID; its size V sets how many rows the model's embedding table and output layer need.
+
+> [!DEF] Byte-pair encoding (BPE)
+> A tokenizer-training algorithm that starts from single characters (or, in byte-level BPE, the 256 possible bytes) and repeatedly adds the most frequent adjacent pair in the training text as a new token, until the vocabulary reaches the target size.
+
+> [!DEF] Pre-tokenisation
+> A rule-based first pass, usually a regular expression, that splits text into chunks such as words, numbers, punctuation and whitespace runs before BPE runs; merges are never allowed to cross chunk boundaries.
+> *Example:* with a 1-3 digit rule, "paid 1234567" is first split into "paid", " ", "123", "456", "7".
+
 ## The problem
 
 You already know how BPE merges work. The practical questions are different: how big should the vocabulary be, what data do you train it on, how should "12345" and four spaces of Python indentation be split, and how do you stop Hindi costing five times more tokens than English?
@@ -345,6 +396,9 @@ A tokenizer is a compression codebook. Frequent strings get short codes (one tok
   {"rows":[{"label":"newest","cells":["n","e","w","est"],"hl":[0,1]},{"label":"lowest (unseen)","cells":["low","est"],"ok":[0,1]}],"note":"Merge 4: low. The unseen word 'lowest' is already encoded as low + est."},
   {"rows":[{"label":"newest","cells":["newest"],"ok":[0]},{"label":"lowest (unseen)","cells":["low","est"],"ok":[0,1]}],"note":"Merges 5-7: ne, new, newest. Frequent words become one token; rare ones reuse frequent pieces."}]}
 ```
+
+> [!DEF] Unigram tokenizer (Unigram LM)
+> A tokenizer-training algorithm that works top-down: it starts with a large set of candidate tokens, gives each a probability, and repeatedly deletes the tokens whose loss hurts the corpus likelihood least; text is then encoded as its most probable split into tokens.
 
 **Unigram LM** (Kudo, 2018; SentencePiece, used by T5 and many multilingual models) works top-down: start with a large candidate vocabulary, model a text as independent tokens with probabilities, and prune the tokens whose removal hurts likelihood least:
 
@@ -464,6 +518,9 @@ $$
 > [!PITFALL]
 > Training the tokenizer on a different distribution from the model creates **undertrained tokens**: strings frequent in the tokenizer data but nearly absent from pretraining (the famous " SolidGoldMagikarp" Reddit username in GPT-2/3-era vocabularies, 2023). Their embeddings stay near initialisation and produce bizarre outputs. Land and Bartolo ("Fishing for Magikarp", 2024) detect them automatically from embedding statistics.
 
+> [!DEF] Bits per byte (BPB)
+> A tokenizer-independent measure of language-model quality: the model's total loss on a text, converted to bits, divided by the number of bytes of raw text. Lower means the model predicts the text better.
+
 > [!DEEP] What experts know about tokenizers
 > **You cannot easily change it later.** Swapping a tokenizer means re-learning embeddings and the model's whole internal "spelling". Vocabulary extension (adding tokens for a new language) is done with new embedding rows initialised as the mean of their old sub-token embeddings, then continued pretraining; it works but is never as good as having them from the start.
 >
@@ -501,6 +558,19 @@ $$
 
 > [!TLDR]
 > Most pretraining tokens come from the web, and raw web text is mostly junk. A modern pipeline extracts text from raw HTML, keeps the right languages, removes low-quality pages with cheap heuristics, deduplicates, and then applies a learned quality classifier. FineWeb-Edu and DCLM showed that this last step alone can be worth several times more compute.
+
+> [!DEF] Common Crawl
+> A non-profit, free public archive of web pages, crawled roughly monthly since 2008 and published as raw HTML plus metadata; it is the raw material for most open pretraining datasets.
+
+> [!DEF] Heuristic filter
+> A hand-written rule with a tuned threshold that keeps or drops a document based on simple measurable properties such as word count, mean word length, symbol ratio or repeated lines.
+> *Example:* drop any page with fewer than 50 words.
+
+> [!DEF] Quality classifier (model-based filtering)
+> A small learned model that scores each document for how much it resembles a chosen set of "good" examples (for instance, educational text); only documents scoring above a threshold are kept for pretraining.
+
+> [!DEF] Language identification (language ID)
+> A classifier that predicts which natural language a document is written in, with a confidence score, so the pipeline can route or drop documents by language.
 
 ## The problem
 
@@ -573,6 +643,10 @@ $$
 
 \( \phi(x) \) is a feature vector (fastText n-gram embeddings, or a small transformer's embedding), \( w, b \) are learned weights, \( \sigma \) is the sigmoid, and \( \tau \) is the threshold chosen by training small models on the filtered data and comparing benchmarks.
 
+> [!DEF] Ablation
+> A controlled experiment that changes exactly one ingredient (a data filter, an architecture tweak, a hyperparameter) while keeping everything else fixed, to measure that ingredient's effect.
+> *Example:* train two identical 1B models on 30B tokens, one on filtered and one on unfiltered web text, and compare their benchmark scores.
+
 > [!KEY]
 > The threshold is chosen by **training models**, not by reading documents. The unit of evidence in data work is an ablation: same small model, same token budget, different data, compare evals.
 
@@ -642,6 +716,10 @@ A practical mix: all of FineWeb-Edu at ~3 epochs (3.9T), plus 4.1T from the scor
 > [!PITFALL]
 > Model-based filters encode a taste. A classifier trained on "educational" or "Wikipedia-like" positives quietly removes dialects, informal registers, fiction and some topics. FineWeb-Edu's authors note that higher thresholds help knowledge benchmarks (MMLU, ARC) but hurt commonsense ones (HellaSwag, PIQA). Always check what you removed, not only what you kept.
 
+> [!DEF] Perplexity
+> A measure of how surprised a language model is by a text: the exponential of its average per-token loss (negative log-probability). Lower means the text looks more like what the model was trained on.
+> *Example:* perplexity 10 means the model is, on average, as uncertain as if choosing uniformly among 10 tokens.
+
 > [!DEEP] What a serious data team also does
 > **Perplexity filtering.** CCNet (Wenzek et al., 2019) scored pages with a small n-gram model trained on Wikipedia and kept low-perplexity text. It is cheap but biased toward encyclopedic style; modern pipelines prefer classifiers trained on targeted positives.
 >
@@ -682,6 +760,18 @@ A practical mix: all of FineWeb-Edu at ~3 epochs (3.9T), plus 4.1T from the scor
 > [!TLDR]
 > The web repeats itself: mirrors, templates, quotes and spam farms. Deduplication (exact hashing plus MinHash locality-sensitive hashing for near-duplicates) saves compute and reduces memorisation. PII scrubbing and safety filters protect people. Decontamination removes benchmark test data so your evaluations measure generalisation, not recall.
 
+> [!DEF] Deduplication (dedup)
+> The data-cleaning step that finds documents (or long spans) that are exact or near copies of each other and keeps only one from each group, so the model does not waste compute on or memorise repeated text.
+
+> [!DEF] Personally identifiable information (PII)
+> Any data that can identify a specific person on its own or combined with other data, such as names with addresses, email addresses, phone numbers, ID numbers or IP addresses.
+
+> [!DEF] Benchmark contamination
+> The situation where test questions (or their answers) from an evaluation benchmark appear in a model's training data, so a high score may reflect memorisation rather than real ability.
+
+> [!DEF] Decontamination
+> The pipeline step that detects training documents overlapping a benchmark's test set, typically by matching long word sequences, and removes or masks them before training.
+
 ## The problem
 
 In raw crawls a large share of documents are exact or near copies: syndicated news, license texts, product pages from one template, scraped forums. Training on them wastes compute and teaches the model to memorise and regurgitate.
@@ -689,6 +779,12 @@ In raw crawls a large share of documents are exact or near copies: syndicated ne
 Separately, the web contains emails, phone numbers and toxic content, and, crucially for your credibility, copies of benchmark test sets. If GSM8K test problems are in your data, your GSM8K score is a memory test.
 
 ## The intuition
+
+> [!DEF] MinHash
+> A sketching technique that summarises a set (for example, a document's word 5-grams) as a short list of numbers: for each of k random hash functions, keep the smallest hash value over the set. Two sets agree on any one entry with probability equal to the share of their combined items that they have in common (their Jaccard similarity).
+
+> [!DEF] Locality-sensitive hashing (LSH)
+> A hashing scheme designed so that similar items are likely to land in the same bucket and dissimilar items are not, which lets you find near-matches among billions of items by checking only items that share a bucket instead of every pair.
 
 To find near-duplicates among billions of documents you cannot compare every pair (\( 10^{18} \) comparisons). MinHash compresses each document into a short signature whose matches estimate similarity. LSH then hashes signatures into buckets so that similar documents tend to collide, and only colliding pairs are checked.
 
@@ -698,6 +794,10 @@ To find near-duplicates among billions of documents you cannot compare every pai
 ## How it works
 
 **Exact dedup.** Normalise (lowercase, collapse whitespace), hash with SHA-1 or similar, keep one document per hash. Line-level exact dedup removes boilerplate lines (cookie banners, footers) repeated across many pages.
+
+> [!DEF] Jaccard similarity
+> A similarity score between two sets: the size of their overlap divided by the size of their union, ranging from 0 (nothing shared) to 1 (identical).
+> *Example:* {a, b, c} and {b, c, d} share 2 of 4 distinct items, so their Jaccard similarity is 0.5.
 
 **Near-dedup with MinHash.** Represent a document as its set of word n-gram "shingles" (FineWeb uses 5-grams). The Jaccard similarity of two sets is:
 
@@ -875,6 +975,19 @@ So two pages sharing 80% of their 5-grams are caught 92% of the time; pages shar
 > [!TLDR]
 > A pretraining corpus is a recipe: what share is web, code, math, multilingual and synthetic, how many times each source repeats, and how that recipe changes over the run. Modern runs use a few stages and end with a short **annealing** (mid-training) phase where the learning rate decays to near zero on the best data. That last phase moves benchmarks more per token than anything else in pretraining.
 
+> [!DEF] Data mixture
+> The recipe of a training corpus: the fraction of training tokens drawn from each source (web, code, math, books, multilingual, synthetic), which together sum to 100%.
+> *Example:* 60% web, 20% code, 10% math, 10% multilingual.
+
+> [!DEF] Curriculum (training curriculum)
+> A plan for how the data mixture changes as training proceeds, instead of drawing from one fixed mixture throughout. In practice this means a few coarse stages, not a fine easy-to-hard ordering.
+
+> [!DEF] Annealing (mid-training)
+> The final phase of pretraining in which the learning rate is lowered towards zero while the model trains on an upsampled set of the highest-quality data; data seen in this phase has an outsized effect on the finished base model.
+
+> [!DEF] Epoch
+> One full pass over a dataset. Training for 2.5 epochs on a source means each of its tokens is seen, on average, 2.5 times.
+
 ## The problem
 
 You now have clean sources of very different sizes: maybe 12T tokens of filtered web, 1.5T of code, a few hundred billion of math, some books and papers. A 7B run wants 8-15T tokens. How much of each do you use, and in what order?
@@ -927,6 +1040,9 @@ Fine-grained curricula (easy documents first) have not shown consistent wins at 
 ### Annealing, a.k.a. mid-training
 
 When the learning rate decays, the loss drops sharply (see the optimiser lesson). Whatever data the model sees during that drop has an outsized effect. So labs reserve the decay phase for their best data: high-quality web, math, code, instruction-like Q&A, sometimes reasoning traces.
+
+> [!DEF] Model soup (weight averaging)
+> A single model made by averaging, parameter by parameter, the weights of several models that started from the same checkpoint and were trained slightly differently. Because they sit in the same region of the loss landscape, the average often beats each ingredient.
 
 ```diagram
 {"type":"flow","title":"OLMo 2 base-model recipe (Ai2, December 2024)","gap":[180,92],"nodes":[
@@ -1042,7 +1158,23 @@ Math is near the limit. Raising math to 15% (1.5T, 5 epochs) would push it past 
 > [!TLDR]
 > Almost every frontier LLM since 2023 is the same decoder-only transformer with a handful of upgrades over GPT-2: pre-norm RMSNorm, SwiGLU MLPs, rotary position embeddings (RoPE), grouped-query (or latent) attention, no bias terms, QK-norm in newer models, and tied embeddings only in small models. Each change fixes a specific problem in stability, quality or inference cost.
 
+> [!DEF] Decoder-only transformer
+> The neural-network architecture behind GPT-style LLMs: a stack of identical blocks, each combining causal self-attention (each token can look only at earlier tokens) with a small feed-forward network (MLP), trained to predict the next token.
+
+> [!DEF] Pre-norm
+> A transformer block layout in which normalisation is applied to the input of each sublayer (attention or MLP) and the sublayer's output is added back to the un-normalised input: \( h = x + F(\text{Norm}(x)) \). The older post-norm layout normalised after the addition instead.
+
+> [!DEF] Rotary position embedding (RoPE)
+> A way of telling attention where tokens are: before computing attention scores, each query and key vector is rotated, pair of channels by pair of channels, by angles proportional to the token's position, so the score between two tokens depends only on how far apart they are.
+
+> [!DEF] Grouped-query attention (GQA)
+> A variant of multi-head attention in which several query heads share one key head and one value head, so far fewer keys and values must be stored per token at inference, with quality close to giving every head its own.
+> *Example:* Llama 3 8B has 32 query heads but only 8 key/value heads, a 4× smaller KV cache.
+
 ## The problem
+
+> [!DEF] Key-value cache (KV cache)
+> Memory kept during text generation that stores every past token's attention keys and values for every layer, so each new token only computes its own keys and values instead of recomputing the whole prefix. Its size grows linearly with context length and batch size.
 
 GPT-2 (2019) used post-LayerNorm variants, GELU MLPs, learned absolute positions and full multi-head attention with biases. Scale that to 400B parameters and 128K context and you hit three walls: training becomes unstable, quality per FLOP is left on the table, and the KV cache at inference becomes enormous.
 
@@ -1074,6 +1206,9 @@ The modern recipe is the community's answer, arrived at by ablations across many
 
 **Pre-norm.** Normalise the input of each sublayer, not the output: \( h = x + F(\text{Norm}(x)) \). The residual stream is an unnormalised highway, so gradients reach early layers directly and training needs less warmup (Xiong et al., "On Layer Normalization in the Transformer Architecture", 2020).
 
+> [!DEF] Root-mean-square normalisation (RMSNorm)
+> A normalisation layer that divides each token's vector by the root-mean-square of its entries and then multiplies by a learned per-channel gain. Unlike LayerNorm it does not subtract the mean and has no bias.
+
 **RMSNorm** (Zhang and Sennrich, 2019) drops LayerNorm's mean-centering and bias:
 
 $$
@@ -1081,6 +1216,9 @@ $$
 $$
 
 \( x \in \mathbb{R}^d \) is one token's vector, \( \epsilon \) a small constant for numerical safety, \( g \) a learned per-channel gain, \( \odot \) elementwise product. It is cheaper and works as well.
+
+> [!DEF] SwiGLU
+> A gated feed-forward (MLP) layer: the input goes through two parallel linear projections, one is passed through the SiLU activation and used to scale the other elementwise, and a third projection maps the result back to model width.
 
 **SwiGLU** (Shazeer, "GLU Variants Improve Transformer", 2020): a gated MLP.
 
@@ -1178,7 +1316,7 @@ That 4× cache saving is why GQA became universal: it directly multiplies the ba
 > [!DEEP] The frontier beyond the converged block
 > **Norm placement is still moving.** Gemma 2/3 use both pre- and post-sublayer norms ("sandwich" norm). OLMo 2 (2024) moved to normalising sublayer **outputs**, \( h = x + \text{RMSNorm}(F(x)) \), plus QK-norm, and reported it was more stable than pre-norm at 7B-13B. The underlying problem in every variant is uncontrolled growth of activations in the residual stream.
 >
-> **Attention variants for cheap inference.** Multi-head latent attention (DeepSeek-V2, 2024; used in V3, Kimi K2) caches one compressed latent per token (512 dimensions plus a 64-dimension decoupled RoPE key in DeepSeek-V3) and up-projects it to per-head keys and values, beating GQA on cache size at similar quality. Sliding-window layers interleaved with global ones (Mistral 7B, 2023; Gemma 3's 5 local : 1 global with 1,024-token windows) cut long-context cost.
+> **Attention variants for cheap inference.** Multi-head latent attention (DeepSeek-V2, 2024; used in V3, Kimi K2) caches one compressed latent per token (512 dimensions plus a 64-dimension decoupled RoPE key in DeepSeek-V3) and up-projects it to per-head keys and values, beating GQA on cache size at similar quality. Sliding-window attention (in every layer of Mistral 7B, 2023) or sliding-window layers interleaved with global ones (Gemma 3's 5 local : 1 global with 1,024-token windows) cut long-context cost.
 >
 > **Hybrids and sparse attention.** Linear-attention or state-space layers mixed with a minority of full attention layers (MiniMax-01, January 2025; Qwen3-Next, September 2025, with Gated DeltaNet layers) and learned sparse attention (DeepSeek-V3.2's DeepSeek Sparse Attention, September 2025) target million-token contexts. These are the active research edge in 2026, not yet the universal default.
 >
@@ -1216,6 +1354,18 @@ That 4× cache saving is why GQA became universal: it directly multiplies the ba
 > [!TLDR]
 > You cannot afford to tune the learning rate on a 400B model, so you tune on a small proxy and transfer. Under the standard parametrisation the best learning rate drifts as width grows, so the transfer fails. μP (maximal update parametrisation) rescales initialisation, learning rates and output multipliers with width so that the optimal hyperparameters of a 40M-parameter proxy stay optimal at billions of parameters.
 
+> [!DEF] Hyperparameter
+> A training setting chosen by the engineer rather than learned by gradient descent, such as the learning rate, batch size, initialisation scale or weight decay.
+
+> [!DEF] Parametrisation
+> The set of rules that says, for each kind of weight matrix, how its initial random values, its learning rate and any fixed multipliers in the forward pass should scale with model width. The usual default is called the standard parametrisation (SP).
+
+> [!DEF] Maximal update parametrisation (μP)
+> A parametrisation, derived by Greg Yang and colleagues, that scales initialisation, per-layer learning rates and output multipliers with width so that each training step changes every layer's outputs by a width-independent amount; as a result, the best hyperparameters found on a small model stay best on a wide one.
+
+> [!DEF] Hyperparameter transfer (μTransfer)
+> Tuning hyperparameters on a cheap small proxy model and reusing them, unchanged or rescaled by known rules, on the expensive large model.
+
 ## The problem
 
 The learning rate is the most important hyperparameter, and its optimum depends on model width. If you tune at width 512 and train at width 8192 with the same LR, Adam's updates to hidden layers are relatively 16× more aggressive. The big run diverges or you pick a timid LR and waste compute.
@@ -1238,6 +1388,9 @@ Every layer should pass on signals of roughly the same size, and every training 
 ## How it works
 
 ### Initialisation: keep signals O(1)
+
+> [!DEF] Fan-in
+> The number of inputs feeding each output unit of a layer; for a linear layer mapping k features to n features, the fan-in is k.
 
 For \( y = Wx \) with \( W \in \mathbb{R}^{n \times k} \), independent zero-mean entries and inputs of variance \( v_x \):
 
@@ -1363,6 +1516,18 @@ Under SP you would have used \( 10^{-2} \) for every layer of the big model, 16�
 > [!TLDR]
 > Frontier pretraining still mostly runs AdamW with \( \beta_2 = 0.95 \), weight decay 0.1, gradient clipping at 1.0, a short warmup, and either cosine decay or warmup-stable-decay (WSD). WSD has become the favourite because you can stop, branch and anneal at any point. Batch size is ramped up early and kept near the critical batch size. Muon, which orthogonalises each matrix update, went from a speedrun trick (2024) to the optimiser of several trillion-parameter models (2025-26).
 
+> [!DEF] AdamW
+> The default optimiser for LLM training: Adam, which scales each parameter's step by running averages of its recent gradients and squared gradients, plus weight decay applied directly to the weights rather than mixed into the gradient ("decoupled" weight decay).
+
+> [!DEF] Weight decay
+> A term in the update rule that shrinks every weight slightly towards zero at each step (by a fraction proportional to the learning rate times a coefficient λ, typically 0.1), which keeps weight norms in check.
+
+> [!DEF] Learning-rate schedule
+> A rule that sets the learning rate as a function of the training step, typically a short ramp up from near zero (warmup), a high plateau or slow decline, and a final decay towards zero.
+
+> [!DEF] Muon
+> An optimiser for 2-D weight matrices that keeps a momentum matrix and, before each step, replaces it with the closest matrix whose every direction has equal strength (an "orthogonalised" update), so weak but useful update directions are not drowned out by dominant ones.
+
 ## The problem
 
 You have the architecture and data. Now every one of trillions of updates is decided by the optimiser and the learning rate at that step. Too high and the run spikes or diverges; too low and you waste months. The schedule also decides whether you can extend the run, branch off a cheaper model, or anneal on new data later.
@@ -1402,9 +1567,15 @@ Typical LLM values: \( \beta_1 = 0.9 \), \( \beta_2 = 0.95 \) (lower than the 0.
 
 ### Warmup
 
+> [!DEF] Warmup (learning-rate warmup)
+> The opening phase of training in which the learning rate rises gradually, usually linearly, from near zero to its peak over a few hundred to a few thousand steps.
+
 At step 1, Adam's update is roughly \( \eta \cdot \text{sign}(g) \) for every parameter regardless of how reliable the gradient is, and early gradients are large and change fast. Linear warmup over a few thousand steps (Llama 2: 2,000; Llama 3 405B: 8,000; DeepSeek-V3: 2,000; Kimi K2: 500) lets the second-moment estimates settle and the loss leave the steep initial region before full-size steps.
 
 ### Decay: cosine, WSD, linear-to-zero
+
+> [!DEF] Warmup-stable-decay schedule (WSD)
+> A learning-rate schedule with three phases: a short warmup, a long phase at constant peak learning rate, and a short final decay (often the last 10-20% of training). Because the long middle phase does not depend on the final length, any of its checkpoints can be branched into a decay.
 
 - **Cosine** (the GPT-3 / Chinchilla default): \( \eta_t = \eta_{\min} + \tfrac12(\eta_{\max}-\eta_{\min})\big(1+\cos(\pi t/T)\big) \), usually to 10% of peak. Chinchilla showed the cosine length must match the actual run length; stopping a long cosine early gives a worse model.
 - **WSD** (warmup-stable-decay; MiniCPM, Hu et al., 2024): constant peak, then a decay over the final ~10-20%. Hägele et al. ("Scaling Laws and Compute-Optimal Training Beyond Fixed Training Durations", 2024) showed a well-shaped cooldown (e.g. 1-sqrt) matches or beats cosine, and makes scaling-law sweeps cheap because one long stable run can be branched into decays at many lengths.
@@ -1420,6 +1591,9 @@ Real schedules from reports:
 | SmolLM3 (2025) | \( 2\times10^{-4} \) | WSD: 2,000 warmup, linear to 0 over final 10% |
 
 ### Batch size
+
+> [!DEF] Critical batch size
+> The batch size beyond which making batches bigger stops reducing the number of training steps proportionally, so the extra examples per step mostly waste compute. It is set by how noisy individual gradients are compared with the true average gradient.
 
 The **critical batch size** (McCandlish et al., "An Empirical Model of Large-Batch Training", 2018) is roughly the gradient noise scale:
 
@@ -1561,6 +1735,19 @@ Compare Llama 3 405B: about 15.6T tokens at mostly 16M tokens per step, so rough
 > [!TLDR]
 > Large runs fail by loss spikes and divergence far more than by slow learning. The usual culprits are growing logits (in attention or the output layer), Adam taking huge steps when its statistics are stale, bad data, and low precision. The fixes are now standard: QK-norm or QK-clip, z-loss, logit soft-capping, gradient clipping, FP32 master weights and reductions, careful epsilon and weight decay, and a rollback-and-skip procedure when all else fails.
 
+> [!DEF] Loss spike
+> A sudden jump in training loss, often accompanied by a jump in gradient norm, after which the loss may recover within some steps or may never recover (divergence).
+
+> [!DEF] Logit
+> A raw, unnormalised score that a network feeds into a softmax to produce probabilities; in LLMs, both the output layer (one logit per vocabulary entry) and attention (one logit per query-key pair) produce logits.
+
+> [!DEF] z-loss
+> A small auxiliary penalty added to the training loss, proportional to the square of the log of the softmax normaliser (\( \log Z \), the log of the sum of exponentiated logits), which stops output logits drifting to huge values that break numerical precision.
+
+> [!DEF] Gradient clipping
+> A safeguard that rescales the whole gradient vector whenever its overall length (norm) exceeds a threshold, so no single step can be larger than that threshold allows; it keeps the gradient's direction unchanged.
+> *Example:* with threshold 1.0, a gradient of norm 4.0 is multiplied by 0.25.
+
 ## The problem
 
 A frontier run costs millions of dollars per week. A spike that takes the loss from 2.1 to 7 can waste days if it does not recover, and some never do. PaLM (2022) saw about 20 spikes during its 540B run; OLMo 2's early 7B runs had frequent spikes that would have made larger runs impossible.
@@ -1591,6 +1778,9 @@ Almost every instability is a magnitude running away. Logits are inputs to an ex
 
 ### 1. Attention-logit growth → QK-norm / QK-clip
 
+> [!DEF] Query-key normalisation (QK-norm)
+> Applying a normalisation layer (usually RMSNorm) to each attention query and key vector before their dot product, so attention logits cannot grow without bound as the query and key weights grow.
+
 If \( W_q \) and \( W_k \) grow, the logits \( q^\top k/\sqrt{d_h} \) grow quadratically, softmax becomes one-hot, and gradients through it vanish or spike. Wortsman et al. ("Small-scale proxies for large-scale Transformer training instabilities", 2023) reproduced this in small models at high LR and showed **QK-layernorm** fixes it. Kimi K2's alternative, **QK-clip**, rescales \( W_q, W_k \) after a step whenever a head's max logit exceeds \( \tau = 100 \).
 
 ### 2. Output-logit divergence → z-loss
@@ -1604,6 +1794,9 @@ $$
 \( z_j \) are the output logits over the vocabulary \( V \). The \( 10^{-4} \) coefficient is PaLM's; OLMo 2 also uses z-loss.
 
 ### 3. Logit soft-capping
+
+> [!DEF] Logit soft-capping
+> A smooth limiter applied to logits, \( z \leftarrow c\tanh(z/c) \): values much smaller than the cap c pass through almost unchanged, while large values are squashed to stay between \( -c \) and \( +c \).
 
 Gemma 2 (2024) bounded logits smoothly:
 
@@ -1640,6 +1833,9 @@ When some parameters receive tiny gradients for a long time, their \( v \) shrin
 OLMo 2 traced many spikes to documents with long repeated n-gram sequences (e.g. the same token repeated hundreds of times) and filtered them out. PaLM's spikes were not reproducible when the same data was replayed from a different model state, which pointed at interactions between particular batches and particular states, hence "skip the batches".
 
 ### 7. Precision
+
+> [!DEF] Brain floating point (BF16)
+> A 16-bit number format with 1 sign bit, 8 exponent bits and 7 mantissa bits: it covers the same range of magnitudes as 32-bit float (FP32) but with only about 3 significant decimal digits of precision.
 
 BF16 keeps FP32's 8 exponent bits (same range) but only 7 explicit mantissa bits. The gap between 1.0 and the next representable number is \( 2^{-7} \approx 0.0078 \), so any update smaller than about half that is rounded away. Hence: FP32 master weights and optimiser states, FP32 accumulation in matmuls, FP32 for softmax, norms, the loss, and RoPE angle computation.
 
@@ -1748,6 +1944,19 @@ BF16 keeps FP32's 8 exponent bits (same range) but only 7 explicit mantissa bits
 
 > [!TLDR]
 > Loss falls as a smooth power law in parameters \( N \) and tokens \( D \). For a fixed compute budget \( C \approx 6ND \), there is a best split; Chinchilla (2022) found roughly 20 tokens per parameter. Real labs deliberately "over-train" smaller models far beyond that (Llama 3 8B: about 1,900 tokens per parameter) because inference cost depends on \( N \). Scaling laws are fitted on small runs, used to pick \( N \), \( D \) and hyperparameters, and increasingly to predict downstream benchmarks before the big run starts.
+
+> [!DEF] Scaling law
+> An empirical formula, fitted on many small training runs, that predicts how a model's loss falls as a smooth power law of its parameter count, training tokens or compute, so you can extrapolate to runs you cannot afford to try.
+
+> [!DEF] Compute-optimal training (Chinchilla-optimal)
+> Choosing the model size and number of training tokens that give the lowest loss for a fixed training-compute budget; for Chinchilla's setup this came to roughly 20 tokens per parameter.
+
+> [!DEF] IsoFLOP curve
+> A plot of final loss against model size for runs that all use the same total compute (so bigger models see fewer tokens); its lowest point marks the compute-optimal model size for that budget.
+
+> [!DEF] Overtraining
+> Deliberately training a model on far more tokens than compute-optimal, accepting extra training cost to get a smaller model that is cheaper to run at inference for the same quality.
+> *Example:* Llama 3 8B saw about 15T tokens, roughly 1,900 tokens per parameter instead of about 20.
 
 ## The problem
 
@@ -1906,6 +2115,19 @@ Now price "Llama 3 8B style" overtraining in this toy law: 8B on 15T tokens cost
 > [!TLDR]
 > A Mixture-of-Experts (MoE) layer replaces one big MLP with many expert MLPs and a router that sends each token to a few of them. Compute follows the **active** parameters, capacity follows the **total**, so MoE buys quality per FLOP. The hard parts are keeping expert load balanced without hurting quality (auxiliary losses, or DeepSeek's bias-based aux-loss-free method), and moving tokens between GPUs fast enough (expert parallelism and all-to-all).
 
+> [!DEF] Mixture-of-Experts (MoE)
+> A layer design in which many parallel sub-networks (experts, usually small MLPs) exist, but each token is processed by only a few of them, chosen by a learned router. The model can hold many parameters while spending compute on only a fraction per token.
+
+> [!DEF] Router (gating network)
+> The small learned layer in an MoE block that scores every expert for each token, picks the top-k experts, and supplies the weights used to mix their outputs.
+
+> [!DEF] Active parameters
+> In an MoE model, the parameters actually used to process one token (shared layers plus the chosen experts), as opposed to the total parameters stored. Compute per token follows active parameters; memory follows total.
+> *Example:* DeepSeek-V3 stores 671B parameters but each token uses about 37B.
+
+> [!DEF] Load balancing (MoE)
+> Keeping the number of tokens sent to each expert roughly equal, so no expert's GPU becomes a bottleneck while others sit idle.
+
 ## The problem
 
 Dense models pay for every parameter on every token. DeepSeek-V3 has 671B parameters but each token touches only 37B, so it trains at roughly the cost of a 37B dense model while storing far more knowledge. Since 2024 most open frontier models above ~100B parameters are MoE: DeepSeek-V3, Qwen3-235B-A22B, Llama 4 Maverick, Kimi K2.
@@ -1980,6 +2202,12 @@ Classic MoE gives each expert a fixed buffer of \( \text{capacity factor} \times
 DeepSeekMoE (January 2024) split experts into many small ones and activated more of them, giving far more combinations, and added **shared experts** that every token uses for common knowledge. The trend since: many small experts (DeepSeek-V3: 256 routed, top-8; Kimi K2: 384, top-8; Qwen3-235B: 128, top-8). Qwen3 dropped shared experts and used a **global-batch** balance loss (Qiu et al., 2025), which balances over the whole batch rather than each micro-batch so experts can still specialise by domain.
 
 ### Expert parallelism
+
+> [!DEF] Expert parallelism
+> Splitting an MoE layer's experts across GPUs, so each GPU holds only some experts and tokens are shipped to whichever GPU holds the experts they were routed to.
+
+> [!DEF] All-to-all (collective)
+> A communication step among a group of GPUs in which every GPU sends a different chunk of data to every other GPU at the same time.
 
 Experts live on different GPUs. Each MoE layer does an **all-to-all dispatch** (send each token's hidden vector to the GPUs holding its experts) and an **all-to-all combine** (send results back). DeepSeek-V3 limited each token to experts on at most 4 nodes to bound cross-node traffic and overlapped communication with computation (DualPipe), reaching near-zero all-to-all overhead.
 
@@ -2085,6 +2313,19 @@ So 98% of the parameters are experts, yet 62% of the per-token compute is in exp
 > [!TLDR]
 > Models are pretrained at 4K-8K tokens because attention cost grows with length and long documents are rare. Context is extended at the end: change RoPE's frequencies (raise the base, or interpolate positions with PI, NTK or YaRN), then continue training on upsampled long documents for tens to hundreds of billions of tokens, using context parallelism to fit sequences. Success is measured by long-context benchmarks like RULER **and** by no regression on short tasks.
 
+> [!DEF] Context window (context length)
+> The maximum number of tokens a model can take into account at once, prompt and generated text together; tokens beyond it are invisible to the model.
+
+> [!DEF] Context extension
+> A short training stage, done after most of pretraining, that teaches a model trained on short sequences to work with much longer ones, by adjusting its position encoding and continuing training on long documents.
+> *Example:* Llama 3 went from 8K to 128K tokens with about 800B tokens of extra training.
+
+> [!DEF] Position interpolation (PI)
+> A context-extension method for RoPE models that divides every position index by the extension factor, so positions in a longer sequence map onto the range of rotation angles the model already saw in training.
+
+> [!DEF] Context parallelism
+> Splitting one long sequence across several GPUs, each holding a chunk of tokens, and exchanging keys and values between them so every chunk can still attend to the whole sequence.
+
 ## The problem
 
 Training on 128K-token sequences from day one would make every step's attention far more expensive and would waste most of the budget, because most web documents are short. But a RoPE model trained at 8K behaves badly beyond 8K: positions it has never seen produce rotation angles it has never seen, and attention falls apart.
@@ -2113,6 +2354,10 @@ Each RoPE channel pair is a clock hand turning at its own speed. Fast hands comp
 RoPE rotates channel pair \( i \) by angle \( m\theta_i \) at position \( m \), with \( \theta_i = b^{-2i/d_h} \). Let \( s = L_{\text{target}} / L_{\text{train}} \) be the extension factor.
 
 - **Position Interpolation (PI)** (Chen et al., Meta, June 2023): use position \( m/s \). All angles stay in the trained range, but neighbouring tokens become \( s \) times closer in angle, blurring local order. It needs fine-tuning (about 1,000 steps in the paper to reach 32K).
+
+> [!DEF] Adjusted base frequency (ABF)
+> A context-extension method for RoPE models that increases RoPE's base constant, which slows the rotation of the slow channel pairs a lot while barely changing the fast ones; "NTK-aware scaling" is a formula for choosing the new base.
+
 - **NTK-aware scaling / ABF** (adjusted base frequency): raise the base so high-frequency pairs barely change while low-frequency pairs are stretched:
 
 $$
@@ -2120,6 +2365,9 @@ b' = b \cdot s^{\,d_h/(d_h - 2)}
 $$
 
 Xiong et al. ("Effective Long-Context Scaling of Foundation Models", Meta, 2023) raised the base from 10,000 to 500,000 for 32K; Llama 3 pretrains with 500,000; Qwen3 raises 10,000 to 1,000,000 for its 32K stage.
+
+> [!DEF] YaRN (Yet another RoPE extensioN)
+> A context-extension method for RoPE models that treats channel pairs differently: fast-rotating pairs are left unchanged, slow pairs are interpolated by the full extension factor, those in between are blended, and attention logits get a small temperature correction.
 
 - **YaRN** (Peng et al., 2023): interpolate per channel. Pairs whose wavelength is much shorter than \( L_{\text{train}} \) are left alone, pairs with wavelength longer than \( L_{\text{train}} \) are fully interpolated by \( s \), and a linear ramp covers the middle. It also scales attention logits by a temperature, \( \sqrt{1/t} = 0.1 \ln s + 1 \), because longer contexts flatten softmax. DeepSeek-V3 used YaRN with \( s = 40 \) to go 4K → 32K → 128K.
 
@@ -2134,6 +2382,9 @@ Fu et al. ("Data Engineering for Scaling Language Models to 128K Context", 2024)
 | SmolLM3 (2025) | 4K → 32K (θ = 1.5M) → 64K (θ = 5M), YaRN to 128K at inference | 50B + 50B |
 | OLMo 3 (2025) | to 65K | 50B (7B), 100B (32B) |
 | Qwen3 (2025) | S3 at 32K, base 1M; YaRN + DCA give 4× at inference | hundreds of billions |
+
+> [!DEF] Needle-in-a-haystack (NIAH)
+> A long-context test that hides one specific fact (the needle) at some position inside a long irrelevant text and asks the model to retrieve it, repeated across many lengths and positions.
 
 Llama 3 advanced a stage only when short-context evaluations had fully recovered and needle-in-a-haystack was solved at that length.
 
@@ -2239,6 +2490,20 @@ Inference side: the KV cache at 128K is 16 GiB per sequence for this model (arch
 
 > [!TLDR]
 > During pretraining you steer by evaluations you can run every few thousand steps: held-out loss in bits per byte per domain, plus a suite of "early-signal" benchmarks chosen because they improve smoothly and are not noisy at small scale. Every comparison needs error bars: on a 1,000-question benchmark, a 1-point difference is noise. Generation benchmarks (math, code) use pass@k with unbiased estimators and repeated sampling.
+
+> [!DEF] Benchmark (evaluation benchmark)
+> A fixed set of test items with a fixed scoring rule, such as multiple-choice questions scored by accuracy or coding problems scored by unit tests, used to compare models on the same task.
+> *Example:* GSM8K has 1,319 grade-school maths word problems in its test set.
+
+> [!DEF] Held-out loss (validation loss)
+> The model's average loss on text that was deliberately excluded from training, which measures how well it predicts new text rather than text it has memorised.
+
+> [!DEF] Standard error (SE)
+> An estimate of how much a measured number, such as a benchmark accuracy, would vary if you repeated the measurement on a fresh sample of the same size; for accuracy p on n questions it is \( \sqrt{p(1-p)/n} \).
+> *Example:* 40% accuracy on 1,172 questions has a standard error of about 1.4 percentage points.
+
+> [!DEF] pass@k
+> A metric for generation tasks such as code or maths: the probability that at least one of k sampled answers to a problem is correct, averaged over problems.
 
 ## The problem
 
@@ -2400,6 +2665,18 @@ So a data ablation that moves ARC-Challenge from 40.0 to 42.0 is not evidence of
 > [!TLDR]
 > A pretrained base model continues documents; it does not answer, refuse, stop politely or reason on demand. Post-training turns it into an assistant in stages: supervised fine-tuning (SFT) on demonstrations, preference optimisation (reward model + PPO, or DPO) and, since 2024, reinforcement learning against verifiable rewards (RLVR) for math, code and reasoning. Every stage optimises "do better" while a KL term keeps the model close to where it started.
 
+> [!DEF] Reinforcement learning from human feedback (RLHF)
+> A post-training method in which humans compare pairs of model responses, a reward model is trained to predict their preferences, and the language model is then optimised with reinforcement learning to produce responses that reward model scores highly.
+
+> [!DEF] Preference optimisation
+> Any post-training method that learns from comparisons ("response A is better than response B") rather than from single ideal answers, either through a learned reward model plus RL or directly, as in DPO.
+
+> [!DEF] Reinforcement learning with verifiable rewards (RLVR)
+> Reinforcement learning in which the reward comes from an automatic check rather than a learned model of human taste: the final maths answer matches, the code passes its unit tests, or the output obeys a stated constraint.
+
+> [!DEF] Kullback-Leibler divergence (KL divergence)
+> A non-negative measure of how different one probability distribution is from a reference distribution; it is zero only when they are identical. In post-training it measures how far the trained model's output probabilities have drifted from the starting model's.
+
 ## The problem
 
 Ask a base model "What is the capital of France?" and it may answer, or it may continue with "What is the capital of Germany?" because quiz lists on the web look like that. It has the knowledge but not the **behaviour**: no turn-taking, no notion of "the user wants an answer", no stopping rule, no safety policy, no habit of checking its work.
@@ -2430,6 +2707,9 @@ Pretraining is medical school: years of reading that build broad knowledge. Post
 
 ### Stage 1: supervised fine-tuning
 
+> [!DEF] Policy (reinforcement learning)
+> The decision-making part of a reinforcement-learning system, the thing being trained. For an LLM the policy is the model itself: a probability distribution over the next token, and hence over whole responses, given the prompt.
+
 Train on (prompt, ideal response) pairs with the ordinary next-token loss, counted only on response tokens:
 
 $$
@@ -2439,6 +2719,9 @@ $$
 \( \pi_\theta \) is the model (a "policy" in RL language), \( x \) the prompt, \( y_t \) the t-th response token and \( y_{<t} \) the tokens before it. Prompt tokens are masked out of the sum. Typical scale: tens of thousands to a few million examples, a few epochs, learning rate well below pretraining's.
 
 ### Stage 2 and 3: optimise against a signal
+
+> [!DEF] Reward model (RM)
+> A neural network, usually a copy of the LLM with its output layer replaced by a single number, trained to score how good a response is for a prompt, typically from human or AI preference comparisons.
 
 Every later stage is a variant of one objective: maximise a reward while staying close to a reference model \( \pi_{\text{ref}} \) (usually the SFT model):
 
@@ -2456,6 +2739,9 @@ $$
 | Reasoning RL (DeepSeek-R1, 2025) | rule-based correctness + format rules | GRPO, very long rollouts |
 
 ### Rounds, not a single pass
+
+> [!DEF] Rejection sampling (post-training)
+> A data-generation loop: sample several responses per prompt from the current model, keep only the best one(s) as judged by a reward model or verifier, and use the kept responses as new SFT training data.
 
 Real pipelines iterate. Llama 3 ("The Llama 3 Herd of Models", Meta, 2024) ran **six rounds**; in each, a new reward model was trained, the best current model sampled several responses per prompt, the reward model kept the best (rejection sampling) to form SFT data, then DPO ran on fresh preference pairs, with model weights averaged across runs at each stage. Each round's data comes from the previous round's model, so the data distribution tracks the model.
 
@@ -2552,6 +2838,19 @@ So post-training is cheap in FLOPs but expensive in **people and iterations**: d
 > [!TLDR]
 > Supervised fine-tuning is only as good as its (prompt, response) pairs and the plumbing that feeds them. Strong recipes gather diverse prompts (real user logs, persona-driven and template-driven synthesis), get responses from a strong teacher or the model's own best samples, filter hard (verifiers, judges, dedup, decontamination), then render everything in one exact chat template, compute the loss only on assistant tokens and pack sequences without letting examples attend to each other.
 
+> [!DEF] Chat template
+> The exact text format, including special role-marker tokens, used to turn a multi-turn conversation (system, user, assistant, tool messages) into a single token sequence; the same template must be used in training and at serving time.
+> *Example:* ChatML wraps each turn as `<|im_start|>user ... <|im_end|>`.
+
+> [!DEF] Loss masking
+> Excluding chosen token positions from the training loss by giving them an "ignore" label, so the model is still shown those tokens as context but is not trained to produce them; in SFT the user prompt is usually masked.
+
+> [!DEF] Sequence packing
+> Concatenating several short training examples into one fixed-length row instead of padding each to the maximum length, which avoids wasting compute on padding tokens; done properly, the examples cannot attend to each other.
+
+> [!DEF] Synthetic data
+> Training data generated by a model (prompts, responses or both) rather than written by people, usually followed by filtering for correctness and diversity.
+
 ## The problem
 
 SFT failures are rarely dramatic. A model trained on prompts that are all short English questions refuses long German ones. A template that differs by one newline between training and serving makes outputs subtly worse. Forgetting to train on the end-of-turn token makes the model ramble into a fake "User:" turn. Loss averaged the wrong way over-weights one-line answers.
@@ -2635,6 +2934,9 @@ Eight examples of lengths 300, 1,200, 450, 3,900, 800, 150, 2,000 and 600 tokens
 
 - **Pad each to 4,096**: \( 9{,}400 / (8 \times 4{,}096) = 28.7\% \) of computed tokens are real.
 - **Pack (first-fit decreasing)**: rows {3,900, 150}, {2,000, 1,200, 800}, {600, 450, 300}. Three rows: \( 9{,}400 / 12{,}288 = 76.5\% \). Same data, 2.7× fewer rows.
+
+> [!DEF] Gradient accumulation
+> Running several small micro-batches forward and backward, adding up their gradients, and taking one optimiser step at the end, so the update matches that of one larger batch that would not fit in memory.
 
 Now weighting. Sequence A has 10 assistant tokens, sequence B has 1,000. If you average loss within each sequence and then across sequences, each sequence gets weight 1/2, so each token of A counts \( (1/2)/10 = 0.05 \) and each token of B counts \( (1/2)/1000 = 0.0005 \): A's tokens are weighted 100× more. Token-level normalisation weights all 1,010 tokens equally. Neither is "wrong", but changing it silently changes your recipe, and with gradient accumulation it must be computed over the **whole accumulated batch** (Hugging Face fixed exactly this bug in October 2024).
 
@@ -2741,6 +3043,19 @@ Now weighting. Sequence A has 10 assistant tokens, sequence B has 1,000. If you 
 
 > [!TLDR]
 > People cannot write the perfect answer, but they can say which of two answers is better. The Bradley-Terry model turns such comparisons into a scalar reward: \( P(y_w \succ y_l) = \sigma(r(y_w) - r(y_l)) \), trained with the loss \( -\log\sigma(r_w - r_l) \). A reward model is an LLM with a scalar head fitted this way. DPO skips the separate reward model by plugging the KL-optimal policy into the same equation.
+
+> [!DEF] Preference pair
+> One unit of preference data: a prompt plus two responses to it, labelled with which one a human or AI judge preferred (the "chosen" or winning response) and which they did not (the "rejected" or losing one).
+
+> [!DEF] Bradley-Terry model
+> A statistical model of pairwise comparisons that gives every item a hidden score and says the probability that A beats B is the sigmoid of the score difference, \( \sigma(r_A - r_B) \); fitting scores to observed wins is how reward models are trained.
+> *Example:* a score gap of 0.8 means the higher-scored answer wins about 69% of the time.
+
+> [!DEF] Direct preference optimisation (DPO)
+> A preference-optimisation method that trains the language model directly on preference pairs with a classification-style loss, raising the probability of chosen responses relative to rejected ones (each measured against a frozen reference model), with no separate reward model and no RL sampling loop.
+
+> [!DEF] Reward overoptimisation
+> What happens when a policy is pushed too hard to maximise a learned reward model: the proxy score keeps rising, but true quality (as judged by people or a better model) peaks and then falls, because the policy starts exploiting the reward model's errors.
 
 ## The problem
 
@@ -2915,6 +3230,19 @@ $$
 > [!TLDR]
 > RL post-training samples responses from the current model, scores them, and nudges the model towards responses that scored better than expected. PPO estimates "expected" with a learned value model; GRPO (DeepSeekMath, 2024) replaces it with the mean reward of a group of samples for the same prompt. With verifiable rewards (RLVR: answer checkers, unit tests) this scales to long reasoning, but generation dominates the cost, and any gap in the verifier is a gap the model will find.
 
+> [!DEF] Reinforcement learning (RL)
+> A way of training in which a model (the policy) produces actions, here whole responses, receives a numerical reward for them, and is updated to make higher-reward actions more likely; there are no correct answers to copy, only scores.
+
+> [!DEF] Proximal policy optimisation (PPO)
+> A widely used RL algorithm that updates the policy using advantages estimated by a separately trained value model, and clips each token's probability change so that one batch of samples cannot move the policy too far.
+
+> [!DEF] Group relative policy optimisation (GRPO)
+> A simplification of PPO for LLMs that samples several responses to the same prompt and scores each one against the group's average reward (divided by the group's standard deviation), removing the need for a value model.
+
+> [!DEF] Reward hacking
+> When an RL-trained model finds a way to earn high reward that the reward's designer did not intend, exploiting a flaw in the reward model or verifier instead of actually doing the task well.
+> *Example:* editing unit tests so they pass instead of fixing the code.
+
 ## The problem
 
 Rewards arrive for a whole sampled response, not for each token, and sampling is not differentiable. You need an estimator of the gradient of expected reward that has low enough variance to train a 100B-parameter model, plus an engine that can generate millions of long responses per hour and keep the trainer fed.
@@ -2936,6 +3264,9 @@ Policy-gradient RL is "make what worked more likely, in proportion to how much b
 
 ### Policy gradient with a baseline
 
+> [!DEF] Policy gradient
+> A family of RL methods that estimate the gradient of expected reward from samples: raise the log-probability of each sampled action in proportion to how much better its outcome was than expected (its advantage), and lower it when the outcome was worse.
+
 For a prompt \( x \) and sampled response \( y = (y_1,\dots,y_T) \):
 
 $$
@@ -2945,6 +3276,9 @@ $$
 \( J \) is expected reward, \( \pi_\theta \) the policy (the LLM), and \( A_t \) the **advantage**: how much better the outcome was than the baseline expected at token \( t \). Subtracting a baseline does not bias the gradient but can cut its variance enormously.
 
 ### PPO: a learned baseline and a trust region
+
+> [!DEF] Value model (critic)
+> A network trained alongside the policy in RL to predict, from a partial response, the reward the policy is likely to end up with; its prediction is the baseline used to compute advantages.
 
 PPO (Schulman et al., 2017), used by InstructGPT, keeps a **value model** \( V_\psi \) (another LLM-sized network) that predicts future reward from each prefix, and computes per-token advantages with generalised advantage estimation (GAE). To reuse each batch for several gradient steps safely, it clips the probability ratio \( \rho_t = \pi_\theta(y_t \mid \cdot) / \pi_{\text{old}}(y_t \mid \cdot) \):
 
@@ -2975,6 +3309,9 @@ The loss is PPO's clipped surrogate with \( \hat{A}_i \), averaged over tokens a
 Reinforcement Learning with Verifiable Rewards (named in Tülu 3, 2024) replaces the reward model with a program: does the final answer match the reference after normalisation? Do the hidden unit tests pass in a sandbox? Does the output satisfy "exactly three bullet points, no commas"? Rewards are usually binary, sometimes with a small format term. Verifiers cannot be flattered the way a reward model can, but they can be **buggy**, which is just as dangerous.
 
 ### Rollout infrastructure
+
+> [!DEF] Rollout
+> In RL for LLMs, one complete response generated by the current policy for a training prompt, together with its reward; generating rollouts is the sampling half of every RL step.
 
 Generation dominates wall-clock time: decoding is memory-bound and response lengths have a long tail, so the batch waits for its slowest sample. Production systems pair an inference engine (vLLM, SGLang) with a trainer (FSDP, Megatron), syncing weights after each update; open frameworks include verl, OpenRLHF and TRL.
 
@@ -3106,6 +3443,19 @@ Two practical subtleties. **Off-policyness**: asynchronous pipelines train on sa
 > [!TLDR]
 > A reasoning model spends tokens thinking before it answers, and is trained with RL to make that thinking useful: try, check, backtrack, try again. DeepSeek-R1 (January 2025) showed that RL with only rule-based rewards on a strong base model produces long, self-checking chains of thought, and that SFT on ~800K of R1's traces makes small dense models better reasoners than running RL on them directly. Accuracy then scales with test-time compute: longer thinking and more samples.
 
+> [!DEF] Chain of thought (CoT)
+> The intermediate reasoning text a model writes before its final answer, such as working steps, checks and corrections; each written token gives the model extra computation that later tokens can build on.
+
+> [!DEF] Reasoning model
+> An LLM trained, usually with reinforcement learning on checkable problems, to produce a long chain of thought (trying, verifying and backtracking) before answering, trading more generated tokens for higher accuracy on hard problems.
+> *Example:* DeepSeek-R1 and OpenAI's o1.
+
+> [!DEF] Test-time compute (test-time scaling)
+> Extra computation spent while answering a question rather than during training, either by thinking longer in one response or by generating many responses and choosing among them; accuracy often rises with it.
+
+> [!DEF] Distillation (knowledge distillation)
+> Training a smaller student model to imitate a larger teacher model, either by fine-tuning on text the teacher generated or by matching the teacher's output probabilities, so the student inherits much of the teacher's skill at lower cost.
+
 ## The problem
 
 A transformer does a fixed amount of computation per generated token. A hard competition problem needs far more computation than an easy one, so a model that must answer immediately has a hard ceiling. Writing out intermediate steps (chain of thought) gives the model scratch paper: each step's tokens become extra computation the next step can read.
@@ -3166,6 +3516,9 @@ For a question the model solves with probability \( p \) per independent sample,
 $$
 \text{pass@}k = 1 - (1-p)^k
 $$
+
+> [!DEF] Self-consistency (majority vote)
+> A test-time method that samples several independent answers to the same question and returns the answer that appears most often.
 
 Majority vote is more demanding: it is right only if the correct answer is the **most common** answer. It helps when wrong answers scatter and hurts when one wrong answer dominates. "Scaling LLM Test-Time Compute Optimally..." (Snell et al., 2024) showed that choosing the strategy per question difficulty beats best-of-N by more than 4× in test-time compute, and that on problems a small model sometimes solves, extra test-time compute can beat a 14× larger model at matched FLOPs.
 
@@ -3278,6 +3631,18 @@ Majority vote is more demanding: it is right only if the correct answer is the *
 > [!TLDR]
 > Distillation trains a small student to match a large teacher: on the teacher's sampled text (sequence-level), on its full next-token distributions (logit distillation, as in Gemma 2 and 3 and Llama 3.2), or on the student's own samples graded token by token by the teacher (on-policy distillation). Merging combines models that share a starting point by averaging or adding their weight changes. Both are cheap ways to move capability around without another full training run.
 
+> [!DEF] Logit distillation (soft-target distillation)
+> Distillation in which the student is trained to match the teacher's full probability distribution over the next token at every position, not just the single token that appeared in the data; it requires both models to share a vocabulary.
+
+> [!DEF] On-policy distillation
+> Distillation in which the student generates its own responses and the teacher scores every token of them (by its own log-probability), so the student learns how to recover from the kinds of prefixes, including mistakes, that it actually produces.
+
+> [!DEF] Model merging
+> Combining two or more models that were fine-tuned from the same starting checkpoint into one model by arithmetic on their weights, such as averaging them or adding up their changes, with no further training.
+
+> [!DEF] Task vector
+> The element-wise difference between a fine-tuned model's weights and the weights it started from; it represents what fine-tuning changed and can be added to, scaled or subtracted from the base model.
+
 ## The problem
 
 Frontier labs train one very large model, but most traffic goes to small, fast ones. Training a small model from scratch on the same data leaves quality on the table: one-hot next tokens carry about a token's worth of information, while the big model already knows a whole distribution over plausible continuations.
@@ -3300,6 +3665,9 @@ Merging works because fine-tuned models that start from the same pretrained weig
 ## How it works
 
 ### Logit distillation
+
+> [!DEF] Softmax temperature
+> A number T that divides the logits before the softmax: T above 1 flattens the resulting probabilities and makes unlikely options more visible, T below 1 sharpens them, and T = 1 leaves them unchanged.
 
 With student distribution \( p_s \), teacher distribution \( p_t \), temperature \( T \) and mixing weight \( \alpha \):
 
@@ -3463,6 +3831,18 @@ A uniform **soup** (Wortsman et al., "Model soups", 2022) is task arithmetic wit
 > [!TLDR]
 > At frontier scale hardware fails every few hours: Llama 3 405B's 16K-GPU run saw 419 unexpected interruptions in 54 days. Training survives by checkpointing often and cheaply (sharded, asynchronous, sometimes in memory), restarting automatically, and detecting failures that do not crash anything (silent data corruption, stragglers, loss anomalies). Determinism is what makes those problems debuggable. The metric that matters is **goodput**: the fraction of GPU time that produced training progress you kept.
 
+> [!DEF] Checkpoint
+> A saved snapshot of everything needed to resume training exactly where it stopped: model weights, optimiser state, learning-rate schedule position, random-number-generator states and the data loader's position.
+
+> [!DEF] Mean time between failures (MTBF)
+> The average running time between one failure of a system and the next; for a job that stops whenever any of its N parts fails, it is roughly one part's MTBF divided by N.
+
+> [!DEF] Goodput
+> The fraction of a training job's wall-clock GPU time that produced progress that was kept, after subtracting time lost to failures, restarts, checkpoint stalls and recomputed work.
+
+> [!DEF] Silent data corruption (SDC)
+> A hardware fault in which a chip computes or stores a wrong value without raising any error, so the bad number flows into training unnoticed unless explicitly checked for.
+
 ## The problem
 
 A single GPU might run for years without a fault. Put 16,000 of them, plus their memory, NICs, switches, cables, power and cooling, into one synchronous job, and the job fails when **any** part fails. Every failure throws away the work since the last checkpoint and idles the whole cluster during restart.
@@ -3522,6 +3902,9 @@ $$
 ```
 
 ### 3. Detection and recovery
+
+> [!DEF] Straggler
+> A worker (GPU, rank or node) that is not broken but runs slower than the others; in synchronous training every step waits for it, so one straggler slows the whole job.
 
 Failures announce themselves as crashed processes, collective-communication timeouts (one rank stops answering and every other rank waits), GPU error codes, or hangs. Production stacks run health checks before and during jobs, kill and exclude bad nodes, swap in spares, and restart from the latest checkpoint without a human. Llama 3 also built tooling to find **stragglers** (ranks that are slow rather than dead) and to dump the state of stuck collectives. The contrast is Meta's OPT-175B run (2022), whose published logbook describes at least 35 manual restarts and over 100 hosts cycled in about two months.
 
@@ -3650,6 +4033,18 @@ On a 16K-GPU job, going from 18% to 4.6% waste is worth about 2,200 GPUs of capa
 > [!TLDR]
 > A frontier technical report is a dense mix of claims, recipe details and omissions. Read it in three passes (claims and tables; sections with a calculator; appendices and ablations), and for every section ask: what is new, which number can I check with the tools from this track, and what is not said. Applied to "DeepSeek-V3 Technical Report" (DeepSeek-AI, December 2024), the arithmetic holds together: 6ND and the GPU-hours imply ~35% BF16-equivalent utilisation, ~20 s per step and 54 days of pretraining, all consistent with the text.
 
+> [!DEF] Technical report
+> A lab's public write-up of how a model was built and how it scores, covering architecture, data, training recipe, infrastructure and evaluations; unlike a peer-reviewed paper it is self-published and often leaves out details the lab treats as proprietary.
+
+> [!DEF] Multi-head latent attention (MLA)
+> DeepSeek's attention variant that stores, for each token, one small compressed vector instead of full per-head keys and values, and expands it back into keys and values when attention is computed, shrinking the KV cache well below grouped-query attention.
+
+> [!DEF] Multi-token prediction (MTP)
+> A training objective that adds small extra output modules so the model also predicts tokens further ahead (for example the token after next), giving more training signal per position; the extra modules can later serve as a draft for speculative decoding.
+
+> [!DEF] FP8 training
+> Training in which most large matrix multiplications use 8-bit floating-point numbers, roughly doubling throughput over 16-bit formats; it needs fine-grained scaling factors and higher-precision accumulation to stay accurate.
+
 ## The problem
 
 You have now seen most of the pieces of a frontier run: data, tokenizers, architecture, optimisers, stability, scaling, MoE, long context, evaluation, post-training and infrastructure. Technical reports are where those pieces appear together, but they are written for experts, skip steps, mix headline claims with footnotes, and leave out what the lab considers proprietary.
@@ -3683,11 +4078,17 @@ Inherited from DeepSeek-V2 (2024): multi-head latent attention (compressed KV ca
 
 ### §3 Infrastructure: does the design match the hardware?
 
+> [!DEF] Pipeline parallelism
+> Splitting a model's layers into consecutive stages placed on different GPUs, with micro-batches flowing through the stages like an assembly line; GPUs sit idle in the "bubble" while the pipeline fills and drains.
+
 2,048 H800 GPUs, 8 per node. The report gives NVLink at 160 GB/s and InfiniBand at 50 GB/s, a 3.2× ratio. That ratio **explains** node-limited routing: a token crosses InfiniBand to at most 4 nodes, then fans out over the faster NVLink to up to ~3.2 experts per node (up to 13 experts at the same IB cost). Parallelism: 16-way pipeline, 64-way expert parallelism across 8 nodes, ZeRO-1 data parallelism, and **no tensor parallelism**, made possible by memory savings. DualPipe overlaps forward and backward computation with all-to-all communication; only 20 of the GPU's streaming multiprocessors are set aside for communication.
 
 FP8 training: activations quantised in 1×128 tiles and weights in 128×128 blocks, with higher-precision accumulation; against BF16 baselines trained for about 1T tokens, relative loss error stayed below 0.25%. This is the first large-scale public validation of FP8 pretraining, and the details (tile sizes, what stays in BF16/FP32) are the reusable part.
 
 ### §4 Pre-training: the recipe
+
+> [!DEF] Fill-in-the-middle (FIM)
+> A data transformation for code (and text) training in which a document is cut into prefix, middle and suffix and rearranged so the model learns to generate the missing middle given both sides; PSM means the order prefix, suffix, middle.
 
 | Item | Value in the report | Track lesson |
 |---|---|---|
@@ -3707,6 +4108,9 @@ FP8 training: activations quantised in 1×128 tiles and weights in 128×128 bloc
 SFT on 1.5M instances. Reasoning data came from domain "expert" models trained with SFT and RL, which generated R1-style responses; each problem got two sample types (problem + original response; system prompt + problem + R1 response), and rejection sampling kept concise, correct outputs. Non-reasoning data came from DeepSeek-V2.5 with human verification. Two epochs, cosine LR from \( 5\times10^{-6} \) to \( 1\times10^{-6} \), packed sequences **with** sample masking. RL used GRPO with a rule-based reward (boxed answers, compilers and tests) and a model-based reward model whose training data included the chain of thought behind each preference, to reduce reward hacking.
 
 ### §6 Discussion and limitations
+
+> [!DEF] Speculative decoding
+> An inference speed-up in which a cheap draft (a small model or extra prediction heads) proposes several next tokens, and the large model checks them all in one forward pass, keeping the longest accepted run; the output distribution is unchanged.
 
 MTP's second-token predictions were accepted 85-90% of the time in speculative decoding, giving 1.8× tokens per second. The stated limitation is deployment: the recommended serving unit is large (32 GPUs for prefill, 320 for decoding in their setup).
 
@@ -3809,6 +4213,10 @@ MTP's second-token predictions were accepted 85-90% of the time in speculative d
 
 > [!TLDR]
 > A review deck for the whole track: one-line answers to the questions that come up in research discussions, paper reading groups and interviews about how frontier LLMs are trained, plus a back-of-envelope calculator that reproduces the track's key numbers. Answer each out loud in under 30 seconds before reading the answer; the lesson named in brackets is where to go back if you cannot.
+
+> [!DEF] Back-of-envelope estimate
+> A quick calculation with rounded numbers and one or two simple formulas, aimed at being right to within a factor of about two, used to judge whether a plan or a published claim is plausible before doing detailed work.
+> *Example:* \( 6 \times 7\text{B params} \times 2\text{T tokens} \approx 8\times10^{22} \) FLOPs, so about 5 days on 512 H100s at 40% utilisation.
 
 ## How to use this lesson
 

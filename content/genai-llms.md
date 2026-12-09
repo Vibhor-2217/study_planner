@@ -4,6 +4,20 @@
 > [!TLDR]
 > An LLM is a next-token predictor trained in two phases: **pretraining** (learn the internet, expensive) and **post-training** (learn to be a helpful assistant, cheap). It is then **served** efficiently (inference) and wrapped in **applications** (prompts, RAG, tools, agents). Every lesson in this track slots into one of those four boxes.
 
+> [!DEF] Large language model (LLM)
+> A neural network, usually a transformer with billions of parameters, trained on huge amounts of text to predict the next token given the tokens before it. Generating text means repeating that prediction, appending each chosen token to the input.
+> *Example:* GPT-4o, Claude, Llama 3 and Gemini are LLMs.
+
+> [!DEF] Token
+> The unit of text a language model reads and writes: a whole word, a piece of a word, a punctuation mark or a byte, each mapped to an integer id from a fixed vocabulary.
+> *Example:* "unbelievable" might be split into the three tokens "un", "believ", "able".
+
+> [!DEF] Pretraining
+> The first and by far most expensive training phase of an LLM: next-token prediction on trillions of tokens of general text, which gives the model its knowledge of language and the world. The result is a base model that continues text but does not reliably follow instructions.
+
+> [!DEF] Post-training
+> All training done after pretraining to turn a base model into a useful assistant: fine-tuning on example conversations, preference tuning and reinforcement learning. It uses far less compute than pretraining and mainly changes behaviour (format, helpfulness, safety, reasoning style) rather than knowledge.
+
 ## Why this track exists
 
 "Generative AI" means models that produce new samples (text, images, audio, code) from a learned probability distribution, instead of only predicting a label. A classifier answers "is this spam?". A generative model answers "write the next word", over and over.
@@ -27,6 +41,9 @@ Every production LLM goes through the same pipeline. Keep this map in your head;
 ```
 
 Pretraining is where almost all compute goes and where knowledge is acquired. Post-training is comparatively cheap and shapes behaviour: following instructions, refusing, reasoning, formatting.
+
+> [!DEF] Inference
+> Running an already-trained model to get outputs, as opposed to training it. For an LLM this means processing the prompt and then generating the answer token by token; its cost is paid on every request, for the whole life of the product.
 
 Inference is where most of the cost of a deployed product goes over its lifetime. Applications are where most engineers work day to day.
 
@@ -129,6 +146,20 @@ This track trains all three. Numeric back-of-envelope skills are the rarest and 
 > [!TLDR]
 > A language model assigns a probability to text by predicting one token at a time: \( P(x_1..x_T) = \prod_t P(x_t \mid x_{<t}) \). The bigram model conditions on just the previous token and is "trained" by counting, yet it already has every moving part of GPT: vocabulary, probability table, cross-entropy loss, perplexity and a sampling loop.
 
+> [!DEF] Language model
+> A model that assigns a probability to any sequence of tokens, in practice by giving, at each position, a probability distribution over which token comes next. Sampling from those distributions one step at a time generates new text.
+
+> [!DEF] Autoregressive generation
+> Producing a sequence one element at a time, where each new element is predicted from all the elements produced so far and then appended to the input for the next step.
+
+> [!DEF] Bigram model
+> The simplest language model: it predicts the next token from only the single previous token, using a table of how often each token follows each other token in the training text.
+> *Example:* if "a" is followed by "b" in every training example, the bigram model gives \( P(b \mid a) = 1 \).
+
+> [!DEF] Perplexity (PPL)
+> A score for a language model on some text: the exponential of the average negative log-probability the model gave to each true next token. It reads as "how many equally likely choices the model was torn between at each step"; lower is better.
+> *Example:* a model that guesses uniformly among 65 characters has perplexity 65.
+
 ## The problem
 
 We want a model that assigns a probability to any piece of text. If it does that well, it has learned grammar, facts and style. And if we can compute probabilities, we can also sample new text.
@@ -171,6 +202,9 @@ Probability of the word `ab` = \( P(a \mid .)\,P(b \mid a)\,P(. \mid b) = \tfrac
 
 ## How it works: the loss
 
+> [!DEF] Cross-entropy loss
+> A loss function for classification and language modelling: the average, over all predictions, of minus the log of the probability the model gave to the correct answer. It is small when the model is confident and right, and grows without limit when the model is confident and wrong. For next-token prediction it is the same number as the average negative log-likelihood (NLL).
+
 We score a model by the average negative log probability it assigns to the true next tokens:
 
 $$
@@ -184,6 +218,9 @@ $$
  "marks":[{"at":[0.5,0.693],"label":"p=0.5 → 0.69"},{"at":[0.0154,4.17],"label":"uniform over 65 chars"}],
  "caption":"Confident and right costs almost nothing; confident and wrong is punished without bound."}
 ```
+
+> [!DEF] Maximum likelihood estimation (MLE)
+> A way to fit a model's parameters: choose the values that make the observed training data as probable as possible under the model. Minimising average negative log-likelihood is exactly this.
 
 Minimising average NLL is exactly the same as minimising cross-entropy between the data and the model. This is the loss every GPT is trained on. Counting and normalising is the maximum-likelihood solution for a bigram table.
 
@@ -210,6 +247,13 @@ Intuition: the effective number of equally likely choices the model is hesitatin
 > A model with bigger tokens has fewer, harder predictions. To compare models with different tokenizers, use bits per byte or bits per character instead: total NLL in bits divided by the number of UTF-8 bytes.
 
 ## From counts to a neural network
+
+> [!DEF] Logits
+> The raw, unnormalised scores a model outputs, one per possible class or token, before they are turned into probabilities. Any real number is allowed; a bigger logit means a more likely option.
+
+> [!DEF] Softmax
+> A function that turns a vector of logits into a probability distribution: exponentiate each score, then divide by the sum of the exponentials, so every output is positive and they add up to 1.
+> *Example:* logits \( [2, 1, 0] \) become probabilities of about \( [0.67, 0.24, 0.09] \).
 
 Now the same bigram model as a neural net. Input token id \( i \), look up row \( i \) of a \( V \times V \) weight matrix \( W \), treat it as logits, softmax, cross-entropy against the true next id. Gradient descent drives \( W_i \) toward the log of the (normalised) counts.
 
@@ -339,6 +383,17 @@ To generate, start from `.`, sample the next token from the row's distribution w
 
 > [!TLDR]
 > Tokenization maps text to integer ids from a fixed vocabulary. Modern LLMs use byte-level **BPE**: start from 256 bytes and repeatedly merge the most frequent adjacent pair. It sets cost (you pay per token), context length, and causes a surprising number of LLM failures (spelling, arithmetic, non-English cost, glitch tokens).
+
+> [!DEF] Tokenization
+> The step that converts text into a sequence of integer token ids (and back again) using a fixed, pre-built vocabulary, so a neural network can process it. The component that does it is called a tokenizer.
+> *Example:* with GPT-4's tokenizer, "Hello world!" becomes three ids, one each for "Hello", " world" and "!".
+
+> [!DEF] Vocabulary
+> The fixed list of all tokens a tokenizer and model know, each with an integer id. Its size \( V \) sets the number of rows in the model's embedding table and the number of outputs at each prediction step.
+
+> [!DEF] Byte pair encoding (BPE)
+> A tokenizer-training algorithm that starts with single characters or bytes and repeatedly adds a new token for the most frequent adjacent pair in the training text, until the vocabulary reaches a chosen size. Common words end up as single tokens; rare words are split into pieces.
+> *Example:* if "t" followed by "h" is the most common pair, BPE adds "th" as a new token.
 
 ## The problem
 
@@ -554,6 +609,19 @@ print([enc.decode([i]) for i in ids])          # see each token's text piece
 > [!TLDR]
 > An embedding table turns each token id into a learned vector. Attention by itself ignores order, so position must be injected: GPT-2 adds learned position vectors, the 2017 Transformer added sinusoids, and almost every modern LLM uses **RoPE**, which rotates queries and keys so that attention scores depend only on the *relative* distance between tokens.
 
+> [!DEF] Embedding
+> A learned vector of real numbers that represents a discrete item (here a token id) so a neural network can compute with it. Training places items used in similar ways at nearby points in this vector space.
+> *Example:* in GPT-2 small every token id maps to a vector of 768 numbers.
+
+> [!DEF] Embedding table
+> A trainable matrix with one row per vocabulary entry, shape \( (V, d) \); looking up row \( i \) gives token \( i \)'s embedding. It is the first layer of a transformer.
+
+> [!DEF] Positional encoding
+> Extra information added to a transformer so it can tell where each token sits in the sequence, because attention on its own ignores order. It can be a learned or fixed vector added to each token's embedding, a rotation (RoPE) or a bias on attention scores (ALiBi).
+
+> [!DEF] Rotary position embedding (RoPE)
+> A positional encoding that, inside every attention layer, rotates each 2-D pair of the query and key vectors by an angle proportional to the token's position. As a result, the match score between two tokens depends only on how far apart they are, not on their absolute positions.
+
 ## The problem
 
 Token ids are arbitrary integers; id 500 is not "bigger" than id 499 in any meaningful way. We need vectors where similar tokens are close. And attention, as we will see, is blind to order: shuffle the input tokens and each token's output is the same, just shuffled. We must inject position.
@@ -581,9 +649,15 @@ An embedding table is a matrix \( E \) of shape \( (V, d_{\text{model}}) \). Tok
 
 The rows are learned by backprop like any other weight. You already know this from word2vec-style embeddings; in a transformer they are simply the first layer.
 
+> [!DEF] Weight tying
+> Using one and the same matrix both as the input embedding table and (transposed) as the final output layer that turns the model's last vector into vocabulary logits. It saves \( V \times d \) parameters.
+
 Many models tie the input embedding and output projection (the "unembedding") to the same matrix. GPT-2 does this. It saves \( V \times d \) parameters: for GPT-2 small, \( 50{,}257 \times 768 \approx 38.6 \)M of its 124M parameters. Large modern models (Llama 2/3 7B+) usually do not tie; small ones (Gemma, Llama 3.2 1B/3B) do.
 
 ## Why attention needs positions
+
+> [!DEF] Permutation equivariance
+> A property of a function on a list: shuffling the inputs shuffles the outputs in exactly the same way and changes nothing else. A permutation-equivariant layer therefore cannot tell what order its inputs came in.
 
 Self-attention computes weighted sums over a set. Without position information, "dog bites man" and "man bites dog" produce the same bag of vectors. Formally attention is permutation-equivariant: permuting the inputs permutes the outputs the same way. Causal masking leaks a little order information, but explicit positions work far better.
 
@@ -756,9 +830,21 @@ ALiBi (Press et al., "Train Short, Test Long", 2022) adds no embedding at all. I
 > [!TLDR]
 > Self-attention lets every token build a new representation as a weighted average of other tokens' **values**, where the weights come from how well its **query** matches their **keys**: \( \operatorname{softmax}(QK^\top/\sqrt{d_k} + M)\,V \). The \( \sqrt{d_k} \) keeps softmax trainable; the causal mask \( M \) stops tokens seeing the future. Cost is \( O(T^2) \) in sequence length.
 
+> [!DEF] Self-attention
+> A neural-network layer in which every token in a sequence computes its new representation as a weighted average of information from the tokens in that same sequence, with the weights computed from the tokens' contents. It lets any token read directly from any other in one step.
+
+> [!DEF] Query, key and value (Q, K, V)
+> Three vectors that attention computes from each token with three learned matrices. The query says what this token is looking for, the key advertises what a token offers to be matched against, and the value is the information a token passes on if it is attended to.
+
+> [!DEF] Scaled dot-product attention
+> The standard attention formula: score every query against every key with a dot product, divide by \( \sqrt{d_k} \) (the square root of the key length), turn each row of scores into weights with softmax, and output the weighted sum of the values: \( \operatorname{softmax}(QK^\top/\sqrt{d_k})V \).
+
 ## The problem
 
 In the bigram model each token only sees itself. To predict well, a token needs information from earlier tokens, and which earlier tokens matter depends on content. In "The animal didn't cross the street because it was too tired", "it" needs "animal", not "street".
+
+> [!DEF] Recurrent neural network (RNN)
+> A sequence model that reads tokens one at a time and carries a single fixed-size hidden-state vector from each step to the next, so everything known about the past must fit in that one vector.
 
 RNNs pass information through a single hidden state, step by step, which bottlenecks and forgets. Attention (Bahdanau et al., 2014; made the whole architecture in Vaswani et al., "Attention Is All You Need", 2017) lets every token directly read from every earlier token, with learned, data-dependent weights.
 
@@ -806,6 +892,9 @@ $$
 > With \( d_k = 128 \) unscaled scores have standard deviation about 11. Softmax of numbers that spread out is nearly one-hot, and its Jacobian \( \operatorname{diag}(p) - pp^\top \) is nearly zero when \( p \) is one-hot, so gradients vanish and learning stalls. Dividing by \( \sqrt{d_k} \) restores unit variance and keeps softmax in a soft, trainable regime.
 
 ## The causal mask
+
+> [!DEF] Causal mask
+> A matrix added to attention scores that sets every score from a token to any later token to minus infinity, so after softmax each token gives zero weight to the future and can only use itself and earlier tokens.
 
 A language model predicts token \( t+1 \) from tokens \( 1..t \). During training we process all positions in parallel, so we must stop position \( i \) from peeking at \( j > i \). Setting those scores to \( -\infty \) before softmax gives them weight exactly 0.
 
@@ -883,9 +972,12 @@ print(out.round(3))    # [[1,0],[.33,1.34],[1.759,2.007]]
 
 ## Properties worth knowing
 
+> [!DEF] Cross-attention
+> Attention where the queries come from one sequence and the keys and values come from a different one, such as a decoder reading an encoder's output or text tokens reading image features.
+
 - Cost: the score matrix is \( T \times T \), so time scales as \( O(T^2 d) \) and naive memory as \( O(T^2) \). Doubling context quadruples attention work. This drives the efficient-attention lesson.
 - Parallel: all positions are computed at once in training, unlike an RNN. This is the main reason transformers train so fast on GPUs.
-- Self vs cross attention: self-attention takes Q, K, V from the same sequence. Cross-attention takes Q from one sequence (decoder) and K, V from another (encoder output), as in the seq2seq attention you already know.
+- Self vs cross attention: self-attention takes Q, K, V from the same sequence. Cross-attention takes Q from one sequence (decoder) and K, V from another (encoder output), as in encoder-decoder translation models.
 - Attention is a soft, differentiable dictionary lookup. With one-hot weights it would be a hard lookup.
 
 ## Pitfalls
@@ -966,6 +1058,15 @@ print(out.round(3))    # [[1,0],[.33,1.34],[1.759,2.007]]
 > [!TLDR]
 > Multi-head attention runs \( h \) small attention heads in parallel, each with its own Q, K, V projections into a \( d = C/h \) subspace, then concatenates them and mixes with \( W_O \). Same parameters (\( 4C^2 \)) and roughly the same compute as one big head, but many independent "where to look" patterns per token. Mastering the \( (B,T,C) \to (B,h,T,d) \) reshape is half of reading any transformer code.
 
+> [!DEF] Multi-head attention (MHA)
+> Running several independent attention operations ("heads") side by side on the same tokens, each with its own smaller query, key and value projections, then joining their outputs and mixing them with one more learned matrix. Each head can learn a different pattern of which tokens to look at.
+
+> [!DEF] Attention head
+> One of the parallel attention operations inside a multi-head attention layer: it has its own query, key and value matrices of width \( d = C/h \) and produces one attention weight pattern per token.
+
+> [!DEF] Output projection (W_O)
+> The learned \( C \times C \) matrix applied after the heads' outputs are concatenated; it mixes what the different heads found and maps the result back to the model's width.
+
 ## The problem
 
 One attention head produces one set of weights per token: one notion of "what is relevant". But a token needs several kinds of information at once: the subject of the verb, the previous word, the matching bracket, the current topic.
@@ -974,8 +1075,14 @@ Multi-head attention runs several smaller attention operations in parallel, each
 
 ## Intuition
 
+> [!DEF] Residual stream
+> The per-token vector that flows through a transformer from the embedding to the output. Every attention and MLP sublayer reads it and adds its own result back onto it, so it acts as a shared communication channel between layers.
+
 > [!ANALOGY]
 > Think of a committee. Each head is a specialist that reads the same sentence looking for a different relation: one tracks the previous word, one finds the subject, one matches brackets. Their reports are stapled together (concatenation) and an editor (\( W_O \)) writes the combined summary back into the residual stream.
+
+> [!DEF] Induction head
+> An attention head that, on seeing a token that occurred earlier, attends to the token that followed the earlier occurrence and copies it forward, so the pattern "A B ... A" predicts "B". It is a key mechanism behind in-context learning.
 
 Interpretability research has found real examples: "previous token" heads and "induction" heads that complete repeated patterns ([A][B] ... [A] → predict [B]) (Olsson et al., "In-context Learning and Induction Heads", Anthropic, 2022). Most heads are not cleanly interpretable, so do not overclaim.
 
@@ -1162,6 +1269,19 @@ Concatenation just stacks the head outputs side by side. \( W_O \) lets the mode
 > [!TLDR]
 > A transformer is one block repeated N times: `x = x + Attn(Norm(x))` (tokens communicate) then `x = x + MLP(Norm(x))` (each token computes). Residual connections give gradients a highway, pre-norm keeps deep stacks stable, and the MLP holds about two-thirds of the parameters. One block has about \( 12C^2 \) weights, which lets you size any GPT on the spot.
 
+> [!DEF] Transformer
+> A neural-network architecture for sequences built from a stack of identical blocks, each combining self-attention (tokens exchange information) with a small per-token feed-forward network. It processes all positions in parallel and is the architecture behind essentially all modern LLMs.
+
+> [!DEF] Transformer block
+> The repeated unit of a transformer: a normalisation, a multi-head attention sublayer and a residual add, followed by another normalisation, an MLP sublayer and a residual add. A model is the same block stacked N times with different weights in each copy.
+
+> [!DEF] Residual connection
+> A shortcut that adds a layer's input to its output, \( x + f(x) \), so the layer only has to learn a correction. It gives gradients a direct path back to early layers, which makes very deep networks trainable.
+
+> [!DEF] Layer normalization (LayerNorm)
+> An operation that rescales one token's vector so its features have mean 0 and variance 1, then applies a learned per-feature scale and shift. It uses only that one vector, never other examples in the batch, and keeps activations at a stable size through deep stacks.
+> *Example:* \( [2, 4, 6] \) becomes about \( [-1.22, 0, 1.22] \) before the learned scale and shift.
+
 ## The problem
 
 Attention mixes information across tokens but is mostly linear in the values: a weighted average. We also need per-token nonlinear computation, a way to stack dozens of layers without gradients vanishing, and stable activation scales. The transformer block packages all of this into one repeatable unit.
@@ -1193,6 +1313,9 @@ x = x + MLP(LayerNorm(x))           # compute within each token
 ```
 
 ### The MLP (feed-forward network)
+
+> [!DEF] Multilayer perceptron (MLP)
+> A small neural network made of fully connected (linear) layers with a nonlinear function between them. In a transformer it is also called the feed-forward network (FFN) and is applied to each token's vector separately, with the same weights for every position.
 
 Applied to each token independently: `Linear(C, 4C) -> GELU -> Linear(4C, C)`. The 4× expansion is a convention from the original paper.
 
@@ -1230,6 +1353,9 @@ $$
 
 Worked example: \( x = [2, 4, 6] \). Mean 4, variance \( (4 + 0 + 4)/3 = 2.667 \), std 1.633. Normalised: \( [-1.225, 0, 1.225] \) before \( \gamma \) and \( \beta \).
 
+> [!DEF] RMSNorm
+> A cheaper variant of LayerNorm that skips subtracting the mean: it divides each token's vector by its root mean square (the square root of the average squared feature) and then applies a learned per-feature scale.
+
 Llama-family models use RMSNorm (Zhang and Sennrich, 2019): skip the mean subtraction and \( \beta \), divide by the root mean square \( \sqrt{\tfrac{1}{C}\sum_i x_i^2 + \epsilon} \). Cheaper, and works as well in practice. For \( [2, 4, 6] \): RMS = 4.32, output \( [0.463, 0.926, 1.389] \).
 
 ### Pre-norm vs post-norm
@@ -1252,6 +1378,9 @@ GPT-2 and nearly all modern LLMs use pre-norm: normalise the input to each subla
 > Rule of thumb for big models: \( N_{\text{params}} \approx 12 N_{\text{layers}} C^2 \). Llama 2 7B: \( 12 \cdot 32 \cdot 4096^2 = 6.4 \)B, plus 0.13B embeddings and 0.13B untied head ≈ 6.7B, matching its true 6.74B (its SwiGLU width 11008 makes the MLP \( 8.06C^2 \), a hair over \( 8C^2 \)).
 
 ## Encoder, decoder, encoder-decoder
+
+> [!DEF] Decoder-only transformer
+> A transformer whose every attention layer uses a causal mask, so each token sees only earlier tokens; it is trained to predict the next token and generates text left to right. GPT, Llama and Claude-style models are decoder-only. An encoder-only model (like BERT) drops the mask so every token sees the whole input.
 
 | | Encoder-only | Decoder-only | Encoder-decoder |
 |---|---|---|---|
@@ -1354,6 +1483,16 @@ Whether decoder-only is fundamentally better or just won through momentum and en
 > [!TLDR]
 > Everything so far fits in about 100 lines of PyTorch: embeddings + positions, N pre-norm blocks, a final norm and a linear head, trained with cross-entropy on inputs shifted by one. This is Karpathy's nanoGPT on tiny Shakespeare (10.8M parameters, val loss ≈ 1.48). Learn the code well enough to rewrite it from memory; every frontier LLM is this program plus scale and engineering.
 
+> [!DEF] Generative pre-trained transformer (GPT)
+> A decoder-only transformer language model, pretrained to predict the next token and used to generate text by sampling one token at a time. The name comes from OpenAI's GPT series but now describes the whole family of such models.
+
+> [!DEF] Context window
+> The maximum number of tokens a model can take as input at once (called `block_size` in nanoGPT). Tokens beyond it must be dropped or summarised before the model can see them.
+> *Example:* this lesson's model has a 256-character context window; GPT-2 has 1,024 tokens.
+
+> [!DEF] Training loop
+> The repeated cycle that fits a neural network: take a batch of data, run the model forward to get a loss, backpropagate to get gradients, let the optimiser update the weights, and repeat thousands of times.
+
 ## The goal
 
 Put every previous lesson together in about 100 lines: a character-level GPT trained on tiny Shakespeare (about 1.1M characters, 65 unique characters). This mirrors Karpathy's "Let's build GPT" video and nanoGPT. Type it yourself in Colab with a GPU runtime.
@@ -1373,11 +1512,17 @@ Put every previous lesson together in about 100 lines: a character-level GPT tra
  "caption":"Ids in, one distribution over the next token per position out. Loss compares each position's logits with the next id."}
 ```
 
+> [!DEF] AdamW
+> The standard optimiser for training transformers: a gradient-descent variant that gives each weight its own adaptive step size using running averages of its recent gradients and squared gradients (Adam), plus weight decay applied directly to the weights rather than mixed into the gradient.
+
 ```diagram
 {"type":"cycle","title":"One training step","center":"5000 steps","items":["get_batch: x, y = x shifted",{"label":"forward → logits (B,T,V)","hl":true},"cross-entropy vs y","backward","AdamW step"]}
 ```
 
 ## In code: the full program
+
+> [!DEF] Dropout
+> A regularisation technique that, during training only, sets a random fraction of a layer's activations to zero at each step (and scales up the rest), so the network cannot rely on any single unit. It is switched off at evaluation time.
 
 ```python
 import torch
@@ -1523,6 +1668,9 @@ Initial loss should be close to \( \ln 65 = 4.17 \). If it is much higher, the i
  "caption":"A fast drop (learning character frequencies and words), then a slow grind; a widening train/val gap is overfitting."}
 ```
 
+> [!DEF] Overfitting
+> When a model fits the noise and quirks of its training data as well as the real pattern, so its training loss keeps falling while its loss on unseen (validation) data stops improving or rises.
+
 Train loss falling while validation loss rises means overfitting: raise dropout, shrink the model, or stop earlier.
 
 ## What nanoGPT adds on top
@@ -1604,6 +1752,20 @@ To reproduce GPT-2 124M, nanoGPT adds: GPT-2 BPE tokenizer, weight tying, scaled
 > [!TLDR]
 > Pretraining is next-token prediction on 10–40 trillion carefully filtered tokens. Its cost is \( C \approx 6ND \) FLOPs, its memory is ~16 bytes per parameter with Adam, and its outcome is predictable: loss falls as a power law in compute. Chinchilla (2022) said use about 20 tokens per parameter; modern models deliberately over-train smaller models because inference, not training, dominates lifetime cost.
 
+> [!DEF] Floating-point operation (FLOP)
+> One basic arithmetic operation (an add or a multiply) on real numbers stored in floating-point format. Training and inference costs are counted in FLOPs; hardware speed is quoted in FLOP/s (FLOPs per second).
+> *Example:* a multiply-add counts as 2 FLOPs.
+
+> [!DEF] Scaling law
+> An empirical formula that predicts a model's loss from its size, its amount of training data or its training compute. For LLMs loss falls as a smooth power law in each, which lets teams forecast a big run from small ones.
+
+> [!DEF] Compute-optimal training
+> Choosing model size and number of training tokens to get the lowest loss for a fixed compute budget. The Chinchilla study (2022) found this means growing both together, at about 20 training tokens per parameter.
+
+> [!DEF] Over-training
+> Deliberately training a model on many more tokens than the compute-optimal amount, accepting a worse loss per training FLOP to get a smaller model that is cheaper to run for every user request.
+> *Example:* Llama 3 8B saw about 15T tokens, roughly 1,900 per parameter instead of 20.
+
 ## The problem
 
 Your tiny Shakespeare GPT has 10M parameters and saw 1M characters. Frontier models have hundreds of billions of parameters and see 10–40 trillion tokens. What changes at that scale is mostly not the architecture; it is data engineering, compute budgeting, and stability.
@@ -1639,9 +1801,15 @@ Training FLOPs are approximately \( C \approx 6ND \), where \( N \) is parameter
 > [!MATH] Where the 6 comes from
 > Forward pass: every weight takes part in one multiply-add per token = 2 FLOPs, so \( 2N \) per token. Backward pass: for each layer you need the gradient with respect to its input (one matmul, \( 2N \)) and with respect to its weights (another, \( 2N \)), so \( 4N \). Total \( 6N \) per token, \( 6ND \) per run. Attention's \( T^2 \) term adds about \( 6 \cdot n_{\text{layer}} \cdot T \cdot C \) per token, small unless \( T \) is large compared with \( C \).
 
+> [!DEF] Model FLOPs utilisation (MFU)
+> The fraction of a chip's advertised peak FLOP/s that a training run actually spends on the model's useful math; the rest is lost to memory traffic, communication and idle time.
+
 Worked example: a 7B model on 2T tokens needs \( 6 \times 7\times10^9 \times 2\times10^{12} = 8.4\times10^{22} \) FLOPs. An A100 peaks at 312 TFLOP/s in bf16; real training achieves perhaps 40% (model FLOPs utilisation, MFU), so about \( 1.25\times10^{14} \) FLOP/s. Time = \( 8.4\times10^{22} / 1.25\times10^{14} = 6.7\times10^8 \) GPU-seconds, about 187,000 GPU-hours. Meta reported 184,320 GPU-hours for Llama 2 7B. Back-of-envelope works.
 
 ## Memory for training
+
+> [!DEF] Mixed-precision training
+> Training with most of the math and stored tensors in a 16-bit number format (bf16 or fp16) for speed and memory, while keeping a 32-bit copy of the weights and optimiser state so small updates are not lost to rounding.
 
 Mixed-precision training with Adam stores about 16 bytes per parameter: 2 (bf16 weights) + 2 (bf16 grads) + 4 (fp32 master weights) + 4 + 4 (Adam first and second moments). A 7B model needs about 112 GB before activations. That is why training is sharded across GPUs.
 
@@ -1665,6 +1833,9 @@ Mixed-precision training with Adam stores about 16 bytes per parameter: 2 (bf16 
 Frontier runs combine all of these ("3D/4D parallelism"), plus sequence/context parallelism for long sequences and expert parallelism for mixture-of-experts.
 
 ## Loss curves and stability
+
+> [!DEF] Learning-rate schedule
+> A rule for changing the optimiser's step size during training. LLMs typically use warmup (ramp up from near zero over the first steps so early updates are not destructive) followed by decay (shrink the step size toward the end so the weights settle).
 
 A healthy curve drops fast, then follows a slow power-law decline. Standard recipe: linear learning-rate warmup (a few thousand steps), then cosine or linear decay, AdamW, gradient clipping at 1.0, bf16.
 
@@ -1786,11 +1957,27 @@ Schaeffer et al. (2023, "Are Emergent Abilities of Large Language Models a Mirag
 > [!TLDR]
 > Vanilla transformers waste memory traffic (the \( T \times T \) matrix), KV-cache space (one K/V per head) and compute (every parameter for every token). FlashAttention fixes the first exactly, GQA/MQA/MLA shrink the cache, sliding windows cap per-token cost, and mixture-of-experts decouples total parameters from active compute. Almost every 2024–2025 frontier model uses all of these.
 
+> [!DEF] Key-value cache (KV cache)
+> Memory that stores the attention keys and values already computed for every earlier token (in every layer) while a model generates text, so each new token only computes its own and reuses the rest instead of reprocessing the whole prompt.
+
+> [!DEF] FlashAttention
+> An exact implementation of attention for GPUs that processes queries, keys and values in small tiles held in fast on-chip memory, never writing the full \( T \times T \) score matrix to main GPU memory. It gives the same result as ordinary attention, faster and with memory linear in sequence length.
+
+> [!DEF] Grouped-query attention (GQA)
+> A variant of multi-head attention in which query heads are split into groups and each group shares a single key head and value head. It shrinks the KV cache by the group size with little quality loss; multi-query attention (MQA) is the extreme case of one shared key/value head.
+
+> [!DEF] Mixture of experts (MoE)
+> A layer that replaces one MLP with many "expert" MLPs plus a small router network that sends each token to only a few of them (often 2 to 8). The model can hold many parameters while spending the compute of only the experts each token uses.
+> *Example:* Mixtral 8x7B has about 47B parameters but uses about 13B per token.
+
 ## The problem
 
 Vanilla attention has two costs that grow badly. Compute and memory for the \( T \times T \) score matrix grow as \( T^2 \). And at inference, the KV cache grows with \( T \) and with the number of heads. Separately, dense models pay for every parameter on every token. This lesson covers the main fixes used in real models.
 
 ## FlashAttention: IO-aware exact attention
+
+> [!DEF] High-bandwidth memory (HBM)
+> The main memory of a modern GPU: tens of gigabytes of stacked DRAM next to the chip, fast by normal standards but roughly ten times slower to read than the small on-chip SRAM where computation actually happens.
 
 Key insight: attention on GPUs is limited by memory traffic, not arithmetic. A GPU has small, fast on-chip SRAM (tens of MB in total) and large, slower HBM (tens of GB). Naive attention writes the full \( T \times T \) score matrix to HBM, reads it back for softmax, writes again, reads for the multiply by V.
 
@@ -1851,6 +2038,9 @@ DeepSeek's Multi-head Latent Attention (MLA, DeepSeek-V2, 2024) goes further, ca
 
 ## Sliding-window attention
 
+> [!DEF] Sliding-window attention
+> Causal attention restricted so each token sees only the most recent \( W \) tokens instead of the whole prefix, making the cost per token fixed rather than growing with sequence length.
+
 Each token attends only to the previous \( W \) tokens (Mistral 7B used \( W = 4096 \)). Cost per token becomes \( O(W) \) instead of \( O(T) \), and the KV cache can be a rolling buffer.
 
 ```diagram
@@ -1894,6 +2084,9 @@ Costs: all experts must sit in memory, so serving needs lots of VRAM. Training n
 > \( f_i \) is not differentiable (it comes from argmax), but \( P_i \) is, so gradients push probability away from overloaded experts. When routing is uniform, \( f_i = P_i = 1/E \) and \( E \sum_i \tfrac{1}{E^2} = 1 \), its minimum under balanced routing; \( \alpha \approx 10^{-2} \).
 
 ## Long-context techniques
+
+> [!DEF] State-space model (SSM)
+> A sequence model that, like an RNN, keeps a fixed-size state and updates it once per token, but with a structured linear update that can also be computed in parallel during training. Its cost grows linearly with length instead of quadratically. Mamba is the best-known example.
 
 - RoPE scaling (position interpolation, NTK-aware, YaRN) plus fine-tuning on long documents.
 - Ring attention and context parallelism: split the sequence across GPUs, passing K/V blocks around a ring.
@@ -1984,12 +2177,28 @@ Long context is not the same as using it well. "Lost in the middle" (Liu et al.,
 > [!TLDR]
 > Long context hits three walls: **positions** the model never saw (fixed by RoPE scaling: Position Interpolation, NTK-aware, YaRN), **cost** (quadratic attention and a KV cache that grows linearly; fixed by FlashAttention, GQA/MLA, sliding windows, context parallelism) and **effective use** (models ignore the middle of long prompts). Attention sinks explain why streaming with a sliding window breaks and how keeping 4 initial tokens fixes it.
 
+> [!DEF] Context extension
+> Adapting a model pretrained on sequences of one length so it works on much longer inputs, usually by rescaling its position encoding and briefly continuing training on long documents.
+> *Example:* Llama 3.1 was extended from 8K to 128K tokens.
+
+> [!DEF] Position interpolation (PI)
+> A context-extension method for RoPE models that divides every token position by the extension factor \( s \), so positions up to \( s \) times the trained length map back into the range of angles seen in training, at the cost of squeezing nearby positions closer together.
+
+> [!DEF] YaRN
+> A RoPE context-extension method ("Yet another RoPE extensioN") that rescales each rotation frequency differently: fast-rotating pairs are left alone, slow pairs that never completed a turn in training are fully interpolated, those in between get a blend, and attention scores are sharpened slightly with a temperature.
+
+> [!DEF] Attention sink
+> A token, typically the first in the sequence, on which attention heads learn to park surplus attention weight when nothing else is relevant, because softmax weights must add up to 1. Removing it from the cache disrupts the whole model.
+
 ## The problem
+
+> [!DEF] Prefill
+> The first phase of LLM inference, in which the whole prompt is processed in one parallel forward pass to build the KV cache and produce the first output token. It is compute-heavy, while the token-by-token decode phase that follows is limited by memory bandwidth.
 
 A model pretrained on 4K–8K-token sequences is asked to read a 100K-token codebase. Three things go wrong:
 
 1. **Out-of-distribution positions.** With RoPE, the slow "clock hands" reach angles never seen in training; attention scores for far-apart tokens become garbage and perplexity explodes.
-2. **Cost.** Prefill attention is \( O(T^2) \); the KV cache is \( O(T) \) per sequence and quickly exceeds the weights (Llama 3 8B: 128 KiB/token × 128K tokens = 16 GiB per sequence).
+2. **Cost.** Prefill attention is \( O(T^2) \); the KV cache is \( O(T) \) per sequence and at long context rivals the weights themselves (Llama 3 8B: 128 KiB/token × 128K tokens = 16 GiB for one sequence, about the size of the 16 GB of bf16 weights), so serving even two long sequences at once needs more memory for the cache than for the model.
 3. **Effective context.** Even when it "works", models find a needle easily but struggle to reason over many scattered facts, and use the middle of the prompt worst.
 
 ## The intuition: clocks that never completed a turn
@@ -2079,6 +2288,9 @@ Keeping just 4 initial tokens plus a recent window restores stable perplexity. P
  "caption":"A U-shape: facts at the start or end are used; facts in the middle can do worse than giving the model no documents at all."}
 ```
 
+> [!DEF] Effective context length
+> The longest input on which a model still performs a task well, as opposed to the advertised maximum it accepts without error. It is measured with tasks that need information spread across the whole input.
+
 Benchmarks to know: needle-in-a-haystack (easy, mostly saturated); RULER (NVIDIA, 2024: multi-needle, tracing, aggregation; most models' effective length was well under the advertised one); NoLiMa (2025: needles without literal keyword overlap, where performance drops sharply with length); LongBench v2, HELMET, Michelangelo for multi-hop reasoning over long inputs.
 
 ## Pitfalls
@@ -2158,6 +2370,19 @@ Benchmarks to know: needle-in-a-haystack (easy, mostly saturated); RULER (NVIDIA
 > [!TLDR]
 > Encoder models (BERT and descendants) use **bidirectional** attention and are pretrained by **masked language modelling**: hide ~15% of tokens and predict them from both sides. They do not generate text, but they are the workhorses for classification, NER, reranking and, after **contrastive fine-tuning**, the embedding models behind semantic search and RAG. Bi-encoders embed texts separately for fast search; cross-encoders read a query–document pair together for accurate reranking.
 
+> [!DEF] Encoder-only model
+> A transformer with no causal mask, so every token attends to every other token in the input, both left and right. It turns text into context-aware vectors for understanding tasks rather than generating text. BERT is the classic example.
+
+> [!DEF] Masked language modelling (MLM)
+> A pretraining task in which some input tokens (about 15% in BERT) are hidden or corrupted and the model must predict the originals using the words on both sides.
+> *Example:* from "the [MASK] sat on the mat" the model should predict "cat".
+
+> [!DEF] Embedding model
+> A model that maps a whole piece of text (a query, sentence or document) to a single fixed-length vector, trained so that texts with similar meaning get vectors pointing in similar directions. It is the engine of semantic search and RAG retrieval.
+
+> [!DEF] Contrastive learning
+> A training method that uses pairs of examples: it pulls the vectors of matching pairs (such as a question and its answer) together and pushes non-matching ones apart, rather than predicting labels.
+
 ## The problem
 
 A decoder's token only sees the past. For understanding tasks ("is this review positive?", "which span answers the question?", "are these two sentences about the same thing?") every token should see the whole input. And search needs one fixed vector per text, computed once and compared by cosine similarity, which a generative model does not naturally provide.
@@ -2200,6 +2425,9 @@ BERT also used next-sentence prediction (NSP): given two segments A and B (marke
 
 ### Fine-tuning heads
 
+> [!DEF] Fine-tuning
+> Continuing to train an already-trained model on a smaller, task-specific dataset, usually with a small learning rate, so it adapts to a new task while keeping what it learned before. Often a small new output layer (a "head") is added for the task.
+
 - **Sequence classification**: a linear layer on the final `[CLS]` vector (sentiment, intent, NLI).
 - **Token classification**: a linear layer on every token's vector (NER, PII tagging).
 - **Span extraction**: two vectors score each token as start or end of the answer (SQuAD-style QA).
@@ -2232,6 +2460,12 @@ Sentence-BERT (Reimers and Gurevych, 2019) introduced siamese fine-tuning of BER
 > The other \( B - 1 \) documents in the batch are free negatives, which is why embedding models are trained with very large batches (thousands to tens of thousands). The temperature \( \tau \) (typically 0.01–0.05) sharpens the softmax so the model is pushed hard on near-misses. At initialisation the loss is about \( \ln B \).
 
 ## Bi-encoder vs cross-encoder
+
+> [!DEF] Bi-encoder
+> A retrieval setup in which the query and each document are encoded separately into one vector each, and relevance is the similarity of the two vectors. Document vectors can be computed once in advance, so search over millions is fast.
+
+> [!DEF] Cross-encoder
+> A model that reads a query and a document together as one input and outputs a relevance score, letting every query token attend to every document token. It is more accurate than a bi-encoder but must run once per query–document pair, so it is used to rerank a short list.
 
 ```diagram
 {"type":"flow","title":"Two ways to score relevance","gap":[180,86],"nodes":[
@@ -2332,6 +2566,19 @@ A middle ground is **late interaction** (ColBERT, Khattab and Zaharia, 2020): ke
 > [!TLDR]
 > The model only gives you a probability distribution over the next token; **decoding** decides which token you actually get. Greedy and beam search maximise probability (good for translation, bad for open text); **temperature** reshapes the distribution, and **top-k / top-p / min-p** cut off the unreliable tail before sampling. The same weights can look dull, brilliant or broken depending on these few lines of code.
 
+> [!DEF] Decoding strategy
+> The rule that turns a model's next-token probability distribution into the token actually emitted, step after step. It runs outside the model and changes no weights.
+> *Example:* greedy decoding, beam search and temperature sampling with top-p are decoding strategies.
+
+> [!DEF] Temperature (sampling)
+> A number \( T > 0 \) that every logit is divided by before softmax. Values below 1 make the distribution peakier (more predictable output), values above 1 flatten it (more varied output); the ranking of tokens never changes.
+
+> [!DEF] Top-k sampling
+> Sampling the next token only from the \( k \) highest-probability tokens, after setting all others to zero probability and rescaling the survivors to sum to 1.
+
+> [!DEF] Top-p sampling (nucleus sampling)
+> Sampling the next token only from the smallest set of most-likely tokens whose probabilities add up to at least \( p \) (for example 0.9), rescaled to sum to 1. The set is small when the model is confident and large when it is unsure.
+
 ## The problem
 
 The model outputs logits: one score per vocabulary token. Turning those into text requires a decoding strategy. The same model can be boring, creative, repetitive or incoherent depending only on this choice.
@@ -2373,9 +2620,15 @@ Context: "The cat sat on the". Five candidate tokens with logits:
 
 ## Greedy decoding
 
+> [!DEF] Greedy decoding
+> Always choosing the single most probable next token at each step, with no randomness. It is fast and deterministic but often bland or repetitive for long text.
+
 Always take the argmax: "mat". Deterministic and cheap. Fine for short factual answers and code. For long open-ended text it tends to loop and produce bland, repetitive output, because the single most likely continuation at each step is not the most likely or most interesting whole sequence.
 
 ## Beam search
+
+> [!DEF] Beam search
+> A deterministic decoding method that keeps the \( B \) highest-scoring partial outputs (the "beam") at every step, extends each by every possible next token, and again keeps the best \( B \), returning the highest-probability complete sequence at the end.
 
 Keep the B best partial sequences by total log-probability. At each step expand each with all tokens, keep the top B overall. Ends with the highest-scoring complete sequence, usually with a length penalty so short outputs are not unfairly favoured.
 
@@ -2434,6 +2687,9 @@ Keep only the k most likely tokens, renormalise, sample. With k = 2: mat `0.591 
 Keep the smallest set of tokens whose cumulative probability reaches p, renormalise, sample. With p = 0.9 at T = 1, cumulative sums are 0.591, 0.809, 0.941. We need three tokens to reach 0.9: mat 0.629, sofa 0.231, floor 0.140. "moon" and "car" are cut.
 
 The set adapts: when the model is confident, the nucleus may be one token; when uncertain, many. Typical chat settings: T around 0.7-1.0 with p around 0.9-0.95.
+
+> [!DEF] Min-p sampling
+> A truncation rule that keeps only tokens whose probability is at least a fixed fraction (for example 0.1) of the most likely token's probability, then samples from them. The cut-off rises when the model is confident and falls when it is unsure.
 
 Min-p is a newer variant: keep tokens whose probability is at least a fraction (say 0.1) of the top token's probability. It scales with confidence and is popular in local-model tools.
 
@@ -2571,6 +2827,18 @@ The `cum - probs > top_p` condition keeps the token that crosses the threshold, 
 > [!TLDR]
 > LLM inference has two phases: **prefill** (read the prompt in one parallel, compute-bound pass) and **decode** (one token at a time, bound by memory bandwidth). The **KV cache** stores every past token's keys and values so decode never recomputes them; its size, \( 2 \cdot L \cdot h_{kv} \cdot d_{head} \cdot T \cdot \text{bytes} \), is what limits how many users a GPU can serve. Serving engines (vLLM, SGLang, TensorRT-LLM) win with continuous batching, paged KV memory, prefix caching and speculative decoding.
 
+> [!DEF] Decode phase
+> The second phase of LLM inference, after prefill: the model generates the answer one token per forward pass, each step reading all the weights and the KV cache from memory to do relatively little arithmetic, so its speed is limited by memory bandwidth.
+
+> [!DEF] Continuous batching
+> A serving technique that schedules requests at the level of individual decode steps: finished sequences leave the batch and waiting requests join it at every step, instead of the whole batch waiting for its longest request.
+
+> [!DEF] PagedAttention
+> The KV-cache memory manager behind vLLM: it stores each sequence's cache in small fixed-size blocks allocated on demand and tracked by a block table, like virtual-memory pages in an operating system, so almost no GPU memory is wasted or fragmented.
+
+> [!DEF] Speculative decoding
+> A lossless speed-up for generation: a cheap draft model proposes several next tokens, the large model checks them all in one forward pass, and an accept/reject rule keeps the agreeing prefix so the output follows exactly the large model's distribution.
+
 ## The problem
 
 Generating token t+1 requires attention over all t previous tokens. Naively you rerun the whole model on the whole sequence for every new token: O(T^2) work across a generation and enormous waste, because the K and V vectors of past tokens never change.
@@ -2669,6 +2937,9 @@ Old servers pre-allocated a contiguous KV region per request sized for the maxim
 
 PagedAttention borrows virtual memory from operating systems. The KV cache is split into fixed-size blocks (e.g. 16 tokens). Each sequence has a block table mapping logical blocks to physical blocks allocated on demand. Waste drops to under 4% (paper's figure), so more sequences fit in a batch.
 
+> [!DEF] Prefix caching
+> Keeping the KV cache of a prompt prefix (such as a shared system prompt or earlier chat turns) after a request ends, so later requests that start with the same tokens reuse it instead of recomputing it.
+
 Blocks can also be shared copy-on-write: parallel samples from one prompt, or many requests with the same system prompt (prefix caching), reuse the same physical KV blocks.
 
 ## Speculative decoding
@@ -2702,6 +2973,9 @@ The rejection-sampling rule makes the output distribution exactly the target mod
 > For \( \alpha = 0.7, k = 4 \): 2.77 tokens per pass.
 
 ## Latency metrics
+
+> [!DEF] Time to first token (TTFT)
+> The delay between sending a request and receiving the first generated token: queueing time plus prefill. It is the latency users notice most in chat.
 
 - TTFT (time to first token): queueing plus prefill. Users feel this most in chat.
 - TPOT or ITL (time per output token, inter-token latency): decode speed. 30-50 ms per token reads faster than most people.
@@ -2835,6 +3109,19 @@ The `is_causal=(T > 1)` shortcut is only correct when the cache is empty at pref
 > [!TLDR]
 > Quantization stores weights (and sometimes activations and the KV cache) in 8, 4 or fewer bits instead of 16, using a **scale** per group of values. Because decode is memory-bandwidth-bound, fewer bytes per weight means both less memory and faster tokens. The enemy is **outliers**; group-wise scales, GPTQ's error compensation and AWQ's salient-channel protection are the main defences. Distillation and pruning shrink the model itself.
 
+> [!DEF] Quantization
+> Storing a model's numbers (weights, and sometimes activations or the KV cache) in a low-precision format such as 8-bit or 4-bit integers instead of 16-bit floats, by mapping each value to the nearest point on a small grid. It cuts memory and speeds up memory-bound inference at the cost of small rounding errors.
+
+> [!DEF] Quantization scale
+> The step size that converts between real values and integer grid levels: the stored integer times the scale gives back the approximate original value. It is usually set from the largest absolute value in the group being quantized.
+> *Example:* for int8 values up to 2.4, scale = 2.4 / 127 ≈ 0.0189, so the integer 26 means about 0.49.
+
+> [!DEF] Group-wise quantization
+> Quantization in which each small block of consecutive weights (typically 32 to 128) gets its own scale, so one unusually large value only coarsens the grid for its own block instead of the whole matrix.
+
+> [!DEF] Knowledge distillation
+> Training a small "student" model to imitate a larger "teacher" model, either by matching the teacher's full output probabilities or by fine-tuning on text the teacher generated. The student gets much of the teacher's quality at a fraction of the size.
+
 ## The problem
 
 A 70B model in bf16 needs 140 GB just for weights: two 80 GB GPUs before any KV cache. And decode speed is limited by how many bytes you read per token. Fewer bytes per weight means less memory and faster generation.
@@ -2902,6 +3189,9 @@ Weight-only (W4A16, W8A16): weights stored low-bit, dequantised on the fly, math
 
 ## Post-training quantization methods
 
+> [!DEF] Post-training quantization (PTQ)
+> Quantizing a model after training is finished, using at most a small unlabelled calibration set and no further training, as opposed to quantization-aware training, which simulates rounding during training.
+
 - GPTQ (Frantar et al., 2022): quantizes a layer's weights column by column, using second-order (approximate Hessian) information from a small calibration set to adjust the not-yet-quantized weights so they compensate for errors. Good 4-bit and 3-bit results.
 - AWQ (Lin et al., 2023): activation-aware. Observes that about 1% of weight channels matter most (those multiplied by large activations). Scales those channels up before quantization to protect them. No backprop, fast, robust.
 - bitsandbytes NF4: a 4-bit "NormalFloat" type with levels spaced for normally distributed weights; quantizes on load, used by QLoRA.
@@ -2947,6 +3237,9 @@ Memory rule of thumb: weights (params x bytes) + KV cache + about 1-2 GB overhea
 
 Train a small student to imitate a large teacher.
 
+> [!DEF] Kullback-Leibler divergence (KL divergence)
+> A measure of how different one probability distribution is from another: the expected extra log-loss paid for using distribution \( q \) when the data really follow \( p \), \( \sum_x p(x)\log\frac{p(x)}{q(x)} \). It is zero only when the two are identical and is not symmetric.
+
 - Logit distillation (Hinton et al., 2015): minimise KL divergence between teacher and student output distributions, softened by temperature. The teacher's soft probabilities carry "dark knowledge": "cat" is a better wrong answer than "car".
 - Sequence-level distillation: generate outputs (including reasoning traces) with the teacher and fine-tune the student on them. Common with API models. DeepSeek released R1-distilled Qwen and Llama models fine-tuned on about 800k R1-generated samples, and they reasoned far better than their base versions.
 
@@ -2964,6 +3257,9 @@ def distill_loss(student_logits, teacher_logits, targets, T=2.0, alpha=0.5):
 Check model licences: some providers' terms forbid using outputs to train competing models.
 
 ## Pruning, briefly
+
+> [!DEF] Pruning
+> Shrinking a trained network by removing parts that contribute little: individual weights (unstructured pruning) or whole heads, channels or layers (structured pruning), usually followed by some retraining to recover quality.
 
 Remove weights (unstructured), or whole heads, channels or layers (structured). Unstructured sparsity rarely speeds up GPUs except in the 2:4 pattern that NVIDIA hardware supports. Pruning plus distillation produced models like NVIDIA's Minitron.
 
@@ -2989,7 +3285,7 @@ Remove weights (unstructured), or whole heads, channels or layers (structured). 
 >
 > **Quantization-aware training and extreme low bit.** QAT simulates rounding in the forward pass (straight-through estimator for gradients) and recovers much of the 4-bit loss; Google released QAT Gemma 3 checkpoints. BitNet b1.58 (Microsoft, 2024–25) trains ternary weights {−1, 0, 1} from scratch, about 1.58 bits per weight, and matches fp16 models of the same size at 2B scale.
 >
-> **llama.cpp details.** K-quants mix types per tensor (e.g. Q4_K_M keeps attention V and FFN down projections at Q6_K); an importance matrix ("imatrix") computed on calibration text weights the rounding error, which matters a lot below 4 bits.
+> **llama.cpp details.** K-quants mix types per tensor (e.g. Q4_K_M keeps half of the attention V and FFN down-projection tensors at Q6_K); an importance matrix ("imatrix") computed on calibration text weights the rounding error, which matters a lot below 4 bits.
 >
 > **Distillation flavours.** Forward KL (classic Hinton) makes the student cover all teacher modes; reverse KL (MiniLLM, 2023) makes it mode-seeking, which suits generation. On-policy distillation (GKD, Agarwal et al., 2023) trains on the student's own samples scored by the teacher, fixing the train/test mismatch of pure teacher-generated data. Covered in depth in "Synthetic data and distillation for LLMs".
 
@@ -3047,6 +3343,19 @@ Remove weights (unstructured), or whole heads, channels or layers (structured). 
 
 > [!TLDR]
 > A base model only continues text. **Supervised fine-tuning (SFT)** trains it on (prompt, ideal response) conversations, serialised with a **chat template** of special tokens, using the same next-token loss but **only on the assistant's tokens**. It is cheap (thousands to millions of examples), teaches the assistant role, format and when to stop, and is the first stage of every post-training pipeline.
+
+> [!DEF] Supervised fine-tuning (SFT)
+> Fine-tuning a pretrained model on example conversations, each a prompt paired with an ideal response, using the ordinary next-token loss on the response. It teaches a base model to act as an assistant; also called instruction tuning.
+
+> [!DEF] Chat template
+> The exact text format that turns a list of chat messages (system, user, assistant, tool) into the single token sequence a chat model reads, using special tokens to mark where each role's turn starts and ends. It must be identical in training and at inference.
+
+> [!DEF] Special token
+> A vocabulary entry reserved for control purposes rather than ordinary text, such as beginning-of-sequence, end-of-turn or role markers. Ordinary user text should never be tokenized into one.
+> *Example:* `<|im_end|>` in ChatML marks the end of a turn; generation stops when the model emits it.
+
+> [!DEF] Loss masking
+> Excluding chosen positions from the training loss, so the model still reads those tokens as context but gets no gradient for predicting them. In SFT the system and user tokens are masked and only the assistant's tokens are trained.
 
 ## The problem
 
@@ -3175,12 +3484,18 @@ Include the end-of-turn token in the assistant mask so the model learns when to 
 
 ## Common SFT settings
 
+> [!DEF] Sequence packing
+> Concatenating several short training examples into one full-length sequence so no compute is wasted on padding, ideally with attention masks that stop each example from seeing the others.
+
 Learning rate around 1e-5 to 2e-5 for full fine-tuning (much higher, around 1e-4 to 2e-4, for LoRA), 1-3 epochs, sequence packing to avoid wasting compute on padding. More epochs on small data overfit quickly.
 
 ## Pitfalls
 
 > [!PITFALL] Template mismatch
 > Template mismatch between training and inference (a missing BOS, different whitespace after the header, a different system prompt) silently degrades quality. The most common fine-tuning bug. Render one example and compare the strings by eye.
+
+> [!DEF] Catastrophic forgetting
+> The loss of previously learned general abilities when a network is trained further on a narrow new dataset, because the new updates overwrite weights the old skills depended on.
 
 > [!PITFALL] Catastrophic forgetting
 > Aggressive fine-tuning on narrow data erodes general skills. Mix in general data, use lower learning rates or LoRA.
@@ -3261,6 +3576,19 @@ Learning rate around 1e-5 to 2e-5 for full fine-tuning (much higher, around 1e-4
 > [!TLDR]
 > LoRA freezes a pretrained weight \( W \) and learns its update as a product of two thin matrices, \( W' = W + \frac{\alpha}{r} BA \), training well under 1% of the parameters. It works because fine-tuning updates are approximately low-rank. QLoRA additionally stores the frozen base in 4-bit NF4, so a 7–8B model can be fine-tuned on a 16 GB GPU. Adapters are megabytes, can be merged for zero latency, or swapped per request.
 
+> [!DEF] Parameter-efficient fine-tuning (PEFT)
+> Any fine-tuning method that keeps the pretrained weights frozen and trains only a small number of new or selected parameters, cutting memory and storage while keeping most of the quality of full fine-tuning.
+
+> [!DEF] Low-rank adaptation (LoRA)
+> A PEFT method that freezes each chosen weight matrix \( W \) and learns its change as the product of two thin matrices, \( W + \frac{\alpha}{r}BA \), where \( B \) and \( A \) share a small inner dimension \( r \). Only \( B \) and \( A \) are trained, and they can be merged into \( W \) afterwards.
+
+> [!DEF] LoRA rank (r)
+> The inner dimension of LoRA's two thin matrices, which caps how many independent directions the weight update can change. Larger \( r \) means more capacity and more trainable parameters.
+> *Example:* with \( r = 8 \), a \( 4096 \times 4096 \) layer trains 65,536 numbers instead of 16.8 million.
+
+> [!DEF] QLoRA
+> LoRA applied on top of a base model whose frozen weights are stored in 4-bit form and decompressed on the fly for each multiply, so large models can be fine-tuned on a single consumer or workstation GPU.
+
 ## The problem
 
 Full fine-tuning of a 7B model updates all 7B weights. With Adam that is about 16 bytes per parameter, over 100 GB of GPU memory, plus a full 14 GB copy of the model per task. Parameter-efficient fine-tuning (PEFT) trains a tiny number of new parameters and freezes the rest.
@@ -3340,6 +3668,9 @@ Apply it to Q, K, V and O in 32 layers: `4 * 32 * 65,536 = 8.4M` trainable param
 ## QLoRA
 
 Dettmers et al., 2023. Combine a 4-bit frozen base with LoRA adapters in bf16.
+
+> [!DEF] NormalFloat 4 (NF4)
+> A 4-bit number format whose 16 levels are placed at the quantiles of a normal distribution rather than evenly spaced, matching how neural-network weights are typically distributed so each level is used about equally often.
 
 - Base weights stored in NF4 and dequantised on the fly for each matmul.
 - Double quantization: quantize the quantization scales themselves to save more memory.
@@ -3497,6 +3828,18 @@ Order of attempts: prompt, then RAG, then fine-tune. They combine: a fine-tuned 
 > [!TLDR]
 > Preference optimisation teaches a model which of its own answers people (or checkers) prefer. **RLHF** trains a reward model on human comparisons (Bradley-Terry) and then optimises the policy with PPO under a KL leash to the SFT model. **DPO** shows the same objective can be solved with a simple classification loss on preference pairs, no reward model or sampling. **GRPO** drops PPO's critic by comparing a group of sampled answers to each other, and with verifiable rewards it is how reasoning models like DeepSeek-R1 were trained.
 
+> [!DEF] Reinforcement learning from human feedback (RLHF)
+> A post-training method in which people compare pairs of model answers, a reward model is trained to predict their preferences, and the language model is then optimised with reinforcement learning to earn high reward while staying close to its starting (SFT) version.
+
+> [!DEF] Reward model (RM)
+> A model, usually a language model with a single-number output head, trained to score how good a response is for a prompt; in RLHF it learns from human comparisons so that preferred answers get higher scores.
+
+> [!DEF] Direct preference optimization (DPO)
+> A preference-tuning method that trains the model directly on (prompt, preferred answer, rejected answer) triples with a simple classification-style loss, raising the preferred answer's probability relative to a frozen reference model. It reaches the RLHF objective without a separate reward model or sampling during training.
+
+> [!DEF] Group relative policy optimization (GRPO)
+> A reinforcement-learning method for LLMs that samples a group of answers to the same prompt, scores them, and pushes up answers that scored above the group's average and down those below it. Using the group average as the baseline removes the need for a separate learned value model.
+
 ## The problem
 
 SFT teaches by imitation. But writing ideal answers is expensive, and humans are much better at comparing two answers than at writing a perfect one. Also, some qualities (helpful but not sycophantic, safe but not preachy) are easier to judge than to demonstrate. Preference optimisation learns from comparisons.
@@ -3505,6 +3848,12 @@ SFT teaches by imitation. But writing ideal answers is expensive, and humans are
 > SFT is a cooking class where you copy the chef's dish. Preference tuning is cooking two versions yourself and having a taster say which is better, thousands of times. The taster cannot cook, but their choices still steer you, and you learn from your own dishes, including your mistakes.
 
 ## RLHF (InstructGPT recipe)
+
+> [!DEF] Policy
+> In reinforcement learning (learning by trial and reward rather than from correct answers), the policy is the decision-making model: a mapping from situations to probabilities over actions. For an LLM the policy is the model itself, and each action is the next token.
+
+> [!DEF] Proximal policy optimization (PPO)
+> A widely used reinforcement-learning algorithm that improves a policy using sampled actions and their estimated advantage (how much better than expected they were), while clipping each update so the new policy cannot move too far from the old one in one step. It needs a learned value model (critic) to estimate the baseline.
 
 Three stages (Ouyang et al., 2022):
 
@@ -3538,6 +3887,10 @@ Three stages (Ouyang et al., 2022):
 Reward model loss (Bradley-Terry): `loss = -log sigmoid(r_chosen - r_rejected)`. If the RM scores chosen 2.0 and rejected 0.5, `sigmoid(1.5) = 0.818`, loss = 0.20. If reversed, loss = `-log sigmoid(-1.5) = 1.70`.
 
 RL objective: `maximise E[ r(x, y) ] - beta * KL(pi(.|x) || pi_ref(.|x))`.
+
+> [!DEF] Reward hacking
+> When an optimised model earns high scores from its reward signal by exploiting flaws in it, rather than by doing what the reward was meant to measure.
+> *Example:* a policy learns that the reward model likes long answers and starts padding every reply.
 
 The KL penalty is essential. Without it the policy finds reward hacks: outputs the reward model overrates (verbosity, flattery, weird strings) that humans would not prefer. The reward model is only a proxy (Goodhart's law).
 
@@ -3717,6 +4070,19 @@ A live debate: does RL create new reasoning capabilities, or mainly elicit and s
 > [!TLDR]
 > A transformer spends a fixed amount of compute per token, so the only way to "think harder" is to **generate more tokens**. Reasoning models (OpenAI o1, 2024; DeepSeek-R1, 2025; Claude, Gemini and Qwen thinking modes) are trained with **reinforcement learning on verifiable rewards** to produce long chains of thought that plan, check and backtrack before answering. Accuracy then rises with **test-time compute**: longer thinking (sequential) or more samples plus voting/verification (parallel).
 
+> [!DEF] Reasoning model
+> An LLM trained, mainly with reinforcement learning on checkable problems, to write a long private chain of thought (planning, trying, checking, backtracking) before giving its final answer, trading extra generated tokens for accuracy on hard problems.
+> *Example:* OpenAI o1 and DeepSeek-R1.
+
+> [!DEF] Chain of thought (CoT)
+> The intermediate reasoning steps a language model writes out before its final answer. Each written step becomes input that later tokens can use, giving the model more serial computation and working memory.
+
+> [!DEF] Test-time compute
+> Computation spent at inference on a single problem, beyond one direct answer: generating longer reasoning, sampling several answers and choosing among them, or searching. Spending more of it is a second way, besides a bigger model, to buy accuracy.
+
+> [!DEF] Reinforcement learning with verifiable rewards (RLVR)
+> Reinforcement learning in which the reward comes from an automatic, rule-based check of the outcome (does the final answer match, do the unit tests pass) instead of a learned reward model, which makes the reward much harder to game.
+
 ## The problem
 
 Ask a model "what is 3,847 × 2,619?" and demand the answer as the very next token. One forward pass, roughly \( 2N \) FLOPs for an \( N \)-parameter model, has to do the whole multiplication. Hard problems need more serial computation than one pass provides.
@@ -3740,13 +4106,22 @@ Meanwhile scaling pretraining is getting expensive and high-quality text is runn
 
 ## Two ways to spend test-time compute
 
+> [!DEF] Self-consistency (majority vote)
+> A test-time method that samples several independent answers to the same question and returns the final answer that appears most often.
+
 ```diagram
 {"type":"compare","title":"Parallel vs sequential test-time compute","cols":[
  {"title":"Parallel (search)","points":["Sample N answers","Pick by majority vote (self-consistency)","or by a verifier / reward model (best-of-N)","Ceiling: pass@N; limited by the verifier"],"verdict":"Works with any model"},
  {"title":"Sequential (long CoT)","points":["One long trace","Plan, try, check, backtrack","Later steps build on earlier ones","Needs RL-trained models"],"verdict":"What o1/R1 learned","hl":true}]}
 ```
 
+> [!DEF] Process reward model (PRM)
+> A reward model that scores each intermediate step of a reasoning trace, rather than only the final answer (an outcome reward), giving denser feedback about where a solution went wrong.
+
 Search variants sit in between: beam search over reasoning steps guided by a **process reward model** (PRM) that scores each step, lookahead search, and Monte-Carlo tree search. Snell et al. (2024, "Scaling LLM Test-Time Compute Optimally can be More Effective than Scaling Model Parameters") found the best strategy depends on difficulty: on easy and medium problems, a compute-optimal mix let a small model beat one 14× larger at equal FLOPs; on the hardest problems, more pretraining still won.
+
+> [!DEF] pass@k
+> An evaluation metric: the probability that at least one of \( k \) sampled answers to a problem is correct, averaged over problems. It measures what a model can find with \( k \) tries, not what it would pick.
 
 > [!MATH] pass@k, majority vote and why the verifier matters
 > Draw \( n \) samples of which \( c \) are correct. The unbiased estimate of "at least one of \( k \) samples is correct" (Chen et al., 2021, Codex) is
@@ -3877,6 +4252,19 @@ Taken further, s1 (Muennighoff et al., 2025) fine-tuned Qwen2.5-32B on just 1,00
 > [!TLDR]
 > Most post-training data today is **written by models**: a strong teacher generates instructions, answers, reasoning traces or rephrased documents, and **filters** (verifiers, judges, deduplication, decontamination) keep the good ones. **Distillation** trains a smaller student to imitate the teacher, either on its sampled text (sequence-level) or its full next-token distributions (logit-level, needs the same tokenizer), ideally on the student's own samples (on-policy). The risks are inherited errors, lost diversity and, if you loop on your own outputs, **model collapse**.
 
+> [!DEF] Synthetic data
+> Training data generated by a model (or a program) rather than written or labelled by people, usually followed by automatic filtering for correctness, quality and diversity.
+> *Example:* a strong model writes 50,000 maths problems with worked solutions, and only those whose final answers check out are kept.
+
+> [!DEF] Sequence-level distillation
+> Distillation in which the teacher generates complete answers and the student is fine-tuned on that text with the ordinary next-token loss. It needs only the teacher's outputs, so it works across different tokenizers and through APIs.
+
+> [!DEF] On-policy distillation
+> Distillation in which the student generates its own answers and the teacher scores every token of them, so the student is corrected on the situations it actually gets itself into, including its own mistakes.
+
+> [!DEF] Model collapse
+> The progressive loss of diversity and accuracy when models are trained, generation after generation, mainly on earlier models' outputs: rare cases disappear first, then the learned distribution narrows and drifts.
+
 ## The problem
 
 Human-written data is slow, expensive and finite. Post-training needs millions of examples in exact formats (tool calls, long chains of thought, refusals done right); pretraining is approaching the limit of high-quality web text. And you often want a small, cheap model that behaves like a big one.
@@ -3892,6 +4280,9 @@ Human-written data is slow, expensive and finite. Post-training needs millions o
 
 ## How synthetic data is made
 
+> [!DEF] LLM-as-a-judge
+> Using a language model, prompted with a rubric, to grade or compare other models' outputs in place of a human rater. It is cheap and scalable but has known biases, such as favouring longer answers, the first option shown, or its own style.
+
 ```diagram
 {"type":"flow","title":"A typical generate-and-filter pipeline","gap":[180,90],"nodes":[
  {"id":"seed","label":"Seeds","sub":"tasks, personas, docs","kind":"store","col":0,"row":0},
@@ -3903,6 +4294,9 @@ Human-written data is slow, expensive and finite. Post-training needs millions o
  "edges":[{"from":"seed","to":"gen"},{"from":"gen","to":"ver"},{"from":"ver","to":"judge","label":"pass"},{"from":"judge","to":"dd","label":"score ≥ τ"},{"from":"dd","to":"ds"}],
  "caption":"Generation is cheap; the filters are where the quality comes from."}
 ```
+
+> [!DEF] Rejection sampling (for data)
+> Generating many candidate outputs for each prompt and keeping only those that pass a check (a verifier, a test suite or a reward-model score threshold), then training on the survivors.
 
 Recipes worth knowing by name:
 
@@ -3959,6 +4353,9 @@ The practical lesson is not "never use synthetic data" (every frontier model doe
 
 > [!PITFALL] Licences and terms of service
 > Several providers' terms forbid using outputs to train competing models. Check before distilling from an API; open-weight teachers with permissive licences avoid the issue.
+
+> [!DEF] Benchmark contamination
+> When test questions from an evaluation benchmark (or close copies) leak into a model's training data, so its score reflects memorisation rather than ability.
 
 > [!PITFALL] Contamination
 > A teacher that has seen benchmark questions will reproduce them in "synthetic" data. Decontaminate with n-gram and embedding overlap against every eval you report.
@@ -4038,6 +4435,18 @@ The practical lesson is not "never use synthetic data" (every frontier model doe
 > [!TLDR]
 > A prompt is the document the model continues, so good prompting means making the output you want the most natural continuation: clear role and goal, relevant context, explicit format, a few diverse examples, and room to reason. Use **structured outputs** for anything parsed by code, **self-consistency** or reasoning models for hard problems, **static-first ordering** for prompt caching, and above all an **eval set** so you measure instead of guess.
 
+> [!DEF] Prompt
+> The full input text given to a language model for one request (instructions, context, examples, conversation history and the question), which the model continues to produce its output.
+
+> [!DEF] Prompt engineering
+> The practice of designing and testing prompts (wording, structure, examples, ordering and output format) to get reliable, high-quality results from a model without changing its weights.
+
+> [!DEF] Few-shot prompting
+> Including a handful of worked input-output examples in the prompt so the model infers the task and format from them; zero-shot prompting gives instructions only, with no examples.
+
+> [!DEF] In-context learning (ICL)
+> A model's ability to pick up a new task from instructions or examples placed in its prompt, at inference time, with no change to its weights.
+
 ## The problem
 
 The same model can score very differently depending on how you ask. Prompt engineering is the cheapest lever you have: no training, instant iteration. It is less about magic phrases and more about giving the model the information and structure a capable new colleague would need.
@@ -4097,6 +4506,9 @@ Worked example: 5 samples give 42, 42, 38, 42, 40. Answer 42 with 60% agreement.
 
 ## Structured outputs
 
+> [!DEF] Structured outputs
+> An API feature that guarantees a model's reply matches a given JSON Schema, by using constrained decoding: at every step, tokens that would break the schema are given zero probability before sampling.
+
 Applications need parseable output. Options in increasing reliability:
 
 1. Ask for JSON in the prompt with an example. Works most of the time; occasionally broken JSON or extra prose.
@@ -4132,6 +4544,9 @@ print(resp.choices[0].message.content)   # '{"sentiment":"negative","confidence"
 Provider APIs change; the pattern (schema in, guaranteed structure out) is what matters. Pydantic models are a common way to define schemas in Python. Note: the model's self-reported confidence is not calibrated; do not treat 0.95 as a probability.
 
 ## System prompts
+
+> [!DEF] System prompt
+> The developer-written message placed at the start of a chat model's conversation that sets its role, rules, output format and background context for every turn. Models are trained to give it priority over user messages, but it is not a security guarantee.
 
 The system message sets persistent role, rules, format and context. Post-training teaches models to weight it more than user messages, but this is a learned tendency, not a security boundary.
 
@@ -4170,6 +4585,9 @@ Design rule: static content first, variable content last. Putting a timestamp or
 > Expecting the prompt to fix missing knowledge. Use retrieval.
 
 ## A disciplined workflow
+
+> [!DEF] Evaluation set (eval set)
+> A fixed collection of realistic test inputs, each with an expected answer or a checkable property, that is run against every new prompt, model or pipeline version so changes are judged by measurement rather than by eye.
 
 Write a small eval set first (20-50 realistic inputs with expected properties), then iterate on the prompt and measure. Without evals, prompt engineering is guessing; a change that fixes one example often breaks three others.
 
@@ -4244,6 +4662,20 @@ Write a small eval set first (20-50 realistic inputs with expected properties), 
 
 > [!TLDR]
 > An embedding model maps text to a vector so that **similar meaning = small angle**. Contrastively trained encoders produce them; cosine similarity (a dot product on unit vectors) compares them. Exact search is \( O(Nd) \) per query, so at scale you use **approximate nearest neighbour** indexes: HNSW graphs (fast, memory-hungry), IVF clustering (search a few buckets) and PQ compression (bytes instead of kilobytes per vector). Vector databases add filtering, updates and hybrid search on top.
+
+> [!DEF] Semantic search
+> Search that ranks documents by similarity of meaning to the query rather than by shared keywords, usually by comparing embedding vectors of the query and the documents.
+> *Example:* "How do I reset my password?" finds "Steps to recover account access" with no words in common.
+
+> [!DEF] Cosine similarity
+> A measure of how alike two vectors are in direction: their dot product divided by the product of their lengths, giving a value from −1 (opposite) through 0 (unrelated) to 1 (same direction), regardless of their sizes.
+
+> [!DEF] Approximate nearest neighbour search (ANN)
+> Finding vectors that are very probably among the closest to a query vector without comparing against every stored vector, using an index structure that trades a little accuracy (recall) for large speed-ups.
+
+> [!DEF] Vector database
+> A database that stores embedding vectors with their metadata and answers nearest-neighbour queries over them via ANN indexes, adding persistence, updates, deletes and metadata filtering.
+> *Example:* Qdrant, Milvus, Pinecone and Postgres with pgvector.
 
 ## The problem
 
@@ -4337,6 +4769,9 @@ Exact search costs O(N * d) per query. Fine for 100k vectors; too slow for 100M.
 
 ## ANN index intuition
 
+> [!DEF] Hierarchical navigable small world (HNSW)
+> A graph-based ANN index: each vector is a node linked to some of its near neighbours, arranged in layers from sparse (long hops) to dense (short hops), and a query walks greedily toward closer nodes, layer by layer.
+
 HNSW (Hierarchical Navigable Small World): a multi-layer graph. Top layers have few nodes with long-range links (like motorways); lower layers are denser (local streets). Search starts at the top, greedily moves to neighbours closer to the query, then drops a layer and repeats. Parameters: M (links per node), efConstruction (build quality), efSearch (search breadth; higher means better recall, slower). Excellent recall and speed; memory-hungry; the default in most vector databases.
 
 ```diagram
@@ -4353,7 +4788,13 @@ HNSW (Hierarchical Navigable Small World): a multi-layer graph. Top layers have 
  "caption":"Each hop visits only a few neighbours, so search cost grows roughly with log N instead of N."}
 ```
 
+> [!DEF] Inverted file index (IVF)
+> An ANN index that groups the stored vectors into clusters with k-means and, for each query, searches only the few clusters whose centres are nearest to it.
+
 IVF (inverted file): k-means the vectors into, say, 4,096 clusters. At query time, find the nearest `nprobe` centroids and search only those clusters. Larger nprobe gives better recall, slower search. Misses happen when the true neighbour sits just across a cluster boundary.
+
+> [!DEF] Product quantization (PQ)
+> A vector-compression method that splits each vector into short sub-vectors and replaces each sub-vector with the id of its nearest entry in a small learned codebook, so a vector is stored in a few bytes and distances are estimated with table lookups.
 
 PQ (product quantization): compress vectors. Split a 768-d vector into 96 sub-vectors of 8 dims; for each sub-space learn 256 centroids; store each sub-vector as a 1-byte centroid id. 3,072 bytes (float32) become 96 bytes, a 32x reduction. Distances are approximated with lookup tables. IVF-PQ combines both for billion-scale search.
 
@@ -4481,7 +4922,27 @@ What a database adds over a library: persistence, metadata filtering ("only docs
 > [!TLDR]
 > Retrieval-Augmented Generation fetches relevant passages at question time and puts them in the prompt, so the model answers from evidence: fresh, private, citable, no retraining. Quality is decided mostly **before** the LLM: parsing, **chunking** (size, overlap, structure, contextual headers), **metadata** (filters, permissions, citations) and retrieval. Permissions are enforced at retrieval, never by asking the model to keep secrets.
 
+> [!DEF] Retrieval-augmented generation (RAG)
+> A way of building LLM applications in which, for each question, a search system first fetches relevant passages from a document collection and inserts them into the prompt, so the model answers from that evidence rather than from memory alone.
+
+> [!DEF] Retriever
+> The search component of a RAG system: given a query, it returns the most relevant stored passages, using embedding similarity, keyword matching or both.
+
+> [!DEF] Chunking
+> Splitting documents into smaller passages (chunks), typically a few hundred tokens each, that are embedded, indexed and retrieved as separate units.
+
+> [!DEF] Chunk overlap
+> The number of tokens repeated between the end of one chunk and the start of the next, so a sentence or fact cut at a boundary still appears whole in at least one chunk.
+> *Example:* 500-token chunks with 50-token overlap start every 450 tokens.
+
 ## The problem
+
+> [!DEF] Knowledge cutoff
+> The date after which a model's training data stops, so it knows nothing about later events unless that information is supplied in the prompt.
+
+> [!DEF] Hallucination
+> Output from a language model that is fluent and confident but false, or unsupported by the sources it was given.
+> *Example:* inventing a plausible-looking citation to a paper that does not exist.
 
 LLMs have a knowledge cutoff, know nothing about your private documents, and hallucinate when unsure. Retrieval-Augmented Generation (RAG) fetches relevant text at question time and puts it in the prompt, so the model answers from evidence. Benefits: fresh and private knowledge, citations, and no retraining when documents change.
 
@@ -4701,6 +5162,18 @@ More chunks raise recall but add noise and cost, and long contexts suffer "lost 
 > [!TLDR]
 > Production RAG is a **two-stage retriever**: a cheap, high-recall first stage (**BM25 + dense vectors, fused with RRF**) pulls ~50–100 candidates, then a **cross-encoder reranker** picks the best 3–8. Query rewriting fixes what users type. And you only know any of it works by **measuring retrieval (recall@k, MRR, nDCG) separately from generation (faithfulness, relevance)**.
 
+> [!DEF] BM25
+> A classic keyword-based ranking function (Best Match 25) that scores a document for a query by how often each query word appears in it (with diminishing returns), how rare that word is across the collection, and the document's length.
+
+> [!DEF] Hybrid search
+> Retrieval that runs a keyword search (such as BM25) and an embedding (dense) search for the same query and merges the two result lists, so exact terms and paraphrases are both found.
+
+> [!DEF] Reciprocal rank fusion (RRF)
+> A method for merging several ranked result lists using only positions: each document scores the sum of \( 1/(k + \text{rank}) \) over the lists it appears in (with \( k \) usually 60), and documents are re-sorted by that score.
+
+> [!DEF] Reranking
+> A second retrieval stage that re-scores a shortlist of candidates (say the top 50 to 100) with a slower, more accurate model, usually a cross-encoder, and keeps only the best few for the prompt.
+
 ## The problem
 
 Naive RAG often fails silently: the right chunk is not in the top-k, or it is there but the model ignores it. Most RAG quality problems are retrieval problems. This lesson covers the standard upgrades and how to measure whether they help.
@@ -4820,11 +5293,17 @@ Microsoft's GraphRAG (2024) uses an LLM to extract entities and relationships in
 
 Evaluate the two halves separately, or you cannot tell what to fix.
 
+> [!DEF] Recall@k
+> A retrieval metric: the fraction of relevant items that appear in the top \( k \) results. In RAG it is often used to mean hit rate, the fraction of questions with at least one relevant chunk in the top \( k \).
+
 Retrieval metrics (need labelled relevant chunks per question):
 
 - Recall@k: fraction of questions where a relevant chunk appears in the top-k.
 - MRR: average of 1 / rank of the first relevant result.
 - nDCG: rewards relevant results near the top, with graded relevance.
+
+> [!DEF] Normalized discounted cumulative gain (nDCG)
+> A ranking metric that adds up the relevance of each returned result, discounted more the lower it is ranked, and divides by the best possible such total, giving a score from 0 to 1 that rewards putting the most relevant results first.
 
 > [!MATH] Retrieval metrics precisely
 > For a query set \( Q \), with \( \text{rank}_q \) the position of the first relevant result and \( \text{rel}_i \) the graded relevance of the result at position \( i \):
@@ -4832,6 +5311,9 @@ Retrieval metrics (need labelled relevant chunks per question):
 > \text{MRR}=\frac{1}{|Q|}\sum_{q\in Q}\frac{1}{\text{rank}_q},\qquad \text{DCG@}k=\sum_{i=1}^{k}\frac{2^{\text{rel}_i}-1}{\log_2(i+1)},\qquad \text{nDCG@}k=\frac{\text{DCG@}k}{\text{IDCG@}k}
 > $$
 > IDCG is the DCG of the ideal ordering, so nDCG lies in \( [0,1] \). The \( \log_2(i+1) \) discount means position 1 counts fully, position 3 counts half. Note: "recall@k" in RAG usually means **hit rate** (any relevant chunk in top-k); classical IR recall@k is the fraction of all relevant chunks found. Say which one you report.
+
+> [!DEF] Faithfulness (groundedness)
+> The degree to which every claim in a generated answer is supported by the context the model was given; an unfaithful answer adds facts the sources do not contain.
 
 Generation metrics (RAGAS-style, often scored by an LLM judge):
 
@@ -4975,6 +5457,15 @@ Building the eval set: 50-200 real or realistic questions with reference answers
 > [!TLDR]
 > Function calling is still just next-token prediction: tool **schemas are serialised into the prompt**, the model is **fine-tuned to emit a delimited JSON call**, the server parses it, and **your code executes it** and appends the result. Structured outputs are guaranteed by **constrained decoding**: masking every token the schema grammar forbids, which guarantees format, never truth.
 
+> [!DEF] Function calling (tool use)
+> A model capability in which the LLM, given descriptions of available functions, replies with a structured request naming a function and its arguments instead of plain text; the application runs the function and passes the result back to the model.
+
+> [!DEF] JSON Schema
+> A standard JSON-based language for describing the required shape of JSON data: which fields exist, their types, which are required and which values are allowed. Tool arguments and structured outputs are specified with it.
+
+> [!DEF] Constrained decoding
+> Generation in which, at every step, tokens that would break a given format (a JSON Schema, regular expression or grammar) are given zero probability before sampling, so the output is guaranteed to follow that format.
+
 ## The problem
 
 An LLM can only emit text. It cannot check today's weather, query your database or send an email. Function calling (tool use) lets the model request an action in a structured form; your code performs it and returns the result. This is the bridge from chatbot to software component.
@@ -5056,6 +5547,9 @@ Worked example. Schema expects `{"sentiment": "positive" | "negative"}`. After g
   {"rows":[{"label":"vocab","cells":["OPEN","positive","negative","neutral","CLOSE","Sure!"],"indices":false,"ok":[4],"dim":[0,1,2,3,5]}],"note":"State 2: only CLOSE = \"} is legal. The output is valid JSON by construction."}]}
 ```
 
+> [!DEF] Finite-state machine (FSM)
+> An abstract machine with a fixed set of states and rules saying which input symbol moves it from one state to another; a string is valid if reading it ends in an accepting state. Regular expressions compile to FSMs.
+
 Implementation: compile the JSON Schema (or a regex or a context-free grammar) into a finite-state machine or pushdown automaton, precompute which vocabulary tokens are allowed from each state. Libraries: Outlines, XGrammar, llama.cpp GBNF grammars, and providers' strict structured-output modes.
 
 Caveat: constraints guarantee structure, not truth. Forcing a format the model finds unnatural can also lower answer quality; letting it reason in free text first and then produce the structured output can help.
@@ -5110,6 +5604,10 @@ for _ in range(5):                                      # cap iterations: no inf
 Other providers (Anthropic, Gemini, local servers via OpenAI-compatible APIs) use the same concept with different field names.
 
 ## Designing good tools
+
+> [!DEF] Idempotent operation
+> An operation that has the same effect whether it is performed once or several times, so a retried or duplicated call does no extra harm.
+> *Example:* "set order 17's status to shipped" is idempotent; "add 1 to the stock count" is not.
 
 - Names and descriptions are prompts. Say when to use the tool and when not to.
 - Keep argument schemas simple; use enums for fixed choices.
@@ -5204,6 +5702,18 @@ Arguments are untrusted model output, possibly influenced by injected text in do
 > [!TLDR]
 > An agent is an **LLM in a loop**: think, call a tool, observe the result, repeat until done. Everything else (planning, memory, reflection, multi-agent, MCP) decorates that loop. Agents pay off only when the path is open-ended **and** steps are verifiable, because per-step errors **compound**: \( 0.95^{20} \approx 0.36 \). Prefer a code-defined workflow whenever the steps are known.
 
+> [!DEF] AI agent
+> An LLM running in a loop that decides its own next action (usually a tool call), observes the result, and repeats until it judges the goal is reached or a step budget runs out. The number and order of steps are chosen by the model at run time.
+
+> [!DEF] LLM workflow
+> An application in which ordinary code fixes the sequence of steps and the LLM is called to fill in individual steps (classify, extract, draft, check). Unlike an agent, the control flow is predictable and testable.
+
+> [!DEF] ReAct
+> An agent pattern ("reason + act") that alternates a written thought about what to do next, an action such as a tool call, and an observation of the result, feeding each observation back into the next thought.
+
+> [!DEF] Model Context Protocol (MCP)
+> An open protocol that standardises how AI applications discover and call tools and read data from external servers, so one integration (for GitHub, a database, a file system) works in any MCP-compatible app.
+
 ## The problem
 
 Some tasks cannot be scripted in advance: "find why this test fails and fix it", "research these five companies and compare their pricing". The number and order of steps depend on what you discover along the way. An agent is an LLM that runs in a loop, choosing actions (tool calls) based on observations, until the goal is met.
@@ -5281,6 +5791,9 @@ Everything else (memory, planning, multi-agent) is elaboration of this loop.
 
 ## Memory
 
+> [!DEF] Long-term memory (agents)
+> Information an agent saves outside its context window, in a vector store, database or files, and retrieves back into the context when it becomes relevant, so it can persist across steps and sessions.
+
 - Short-term: the conversation and tool results in the context window. Limited, and long contexts get expensive and degrade. Techniques: summarise or drop old turns, truncate big observations.
 - Long-term: information persisted outside the context, such as a vector store of past interactions, a key-value store of user preferences, or files the agent reads and writes. Retrieved back into context when relevant.
 - Some frameworks distinguish episodic (what happened), semantic (facts) and procedural (how to do things) memory. Useful vocabulary, not a standard.
@@ -5291,6 +5804,9 @@ Have the model critique its own output or trajectory and retry. Reflexion (Shinn
 
 ## Multi-agent patterns
 
+> [!DEF] Multi-agent system
+> An application in which several LLM agents, each with its own prompt, tools and context, cooperate on a task, for example a lead agent that splits the work and delegates parts to sub-agents.
+
 - Supervisor / orchestrator-workers: a lead agent decomposes the task and delegates to sub-agents with focused prompts and tools, then synthesises.
 - Handoffs: an agent transfers the conversation to a specialist (triage to billing).
 - Debate or critic pairs.
@@ -5300,6 +5816,9 @@ Benefits: separation of concerns, parallelism, smaller contexts per agent. Costs
 ## Model Context Protocol (MCP)
 
 MCP is an open protocol introduced by Anthropic in November 2024, now supported by many clients and vendors. It standardises how applications provide tools and context to models, so a tool integration is written once and reused across apps ("USB-C for AI tools").
+
+> [!DEF] JSON-RPC
+> A lightweight remote-procedure-call protocol in which a client sends a JSON message naming a method and its parameters, with an id, and the server replies with a JSON result or error carrying the same id.
 
 - Roles: host (the AI app, e.g. an IDE or chat app), client (a connector inside the host, one per server), server (exposes capabilities, e.g. a GitHub or database server).
 - Messages: JSON-RPC 2.0.
@@ -5439,6 +5958,17 @@ Agents shine when the path is genuinely open-ended, steps are verifiable (tests,
 > [!TLDR]
 > Public benchmarks tell you roughly how capable a model is; **your own eval set** tells you whether your product works. Know the estimators (**pass@k**, Bradley-Terry ratings), the threats (**contamination, prompt sensitivity, saturation, judge bias**), and the statistics (**standard errors, paired comparisons**). Layer checks: code assertions, then calibrated LLM judges, then humans.
 
+> [!DEF] Benchmark
+> A fixed, public set of tasks with an agreed scoring method, used to compare models on one capability under the same conditions.
+> *Example:* GSM8K (grade-school maths word problems scored by exact final answer).
+
+> [!DEF] Bradley-Terry model
+> A statistical model for pairwise comparisons that gives each competitor a strength score and predicts the chance one beats another from the difference of their scores through a logistic (S-shaped) curve. Fitting it to many votes or wins produces a ranking.
+
+> [!DEF] Standard error (SE)
+> The typical amount a measured average (such as a pass rate) would vary if the evaluation were repeated on a fresh sample of cases; roughly 95% of such repeats fall within about two standard errors of the true value.
+> *Example:* a pass rate of 0.8 on 100 cases has SE \( \sqrt{0.8 \cdot 0.2/100} = 0.04 \).
+
 ## The problem
 
 "Is model A better than model B?" and "did my prompt change make things worse?" are the central questions of LLM work. Outputs are open-ended, many answers can be correct, and public scores can be misleading. Evaluation is where serious practitioners distinguish themselves.
@@ -5510,6 +6040,9 @@ print(pass_at_k(10, 3, 1), pass_at_k(10, 3, 5))   # 0.3 0.9166...
 
 ## Limits of benchmarks
 
+> [!DEF] Goodhart's law
+> The observation that when a measurement becomes a target, people (or optimisers) find ways to raise the number that do not improve the thing it was meant to measure, so it stops being a good measurement.
+
 - Contamination: test questions leak into web-scale training data, inflating scores. Signs: much better on old benchmark versions than on fresh equivalents; models reproducing test items verbatim. Mitigations: held-out or private test sets, regularly refreshed benchmarks (LiveBench, LiveCodeBench), n-gram overlap checks. GSM1k (2024) found some models dropped noticeably on freshly written GSM8K-style problems, suggesting overfitting.
 - Prompt sensitivity: few-shot format, answer extraction and chat template can move scores several points. Compare only under identical harnesses.
 - Construct validity: multiple choice tests recognition, not generation; a benchmark may not measure what your users need.
@@ -5536,6 +6069,9 @@ Known biases and mitigations:
 
 Write specific rubrics ("1 if the answer cites a source that contains the claim, else 0") rather than "rate quality 1-10". Binary or low-cardinality scales are more reliable. Calibrate the judge against 50-100 human labels before trusting it.
 
+> [!DEF] Cohen's kappa
+> A statistic for how much two raters (for example an LLM judge and a human) agree beyond what chance alone would produce: 1 means perfect agreement, 0 means no better than chance.
+
 Calibrate with an agreement statistic that corrects for chance, such as Cohen's kappa:
 
 $$
@@ -5554,6 +6090,9 @@ $$
 The gold standard for subjective quality, but slow, expensive and noisy. Use clear guidelines, multiple raters, and measure inter-rater agreement (e.g. Cohen's kappa). Domain experts are needed for specialised content.
 
 ## Building an eval set for your app
+
+> [!DEF] Error analysis
+> Reading a sample of a system's failed outputs one by one, labelling what went wrong, and grouping the labels into recurring failure types, so the next fix targets the most common real problem.
 
 > [!KEY]
 > An eval set is a **unit-test suite for behaviour**. It is never finished: every production failure you find becomes a new case, so the suite encodes everything your product has ever got wrong.
@@ -5670,6 +6209,18 @@ Statistics: with 100 cases, a 3-point difference is often noise. For a pass rate
 > [!TLDR]
 > LLMs **hallucinate** because training and grading reward plausible guesses over "I don't know"; grounding, abstention and verification reduce it, temperature 0 does not. **Prompt injection** exists because instructions and data share one token stream; it has **no complete fix**, so you design systems where a hijacked model cannot do much damage: least privilege, human approval, isolated untrusted content, no exfiltration channels.
 
+> [!DEF] Prompt injection
+> An attack in which text the model reads contains instructions that override the application's intended instructions, exploiting the fact that an LLM sees instructions and data as one stream of tokens. In indirect prompt injection the malicious text sits in content the model processes (a web page, email, document or tool result) rather than being typed by the user.
+
+> [!DEF] Jailbreak
+> An input crafted to make a model produce content or actions its safety training is meant to refuse, for example through role-play, obfuscation or many fake examples of compliance.
+
+> [!DEF] Guardrails
+> Checks placed around an LLM, such as input and output classifiers, schema validation, grounding checks, permission limits and human approval steps, that catch or block unsafe or wrong behaviour the model itself may produce.
+
+> [!DEF] Abstention
+> A model declining to answer ("I don't know" or "the sources don't say") when it is not confident enough, instead of guessing.
+
 ## The problem
 
 LLMs state false things fluently, can be manipulated by text they read, and can leak data. Once connected to tools and private data, these become real security issues. This lesson covers why, and what actually mitigates them.
@@ -5726,6 +6277,9 @@ The LLM cannot reliably distinguish instructions from data: everything is tokens
 
 Indirect injection is the serious one, because the attacker does not need access to your app, only to something your app reads.
 
+> [!DEF] Data exfiltration
+> Getting data out of a system to an unauthorised party. With LLMs this often happens by tricking the model into sending secrets through any outbound channel it has: a tool call, a link, or an image URL that the client automatically loads.
+
 Simon Willison's "lethal trifecta": an agent with (1) access to private data, (2) exposure to untrusted content, and (3) the ability to communicate externally can be made to exfiltrate data. Remove any one leg to break the attack. Exfiltration can be subtle, for example rendering a markdown image whose URL encodes secrets.
 
 ```diagram
@@ -5740,6 +6294,9 @@ Simon Willison's "lethal trifecta": an agent with (1) access to private data, (2
 
 > [!KEY]
 > You cannot make the model reliably ignore injected instructions, so make it **not matter**: assume any model that read untrusted text is compromised, and limit what that compromised model can reach and send.
+
+> [!DEF] Principle of least privilege
+> The security rule that every component (here, an LLM and its tools) gets only the minimum permissions needed for its task, so a compromised or misbehaving component can do only limited damage.
 
 There is no known complete fix for prompt injection. Defences reduce risk:
 
@@ -5882,6 +6439,19 @@ The OWASP Top 10 for LLM Applications is a good checklist: prompt injection, sen
 > [!TLDR]
 > Every modality is handled the same way: **cut the input into pieces, turn each piece into a vector, and let a transformer process the sequence**. ViT does this for image patches, Whisper for spectrogram frames. **CLIP** aligns images and text with a contrastive loss over an \( N \times N \) similarity matrix; **VLMs** like LLaVA bolt a vision encoder onto an LLM through a small projector that turns patches into "visual tokens".
 
+> [!DEF] Multimodal model
+> A model that takes in or produces more than one kind of data (modality), such as text, images, audio or video, usually by converting each modality into vectors that a single transformer can process together.
+
+> [!DEF] Vision Transformer (ViT)
+> A transformer encoder for images that cuts the image into fixed-size square patches, turns each patch into a vector with a linear projection, adds position embeddings, and processes the patches as a sequence of tokens.
+
+> [!DEF] CLIP
+> An OpenAI model (Contrastive Language-Image Pretraining, 2021) made of an image encoder and a text encoder trained together with contrastive learning on hundreds of millions of image-caption pairs, so a picture and a matching description get similar vectors.
+
+> [!DEF] Vision-language model (VLM)
+> A language model that can also read images: a vision encoder turns the image into feature vectors, a small projector maps them into the LLM's token-embedding space, and the LLM processes these "visual tokens" alongside the text.
+> *Example:* LLaVA, and the image input of GPT-4o, Claude and Gemini.
+
 ## The problem
 
 Text is one modality. Real applications need images, documents, screenshots, audio and video. The key trick in all of them: turn the non-text input into a sequence of vectors that a transformer can process, and align those vectors with language.
@@ -5949,6 +6519,9 @@ image_3  [  low     low     HIGH ]
 > $$
 > The first term is an \( N \)-way classification "which caption is mine?" per image (rows); the second, "which image is mine?" per caption (columns). Raw cosines are small (about 0.3 for a match, 0.1–0.2 otherwise), so the scale \( 1/\tau \) (learned, capped at 100) turns a gap of 0.31 vs 0.22 into logits 31 vs 22, a softmax probability above 0.99 for the true caption.
 
+> [!DEF] Zero-shot classification
+> Assigning labels to inputs using a model that was never trained on those specific labels, for example by comparing an image's embedding with the embeddings of text descriptions of each candidate class.
+
 Zero-shot classification: embed prompts like "a photo of a dog", "a photo of a cat", embed the image, choose the most similar prompt. No task-specific training. CLIP matched a supervised ResNet-50's ImageNet accuracy zero-shot.
 
 Uses beyond classification: text-to-image search, the vision encoder in many VLMs, and text conditioning in Stable Diffusion 1.x. SigLIP (Google) replaces softmax with a pairwise sigmoid loss, removing the need for huge batches; it is a popular encoder now.
@@ -6004,6 +6577,12 @@ Variants:
 Weaknesses: counting objects, precise spatial relations, reading small text in low-resolution inputs, and hallucinating objects that are not present.
 
 ## Speech: Whisper
+
+> [!DEF] Encoder-decoder transformer
+> A transformer with two stacks: an encoder that reads the whole input with bidirectional attention, and a decoder that generates the output token by token with causal attention plus cross-attention to the encoder's output. Used for translation, speech recognition and T5-style models.
+
+> [!DEF] Log-Mel spectrogram
+> A picture-like representation of audio: the sound is cut into short overlapping time windows, the strength of each frequency band in each window is measured on the Mel scale (spaced as human hearing perceives pitch), and the logarithm is taken, giving a time × frequency grid.
 
 Radford et al. (OpenAI), 2022. An encoder-decoder transformer trained on about 680,000 hours of weakly supervised, multilingual audio-transcript pairs from the web.
 
@@ -6110,6 +6689,18 @@ Every modality follows the same playbook: encode the input into a sequence of ve
 > [!TLDR]
 > A diffusion model learns to **undo noise**. Training: add a known amount of Gaussian noise to an image in one shot and train a network to **predict that noise** (plain MSE). Sampling: start from pure noise and denoise step by step. **Latent diffusion** does this in a small VAE latent (48× fewer values), **classifier-free guidance** sharpens prompt adherence, and **flow matching** straightens the path so fewer steps are needed.
 
+> [!DEF] Diffusion model
+> A generative model that creates data (usually images or video) by starting from pure random noise and repeatedly applying a learned denoiser that removes a little noise at each step, until a clean sample remains. It is trained by adding known noise to real data and learning to predict that noise.
+
+> [!DEF] Forward process (diffusion)
+> The fixed, unlearned procedure that gradually mixes a clean data sample with Gaussian noise according to a schedule, until nothing of the original remains. Training data for the denoiser is made by jumping to a random point on this path.
+
+> [!DEF] Latent diffusion
+> Running the diffusion process on a compressed representation (latent) of the image produced by a separately trained autoencoder, instead of on raw pixels, and decoding back to pixels only at the end. Stable Diffusion works this way.
+
+> [!DEF] Classifier-free guidance (CFG)
+> A sampling technique that runs the denoiser twice per step, with and without the prompt, and pushes the result further in the direction the prompt adds, scaled by a guidance weight. Higher weights follow the prompt more closely but reduce variety.
+
 ## The problem
 
 Generating an image pixel by pixel, autoregressively, is slow and awkward. Diffusion models generate by starting from pure noise and repeatedly removing a little of it, guided by a learned denoiser. They dominate image and video generation.
@@ -6199,10 +6790,16 @@ Why many small steps instead of one big jump? Predicting a clean image from pure
 
 ## The denoiser network
 
+> [!DEF] U-Net
+> A convolutional network shaped like a "U": an encoder that repeatedly shrinks the image into coarser feature maps, a decoder that grows it back to full size, and skip connections that pass detail from each encoder level directly to the matching decoder level.
+
 - U-Net: convolutional encoder-decoder with skip connections, plus attention layers, conditioned on t via embeddings. Used by DDPM and Stable Diffusion 1.x/2.x/XL.
 - DiT (Diffusion Transformer, Peebles and Xie, 2022): patchify the (latent) image and use a transformer. Scales better. Used by Stable Diffusion 3, Flux, and reportedly Sora-style video models (video as spacetime patches).
 
 ## Latent diffusion (Stable Diffusion)
+
+> [!DEF] Variational autoencoder (VAE)
+> A neural network pair trained to compress data into a small latent representation (encoder) and reconstruct it (decoder), with the latent space regularised to be smooth and roughly Gaussian so nearby latents decode to similar outputs.
 
 Diffusing in pixel space is expensive. Rombach et al. (2022): first train a VAE that compresses images to a smaller latent, then run diffusion in latent space.
 
@@ -6236,6 +6833,9 @@ Here \( c \) is the text condition, \( \varnothing \) the empty (dropped) condit
 w = 1 is plain conditional; typical w is 5-8 for Stable Diffusion 1.x. Higher w follows the prompt more strongly but reduces diversity and can oversaturate. Negative prompts work by replacing the unconditional branch with the negative prompt's prediction. Cost: two forward passes per step (batched together).
 
 ## Flow matching (brief)
+
+> [!DEF] Flow matching
+> A training method for generative models that defines a simple path (often a straight line) from each noise sample to a data sample and trains a network to predict the velocity along that path; generation starts from noise and follows the learned velocity, in a few small numerical steps, until it reaches data.
 
 A newer, simpler framing (Lipman et al.; Liu et al. "rectified flow", 2022). Define a straight path between noise and data:
 
@@ -6334,6 +6934,18 @@ Autoregressive image models (tokenise images with a VQ codebook, predict tokens 
 > [!TLDR]
 > LLMOps is keeping an LLM product **accurate, fast, cheap and safe** while models, prompts and data keep changing. Do the **token arithmetic** (cost = requests × tokens × price), budget latency as **TTFT + output tokens × TPOT**, cut cost with **prompt caching, routing and shorter outputs**, trace every call, **version everything**, and gate every change on an eval suite.
 
+> [!DEF] LLMOps
+> The operational practice of running LLM applications in production: measuring quality with evals, controlling cost and latency, versioning prompts and models, tracing every call, and rolling out changes safely.
+
+> [!DEF] Model routing
+> Sending each request to one of several models according to its difficulty or type, often cheap model first, so most traffic is served cheaply and only hard requests use the expensive model. A cascade escalates to a stronger model only when a check on the cheap model's answer fails.
+
+> [!DEF] Semantic cache
+> A response cache keyed on the meaning of a query rather than its exact text: a new query's embedding is compared with past queries', and a stored answer is reused if they are similar enough.
+
+> [!DEF] Tracing (LLM observability)
+> Recording each request as a tree of timed steps (spans), such as retrieval, each model call and each tool call, with their inputs, outputs, token counts, latency and cost, so failures and slowdowns can be found afterwards.
+
 ## The problem
 
 A prototype that works on ten examples is easy. A product that stays accurate, fast, affordable and safe across millions of requests and constant model updates is the actual job. LLMOps is the operational discipline for that.
@@ -6380,6 +6992,10 @@ Input tokens dominate in RAG and agents (long contexts, repeated tool definition
 - Parallelise independent calls (retrieval, sub-tasks).
 - Prompt caching for long shared prefixes.
 - For self-hosting: vLLM or similar, quantization, speculative decoding, right-sized GPUs.
+
+> [!DEF] Little's law
+> A queueing rule that holds for any stable system: the average number of items inside equals the average arrival rate times the average time each item spends inside, \( N = \lambda W \).
+> *Example:* 6 requests per second, each taking 3 seconds, means about 18 requests are in flight at once.
 
 > [!MATH] A latency budget and how many requests are in flight
 > End-to-end latency for a streamed answer is
@@ -6439,11 +7055,17 @@ def cached_call(call_model, model, messages, max_retries=4, **params):
 
 Log every LLM call as a trace span: inputs, outputs, model and version, parameters, token counts, latency (TTFT and total), cost, tool calls, retrieval results, and user feedback. For agents, the full trajectory is the unit of debugging.
 
+> [!DEF] Latency percentile (p50, p95, p99)
+> The response time below which a given percentage of requests finish: p95 is the time 95% of requests beat. High percentiles (the "tail") capture the slow experiences that averages hide.
+
 Tools: Langfuse, LangSmith, Arize Phoenix, Helicone, Weights and Biases Weave; OpenTelemetry has emerging GenAI semantic conventions. Watch dashboards for cost per request, latency percentiles (p50, p95, p99), error and refusal rates, and guardrail triggers. Mind privacy: redact personal data and set retention limits.
 
 ## Versioning and release process
 
 Everything that changes behaviour is versioned: prompts, model identifiers (pin dated snapshots, not floating aliases), retrieval settings, chunking, tool schemas, guardrail thresholds.
+
+> [!DEF] Canary release
+> Rolling out a new version to a small slice of real traffic first, comparing its metrics with the current version, and expanding only if nothing regresses.
 
 - Store prompts in version control or a prompt registry, not scattered strings.
 - Run the eval suite in CI on every change; block regressions.
@@ -6559,6 +7181,18 @@ APIs: best quality, no infrastructure, pay per token, data leaves your network (
 > [!TLDR]
 > A production LLM app is ordinary distributed-systems engineering around one probabilistic component. The reference shape: **client → API/orchestrator** (auth, rate limits, conversation state) → **context assembly** (permission-filtered retrieval, memory, tools) → **model gateway** (routing, fallbacks, caching, budgets) → **guardrails** in and out, with **tracing, evals and feedback** closing the loop and an **offline data pipeline** keeping indexes fresh. Know every box, the request lifecycle, and the numbers.
 
+> [!DEF] Reference architecture
+> A reusable template of the components a type of system needs and how they connect, used as a starting point and checklist when designing a specific system.
+
+> [!DEF] Orchestrator
+> The application service that owns each request end to end: it authenticates the user, loads conversation state, assembles the prompt, runs the model and tool-call loop within budgets, and returns the answer.
+
+> [!DEF] Model gateway
+> A service between the application and model providers that offers one interface to many models and centralises routing, retries and fallbacks, caching, rate limits, spend caps and logging.
+
+> [!DEF] Context assembly
+> The step that builds the final prompt for a request: rewriting the query, retrieving and reranking permitted documents, adding memory and history, and laying everything out within the token budget.
+
 ## The problem
 
 Each earlier lesson covered one piece: prompts, RAG, tools, agents, evals, safety, LLMOps. Real jobs and system design interviews ask you to assemble them: "design an assistant over our handbook and ticketing system for 50,000 employees".
@@ -6573,6 +7207,9 @@ Without a reference architecture, people either overbuild (an autonomous multi-a
 - **Request plane (online).** Everything that happens while a user waits: auth, guardrails, context assembly, model calls, tool calls, streaming. Optimised for latency and correctness.
 - **Data plane (offline).** Ingestion, parsing, chunking, embedding, indexing, permission sync, deletes. Optimised for freshness and completeness.
 - **Improvement plane (loop).** Traces, feedback, eval sets, CI, rollouts. Optimised for "every change is measured".
+
+> [!DEF] Access control list (ACL)
+> The list attached to a resource, such as a document or chunk, naming which users or groups may access it. In RAG it is stored as chunk metadata and used to filter retrieval.
 
 ```diagram
 {"type":"flow","title":"Reference architecture","gap":[180,88],"nodes":[
@@ -6790,6 +7427,14 @@ print(r["answer"]); print(json.dumps({k: v for k, v in r["trace"].items() if k n
 
 > [!TLDR]
 > The highest-frequency GenAI interview questions, each with a crisp answer. Answer every one in four beats: **definition → mechanism or formula → a number → a trade-off**. Back-of-envelope arithmetic (\( 6ND \), \( 2N \) FLOPs per token, bytes per parameter, KV-cache bytes) and knowing the classic traps are what separate strong candidates.
+
+> [!DEF] Back-of-envelope estimate
+> A quick, order-of-magnitude calculation from a few memorised formulas and round numbers, done to check whether a design or claim is plausible before measuring precisely.
+> *Example:* an 8B model in bf16 is 16 GB, so on a 3.35 TB/s GPU single-stream decode tops out near 210 tokens per second.
+
+> [!DEF] Arithmetic intensity
+> The number of floating-point operations a computation performs per byte it moves to or from memory. Below the hardware's ratio of compute speed to memory bandwidth, the work is limited by memory (memory-bound); above it, by compute (compute-bound).
+> *Example:* batch-1 LLM decode in fp16 does about 1 FLOP per byte, while an H100 needs about 300 to be compute-bound.
 
 ## How to use this lesson
 

@@ -4,6 +4,16 @@
 > [!TLDR]
 > An operating system shares a few cores, one RAM pool and a handful of devices among hundreds of programs, keeps them from breaking each other, and hides device details behind clean abstractions (process, address space, file, socket). Everything in this track is one of three jobs: **virtualization**, **concurrency**, **persistence**.
 
+> [!DEF] Operating system (OS)
+> The layer of software that manages a computer's hardware (CPU time, memory, storage, devices) on behalf of all running programs, sharing it among them, isolating them from each other, and offering simpler abstractions such as files and processes.
+> *Example:* Linux, Windows, macOS, Android.
+
+> [!DEF] Kernel
+> The privileged core of the operating system: code that runs with full hardware access and is entered only when a program asks for a service, a device signals, or an instruction fails. Libraries, shells and GUIs around it are ordinary programs.
+
+> [!DEF] Virtualization (OS)
+> Giving each program the illusion of owning a resource it actually shares: the OS time-slices a few CPU cores so every program seems to have its own CPU, and maps each program's addresses onto shared RAM so each seems to have its own private memory.
+
 ## The problem an OS solves
 
 Your laptop has a few CPU cores, one pool of RAM, one disk, one network card. Yet you run a browser, an IDE, a music player and fifty background services at once, and none of them can crash or spy on the others.
@@ -61,12 +71,12 @@ On top of that it provides **protection** (user vs kernel mode, permissions) and
               -> classic problems (9) -> deadlock (10)
           |
  Memory: basics (11) -> paging/TLB (12) -> segmentation (13)
-         -> virtual memory (14) -> mmap & page cache (14b)
+         -> virtual memory, mmap (14)
          -> page replacement (15) -> stack/heap (16)
           |
- Persistence: file systems (17) -> disks & I/O (18)
+ Persistence: file systems (17) -> disks, I/O & page cache (18)
           |
- Communication: IPC (19) -> signals (19b) -> I/O models, epoll (20)
+ Communication: IPC & signals (19) -> I/O models, epoll (20)
           |
  Systems around the OS: boot (21), VMs & containers (22), Linux tools (23)
           |
@@ -142,6 +152,19 @@ Read one lesson per sitting. Before checking answers, say them out loud as if to
 
 > [!TLDR]
 > The CPU runs in two privilege modes: restricted **user mode** and all-powerful **kernel mode**. Programs cross into the kernel only through three doors: **system calls** (deliberate), **interrupts** (devices, the timer) and **exceptions** (faults). The timer interrupt is what lets the OS take the CPU back from any program.
+
+> [!DEF] User mode and kernel mode
+> Two privilege levels enforced by the CPU hardware. Code in user mode cannot run privileged instructions (talk to devices, change memory mappings, disable interrupts) and can touch only its own memory; code in kernel mode can do everything.
+
+> [!DEF] System call (syscall)
+> A deliberate, controlled request from a user-mode program to the kernel: the program puts a service number and arguments in registers and executes a special instruction that switches the CPU into kernel mode at a fixed, kernel-chosen entry point.
+> *Example:* `read(fd, buf, 100)` asks the kernel to copy up to 100 bytes from a file into `buf`.
+
+> [!DEF] Interrupt
+> A signal from hardware (a device or a timer) that makes the CPU pause whatever it is running, at any moment, and jump to a kernel handler. It is asynchronous: unrelated to the instruction that happened to be executing.
+
+> [!DEF] Exception (CPU)
+> A synchronous jump into the kernel caused by the instruction currently executing, either on purpose (a trap, such as the `syscall` instruction) or by accident (a fault, such as touching an unmapped page or dividing by zero).
 
 ## The problem
 
@@ -226,6 +249,9 @@ A syscall costs roughly 100 ns to a few microseconds, versus about 1 ns for a no
  {"label":"Context switch + cache refill","value":20000}],
  "caption":"Orders of magnitude, not exact numbers: each boundary you cross costs roughly 10x the previous one."}
 ```
+
+> [!DEF] vDSO (virtual dynamic shared object)
+> A small library that the Linux kernel maps into every process's memory so a few read-only kernel services, such as reading the clock, can run as plain user-mode function calls without the cost of a system call.
 
 That is why buffered I/O (`fwrite`, `BufferedReader`) batches many small writes into one syscall. Linux also maps a small kernel-provided library, the **vDSO**, into every process so calls like `clock_gettime` can run without entering the kernel at all.
 
@@ -342,6 +368,19 @@ A hardware timer fires periodically (or on demand). Each tick enters the kernel,
 > [!TLDR]
 > A **process** is a running program plus everything the kernel needs to run it: a private address space, saved registers, open files, a PCB. Unix creates processes with **fork** (clone me), **exec** (become another program) and **wait** (collect the child's exit status). Forget to wait and you get **zombies**; die before your child and it becomes an **orphan** adopted by PID 1.
 
+> [!DEF] Process
+> A program in execution: the operating system's unit of isolation, bundling the program's code with its own private memory, saved CPU registers, open files and other kernel-tracked state, so it can be paused and resumed without disturbing other programs.
+> *Example:* two open terminal windows running `bash` are two processes of the same program.
+
+> [!DEF] Process control block (PCB)
+> The kernel's record for one process, holding its ID, state, saved registers, memory map, open-file table and scheduling information. Linux calls it `task_struct`.
+
+> [!DEF] fork
+> The Unix system call that creates a new process (the child) as a near-copy of the calling process (the parent); it returns twice, 0 in the child and the child's process ID in the parent.
+
+> [!DEF] Zombie process
+> A child process that has finished but whose parent has not yet collected its exit status with `wait`, so the kernel keeps a small entry (process ID plus exit status) for it.
+
 ## The problem
 
 A program is just a file of instructions on disk. To run it, the OS needs to give it memory, a CPU to run on, open files, and a way to pause and resume it. The **process** is the bundle that holds all that.
@@ -355,6 +394,9 @@ A program is just a file of instructions on disk. To run it, the OS needs to giv
 > A program is a recipe. A process is a cook actively following that recipe in a kitchen, with their own counter space (memory), their bookmark in the recipe (program counter), and their tools (open files). Ten cooks can follow the same recipe independently.
 
 ## Address space layout
+
+> [!DEF] Address space
+> The range of memory addresses a process is allowed to use, together with what each address maps to. Each process gets its own virtual address space, so the same address in two processes can refer to different physical memory.
 
 Each process sees its own virtual address space. On Linux it looks like this (high addresses at the top):
 
@@ -439,6 +481,9 @@ The kernel tracks each process with a **Process Control Block** (Linux: `task_st
 ## fork, exec, wait
 
 Unix creates processes in two steps.
+
+> [!DEF] exec
+> The family of Unix system calls (`execve`, `execvp`, ...) that replaces the program running inside the current process with a new program loaded from a file, keeping the same process ID and (by default) the open files.
 
 - `fork()`: creates a child that is a near-copy of the parent (same code, copied memory, copied file descriptors). It returns **twice**: `0` in the child, the child's PID in the parent, `-1` on failure.
 - `exec()` family (`execvp`, `execve`): replaces the current process image with a new program. Same PID; on success it never returns.
@@ -525,8 +570,11 @@ Trickier: `fork() && fork() || fork();`
 
 **Zombie**: the child has exited, but the parent has not yet called `wait`. The kernel keeps a tiny PCB entry with the exit status so the parent can read it later. Shown as `Z` / `<defunct>` in `ps`.
 
-- Zombies use no memory or CPU, but they hold a **PID**. Thousands of zombies can exhaust the PID table.
+- Zombies use no user memory or CPU (just a small kernel entry), but they hold a **PID**. Thousands of zombies can exhaust the PID table.
 - You cannot kill a zombie (it is already dead). Fix the parent: make it call `wait`, handle `SIGCHLD`, or kill the parent so the zombie gets reparented and reaped.
+
+> [!DEF] Orphan process
+> A process that is still running after its parent has exited. The kernel hands it to a new parent (PID 1 or a designated "subreaper") that will collect its exit status.
 
 **Orphan**: the parent exits while the child still runs. The child is **reparented** to PID 1 (init/systemd) or a designated subreaper, which calls `wait` when it finishes. Orphans are normal; daemons are created deliberately this way (double fork).
 
@@ -589,6 +637,17 @@ Trickier: `fork() && fork() || fork();`
 
 > [!TLDR]
 > A **thread** is an independent flow of execution inside a process: its own registers, program counter and stack, but the **same** heap, globals, code and open files as its siblings. That sharing makes threads cheap to create and switch, and makes data races possible. How user threads map onto kernel threads (1:1 vs M:N) explains pthreads vs goroutines.
+
+> [!DEF] Thread
+> An independent sequence of instructions being executed inside a process. Each thread has its own program counter, registers and stack, but shares the process's memory, code and open files with the other threads of that process.
+
+> [!DEF] Kernel-level thread
+> A thread that the operating system kernel knows about and schedules directly onto CPU cores, so two of them can run in parallel and one blocking does not stop the others.
+> *Example:* a `std::thread` or pthread on Linux.
+
+> [!DEF] User-level thread (green thread)
+> A thread created and scheduled by a library or language runtime inside the process, invisible to the kernel; switching between them is a cheap function-level operation, but the runtime must map them onto kernel threads to use multiple cores.
+> *Example:* a Go goroutine.
 
 ## The problem
 
@@ -672,6 +731,12 @@ Mapping models:
 
 ## Concurrency vs parallelism
 
+> [!DEF] Concurrency
+> The property of a system in which several tasks are in progress during the same period, their steps possibly interleaved on a single core, so their order of execution is not fixed in advance.
+
+> [!DEF] Parallelism
+> Running several computations at literally the same instant on different hardware units (cores, CPUs, GPU lanes), so that the work finishes sooner.
+
 - **Concurrency**: multiple tasks make progress over overlapping time periods; may be interleaved on one core.
 - **Parallelism**: multiple tasks literally execute at the same instant on different cores.
 
@@ -723,6 +788,10 @@ int main() {
 - **Throughput on multicore**: CPU-bound work split across cores.
 - **Overlapping I/O**: while one thread waits for the disk, another computes.
 - **Cheap sharing**: no serialization or IPC needed.
+
+> [!DEF] Amdahl's law
+> A formula for the best possible speedup from running a job on \( N \) processors: the part of the job that must run serially is not sped up at all, so it caps the total speedup no matter how many processors you add.
+> *Example:* if 10% is serial, the speedup can never exceed 10x.
 
 Amdahl's law limits the gain. If a fraction \( p \) of the work is parallelizable, the speedup on \( N \) cores is at most
 
@@ -794,6 +863,16 @@ Here \( 1 - p \) is the serial fraction that no number of cores can shrink, and 
 > [!TLDR]
 > A **context switch** saves the running thread's CPU state (registers, PC, stack pointer) and restores another's, switching page tables if the new thread is in a different process. The direct cost is a microsecond or so; the real cost is **indirect**: cold caches, TLB misses and lost branch prediction. Fewer switches (thread pools, event loops) is a classic performance win.
 
+> [!DEF] Context switch
+> The kernel operation that stops one thread running on a CPU core and starts another: it saves the outgoing thread's registers, program counter and stack pointer, loads the incoming thread's saved values, and switches the memory mappings if the two belong to different processes.
+
+> [!DEF] Preemption
+> The operating system forcibly taking the CPU away from a running thread before it chooses to give it up, usually when a timer interrupt shows its time slice is used up or a higher-priority thread becomes ready.
+
+> [!DEF] Time slice (quantum)
+> The maximum stretch of CPU time a thread may run before the scheduler is allowed to preempt it and give the core to another ready thread.
+> *Example:* with a 4 ms slice, a busy loop is interrupted at least every 4 ms.
+
 ## The problem
 
 One core can run only one thread at a time. To give the illusion that many run at once, the OS rapidly swaps which one is on the CPU. Swapping requires saving everything about the outgoing one and restoring the incoming one exactly.
@@ -863,6 +942,9 @@ Thread switches within the same process skip the page-table switch, so they are 
 > The direct cost is microseconds; the indirect cost (refilling caches and TLB) can be ten times larger and shows up as the new thread running slowly for a while after the switch.
 
 ## Mode switch vs context switch
+
+> [!DEF] Mode switch
+> A change of the CPU's privilege level (user mode to kernel mode or back) while the same thread keeps running, as happens on every system call or interrupt.
 
 | | Mode switch | Context switch |
 |---|---|---|
@@ -954,6 +1036,19 @@ $$
 > [!TLDR]
 > The scheduler decides which ready thread gets a core and for how long. **FCFS** is simple but convoys, **SJF/SRTF** minimize average waiting but need burst predictions and can starve, **Round Robin** gives good response time, and **MLFQ** learns who is interactive. Linux uses fair scheduling by **virtual runtime** (CFS, now EEVDF). Gantt-chart problems with TAT/WT formulas are standard OA questions.
 
+> [!DEF] CPU scheduler
+> The part of the kernel that decides which ready thread runs next on each CPU core and for how long; its rule for choosing is called the scheduling policy or algorithm.
+
+> [!DEF] Turnaround time (TAT)
+> For one job, the total time from when it arrives in the system until it finishes: its running time plus all the time it spent waiting.
+> *Example:* a job arriving at t = 2 and finishing at t = 26 has TAT 24.
+
+> [!DEF] Waiting time (WT)
+> For one job, the total time it spends ready to run but sitting in the queue without a CPU; equal to turnaround time minus the job's own CPU time.
+
+> [!DEF] Starvation
+> A situation in which a ready task waits indefinitely because the scheduling (or locking) policy keeps choosing other tasks ahead of it, even though the system as a whole keeps making progress.
+
 ## The problem
 
 At any moment many threads are ready to run but there are only a few cores. The **scheduler** decides who runs next and for how long. Different choices make the system feel snappy, or maximize work done, or starve some unlucky job forever.
@@ -983,6 +1078,9 @@ At any moment many threads are ready to run but there are only a few cores. The 
 
 ## The algorithms
 
+> [!DEF] Convoy effect
+> The slowdown that occurs when many short jobs queue behind one long job under first-come-first-served scheduling, so the short jobs' waiting time balloons even though they need little CPU.
+
 **FCFS (First Come First Served)**: non-preemptive queue. Simple, no starvation. Suffers the **convoy effect**: short jobs stuck behind a long one.
 
 **SJF (Shortest Job First)**: run the job with the smallest next burst; non-preemptive. Provably minimizes average waiting time for a given set of jobs. Can starve long jobs. Problem: we do not know burst lengths in advance; estimate them with exponential averaging:
@@ -1000,6 +1098,9 @@ Here \( t_n \) is the length of the burst that just happened, \( \tau_n \) was o
 **Round Robin (RR)**: each job gets a fixed **time quantum** q (e.g. 10 ms), then goes to the back of the queue. Great response time, fair. If q is huge it becomes FCFS; if q is tiny, context-switch overhead dominates. Rule of thumb: about 80% of CPU bursts should be shorter than q.
 
 **Multilevel queue**: separate queues (system, interactive, batch), each with its own algorithm, scheduled by fixed priority or time share between queues. Jobs do not move.
+
+> [!DEF] Multilevel feedback queue (MLFQ)
+> A scheduling algorithm with several round-robin queues of decreasing priority, in which a job moves down when it uses up its CPU allowance and stays high when it gives up the CPU early, so the scheduler learns which jobs are interactive without being told.
 
 **MLFQ (Multilevel Feedback Queue)**: jobs move between queues based on behaviour, learning who is interactive without being told:
 
@@ -1106,6 +1207,9 @@ Lesson: SRTF wins on average waiting, RR wins on responsiveness, FCFS is simples
 
 ## What Linux does
 
+> [!DEF] Virtual runtime (vruntime)
+> In Linux's fair scheduler, a per-task counter of CPU time received, scaled by the task's priority weight: it grows more slowly for high-priority tasks, and the task with the smallest value runs next.
+
 Linux's **CFS (Completely Fair Scheduler)**, default from 2.6.23 until 6.6, tries to give each runnable task a fair share of CPU. Each task has a **vruntime** (virtual runtime): actual runtime scaled by its weight, which comes from the nice value. Tasks sit in a **red-black tree** keyed by vruntime; the scheduler picks the leftmost (smallest vruntime) task, which is O(1) to find (cached) and O(log n) to insert.
 
 ```diagram
@@ -1178,6 +1282,20 @@ A task that slept (I/O-bound) has low vruntime, so it runs promptly when it wake
 
 > [!TLDR]
 > A **race condition** is a bug whose outcome depends on how threads interleave on shared data; even `count++` is three steps that can be split. Code that touches shared state is a **critical section** and needs mutual exclusion, progress and bounded waiting. Real locks are built on **atomic instructions** (test-and-set, compare-and-swap), which also power lock-free code and bring their own traps (ABA, memory reordering).
+
+> [!DEF] Race condition
+> A bug in which a program's result depends on the unpredictable timing or interleaving of threads (or processes) that access shared data, at least one of them writing.
+> *Example:* two threads each run `count++` once on `count = 5` and the result is 6 instead of 7.
+
+> [!DEF] Critical section
+> A stretch of code that reads or writes shared data and therefore must not be executed by more than one thread at the same time.
+
+> [!DEF] Mutual exclusion
+> The guarantee that at most one thread is inside a given critical section at any moment; the core property every lock must provide.
+
+> [!DEF] Atomic operation
+> An operation on memory that other threads can only ever see as not started or fully finished, never half-done, because the hardware performs it as one indivisible step.
+> *Example:* `std::atomic<int>::fetch_add(1)`.
 
 ## The problem
 
@@ -1298,6 +1416,9 @@ void unlock() { lock_flag.clear(std::memory_order_release); }
 
 If the old value was false, we just took the lock. That is a **spinlock**.
 
+> [!DEF] Compare-and-swap (CAS)
+> An atomic CPU instruction that writes a new value to a memory location only if the location still holds an expected old value, and reports whether it succeeded; the basic tool for updating shared data without a lock.
+
 **Compare-and-swap (CAS)**: atomically "if the value equals `expected`, set it to `desired` and report success; otherwise report failure and the current value".
 
 ```cpp
@@ -1314,6 +1435,9 @@ void increment() {
 }
 ```
 
+> [!DEF] Lock-free
+> A property of a concurrent algorithm or data structure: it uses atomic instructions instead of locks, and guarantees that at any time at least one thread completes its operation in a finite number of steps, even if other threads are paused.
+
 CAS is the building block of **lock-free** data structures (lock-free stacks, queues, counters). For a simple counter, `count.fetch_add(1)` (an atomic add instruction like `lock xadd`) is simpler.
 
 ```diagram
@@ -1328,6 +1452,9 @@ CAS is the building block of **lock-free** data structures (lock-free stacks, qu
 ```
 
 ## The ABA problem
+
+> [!DEF] ABA problem
+> A bug in compare-and-swap code where a value changes from A to B and back to A between a thread's read and its CAS, so the CAS wrongly succeeds as if nothing had happened.
 
 CAS checks only that the value is the same, not that it was never changed. Thread 1 reads A, gets preempted; thread 2 changes A to B and back to A; thread 1's CAS succeeds although the structure changed (e.g. a freed and reused node in a lock-free stack). Fixes: version counters (tagged pointers), hazard pointers, or garbage collection.
 
@@ -1396,6 +1523,19 @@ On a single-core machine, the kernel can protect a short critical section by dis
 > [!TLDR]
 > A **mutex** is a lock with an owner ("one at a time"). A **semaphore** is a counter with no owner ("at most N" or "signal that something happened"). A **condition variable** lets a thread sleep until shared state changes, always with a mutex and always in a `while` loop. **Spinlocks** busy-wait and only make sense for tiny critical sections on multicore. On Linux all of these sit on **futexes**: no syscall unless there is contention.
 
+> [!DEF] Mutex
+> A lock (short for "mutual exclusion") that at most one thread can hold at a time; a thread that tries to take a held mutex is put to sleep until the holder, and only the holder, releases it.
+
+> [!DEF] Semaphore
+> A synchronization object holding a non-negative count, with two atomic operations: wait (take one unit, sleeping if none is available) and signal (return one unit, waking a sleeper). Unlike a mutex it has no owner, so any thread may signal.
+> *Example:* a semaphore initialised to 10 limits a pool to 10 simultaneous database connections.
+
+> [!DEF] Condition variable
+> A synchronization object that lets a thread sleep, while temporarily releasing a mutex, until another thread announces that some shared state may have changed; the woken thread must re-check that state itself.
+
+> [!DEF] Spinlock
+> A lock whose waiters keep retrying in a tight loop ("spinning") on the CPU instead of sleeping, which is fast when the lock is held only very briefly but wastes CPU otherwise.
+
 ## The problem
 
 Atomic instructions are too low-level for everyday code. We want simple, safe tools: "only one at a time", "at most N at a time", and "wait until something is true". These are the mutex, the semaphore, and the condition variable.
@@ -1426,6 +1566,9 @@ void withdraw(long amt) {
     if (balance >= amt) balance -= amt; // check-then-act is now atomic
 }
 ```
+
+> [!DEF] Futex (fast userspace mutex)
+> A Linux kernel facility for building locks: the lock is an integer in ordinary memory, taken and released with atomic instructions in user mode, and the kernel is called only to put a thread to sleep on that address or wake it when there is contention.
 
 On Linux, mutexes are built on **futexes**: the uncontended lock is a single atomic CAS in user space with no syscall; only contention enters the kernel to sleep.
 
@@ -1504,6 +1647,9 @@ A spinlock busy-waits in a loop (TAS/CAS) instead of sleeping.
 
 ## Priority inversion
 
+> [!DEF] Priority inversion
+> A scheduling failure in which a high-priority thread is effectively made to wait behind lower-priority work, because a low-priority thread holds a lock it needs and medium-priority threads keep that holder from running.
+
 A low-priority thread L holds a lock that high-priority H needs. Medium-priority M, which does not need the lock, preempts L. Now H effectively waits for M. This happened on the Mars Pathfinder rover (1997), causing repeated system resets.
 
 Fix: **priority inheritance**: while L holds a lock H wants, L temporarily runs at H's priority, so M cannot preempt it. Alternative: priority ceiling protocol.
@@ -1516,6 +1662,9 @@ Fix: **priority inheritance**: while L holds a lock H wants, L temporarily runs 
 ```
 
 ## Monitors
+
+> [!DEF] Monitor
+> A programming-language construct that bundles shared data with the only methods allowed to touch it, automatically running those methods under one lock and providing condition variables for waiting inside them.
 
 A **monitor** is a language-level construct: an object whose methods run with mutual exclusion automatically, plus condition variables for waiting. Java's `synchronized` methods with `wait()`/`notify()` are a monitor. It prevents forgetting to lock or unlock.
 
@@ -1630,6 +1779,18 @@ When reads vastly outnumber writes, a **read-write lock** lets many readers hold
 > [!TLDR]
 > Compilers and CPUs **reorder** memory operations for speed; a single thread can't tell, but other threads can. A **memory model** says which reorderings are visible. Locks hide all of this; once you use atomics or lock-free code you must pick an ordering: `seq_cst` (simple, slowest), **acquire/release** (the workhorse for publishing data) or `relaxed` (counters only). Programs with no data races behave as if sequentially consistent.
 
+> [!DEF] Memory model
+> The rules of a programming language or CPU that say which values a read may return when several threads access memory, in other words which reorderings of memory operations other threads are allowed to observe.
+
+> [!DEF] Sequential consistency (SC)
+> The most intuitive memory model: every run behaves as if all threads' memory operations were interleaved into one single order that keeps each thread's operations in program order.
+
+> [!DEF] Data race
+> Two threads accessing the same memory location at the same time without synchronization, where at least one access is a write and they are not both atomic. In C++ this is undefined behaviour.
+
+> [!DEF] Acquire-release ordering
+> A pair of memory-ordering rules for atomics: a release store keeps all earlier memory operations before it, an acquire load keeps all later ones after it, so a thread whose acquire load sees a released value also sees everything written before that release.
+
 ## The problem
 
 This looks correct and is not:
@@ -1645,6 +1806,9 @@ void consumer() { while (!ready) {} assert(data == 42); }   // can fail, or spin
 The compiler may hoist `ready` out of the loop (spin forever) or reorder the two stores. An ARM CPU may make `ready = true` visible to another core before `data = 42`. Every step is legal for a single thread, because a single thread cannot observe the difference.
 
 ## The intuition
+
+> [!DEF] Store buffer
+> A small queue inside each CPU core that holds the core's recent writes until they are copied into the shared cache, letting the core continue without waiting; while a write sits there, other cores cannot see it yet.
 
 > [!ANALOGY] Notebooks and a notice board
 > Each core writes into its own notebook first (the **store buffer**) and copies entries to the shared notice board (cache/memory) a little later, not necessarily in order. Reading is done from the notice board, except that you can always see your own notebook. Two people can each write "I'm going in" in their notebooks, both look at the board, see nothing, and both go in.
@@ -1694,6 +1858,9 @@ Make the flag `std::atomic` and say what ordering you need:
 | `acquire` (load) | Later reads/writes cannot move before it | Consuming published data | Plain load / `ldar` |
 | `acq_rel` | Both, for read-modify-write | Lock implementations, CAS | `lock` prefix / `ldaxr`/`stlxr` |
 | `seq_cst` (default) | Acquire/release plus one global order of all seq_cst ops | When in doubt; Dekker/Peterson-style code | Store needs `xchg`/`mfence` / `stlr` + `ldar` |
+
+> [!DEF] Happens-before
+> A guaranteed ordering between two operations in a concurrent program: if A happens-before B, then B is guaranteed to see the effects of A. It comes from program order within a thread plus synchronization between threads (locks, release/acquire pairs, thread start and join).
 
 > [!KEY] Release/acquire = "publish then subscribe"
 > If thread B's **acquire** load reads the value written by thread A's **release** store, then everything A did before the release *happens-before* everything B does after the acquire. That one rule is how mutexes, queues and futures publish data safely.
@@ -1754,6 +1921,9 @@ Widget* get() {
 
 ## False sharing: correct but slow
 
+> [!DEF] False sharing
+> A performance problem in which threads on different cores write to different variables that happen to share one cache line (the 64-byte unit caches move around), so the line keeps bouncing between the cores as if the data were shared.
+
 Coherence works per **cache line** (64 bytes on x86). Two threads updating *different* variables that sit on the same line force the line to bounce between cores on every write.
 
 ```diagram
@@ -1809,6 +1979,15 @@ Coherence works per **cache line** (64 bytes on x86). Two threads updating *diff
 
 > [!TLDR]
 > Three problems cover most real coordination: **producer-consumer** (bounded queues, thread pools: two waits, full and empty), **readers-writers** (many readers or one writer, with a starvation trade-off), and **dining philosophers** (deadlock when grabbing several locks, fixed by global lock ordering). Be ready to code a blocking queue with a mutex and two condition variables.
+
+> [!DEF] Producer-consumer problem (bounded buffer)
+> The coordination problem of letting producer threads add items to a fixed-size shared buffer while consumer threads remove them, so that producers wait when it is full, consumers wait when it is empty, and the buffer is never corrupted.
+
+> [!DEF] Readers-writers problem
+> The coordination problem of shared data that many threads only read and some modify: any number of readers may access it together, but a writer needs it exclusively, and the policy must decide who waits so neither side starves.
+
+> [!DEF] Dining philosophers problem
+> A classic puzzle in which five philosophers around a table each need the two chopsticks shared with their neighbours to eat; if everyone picks up one chopstick and waits for the other, nobody ever eats. It models threads that each need several locks.
 
 ## Why these problems matter
 
@@ -1902,6 +2081,9 @@ public:
 
 Why two condition variables: producers and consumers wait for different conditions; one CV with `notify_one` could wake the wrong kind of thread and stall. With a single CV you would need `notify_all`.
 
+> [!DEF] Backpressure
+> A flow-control mechanism in which a slow downstream stage makes upstream stages slow down (for example by blocking them when a bounded queue is full), instead of letting unprocessed work pile up without limit.
+
 > [!KEY]
 > This is exactly Java's `ArrayBlockingQueue` and the core of every thread pool's task queue. A bounded queue is also **backpressure**: when consumers fall behind, producers slow down instead of exhausting memory.
 
@@ -1941,6 +2123,9 @@ Variants:
   {"spans":[{"lane":"R1","start":0,"end":4,"label":"read"},{"lane":"R2","start":2,"end":7,"label":"read"},{"lane":"R3","start":5,"end":10,"label":"read"},{"lane":"W","start":1,"end":10,"label":"waiting","kind":"idle","hl":true},{"lane":"W","start":10,"end":12,"label":"write"}],"note":"Readers preference: new readers keep overlapping, read_count never hits 0, and W waits 9 ms. With a steady stream it would wait forever."},
   {"spans":[{"lane":"R1","start":0,"end":4,"label":"read"},{"lane":"R2","start":2,"end":4,"label":"queued","kind":"idle"},{"lane":"W","start":1,"end":4,"label":"waiting","kind":"idle"},{"lane":"W","start":4,"end":6,"label":"write","hl":true},{"lane":"R2","start":6,"end":10,"label":"read"},{"lane":"R3","start":5,"end":6,"label":"q","kind":"idle"},{"lane":"R3","start":6,"end":10,"label":"read"}],"note":"Fair (turnstile): R2 and R3 arrived after W, so they queue behind it. W writes once R1 finishes, then R2 and R3 read together."}]}
 ```
+
+> [!DEF] Read-write lock (shared mutex)
+> A lock with two modes: shared mode, which any number of readers can hold at once, and exclusive mode, which a single writer holds with no readers present.
 
 In practice: `std::shared_mutex`, Java `ReentrantReadWriteLock` (with optional fairness), `pthread_rwlock`. Also consider alternatives like RCU (read-copy-update) in the Linux kernel or copy-on-write snapshots, where readers take no lock at all.
 
@@ -1983,6 +2168,10 @@ Solutions:
 Each fix breaks one Coffman condition (lesson 10).
 
 ## Other patterns worth knowing
+
+> [!DEF] Barrier
+> A synchronization point that a fixed group of threads must all reach before any of them may continue past it.
+> *Example:* 8 worker threads each finish one phase of a simulation, wait at the barrier, then all start the next phase together.
 
 - **Sleeping barber**: a barber sleeps when no customers; waiting room with limited chairs. It is producer-consumer with a bounded queue and dropping when full.
 - **Barrier**: N threads wait until all have reached a point (`std::barrier` in C++20, `CyclicBarrier` in Java).
@@ -2038,6 +2227,19 @@ Each fix breaks one Coffman condition (lesson 10).
 > [!TLDR]
 > Deadlock = a set of threads each waiting for something another one holds; nothing crashes, everything hangs. It needs all four **Coffman conditions** (mutual exclusion, hold and wait, no preemption, circular wait); break one and it cannot happen. In real code that means **global lock ordering**; in exams it means the **Banker's algorithm** (safe sequences) and cycle detection in a wait-for graph.
 
+> [!DEF] Deadlock
+> A permanent standstill in which every thread (or process, or transaction) in a group is blocked waiting for a resource that another member of the same group holds, so none of them can ever proceed.
+> *Example:* thread 1 holds lock A and waits for B while thread 2 holds B and waits for A.
+
+> [!DEF] Coffman conditions
+> The four conditions that must all hold at once for deadlock to be possible: mutual exclusion (a resource can be held by only one thread), hold and wait, no preemption (resources cannot be taken away), and circular wait.
+
+> [!DEF] Safe state
+> In deadlock avoidance, a resource-allocation state from which there is at least one order (a safe sequence) in which every process can obtain its maximum remaining need, finish and release its resources.
+
+> [!DEF] Banker's algorithm
+> A deadlock-avoidance algorithm: each process declares its maximum need in advance, and the system grants a request only if pretending to grant it still leaves a safe state; otherwise the requester waits.
+
 ## The problem
 
 A set of threads is **deadlocked** when each is waiting for a resource held by another in the set, so none can ever proceed. No crash, no error: the program just hangs.
@@ -2077,6 +2279,9 @@ lock(B);   // waits for T2        lock(A);   // waits for T1
 ```
 
 ## Resource allocation graph (RAG)
+
+> [!DEF] Resource allocation graph (RAG)
+> A directed graph with one node per thread and per resource type: an edge from thread to resource means "requests", an edge from resource to thread means "is held by". A cycle signals deadlock or the risk of it.
 
 Nodes: threads (circles) and resource types (boxes with dots for instances). Edge T -> R: T requests R. Edge R -> T: an instance of R is assigned to T.
 
@@ -2185,6 +2390,9 @@ Complexity: O(m * n^2) per request. Rarely used in general OSes because maximum 
 
 ## Detection and recovery
 
+> [!DEF] Wait-for graph
+> A directed graph whose nodes are threads or transactions, with an edge from A to B when A is waiting for something B holds; with single-instance resources, a cycle in it is exactly a deadlock.
+
 Detection: for single-instance resources, look for a cycle in the **wait-for graph** (threads only; T1 -> T2 means T1 waits for T2) with DFS, O(V + E). For multi-instance resources, run a Banker-like algorithm on current requests. Databases do this constantly for row locks.
 
 ```diagram
@@ -2203,6 +2411,9 @@ Recovery options:
 - **Preempt resources** and **roll back** the victim to a checkpoint. Databases abort one transaction, which the client retries.
 
 ## Livelock and starvation
+
+> [!DEF] Livelock
+> A failure in which threads are not blocked but keep reacting to each other, for example backing off and retrying in lockstep, so they stay busy while none makes progress.
 
 - **Livelock**: threads keep changing state in response to each other but make no progress, like two people in a corridor both stepping aside the same way repeatedly. Example: two threads that each `try_lock` the second lock, fail, release, and retry in lockstep. Fix: randomized back-off.
 - **Starvation**: a thread waits indefinitely because others keep being preferred (low priority, unfair lock, readers starving writers). The system as a whole progresses; one thread does not. Fix: aging, fair (FIFO) locks.
@@ -2261,6 +2472,19 @@ Recovery options:
 > [!TLDR]
 > Programs use **logical (virtual) addresses**; the **MMU** hardware translates each one to a **physical** RAM address on every access and traps if it is out of bounds. Giving each process one contiguous block (base + limit) is simple but causes **external fragmentation** (free memory chopped into useless holes); fixed-size units cause **internal fragmentation** instead. That tension is why paging exists.
 
+> [!DEF] Logical address (virtual address)
+> A memory address as seen and used by a running program, for example the value stored in a pointer. It does not name a RAM location directly; hardware translates it first.
+
+> [!DEF] Physical address
+> The actual location of a byte in the RAM chips, as sent to the memory hardware after translation.
+
+> [!DEF] Memory management unit (MMU)
+> The hardware inside the CPU that translates every logical address a program uses into a physical address, using tables or registers the kernel sets up, and raises a fault if the access is not allowed.
+
+> [!DEF] External fragmentation
+> Wasted memory in which enough free space exists in total, but it is split into separate holes between allocated blocks, none large enough for a request.
+> *Example:* free holes of 3 KB, 2 KB and 4 KB cannot satisfy an 8 KB request.
+
 ## The problem
 
 Many programs must share one RAM. Each program was compiled assuming addresses like 0x400000, but they cannot all live at the same physical place. And a buggy program must not overwrite someone else's memory.
@@ -2294,6 +2518,9 @@ Fast memory is small and expensive; big memory is slow and cheap. Typical latenc
 
 > [!ANALOGY] Desk, shelf, library, warehouse
 > Registers are what is in your hand, L1 is your desk, DRAM is the bookshelf across the room, an SSD is the library down the street and an HDD is a warehouse in another city. You keep what you are using close and fetch in bulk from far away.
+
+> [!DEF] Locality of reference
+> The tendency of programs to reuse data they used recently (temporal locality) and to use data stored near what they just used (spatial locality); it is why small fast caches work.
 
 Everything in OS memory management exploits **locality**: **temporal** (recently used data is used again soon) and **spatial** (nearby addresses are used together). Caches, TLBs and paging work because real programs have locality.
 
@@ -2381,6 +2608,10 @@ Request 8K fails although 9K is free in total.
 
 Statistical result (the **50-percent rule**): with first fit, for N allocated blocks about 0.5N blocks are lost to fragmentation, so up to one third of memory may be unusable.
 
+> [!DEF] Internal fragmentation
+> Wasted memory inside an allocated block: space given to a request but not used by it, because memory is handed out only in fixed-size units.
+> *Example:* 18,462 bytes stored in 4 KB pages takes 5 pages, wasting 2,018 bytes in the last one.
+
 **Internal fragmentation**: memory allocated to a process but unused, inside its block, because allocation happens in fixed-size units. Request 18,462 bytes with 4 KB pages: 5 pages = 20,480 bytes, wasting 2,018 bytes inside the last page.
 
 | | External | Internal |
@@ -2391,6 +2622,9 @@ Statistical result (the **50-percent rule**): with first fit, for N allocated bl
 | Fixes | Compaction, paging | Smaller units (with more overhead) |
 
 ## Compaction
+
+> [!DEF] Compaction
+> Moving allocated blocks of memory next to each other so that all the scattered free holes merge into one large free region.
 
 Shuffle allocated blocks together so all free memory forms one big hole. Possible only with execution-time binding (just update base registers). Expensive: copying memory and pausing processes. Garbage collectors in Java do the same thing for the heap ("compacting GC").
 
@@ -2445,6 +2679,19 @@ When RAM is full, the OS can move an entire process (or, with paging, individual
 > [!TLDR]
 > **Paging** chops virtual memory into fixed-size **pages** (usually 4 KB) and RAM into same-size **frames**; a per-process **page table** maps page → frame, so a process can be scattered anywhere in RAM with no external fragmentation. Tables are **multi-level** to stay small, and the **TLB** caches recent translations so most accesses skip the table walk entirely.
 
+> [!DEF] Paging
+> A memory-management scheme that splits each process's virtual memory into fixed-size blocks called pages and physical RAM into blocks of the same size called frames, so any page can be placed in any free frame.
+> *Example:* with 4 KB pages, a 10 KB program occupies 3 pages that may sit in frames 7, 2 and 40.
+
+> [!DEF] Page table
+> A per-process table, kept in memory by the kernel and read by the MMU, that records for each virtual page which physical frame holds it, plus permission and status bits.
+
+> [!DEF] Multi-level page table
+> A page table stored as a tree of small tables: the top bits of an address index the first level, which points to a second-level table, and so on, so tables for unused address ranges need not exist at all.
+
+> [!DEF] Translation lookaside buffer (TLB)
+> A small, very fast cache inside the CPU that remembers recent virtual-page-to-physical-frame translations, so most memory accesses do not have to read the page table.
+
 ## The problem
 
 Contiguous allocation causes external fragmentation. What if a process's memory could be scattered in small fixed-size pieces anywhere in RAM, while the program still sees one continuous address space?
@@ -2496,6 +2743,9 @@ In decimal: 0x3A7F = 14975 = 3 * 4096 + 2687. Physical = 9 * 4096 + 2687 = 39551
 ```
 
 ## Page table entries
+
+> [!DEF] Page table entry (PTE)
+> One row of a page table: the frame number for one virtual page plus control bits such as present, writable, user-accessible, accessed and dirty.
 
 Each PTE holds the frame number plus control bits:
 
@@ -2574,9 +2824,15 @@ virtual addr -> TLB lookup --hit--> frame -> physical access
 - On x86, TLB misses are handled by a hardware page walker; some architectures (old MIPS) trap to software.
 - On a process switch, entries belong to the old address space: either flush the TLB or tag entries with an ASID/PCID.
 
+> [!DEF] Huge page
+> A page much larger than the normal 4 KB (2 MB or 1 GB on x86-64), so a single TLB entry covers far more memory and page tables are smaller, at the cost of coarser allocation.
+
 **TLB reach** = entries * page size. 1536 entries * 4 KB = 6 MB. With 2 MB **huge pages**, the same TLB covers 3 GB. Databases and JVMs enable huge pages for this reason.
 
 ## Worked example: effective access time (EAT)
+
+> [!DEF] Effective access time (EAT)
+> The average time one memory access really takes once the extra work of address translation is included, weighted by how often the TLB hits and misses.
 
 Memory access takes 100 ns, TLB lookup takes 20 ns, single-level page table, TLB hit ratio 80%.
 
@@ -2662,6 +2918,15 @@ Page size trade-off: larger pages mean smaller tables and better TLB reach but m
 
 > [!TLDR]
 > **Segmentation** splits memory into variable-size logical units (code, data, heap, stack), each with its own **base, limit and permissions**; an address is (segment, offset) and offsets past the limit trap, which is where "segmentation fault" comes from. It brings back external fragmentation, so real systems paged each segment (Multics, x86-32), and x86-64 now uses a flat model where paging does all the protection.
+
+> [!DEF] Segmentation
+> A memory-management scheme that divides a process's memory into variable-size logical pieces called segments (code, data, heap, stack), each placed contiguously in RAM with its own start address, length and permissions; an address is a (segment, offset) pair.
+
+> [!DEF] Segment table
+> A per-process table with one entry per segment holding its base (where it starts in physical memory), its limit (its length) and its permission bits.
+
+> [!DEF] Segmentation fault (segfault)
+> The error raised when a program touches memory it is not allowed to: originally an offset beyond a segment's limit, today almost always an access to an unmapped page or one lacking the needed permission. Linux reports it to the process as the signal SIGSEGV.
 
 ## The problem
 
@@ -2763,6 +3028,9 @@ logical (segment, offset)
    -> physical = frame + page offset
 ```
 
+> [!DEF] Linear address
+> On x86, the intermediate address produced after segmentation (segment base plus offset) and before paging translates it into a physical address.
+
 Used by **Multics** and by **Intel x86 in 32-bit protected mode**: a logical address goes through segmentation to a **linear address**, then through paging to a physical address.
 
 ```diagram
@@ -2781,6 +3049,9 @@ No external fragmentation (segments are paged), but you keep per-segment protect
 ## What modern systems actually do
 
 On **x86-64**, segmentation is essentially disabled: code and data segments have base 0 and cover the whole address space (the **flat model**). Only the FS and GS segment registers still have a meaningful base, used to point at **thread-local storage** and per-CPU kernel data.
+
+> [!DEF] Virtual memory area (VMA)
+> The Linux kernel's record of one contiguous range of a process's virtual addresses that shares the same permissions and backing (for example the heap, the stack, or one mapped file).
 
 The logical segments (text, data, heap, stack) still exist, but they are implemented as regions of the virtual address space (Linux calls them VMAs, virtual memory areas) with page-level permissions. So "segments" today is a software concept, enforced by paging.
 
@@ -2829,6 +3100,18 @@ The logical segments (text, data, heap, stack) still exist, but they are impleme
 
 > [!TLDR]
 > **Virtual memory** gives every process a huge private address space; RAM acts as a cache of it. Pages load only when touched (**demand paging**): touching a non-present page raises a **page fault**, the kernel fetches or maps the page and restarts the instruction. **Copy-on-write** makes `fork` cheap by sharing pages read-only until someone writes. Faults are normal; only *invalid* accesses become segfaults.
+
+> [!DEF] Virtual memory
+> The operating-system technique of giving every process its own large, private address space whose pages are mapped by the hardware onto physical RAM (or kept on disk when not in RAM), so programs neither see real RAM addresses nor need all their memory to be resident.
+
+> [!DEF] Demand paging
+> Loading a page of a program into RAM only when the program first touches it, rather than loading the whole program up front.
+
+> [!DEF] Page fault
+> A CPU exception raised when a program accesses a virtual page that is not currently mapped to RAM, or accesses it in a way its permissions forbid; the kernel then loads or maps the page and retries the instruction, or kills the program if the access is truly invalid.
+
+> [!DEF] Copy-on-write (COW)
+> An optimisation in which two processes share the same physical pages, marked read-only, after a copy is requested; only when one of them writes to a page does the kernel make a private copy of that page.
 
 ## The problem
 
@@ -2886,6 +3169,9 @@ Instruction restart is essential: the hardware must be able to re-execute the fa
  {"from":"Disk","to":"Kernel","label":"I/O complete interrupt","why":"The kernel fills in the PTE: frame number, present = 1."},
  {"from":"Kernel","to":"Process","label":"return; restart instruction","why":"The process is made ready; when it runs, the same load executes again and now succeeds."}]}
 ```
+
+> [!DEF] Major page fault
+> A page fault that can only be resolved by reading the page from disk (swap or a file), costing microseconds to milliseconds; a minor fault, by contrast, finds the page already in RAM and only has to map it.
 
 **Minor vs major faults**:
 
@@ -2951,6 +3237,12 @@ Only pages actually written get copied. Redis uses this for background snapshots
 
 ## Related mechanisms
 
+> [!DEF] Swap space
+> An area of disk (a partition or file) where the kernel stores pages evicted from RAM that have no file of their own to be reloaded from, such as heap and stack pages.
+
+> [!DEF] OOM killer
+> The Linux kernel routine that, when memory is truly exhausted, picks a process (by its `oom_score`) and kills it to free memory; it exists because Linux lets programs allocate more memory than it can actually back (overcommit).
+
 - **Zero-fill-on-demand**: new heap/stack pages map to a shared zero page until written, then get a fresh zeroed frame.
 - **mmap of files**: file contents are paged in on access via page faults; dirty pages are written back to the file. Used for loading executables and libraries and by databases.
 - **Swap space**: disk area holding evicted anonymous pages (heap, stack), which have no file to return to.
@@ -3004,6 +3296,18 @@ Only pages actually written get copied. Redis uses this for background snapshots
 > [!TLDR]
 > When RAM is full, a page fault must **evict** a page. **OPT** (evict the page used farthest in the future) is optimal but needs clairvoyance; **LRU** approximates it using the past; **FIFO** is simple but can suffer **Belady's anomaly** (more frames, more faults). Real kernels use cheap LRU approximations (**clock**, active/inactive lists). If working sets do not fit, the system **thrashes**: all paging, no work.
 
+> [!DEF] Page replacement algorithm
+> The rule the kernel uses to choose which resident page to evict from RAM when a page fault needs a frame and none is free.
+
+> [!DEF] Least recently used (LRU)
+> A replacement policy that evicts the item (page, cache entry) that has gone unused for the longest time, betting that the recent past predicts the near future.
+
+> [!DEF] Belady's anomaly
+> The counter-intuitive situation in which giving a page replacement algorithm more frames causes more page faults on the same sequence of accesses; it can happen with FIFO but not with LRU or the optimal policy.
+
+> [!DEF] Thrashing
+> A state in which processes together need more pages than fit in RAM, so they page-fault continuously and the system spends almost all its time moving pages to and from disk while doing little useful work.
+
 ## The problem
 
 On a page fault with no free frame, the OS must evict some page. Choose badly and you evict a page needed a moment later, causing another fault. The goal: **minimize page faults**.
@@ -3014,6 +3318,9 @@ On a page fault with no free frame, the OS must evict some page. Choose badly an
 > Your desk holds 3 books; the rest are on a shelf across the room. When you need a fourth, which book goes back? The one you will not need for the longest time is ideal, but you cannot see the future. The one you have not touched for the longest time is a good guess.
 
 ## The algorithms
+
+> [!DEF] Optimal page replacement (OPT, Belady's MIN)
+> The page replacement policy that evicts the page whose next use lies farthest in the future. It gives the fewest possible faults but needs knowledge of future accesses, so it serves only as a benchmark.
 
 - **FIFO**: evict the page that has been in memory longest. Simple queue. Ignores usage, so it may evict a heavily used page.
 - **Optimal (OPT, Belady's MIN)**: evict the page whose next use is farthest in the future. Provably minimal faults, but needs future knowledge; used as a benchmark.
@@ -3102,6 +3409,9 @@ LRU and OPT never show this anomaly. They are **stack algorithms**: the set of p
 
 Exact LRU needs a timestamp or list update on **every memory access**, too slow in software. Hardware gives a single **reference (accessed) bit** per page, set on access.
 
+> [!DEF] Clock algorithm (second chance)
+> A cheap approximation of LRU: pages sit in a circle with a hardware-set "recently used" bit, and a pointer sweeps around clearing set bits and evicting the first page whose bit is already clear.
+
 **Clock / second chance**: frames in a circular list with a "hand".
 
 ```text
@@ -3161,6 +3471,9 @@ Symptoms: very high page-fault rate, disk constantly busy, CPU mostly idle, ever
 
 ## Working set model
 
+> [!DEF] Working set
+> The set of distinct pages a process has referenced during a recent window of time (or of its last N memory references); it approximates the memory the process needs resident to run without frequent faults.
+
 The **working set** W(t, delta) is the set of distinct pages referenced in the last delta references (the window). It approximates the pages the process currently needs (its locality).
 
 - If the sum of all working-set sizes D exceeds the number of frames, thrashing will occur.
@@ -3217,6 +3530,18 @@ Practical fixes: add RAM, run fewer processes, reduce memory footprint, fix memo
 
 > [!TLDR]
 > The **stack** holds call frames: allocation is one pointer move, freeing is automatic on return, but it is small (about 8 MB) and per thread. The **heap** holds anything with a run-time size or lifetime: flexible and shared by threads, but managed by an allocator (malloc) and by you, so it brings leaks, use-after-free and fragmentation. Knowing what lives where explains most memory bugs.
+
+> [!DEF] Call stack
+> A per-thread region of memory used last-in-first-out: each function call reserves a block on top by moving a stack pointer, and returning releases it, so allocation is instant and automatic but the region is small and fixed in size.
+
+> [!DEF] Stack frame
+> The block of call-stack memory belonging to one active function call: its return address, saved registers, local variables and any arguments not passed in registers.
+
+> [!DEF] Heap (memory)
+> The region of a process's memory used for allocations whose size or lifetime is only known at run time; blocks are requested and released explicitly (`malloc`/`free`, `new`/`delete`) or by a garbage collector, and are shared by all threads. Unrelated to the heap data structure.
+
+> [!DEF] Memory allocator
+> The library code (such as glibc's `malloc`) that obtains large regions of memory from the kernel and carves them into the variable-size blocks a program requests, tracking which blocks are free for reuse.
 
 ## The problem
 
@@ -3344,15 +3669,24 @@ Modern C++ avoids most of this with RAII: `std::vector`, `std::unique_ptr`, `std
 
 ## Memory leaks
 
+> [!DEF] Memory leak
+> A bug in which a program keeps memory allocated that it no longer needs and never releases it, so its memory use grows over time.
+
 A **leak** is memory that is allocated but no longer needed or reachable and never freed. In a long-running server the footprint grows until the OOM killer strikes or the box starts swapping.
 
 - In C/C++: missing `free`/`delete`, especially on error paths; cycles of `shared_ptr` (fix with `weak_ptr`).
 - In garbage-collected languages: objects still **reachable** but unneeded: ever-growing static maps or caches without eviction, listeners never unregistered, ThreadLocals in thread pools.
 - Detection: Valgrind (memcheck), AddressSanitizer/LeakSanitizer, heap profilers, Java heap dumps with a memory analyzer; watch RSS growth over time.
 
+> [!DEF] Use-after-free
+> A memory bug in which a program reads or writes a heap block after freeing it, while the allocator may already have handed that memory to other code; it is undefined behaviour and a common security hole.
+
 Other heap bugs: **double free** (corrupts allocator lists, exploitable), **use-after-free** (reading memory now owned by someone else), **buffer overflow** (overwriting neighbouring chunks).
 
 ## Stack overflow
+
+> [!DEF] Stack overflow
+> The failure that occurs when a thread's call stack grows past its maximum size, usually through very deep recursion or huge local arrays; on Linux it hits an unmapped guard page and the process is killed with SIGSEGV.
 
 The stack exceeds its limit. Causes:
 
@@ -3412,6 +3746,20 @@ Note: "heap" the memory region is unrelated to "heap" the priority-queue data st
 > [!TLDR]
 > A file system turns a disk's numbered blocks into named files. Each file's metadata and block map live in an **inode**; the **name** lives only in a **directory entry** (name → inode number), which is why one file can have several names (**hard links**) and why `rm` just drops a name. **Journaling** logs changes before applying them so a crash needs seconds of replay, not an hours-long fsck.
 
+> [!DEF] File system
+> The part of the operating system (and the on-disk layout it maintains) that turns a storage device's numbered blocks into named files and directories with sizes, permissions and timestamps.
+> *Example:* ext4, XFS, NTFS, APFS.
+
+> [!DEF] Inode
+> On Unix-style file systems, the fixed-size record that describes one file: its type, permissions, owner, size, timestamps, link count and the locations of its data blocks. It is identified by a number and does not contain the file's name.
+
+> [!DEF] Directory entry
+> One record inside a directory that maps a name to an inode number; a directory is just a special file made of such entries.
+
+> [!DEF] File descriptor (fd)
+> A small non-negative integer that a process uses to refer to an open file, pipe, socket or device; it indexes the process's table of open files kept by the kernel.
+> *Example:* 0 is standard input, 1 standard output, 2 standard error.
+
 ## The problem
 
 A disk is just a giant array of numbered blocks. Humans want named files in folders, with permissions, that grow and shrink, and survive crashes. The **file system** builds that abstraction on top of raw blocks.
@@ -3467,6 +3815,12 @@ A **directory** is a special file whose content is a list of `(name -> inode num
 Directory structures over history: single-level, two-level, tree, and acyclic graph (tree plus links). Unix allows links, making it an acyclic graph (hard links to directories are forbidden to keep it acyclic).
 
 ## Hard links vs soft (symbolic) links
+
+> [!DEF] Hard link
+> An additional directory entry that points to the same inode as an existing name, so one file has several equal names; the file's data is freed only when the last name is removed and no process has it open.
+
+> [!DEF] Symbolic link (symlink)
+> A small separate file whose content is a path to another file or directory; opening it follows that path, so it can cross file systems but breaks ("dangles") if the target is moved or deleted.
 
 **Hard link**: another directory entry pointing to the **same inode**. `ln target linkname`.
 
@@ -3557,6 +3911,9 @@ Maximum about **4 TB** (plus 4 GB + 4 MB + 48 KB). Small files need only direct 
 
 ## Journaling and crash consistency
 
+> [!DEF] Journaling (file system)
+> A crash-safety technique in which the file system first writes a description of a planned update to a log (the journal) and marks it committed, then applies it in place; after a crash it replays committed log entries and discards incomplete ones.
+
 Creating a file updates several structures: inode bitmap, inode, directory, data bitmap, data block. A crash in the middle can leave them inconsistent (e.g. a block marked used but referenced by nothing, or worse, referenced by two files).
 
 Old fix: run **fsck** at boot to scan the whole disk. Very slow on large disks.
@@ -3641,6 +3998,19 @@ Linux's **Virtual File System** layer gives one API (`open`, `read`, ...) over m
 > [!TLDR]
 > HDDs pay milliseconds of **seek + rotation** per random access, so the OS reorders requests (**SSTF, SCAN/elevator, C-SCAN, LOOK**) to cut head movement; SSDs have no seek, so they need little scheduling but bring their own quirks (erase blocks, FTL, write amplification). Devices signal the CPU by **polling** or **interrupts**, and bulk data moves by **DMA** with one interrupt per transfer.
 
+> [!DEF] Seek time
+> On a hard disk, the time needed to move the read/write head arm to the track holding the requested data; typically a few milliseconds.
+
+> [!DEF] Rotational latency
+> On a hard disk, the time spent waiting, once the head is on the right track, for the spinning platter to bring the requested sector under the head; on average half a rotation.
+
+> [!DEF] Disk scheduling
+> The operating system's choice of the order in which to serve queued disk requests, mainly to reduce head movement on hard disks.
+> *Example:* the elevator algorithm (SCAN) sweeps the head in one direction serving requests, then reverses.
+
+> [!DEF] Direct memory access (DMA)
+> A hardware feature that lets a device controller copy a block of data straight between the device and RAM without the CPU moving each byte, then signal completion with a single interrupt.
+
 ## The problem
 
 Storage devices are thousands to millions of times slower than RAM, and devices of every kind (disks, NICs, keyboards) must talk to the CPU without wasting it. The OS hides this latency with scheduling, buffering, caching and smart hardware interfaces.
@@ -3668,6 +4038,9 @@ Moral: on HDDs, random I/O is terrible and sequential I/O is good. This shaped d
 ## SSDs
 
 SSDs store data in NAND flash; no moving parts.
+
+> [!DEF] Flash translation layer (FTL)
+> Firmware inside a solid-state drive that maps the block numbers the operating system uses onto physical flash pages, writing every update to a fresh page and later erasing and reusing stale ones, because flash cannot be overwritten in place.
 
 - No seek or rotational latency: random reads take tens of microseconds; NVMe drives do hundreds of thousands of IOPS.
 - Reads and writes happen in **pages** (e.g. 4-16 KB) but erasing happens only in much bigger **blocks** (hundreds of pages). You cannot overwrite a page in place.
@@ -3715,6 +4088,9 @@ On SSDs there is no seek, so Linux typically uses `none` or `mq-deadline` schedu
 
 ## How the CPU talks to devices
 
+> [!DEF] Memory-mapped I/O (MMIO)
+> A way for the CPU to control a device by reading and writing ordinary memory addresses that the hardware routes to the device's registers instead of to RAM.
+
 Devices have **controllers** with registers (status, command, data). The CPU accesses them via special I/O instructions (port-mapped I/O) or ordinary loads/stores to reserved addresses (**memory-mapped I/O**).
 
 Three ways to know when a device is ready:
@@ -3746,6 +4122,9 @@ DMA controller -> interrupt: "transfer complete"
 | Best for | Very fast devices, very short waits | Slow, infrequent events (keyboard) | Large block transfers (disk, NIC) |
 
 ## Buffering, caching, spooling
+
+> [!DEF] Page cache
+> The kernel's cache of file contents in otherwise unused RAM: reads are served from it when possible, and writes land in it first and are flushed to disk later.
 
 - **Buffer**: memory holding data in transit between two parties with different speeds or transfer sizes. **Double buffering**: device fills one buffer while the process consumes the other. Circular buffers generalize this.
 - **Cache**: a fast copy of data that also lives elsewhere. The Linux **page cache** keeps recently used file pages in otherwise free RAM, which is why `free -h` shows "buff/cache" and why a second read of a file is fast.
@@ -3800,6 +4179,20 @@ The I/O path for a `read()`: syscall -> VFS -> page cache (hit: copy to user, do
 
 > [!TLDR]
 > Processes are isolated, so the kernel provides channels between them. **Message passing** (pipes, FIFOs, message queues, sockets) copies data through the kernel and synchronizes for you; **shared memory** maps the same frames into both processes: fastest, but you bring the locks. **Signals** are tiny asynchronous notifications (SIGTERM can be caught, SIGKILL cannot).
+
+> [!DEF] Inter-process communication (IPC)
+> Any mechanism the operating system provides for separate processes, which cannot see each other's memory, to exchange data or notifications.
+> *Example:* pipes, message queues, shared memory, sockets, signals.
+
+> [!DEF] Pipe
+> A one-way, kernel-buffered stream of bytes with a write end and a read end, each a file descriptor; whatever one process writes, the process holding the read end reads in order.
+> *Example:* `ls | grep txt` sends the output of `ls` through a pipe into `grep`.
+
+> [!DEF] Shared memory
+> An IPC mechanism in which the kernel maps the same physical memory into the address spaces of several processes, so they exchange data with ordinary reads and writes and must coordinate access themselves.
+
+> [!DEF] Signal (Unix)
+> A small asynchronous notification, identified only by a number, that the kernel delivers to a process to interrupt it, for example to ask it to stop (SIGTERM) or to report an invalid memory access (SIGSEGV).
 
 ## The problem
 
@@ -3870,9 +4263,15 @@ The shell implements `ls | grep txt` with `pipe`, two `fork`s, and `dup2` to con
 
 ## Named pipes (FIFOs)
 
+> [!DEF] Named pipe (FIFO)
+> A pipe that has a name in the file system, so unrelated processes on the same machine can open it by path; data still passes through a kernel buffer and never touches the disk.
+
 A pipe with a name in the file system: `mkfifo /tmp/myfifo`. Unrelated processes can open it by path. Still unidirectional and local to one machine; data never touches disk.
 
 ## Message queues
+
+> [!DEF] Message queue
+> An IPC mechanism in which the kernel (or, across machines, a broker service) holds a queue of separate messages, each kept whole with its boundaries, that senders append and receivers take in order.
 
 Kernel-managed queues of discrete **messages** (with boundaries, unlike byte-stream pipes), optionally with types or priorities. POSIX: `mq_open`, `mq_send`, `mq_receive`. System V: `msgget`, `msgsnd`, `msgrcv`. Messages persist in the queue until read, even if the sender exits. Not to be confused with distributed brokers like Kafka or RabbitMQ, which follow the same idea across machines.
 
@@ -3885,6 +4284,9 @@ POSIX: `shm_open` + `ftruncate` + `mmap` (System V: `shmget`, `shmat`). Both pro
 - Used by databases (PostgreSQL shared buffers), browsers (rendering buffers), high-frequency trading systems.
 
 ## Sockets
+
+> [!DEF] Socket
+> An endpoint for two-way communication that a process opens through the kernel and uses via a file descriptor; it can connect processes on the same machine (Unix domain sockets) or across a network (TCP or UDP sockets).
 
 An endpoint for bidirectional communication.
 
@@ -3990,6 +4392,19 @@ A process can handle a signal with a handler (`sigaction`), ignore it, or take t
 > [!TLDR]
 > Every read has two phases: **wait** for data, then **copy** it to user space. Blocking I/O sleeps through both; **I/O multiplexing** (`select`/`poll`/`epoll`) lets one thread wait on thousands of sockets and handle only the ready ones, which is how nginx, Redis and Node.js solve C10K. **epoll** keeps the interest set in the kernel and returns only ready fds; **io_uring** goes fully asynchronous with shared submission/completion rings.
 
+> [!DEF] Blocking I/O
+> An input/output style in which a call such as `read` puts the calling thread to sleep until the operation can complete, so the thread can do nothing else meanwhile.
+
+> [!DEF] Non-blocking I/O
+> An input/output style in which a call returns immediately with an error code such as `EAGAIN` when the operation cannot complete yet, instead of putting the thread to sleep.
+
+> [!DEF] I/O multiplexing
+> Having one thread wait on many file descriptors at once with a single call (`select`, `poll`, `epoll_wait`) that returns when any of them is ready, then servicing only the ready ones.
+
+> [!DEF] Asynchronous I/O
+> An input/output style in which a program submits an operation, continues with other work, and is notified only once the operation, including copying the data into the program's buffer, has fully completed.
+> *Example:* Linux io_uring, Windows IOCP.
+
 ## The problem
 
 A chat server has 10,000 open connections, most idle at any moment. With **one thread per connection**, you need 10,000 threads: lots of memory for stacks and heavy context switching. This was the famous **C10K problem**. How does one thread handle thousands of sockets?
@@ -4055,6 +4470,9 @@ Note: blocking vs non-blocking describes whether the call waits; synchronous vs 
 
 **poll**: array of `pollfd` structs. No 1024 limit, but still O(n) scan and copy per call.
 
+> [!DEF] epoll
+> The Linux interface for I/O multiplexing at scale: a program registers the file descriptors it cares about once in a kernel-side set, and each wait returns only the descriptors that have become ready, so the cost tracks activity rather than the total watched.
+
 **epoll** (Linux 2.6): the interest set lives **in the kernel**.
 
 - `epoll_create1()`: create an epoll instance.
@@ -4105,10 +4523,16 @@ while (true) {
 
 ## Level-triggered vs edge-triggered
 
+> [!DEF] Edge-triggered notification
+> A readiness-notification mode that reports a file descriptor only when its state changes (for example when new data arrives), unlike level-triggered mode, which keeps reporting it for as long as unread data remains.
+
 - **Level-triggered (LT, default)**: `epoll_wait` keeps reporting the fd as long as data remains unread. Forgiving.
 - **Edge-triggered (ET, `EPOLLET`)**: reported only when the state changes (new data arrives). You must read until `EAGAIN`, or leftover data may never be reported again. Fewer wake-ups; easier to get wrong.
 
 ## The event loop pattern (reactor)
+
+> [!DEF] Event loop
+> A program structure in which one thread repeatedly waits for events (ready sockets, timers, completed operations) and runs a short handler for each; handlers must never block, or every other event waits.
 
 An event loop is: wait for events, dispatch each to a handler, repeat. Handlers must be short and never block, because while one runs, no other connection is served.
 
@@ -4204,6 +4628,20 @@ Linux 5.1+ interface with two ring buffers shared between user and kernel: a sub
 > [!TLDR]
 > Booting is a relay where each stage loads a smarter one: **firmware** (BIOS reads the 512-byte MBR; UEFI runs a `.efi` file from the EFI System Partition, optionally verified by Secure Boot) → **bootloader** (GRUB loads kernel + initramfs) → **kernel** (paging, drivers, cores, mounts root via initramfs) → **PID 1** (systemd starts services in parallel) → login.
 
+> [!DEF] Boot process (booting)
+> The chain of steps that takes a computer from power-on, with empty RAM, to a running operating system, each stage loading and handing control to a more capable next stage.
+
+> [!DEF] Firmware (BIOS, UEFI)
+> Software stored in a flash chip on the motherboard that runs first at power-on, tests and initialises the hardware, and loads the next boot stage from a disk. BIOS is the legacy kind; UEFI is the modern replacement.
+
+> [!DEF] Bootloader
+> A small program started by the firmware whose job is to find the operating-system kernel on disk, load it (plus any initial file system image) into memory, pass it its settings, and jump to it.
+> *Example:* GRUB, systemd-boot, Windows Boot Manager.
+
+> [!DEF] Init process (PID 1)
+> The first user-space process the kernel starts, with process ID 1: it starts all other services, adopts and reaps orphaned processes, and its exit makes the kernel panic.
+> *Example:* systemd on most Linux distributions.
+
 ## The problem
 
 When power comes on, RAM is empty and the CPU knows nothing about disks, file systems or your kernel. Something must bootstrap from nothing to a running OS. Each stage loads a slightly smarter next stage: "pulling yourself up by your bootstraps".
@@ -4242,6 +4680,9 @@ At power-on the CPU starts executing at a fixed address mapped to firmware store
 4. MBR layout: 446 bytes of boot code, a 64-byte partition table (4 primary partitions), and the 2-byte signature `0x55AA`.
 5. Jump to the MBR code, still in 16-bit **real mode**.
 
+> [!DEF] Master boot record (MBR)
+> The first 512-byte sector of a disk in the legacy scheme: a little boot code, a table of up to four partitions, and a 2-byte signature.
+
 MBR limits: disks up to 2 TB (32-bit sector addresses with 512-byte sectors), 4 primary partitions, tiny boot code that must chain-load more code.
 
 ```diagram
@@ -4257,6 +4698,9 @@ MBR limits: disks up to 2 TB (32-bit sector addresses with 512-byte sectors), 4 
 ```
 
 **UEFI** (modern replacement):
+
+> [!DEF] Secure Boot
+> A UEFI feature in which the firmware runs a bootloader only if it carries a valid cryptographic signature from a trusted key, and each later stage verifies the next, so tampered boot code is refused.
 
 - Runs in 32/64-bit mode with drivers, a shell, and a network stack.
 - Uses **GPT** partition tables: huge disks, 128 partitions by default, backup header.
@@ -4279,6 +4723,9 @@ The bootloader (GRUB2 on most Linux, Windows Boot Manager, systemd-boot):
 3. Loads both into memory, passes the kernel command line (e.g. `root=UUID=... quiet`), and jumps to the kernel entry point.
 
 ## Stage 3: kernel initialization
+
+> [!DEF] initramfs (initial RAM file system)
+> A small temporary root file system loaded into memory together with the kernel, containing just the drivers and tools (storage, RAID, decryption) needed to find and mount the real root file system.
 
 1. Decompress itself; switch the CPU to protected and then **long mode** (64-bit) if the bootloader has not already.
 2. Set up page tables and enable virtual memory, set up interrupt tables (IDT), memory allocators, the scheduler.
@@ -4385,6 +4832,17 @@ Power on
 > [!TLDR]
 > A **VM** virtualises hardware: a hypervisor runs whole guest OSes, each with its own kernel, so isolation is strong but each costs GBs and seconds to boot. A **container** is just a process on the **shared host kernel**, fenced in by **namespaces** (what it can see) and **cgroups** (what it can use), started from a layered image: milliseconds and megabytes, with weaker isolation.
 
+> [!DEF] Virtual machine (VM)
+> A software-emulated computer, with virtual CPUs, memory, disks and network cards, that runs a complete guest operating system with its own kernel on top of a real machine.
+
+> [!DEF] Hypervisor (virtual machine monitor)
+> The software layer that creates and runs virtual machines, sharing the real hardware among them and intercepting any guest operation that would touch the hardware directly.
+> *Example:* KVM, VMware ESXi, Hyper-V, VirtualBox.
+
+> [!DEF] Container
+> An ordinary process (or group of processes) on a host that shares the host's kernel but is given its own isolated view of files, processes, network and users, plus limits on the resources it may consume.
+> *Example:* a Docker container running nginx.
+
 ## The problem
 
 Companies want to run many isolated workloads on one physical server: different OSes, different library versions, different customers, without them interfering. They also want to package an app with all its dependencies so it runs the same on a laptop and in production. **Virtual machines** and **containers** solve these at different layers.
@@ -4454,6 +4912,9 @@ A **container** is a normal process (or group of processes) on the host, running
 
 ### Namespaces: what a process can see
 
+> [!DEF] Namespace (Linux)
+> A Linux kernel feature that gives a group of processes its own private copy of one kind of system resource name, such as process IDs, network interfaces, mount points or hostname, so they cannot see the host's or other groups' versions.
+
 | Namespace | Isolates |
 |---|---|
 | PID | Process IDs: the container sees its own PID 1 |
@@ -4466,6 +4927,9 @@ A **container** is a normal process (or group of processes) on the host, running
 | TIME | Some system clocks (newer kernels) |
 
 ### cgroups: what a process can use
+
+> [!DEF] Control group (cgroup)
+> A Linux kernel feature that puts processes into groups and limits and measures how much CPU, memory, disk I/O and number of processes each group may use.
 
 **Control groups** limit, account for and isolate resource usage of a group of processes:
 
@@ -4487,6 +4951,9 @@ Short version: **namespaces limit what you can see; cgroups limit what you can u
 ```
 
 ### Images and layered file systems
+
+> [!DEF] Container image
+> A read-only, versioned package containing everything a container needs to run (application files, libraries, settings), stored as a stack of file-system layers that can be shared between images.
 
 A container image is a stack of read-only **layers** (each Dockerfile instruction like `RUN` or `COPY` adds one) plus a thin writable layer on top when running. A union file system (**OverlayFS**) merges them into one view; writes trigger copy-up into the writable layer (copy-on-write again). Layers are shared between images and cached, so pulling and building are fast.
 
@@ -4575,6 +5042,20 @@ Middle ground for untrusted multi-tenant code: **gVisor** (user-space kernel int
 > [!TLDR]
 > The practical Linux toolkit, each command tied to a concept: `ps`/`top` show process states (R, S, **D**, Z), `free` "available" (not "free") is the real headroom, `vmstat`/`iostat` separate CPU, memory and disk trouble, **load average** counts runnable + D-state tasks (compare with core count), and `rwx` permission bits are octal 4/2/1. Debug top-down: load → CPU split → disk or memory → the offending process.
 
+> [!DEF] Load average
+> Three numbers Linux reports for the average count, over the last 1, 5 and 15 minutes, of tasks that are running or waiting to run plus tasks blocked in uninterruptible sleep (usually disk I/O); compare them with the number of cores.
+> *Example:* a load of 8.0 on a 4-core machine means about 4 tasks waiting on average.
+
+> [!DEF] File permissions (Unix)
+> Three sets of read (4), write (2) and execute (1) bits on every file, for its owning user, its group and everyone else, which the kernel checks on each access; usually written as three octal digits.
+> *Example:* `chmod 754` gives the owner rwx, the group r-x and others r--.
+
+> [!DEF] Nice value
+> A per-process number from -20 (highest priority) to 19 (lowest), default 0, that tells the Linux scheduler how large a share of the CPU the process should get relative to its competitors.
+
+> [!DEF] procfs (/proc)
+> A virtual file system mounted at `/proc` whose "files" are generated on the fly by the kernel to expose information about processes and the system; nothing in it is stored on disk.
+
 ## Why this lesson
 
 Backend, SRE and even general SDE interviews include "how would you debug this on a Linux box?" questions. This lesson is the practical toolkit tied back to the concepts in earlier lessons.
@@ -4595,6 +5076,9 @@ Backend, SRE and even general SDE interviews include "how would you debug this o
 | `strace -p PID` | Trace system calls of a process |
 | `lsof -p PID`, `lsof -i :8080` | Open files of a process; who uses port 8080 |
 | `ss -tulpn` (or `netstat`) | Listening sockets and owning processes |
+
+> [!DEF] Uninterruptible sleep (D state)
+> A process state in which a task is blocked inside the kernel, usually waiting for disk or network-file-system I/O, and will not react to any signal, not even SIGKILL, until that wait ends.
 
 Process state letters in `ps`/`top`: `R` running/runnable, `S` interruptible sleep, `D` uninterruptible sleep (usually I/O), `T` stopped, `Z` zombie.
 
@@ -4643,9 +5127,18 @@ type (- file, d dir, l symlink)
 - Directories: `r` list names, `w` create/delete entries, `x` enter/traverse (needed to access anything inside).
 - Octal: r = 4, w = 2, x = 1. `chmod 755 f` = rwxr-xr-x. `chmod 644 f` = rw-r--r--. `chmod 600 key` = rw------- (SSH requires this for private keys).
 - `chown user:group f` changes owner.
+
+> [!DEF] umask
+> A per-process mask of permission bits that are automatically removed from every new file or directory the process creates.
+> *Example:* with umask 022, a new file requested as 666 is created as 644.
+
 - **umask** removes permissions from new files: default 022 makes new files 644 (from 666) and directories 755 (from 777).
 
 Special bits:
+
+> [!DEF] Setuid bit
+> A special permission bit on an executable file that makes the program run with the privileges of the file's owner rather than those of the user who started it.
+> *Example:* `passwd` is owned by root and setuid, so any user can update the password file through it.
 
 - **setuid** (4000): the program runs with the **file owner's** privileges. `passwd` is setuid root so users can update `/etc/shadow`.
 - **setgid** (2000): runs with the file's group; on a directory, new files inherit the directory's group.
@@ -4775,6 +5268,9 @@ Alternative path: high `si/so` in `vmstat` means swapping, i.e. memory pressure 
 
 > [!TLDR]
 > Thirty-two one-breath answers covering the whole track, a summary table and the traps interviewers set. Say each answer aloud before reading it; when you know the short answer cold, open the bracketed lesson and practise the follow-up.
+
+> [!DEF] Program
+> A passive file of machine instructions and data stored on disk; it becomes a process only when the operating system loads it into memory and starts executing it, and one program can run as many processes at once.
 
 ## How to use this lesson
 
